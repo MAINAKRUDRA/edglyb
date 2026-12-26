@@ -1,0 +1,24 @@
+namespace web
+
+test "mixed content: HTTP targets from HTTPS pages, except trustworthy loopback" {
+    for host in ["cdn.test", "192.168.1.5", "10.0.0.1", "169.254.169.254", "127.0.0.1.evil.test", "localhost.evil.test"] {
+        assert mixed_http("https://a.test/page", std.url.parse("http://$host/x")?)
+    }
+    for host in ["localhost", "a.localhost", "127.0.0.1", "127.42.0.9", "[::1]"] {
+        assert !mixed_http("https://a.test/page", std.url.parse("http://$host:8080/x")?)
+    }
+    assert !mixed_http("https://a.test/page", std.url.parse("https://cdn.test/x")?)
+    assert mixed_http("https://a.test/page", std.url.parse("http://cdn.test:80/x")?)
+    assert !mixed_http("http://a.test/page", std.url.parse("http://cdn.test/x")?)
+}
+
+test "mixed content: a form on an HTTPS page refuses an insecure action" {
+    let p = input_page("<form id=f action='http://other.test/x'><button id=b>go</button></form>")?
+    defer p.close()
+    let _ = p.evaluate("b.click(); 1")?
+    assert p.host.notes.any({ n => n.contains("Mixed Content") })
+    let q = input_page("<form id=f action='http://127.0.0.1:9/x'><button id=b>go</button></form>")?
+    defer q.close()
+    let _ = q.evaluate("b.click(); 1")?
+    assert !q.host.notes.any({ n => n.contains("Mixed Content") })
+}

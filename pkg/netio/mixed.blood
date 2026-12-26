@@ -1,0 +1,14 @@
+/// Mixed content: an HTTPS document's subresources, frames and fetches must not use an
+/// HTTP URL that is not potentially trustworthy. Leaving HTTPS with a top-level navigation
+/// is not mixed content.
+namespace net
+
+pub fn blocks_mixed_content(mode: Mode, dest: Dest, page: Option<std.url.Url>, url: std.url.Url) -> bool {
+    if page is .Some(origin) {
+        if origin.scheme == "https" && !is_trustworthy(url) {
+            if dest == .Document && mode == .Navigate { return false }
+            return true
+        }
+    }
+    false
+}

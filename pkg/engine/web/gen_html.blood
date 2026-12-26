@@ -1379,9 +1379,8 @@ priv fn call_html_block_2(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             688 => html_688(mut rt, a)?
             // HTMLEmbedElement.getSVGDocument
             695 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_EMBED_ELEMENT, web.CLS_HTML_EMBED_ELEMENT)?
-                let r = web.HTMLEmbedElement_get_svg_document()
-                rt.ret = web.wrap_node(mut rt, r)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_EMBED_ELEMENT, web.CLS_HTML_EMBED_ELEMENT)?
+                rt.ret = web.HTMLEmbedElement_get_svg_document(mut rt, this)?
             }
             // HTMLFieldSetElement.form
             706 => {
@@ -1920,20 +1919,18 @@ priv fn call_html_block_4(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             // HTMLObjectElement.contentDocument
             1205 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
-                let r = web.HTMLObjectElement_content_document()
-                rt.ret = web.wrap_node(mut rt, r)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
+                rt.ret = web.HTMLObjectElement_content_document(mut rt, this)?
             }
             // HTMLObjectElement.contentWindow
             1207 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
-                rt.ret = web.HTMLObjectElement_content_window()
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
+                rt.ret = web.HTMLObjectElement_content_window(mut rt, this)?
             }
             // HTMLObjectElement.getSVGDocument
             1209 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
-                let r = web.HTMLObjectElement_get_svg_document()
-                rt.ret = web.wrap_node(mut rt, r)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
+                rt.ret = web.HTMLObjectElement_get_svg_document(mut rt, this)?
             }
             // HTMLObjectElement.willValidate
             1210 => {

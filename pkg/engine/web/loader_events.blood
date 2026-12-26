@@ -150,6 +150,10 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
         refuse_frame(mut h, id, head.url, why)
         return
     }
+    if object_refused(h, head) {
+        refuse_frame(mut h, id, head.url, "Failed to load '${head.url}' as a plugin: the server answered ${head.status.to_u32()}.")
+        return
+    }
     csp_document(mut h, head)
     key_cluster(mut h, head)
     if h.at == 0 { h.clock.mark("first byte") }

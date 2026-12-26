@@ -1,0 +1,22 @@
+namespace web
+
+/// What a page with `body` wrote to `L`, once there are `count` entries and a little later.
+priv fn object_page(body: str, count: u32) -> str fails { std.sys.IoError, ScriptError } {
+    let p = input_page("<script>var L=[]</script>$body")?
+    defer p.close()
+    let _ = p.wait_for_function("L.length>=$count", 1500) catch { LoadError { .. } => {} }
+    let _ = p.evaluate("new Promise(r=>setTimeout(r,20))")?
+    p.evaluate("L.join(' ')")?
+}
+
+test "objects: plugins and refused addresses fail, a javascript: address does nothing" {
+    assert object_page("<object type='application/x-shockwave-flash' data='a.swf' onload='L.push(1)' onerror='L.push(2)'></object>", 1)? == "\"2\""
+    assert object_page("<object data='javascript:parent.L.push(1)' onerror='L.push(2)'></object><object onerror='L.push(3)'></object>", 0)? == "\"\""
+    assert object_page("<meta http-equiv=content-security-policy content=\"object-src 'none'\"><object data='data:text/html,x' onload='L.push(1)' onerror='L.push(2)'></object>", 1)? == "\"2\""
+}
+
+test "objects: the document inside is a frame" {
+    let p = input_page("<object id=o data='https://events.test/a.html'></object><embed id=e src='https://events.test/b.svg'>")?
+    defer p.close()
+    assert p.evaluate("[frames.length,o.contentDocument!==null,o.contentWindow===frames[0]].join()")? == "\"2,true,true\""
+}

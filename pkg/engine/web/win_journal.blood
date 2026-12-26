@@ -319,9 +319,16 @@ priv fn reload_scroll(mut h: Host) {
     let .Some(to) = std.mem.take(mut h.view.scroll_due) else { return }
     if h.view.manual_scroll || to == h.view.scroll { return }
     h.layout_for("scroll")
-    let _ = scroll_to(mut h, .Viewport, to)
-    remember_snap(mut h, .Viewport, h.view.scroll)
-    if h.view.scroll != to && h.view.scroll == within_range(h, .Viewport, to) { h.view.scroll_pending = .Some(to) }
+    apply_reload_scroll(mut h, to)
+}
+
+/// Remember the same snap target as a normal scroll. Retry only if the
+/// document was too small, never to override an intentional snap offset.
+priv fn apply_reload_scroll(mut h: Host, to: base.Point) {
+    let clamped = within_range(h, .Viewport, to)
+    let end = snapped_end(mut h, .Viewport, clamped, false)
+    let _ = scroll_to(mut h, .Viewport, end)
+    if clamped != to { h.view.scroll_pending = .Some(to) }
 }
 
 /// Show entry `e` where document `doc` is: in that document if it was its, else by loading it again.

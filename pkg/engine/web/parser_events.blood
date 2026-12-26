@@ -16,12 +16,25 @@ priv fn markup_made(mut h: Host, first: u64) -> Vec<base.NodeId> {
         let n = base.NodeId { ix: i.to_u32() }
         if h.doc.nodes[i].ns is .Svg {
             if onload is .Some(a) && name == base.atom.SVG && h.doc.has_attr(n, a) && !outer_svg(h.doc, n) { inner.push(n) }
-        } else if h.doc.is_element(n, base.atom.DETAILS) && h.doc.has_attr(n, base.atom.OPEN) {
-            h.view.scripts.unfolded.push(n.ix)
-            h.schedule(.Details, n.ix, 0, false)
-        }
+        } else { note_unfolded(mut h, n) }
     }
     inner
+}
+
+priv fn note_unfolded(mut h: Host, n: base.NodeId) {
+    if !h.doc.is_element(n, base.atom.DETAILS) || !h.doc.has_attr(n, base.atom.OPEN) { return }
+    h.view.scripts.unfolded.push(n.ix)
+    h.schedule(.Details, n.ix, 0, false)
+}
+
+/// `setHTML` cleaned the fragment `f`: only what is left may fire events. No handler attribute is.
+priv fn sanitized_made(mut h: Host, f: base.NodeId) {
+    if !h.o.scripts { return }
+    let at = f
+    while at.is_some() {
+        note_unfolded(mut h, at)
+        at = h.doc.next_in(at, f)
+    }
 }
 
 /// The document's own parser: the inner drawings hear before the document is ready.

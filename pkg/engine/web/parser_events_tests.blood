@@ -64,3 +64,10 @@ test "markup: a toggle that hasn't been is work left on the page" {
     h.schedule(.Details, 1, 0, false)
     assert hydration_task(h, now())
 }
+
+test "markup: setHTML and cue text fire nothing that the sanitizer takes out" {
+    let bad = "<svg><svg onload=L.push(1)></svg></svg><details open ontoggle=L.push(2)>x</details>"
+    assert tasks("<div id=d></div><script>d.setHTML('$bad');L.push('sync')</script>", 1)? == "\"sync\""
+    assert tasks("<div id=d></div><script>d.setHTML('$bad',{sanitizer:{elements:['details'],attributes:['open']}});d.firstChild.addEventListener('toggle',()=>L.push('kept'))</script>", 1)? == "\"kept\""
+    assert tasks("<script>new VTTCue(0,1,'$bad').getCueAsHTML();L.push('sync')</script>", 1)? == "\"sync\""
+}

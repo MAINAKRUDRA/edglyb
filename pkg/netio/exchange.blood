@@ -91,6 +91,11 @@ pub fn Io.job_send(mut io: Io, j: u32) needs { std.sys.Fs, std.sys.Net, std.sys.
         if rel != .Same && io.jobs[ji].req.mode == .SameOrigin { io.job_fail(j, .Cors, "$host is not the page's own origin"); return }
         if (rel != .Same || io.jobs[ji].tainted) && io.jobs[ji].req.mode == .Cors { io.jobs[ji].cors = true }
     }
+    if !io.jobs[ji].req.form_action.is_empty() &&
+        !form_action_allows(io.jobs[ji].url, io.jobs[ji].req.form_origin, io.jobs[ji].req.form_action) {
+        io.job_fail(j, .Blocked, "Blocked form submission to '${io.jobs[ji].url.text}' by the Content Security Policy directive 'form-action'")
+        return
+    }
     io.jobs[ji].status = 0
     io.jobs[ji].body = []
     io.jobs[ji].decoding = []

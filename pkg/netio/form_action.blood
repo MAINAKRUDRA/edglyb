@@ -1,0 +1,89 @@
+/// Content Security Policy `form-action` matching in the network thread, so a form submission
+/// cannot escape its policy through a redirect. The engine applies the same rules to the first URL.
+namespace net
+
+priv struct OriginParts { scheme: str = "", host: str = "", port: str = "" }
+
+priv fn default_port(scheme: str) -> str {
+    match scheme { "http" | "ws" => "80", "https" | "wss" => "443", "ftp" => "21", _ => "" }
+}
+
+priv fn origin_parts(origin: str) -> Option<OriginParts> {
+    let at = origin.find("://") ?? return .None
+    let scheme = base.own(origin[..at])
+    let rest = base.own(origin[at + 3..])
+    let end = rest.len()
+    let colon = rest.rfind(":") ?? end
+    let close = rest.rfind("]") ?? 0
+    if colon < end && colon >= close { return .Some(OriginParts { host: base.own(rest[..colon]).ascii_lower_str(), port: base.own(rest[colon + 1..]), scheme }) }
+    .Some(OriginParts { host: rest.ascii_lower_str(), port: default_port(scheme), scheme })
+}
+
+priv fn scheme_fits(asked: str, actual: str) -> bool {
+    asked == actual || (asked == "http" && actual == "https") || (asked == "ws" && actual is "wss" | "http" | "https") || (asked == "wss" && actual == "https")
+}
+
+priv fn port_fits(asked: str, scheme: str, a: OriginParts) -> bool {
+    if asked == "*" || asked == a.port { return true }
+    if asked == "" { return a.port == default_port(a.scheme) || a.port == default_port(scheme) }
+    asked == "80" && a.port == "443" && a.scheme is "https" | "wss"
+}
+
+priv fn source_covers(expression: str, a: OriginParts, own: OriginParts) -> bool {
+    let e = expression.ascii_lower_str()
+    if e == "'self'" {
+        return a.host == own.host && (a.scheme == own.scheme && a.port == own.port
+            || scheme_fits(own.scheme, a.scheme) && a.port == default_port(a.scheme) && own.port == default_port(own.scheme))
+    }
+    if e == "*" { return a.scheme is "http" | "https" | "ws" | "wss" || a.scheme == own.scheme }
+    if e.starts_with("'") { return false }
+    if e.ends_with(":") && !e.contains("/") { return scheme_fits(e[..e.len() - 1], a.scheme) }
+    let scheme = ""
+    let rest = base.own(e)
+    if (try e.find("://")) is .Ok(i) { scheme = base.own(e[..i]); rest = base.own(e[i + 3..]) }
+    if (try rest.find("/")) is .Ok(i) {
+        if i + 1 < rest.len() { return false }
+        rest = base.own(rest[..i])
+    }
+    let port = ""
+    if (try rest.rfind(":")) is .Ok(i) {
+        if !rest[i..].contains("]") { port = base.own(rest[i + 1..]); rest = base.own(rest[..i]) }
+    }
+    if !scheme_fits(if scheme == "" { own.scheme } else { scheme }, a.scheme) { return false }
+    let host = if rest == "*" { true } else if rest.starts_with("*.") { a.host.len() > rest.len() - 1 && a.host.ends_with(rest[1..]) } else { rest == a.host }
+    host && port_fits(port, if scheme == "" { own.scheme } else { scheme }, a)
+}
+
+priv fn shorn(text: str, last: u8) -> str {
+    let end = text.len()
+    while end > 0 && text.byte(end - 1) == last { end -= 1 }
+    base.own(text[..end])
+}
+
+/// Whether one source expression covers a URL under the page's origin, as the CSP matcher does.
+priv fn covers(expression: str, url: std.url.Url, own: OriginParts) -> bool {
+    let e = expression.ascii_lower_str()
+    if e.starts_with("'") && e != "'self'" { return false }
+    if e.ends_with(":") && !e.contains("/") { return scheme_fits(e[..e.len() - 1], url.scheme) }
+    if e == "*" { return url.scheme is "http" | "https" | "ws" | "wss" || url.scheme == own.scheme }
+    let .Some(a) = origin_parts(url.origin()) else { return false }
+    if a.scheme == "ws" && own.scheme == "http" && e == "'self'" { a.scheme = "http" }
+    if a.scheme == "wss" && own.scheme is "http" | "https" && e == "'self'" { a.scheme = "https" }
+    let whole = shorn(expression, '/')
+    let from: u64 = if (try whole.find("://")) is .Ok(i) { i + 3 } else { 0 }
+    let slash = whole.find_from("/", from) ?? whole.len()
+    if !source_covers(whole[..slash], a, own) { return false }
+    let given = expression.find_from("/", from) ?? expression.len()
+    let path = expression[given..]
+    if path == "" || path == "/" { return true }
+    if path.ends_with("/") { url.path.starts_with(path) } else { url.path == path }
+}
+
+/// Every enforced policy must allow `url`; an empty source list allows nothing.
+pub fn form_action_allows(url: std.url.Url, own_text: str, policies: Vec<FormActionPolicy>) -> bool {
+    let own = origin_parts(own_text) ?? OriginParts {}
+    for p in policies {
+        if !p.sources.any({ s => covers(s, url, own) }) { return false }
+    }
+    true
+}

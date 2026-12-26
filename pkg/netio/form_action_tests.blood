@@ -1,0 +1,39 @@
+namespace net
+
+priv fn allows(groups: Vec<Vec<str>>, own: str, target: str) -> bool fails { std.Malformed } {
+    let ps: Vec<FormActionPolicy> = []
+    for g in groups { ps.push(FormActionPolicy { sources: g.clone() }) }
+    form_action_allows(std.url.parse(target)?, own, ps)
+}
+
+test "form-action matching: origins, schemes, hosts, ports and paths" {
+    let selfOnly: Vec<Vec<str>> = [["'self'"]]
+    assert allows(selfOnly, "https://a.test", "https://a.test/other")?
+    assert !allows(selfOnly, "https://a.test", "https://b.test/other")?
+    assert !allows(selfOnly, "https://a.test", "http://a.test/other")?
+    assert allows(selfOnly, "http://a.test", "https://a.test/other")?
+    assert !allows(selfOnly, "https://a.test:8443", "https://a.test/x")?
+
+    let mixed: Vec<Vec<str>> = [["https://*.a.test:8443/path/"]]
+    assert allows(mixed, "https://a.test", "https://x.a.test:8443/path/more")?
+    assert !allows(mixed, "https://a.test", "https://a.test/x/path/more")?
+    assert !allows(mixed, "https://a.test", "https://x.a.test/path/more")?
+    assert !allows(mixed, "https://a.test", "https://x.a.test:8443/other")?
+    assert allows([["'self'"]], "https://a.test", "https://a.test/after")?
+    assert allows([["https:"]], "https://a.test", "https://b.test/")?
+    assert !allows([["https:"]], "https://a.test", "http://b.test/")?
+    assert allows([["a.test"]], "https://a.test", "https://a.test")?
+    assert !allows([["a.test"]], "https://a.test", "https://x.a.test/")?
+    assert allows([["*"]], "https://a.test", "http://b.test/")?
+    assert !allows([["'none'"]], "https://a.test", "https://a.test")?
+}
+
+test "form-action matching: every policy must allow, and an empty one refuses" {
+    let both: Vec<Vec<str>> = [["'self'"], ["https://b.test"]]
+    assert !allows(both, "https://a.test", "https://a.test")?
+    assert !allows(both, "https://a.test", "https://b.test/")?
+    assert !allows([["'self'"], ["https://a.test"]], "https://a.test", "https://b.test/")?
+    assert !allows([[]], "https://a.test", "https://a.test")?
+    let none: Vec<Vec<str>> = []
+    assert allows(none, "https://a.test", "https://any.test/")?
+}

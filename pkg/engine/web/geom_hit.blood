@@ -334,10 +334,56 @@ pub fn hit_test(mut h: Host, x: f32, y: f32) -> base.NodeId {
     let l = elements_at(mut h, x, y, true)
     if l.is_empty() { base.NO_NODE } else { l[0] }
 }
+/// The `<area>` at a point of the picture `n`, whose `usemap` names the map.
+priv fn map_area(mut h: Host, n: base.NodeId, x: f32, y: f32) -> base.NodeId {
+    if n.is_none() || !h.doc.is_element(n, base.atom.IMG) { return base.NO_NODE }
+    let use = base.own(attr_or_empty(h.doc, n, base.atom.USEMAP).trim())
+    if use.len() < 2 || !use.starts_with("#") { return base.NO_NODE }
+    let rects = client_rects(mut h, n)
+    if rects.is_empty() { return base.NO_NODE }
+    let px = x - rects[0].x
+    let py = y - rects[0].y
+    let map = h.doc.find(h.doc.root, base.atom.MAP)
+    while map.is_some() && !(h.doc.is_element(map, base.atom.MAP) && attr_or_empty(h.doc, map, base.atom.NAME) == use[1..]) { map = h.doc.next_in(map, h.doc.root) }
+    if map.is_none() { return map }
+    let at = map
+    while at.is_some() {
+        if h.doc.is_element(at, base.atom.AREA) && area_covers(lower(attr_or_empty(h.doc, at, base.atom.SHAPE)), attr_or_empty(h.doc, at, base.atom.COORDS), px, py) { return at }
+        at = h.doc.next_in(at, map)
+    }
+    base.NO_NODE
+}
+priv fn area_covers(shape: str, coords: str, x: f32, y: f32) -> bool {
+    if shape == "default" { return true }
+    let c: Vec<f32> = []
+    for part in coords.replace(";", ",").replace(" ", ",").split(",") { if !part.is_empty() { c.push((std.num.parse_f64(part) ?? 0.0).to_f32()) } }
+    if shape is "circle" | "circ" {
+        if c.len() < 3 { return false }
+        let dx = x - c[0]
+        let dy = y - c[1]
+        return dx * dx + dy * dy <= c[2] * c[2]
+    }
+    if shape is "poly" | "polygon" {
+        let count = c.len() / 2
+        let inside = false
+        for i in 0..count {
+            let j = (i + count - 1) % count
+            let ax = c[i * 2]
+            let ay = c[i * 2 + 1]
+            let bx = c[j * 2]
+            let by = c[j * 2 + 1]
+            if (ay > y) != (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax { inside = !inside }
+        }
+        return inside
+    }
+    c.len() >= 4 && x >= std.num.min(c[0], c[2]) && x < std.num.max(c[0], c[2]) && y >= std.num.min(c[1], c[3]) && y < std.num.max(c[1], c[3])
+}
 /// Who hears of a pointer at a point: as `hit_test`, but text in a slot belongs to the slot, so that what
 /// is around the slot hears it too.
 pub fn pointer_hit(mut h: Host, x: f32, y: f32) -> base.NodeId {
     let n = hit_test(mut h, x, y)
+    let area = map_area(mut h, n, x, y)
+    if area.is_some() { return area }
     if n.is_none() || h.doc.shadows == 0 || h.doc.at(n).shadow.is_none() { return n }
     let list = hits_at(mut h, x, y)
     let i = list.len()
@@ -355,6 +401,8 @@ pub fn pointer_hit(mut h: Host, x: f32, y: f32) -> base.NodeId {
 pub fn hit_list(mut h: Host, x: f32, y: f32) -> Vec<base.NodeId> { elements_at(mut h, x, y, false) }
 pub fn DocumentOrShadowRoot_element_from_point(mut rt: js.Runtime, this: base.NodeId, x: f64, y: f64) -> base.NodeId {
     let n = hit_test(mut rt.host, x.to_f32(), y.to_f32())
+    let area = map_area(mut rt.host, n, x.to_f32(), y.to_f32())
+    if area.is_some() { n = area }
     if n.is_none() { n } else { retargeted(rt.host.doc, n, this) }
 }
 pub fn DocumentOrShadowRoot_elements_from_point(mut rt: js.Runtime, this: base.NodeId, x: f64, y: f64) -> Vec<base.NodeId> {

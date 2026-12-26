@@ -123,7 +123,7 @@ priv fn branch_record(mut c: Cdp, result: ToolResult) {
     let name = c.tools.name.clone()
     if c.branch.broken != "" || name is "branches" | "userscripts" { return }
     if result.failed {
-        if !tool_named(name).map({ x => x.read && name != "wait" }).unwrap_or(false) {
+        if !tool_named(name).map({ move x => x.read && name != "wait" }).unwrap_or(false) {
             c.branch.broken = "A failed $name may have changed page state. Open the page again before forking."
         }
         return

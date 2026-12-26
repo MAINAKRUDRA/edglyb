@@ -2,12 +2,13 @@
 /// the tree, so none of the steps for an attribute that a script sets have run for them.
 namespace web
 
-/// Look at the nodes from `first` on, which the parser or a copy just made. Gives the inner `<svg>` elements
-/// that hear of their own end.
+/// Look at the nodes from `first` on, which the parser or a copy just made. Gives the `<svg>` elements inside
+/// others, which hear of their own end, but not in a template or in a document without a window.
 priv fn markup_made(mut h: Host, first: u64) -> Vec<base.NodeId> {
     let inner: Vec<base.NodeId> = []
     if !h.o.scripts { return inner }
-    let onload = h.doc.atoms.find("onload")
+    // Without a script on the page only an attribute can listen.
+    let heard = h.view.scripts.realm != NO_SLOT || h.doc.atoms.find("onload").is_some()
     for i in first..h.doc.nodes.len() {
         if !(h.doc.nodes[i].kind is .Element) { continue }
         let name = h.doc.nodes[i].name
@@ -15,11 +16,15 @@ priv fn markup_made(mut h: Host, first: u64) -> Vec<base.NodeId> {
         if name != base.atom.DETAILS && name != base.atom.SVG { continue }
         let n = base.NodeId { ix: i.to_u32() }
         if h.doc.nodes[i].ns is .Svg {
-            if onload is .Some(a) && name == base.atom.SVG && h.doc.has_attr(n, a) && !outer_svg(h.doc, n) { inner.push(n) }
+            if heard && name == base.atom.SVG && !outer_svg(h.doc, n) && in_window(h, n) { inner.push(n) }
         } else { note_unfolded(mut h, n) }
     }
     inner
 }
+
+/// Neither in a template nor in a document without a window. The contents of a template get an owner of their
+/// own only when a script first asks for them.
+priv fn in_window(h: Host, n: base.NodeId) -> bool { h.doc.at(n).owner == h.doc.root && !template_content(h, h.doc.root_of(n)) }
 
 priv fn note_unfolded(mut h: Host, n: base.NodeId) {
     if !h.doc.is_element(n, base.atom.DETAILS) || !h.doc.has_attr(n, base.atom.OPEN) { return }
@@ -42,20 +47,24 @@ priv fn parser_made(mut h: Host, first: u64) {
     for n in markup_made(mut h, first) { h.view.scripts.drawings.push(n) }
 }
 
-/// True when there were any.
+/// Those that have ended meanwhile. True when there were any.
 priv fn load_inner_drawings(mut p: Page) -> bool {
     if p.host.view.scripts.drawings.is_empty() { return false }
-    let opens = p.host.view.scripts.opens
+    let ended: Vec<base.NodeId> = []
+    let rest: Vec<base.NodeId> = []
     for n in std.mem.take(mut p.host.view.scripts.drawings) {
-        if p.host.view.retired || p.host.view.scripts.opens != opens { break }
-        fire(mut p, "load", n)
+        if !p.host.view.parser.is_empty() && p.host.view.parser[0].is_open(n) { rest.push(n) } else { ended.push(n) }
     }
+    p.host.view.scripts.drawings = move rest
+    if ended.is_empty() { return false }
+    let _ = dispatch(mut p, .Drawings(move ended))
     true
 }
 
 /// `innerHTML` and family: inner drawings hear at once, before the markup is put anywhere.
 priv fn fragment_made(mut rt: js.Runtime, first: u64) {
     for n in markup_made(mut rt.host, first) {
+        if !hears_load(rt.host, n) { continue }
         let r = node_target(rt.host.doc, n)
         let _ = fire_event(mut rt, r, "load", false, false, false)
     }
@@ -109,7 +118,18 @@ priv fn drawings_loaded(mut rt: js.Runtime, list: Vec<base.NodeId>) {
     }
 }
 
-priv fn hears_load(h: Host, n: base.NodeId) -> bool { node_hears(h, n, "load") }
+/// By itself, or because an element around it listens to what goes by on its way down.
+priv fn hears_load(h: Host, n: base.NodeId) -> bool {
+    if node_hears(h, n, "load") { return true }
+    let at = n
+    loop {
+        at = if h.doc.at(at).flags & dom.F_SHADOW_ROOT != 0 { h.doc.at(at).host } else { h.doc.at(at).parent }
+        if at.is_none() { return false }
+        if !(h.doc.at(at).kind is .Element) { continue }
+        let .Some(i) = h.events.index.lookup(event_key(node_target(h.doc, at))) else { continue }
+        for l in h.events.lists[i] { if !l.removed && l.capture && l.name == "load" { return true } }
+    }
+}
 
 /// Whether `n` itself has a handler or a listener for `name`.
 priv fn node_hears(h: Host, n: base.NodeId, name: str) -> bool {
@@ -121,9 +141,13 @@ priv fn node_hears(h: Host, n: base.NodeId, name: str) -> bool {
 
 /// Slots that the parser filled. Nodes come after their slots, so this waits until the tree is whole.
 priv fn slots_parsed(mut rt: js.Runtime) {
+    let roots: Set<u32> = Set.new()
     for i in 0..rt.host.doc.nodes.len() {
         let n = base.NodeId { ix: i.to_u32() }
-        if is_slot(rt.host.doc, n) && connected(rt.host.doc, n) { reassign(mut rt, rt.host.doc.root_of(n)) }
+        if !is_slot(rt.host.doc, n) { continue }
+        let root = rt.host.doc.root_of(n)
+        if !has_flag(rt.host.doc, root, dom.F_SHADOW_ROOT) || !connected(rt.host.doc, root) || !roots.insert(root.ix) { continue }
+        reassign(mut rt, root)
     }
 }
 

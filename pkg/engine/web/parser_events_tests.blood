@@ -71,3 +71,34 @@ test "markup: setHTML and cue text fire nothing that the sanitizer takes out" {
     assert tasks("<div id=d></div><script>d.setHTML('$bad',{sanitizer:{elements:['details'],attributes:['open']}});d.firstChild.addEventListener('toggle',()=>L.push('kept'))</script>", 1)? == "\"kept\""
     assert tasks("<script>new VTTCue(0,1,'$bad').getCueAsHTML();L.push('sync')</script>", 1)? == "\"sync\""
 }
+
+test "markup: handlers in a template run only for what is on the page when their event comes" {
+    let inside = "<details open ontoggle='L.push(1)'>x</details><svg><svg onload='L.push(2)'></svg></svg>"
+    assert tasks("<p><template id=t>$inside</template>", 0)? == "\"\""
+    for how in ["t.content.cloneNode(true)", "document.importNode(t.content,true)", "t.content"] {
+        assert tasks("<p><template id=t>$inside</template><script>document.body.append($how);L.push('sync')</script>", 2)? == "\"sync 1\""
+    }
+    assert tasks("<p><script>t=document.createElement('template');t.innerHTML=\"$inside\";L.push('sync')</script>", 1)? == "\"sync\""
+}
+
+test "markup: elements around a drawing that capture load hear it" {
+    assert heard("<div id=d><script>d.addEventListener('load',e=>L.push(e.target.id),true)</script><svg id=o><svg id=i></svg></svg></div>", "i ready o window")? == "\"i ready o window\""
+    assert heard("<div id=d><script>d.addEventListener('load',e=>L.push(e.target.id))</script><svg id=o></svg></div>", "ready window")? == "\"ready window\""
+}
+
+test "markup: a drawing that hasn't ended yet hears nothing" {
+    let doc = dom.Document.new()
+    let p = html.Parser.new(html.Options {})
+    p.feed_text(mut doc, "<svg><svg id=i><rect/>")
+    let _ = p.run(mut doc)
+    let svgs: Vec<base.NodeId> = []
+    for i in 0..doc.nodes.len() { if doc.nodes[i].name == base.atom.SVG { svgs.push(base.NodeId { ix: i.to_u32() }) } }
+    assert svgs.len() == 2 && p.is_open(svgs[1])
+    p.feed_text(mut doc, "</svg>")
+    let _ = p.run(mut doc)
+    assert p.is_open(svgs[0]) && !p.is_open(svgs[1])
+}
+
+test "markup: a document opened again before load doesn't hear load for the old one" {
+    assert tasks("<script>var n=0;document.onreadystatechange=()=>{if(document.readyState=='complete'&&!n++){document.open();document.write('<svg onload=L.push(document.readyState)></svg>');setTimeout(()=>document.close(),10)}}</script>", 1)? == "\"complete\""
+}

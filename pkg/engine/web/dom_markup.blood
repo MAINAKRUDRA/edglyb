@@ -45,7 +45,7 @@ pub fn copy_room(mut rt: js.Runtime, n: base.NodeId) fails { js.Throw } {
 }
 
 /// "Fragment parsing": `text` as it would be inside `context`, in a fragment of the same document.
-/// With `quiet` nothing in it fires an event: it still has to be cleaned.
+/// With `quiet` its drawings and details tell nobody: it still has to be cleaned.
 pub fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadows: bool, detached: bool = false, quiet: bool = false) -> base.NodeId fails { js.Throw } {
     let doc = doc_of(rt.host.doc, context)
     let made = rt.host.doc.nodes.len()
@@ -63,7 +63,9 @@ pub fn parse_markup(mut rt: js.Runtime, context: base.NodeId, text: str, shadows
             let owner = Node_owner_document(mut rt, context)
             images_made(mut rt, f, owner)
         }
-        if !quiet { fragment_made(mut rt, made) }
+        if !quiet {
+            if rt.host.doc.is_element(context, base.atom.TEMPLATE) || !in_window(rt.host, context) { let _ = markup_made(mut rt.host, made) } else { fragment_made(mut rt, made) }
+        }
         return f
     }
     let f = parse_xml_fragment(mut rt, context, text)?

@@ -126,7 +126,9 @@ pub fn Document_import_node(mut rt: js.Runtime, this: base.NodeId, value: js.Val
     if deep { copy_room(mut rt, node)? }
     let registry = registry_of(rt.host, this)
     if options is .ImportNodeOptions(o) && !o.custom_element_registry.is_none() { registry = o.custom_element_registry.ix }
+    let made = rt.host.doc.nodes.len()
     let copy = clone_using(mut rt, node, deep, this, .Some(registry))
+    let _ = markup_made(mut rt.host, made)
     images_made(mut rt, copy, this)
     copy
 }

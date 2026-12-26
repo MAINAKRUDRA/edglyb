@@ -132,6 +132,18 @@ try {
   await ps.send('Blood.begin');
   await assert.rejects(ps.send('Blood.checkpoint'), /\(observation\)/);
   await ps.send('Blood.end');
+
+  // Layout and media queries in the copy were computed for its viewport.
+  const size = plain.viewportSize();
+  await ps.send('Blood.checkpoint');
+  await plain.setViewportSize({ width: 900, height: 600 });
+  await assert.rejects(ps.send('Blood.restore'), /viewport/);
+  await plain.setViewportSize(size);
+  await plain.emulateMedia({ colorScheme: 'dark' });
+  await assert.rejects(ps.send('Blood.restore'), /media/);
+  await plain.emulateMedia({ colorScheme: 'light' });
+  await ps.send('Blood.restore');
+  assert.deepEqual(await plain.evaluate(() => [innerWidth, innerHeight]), [size.width, size.height]);
 } finally {
   await browser.close();
 }

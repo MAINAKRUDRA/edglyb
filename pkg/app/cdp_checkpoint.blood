@@ -46,6 +46,9 @@ priv fn checkpoint_command(mut c: Cdp, mut p: web.Page, session: u32, method: st
             fail cdp_fail("Checkpoint invalidated by IndexedDB change")
         }
         let .Some(saved) = c.saved_checkpoint else { fail cdp_fail("Missing checkpoint") }
+        if p.checkpoint_options_changed() {
+            fail cdp_fail("Cannot restore checkpoint after a viewport or media emulation change. Restore the earlier settings first")
+        }
         if saved.loader != c.frames[0].loader || saved.worlds != c.next_ctx || !p.restore_checkpoint() {
             fail cdp_fail("Cannot restore checkpoint after document or world change")
         }

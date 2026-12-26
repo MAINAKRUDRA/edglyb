@@ -42,6 +42,7 @@ priv fn copy_document(move source: Host, move heap: js.Runtime, since: u64, move
     let copies = Vec.new_linear<js.Runtime>()
     js.copy_checkpoint(move heap, move dummy, mut original_heaps, mut copies)
     host.tools.database_revision = source.tools.database_revision
+    host.o = source.o.clone()
     host.doc = source.doc.clone()
     host.network = source.network.clone()
     host.services = source.services.clone()
@@ -122,8 +123,21 @@ pub fn Page.checkpoint_database_changed(p: Page) -> bool {
     !p.saved.is_empty_linear() && p.saved[0].host.tools.database_revision != p.host.tools.database_revision
 }
 
+/// The live page options stay outside a checkpoint, but its layout, styles
+/// and media query results were computed for the options it was saved with.
+pub fn Page.checkpoint_options_changed(p: Page) -> bool {
+    if p.saved.is_empty_linear() { return false }
+    let old: view PageOptions = p.saved[0].host.o
+    let o: view PageOptions = p.host.o
+    !(old.width == o.width && old.height == o.height && old.scale == o.scale && old.screen.w == o.screen.w &&
+        old.screen.h == o.screen.h && old.phone == o.phone && old.dark == o.dark && old.reduced_motion == o.reduced_motion &&
+        old.more_contrast == o.more_contrast && old.forced_colors == o.forced_colors && old.less_transparency == o.less_transparency &&
+        old.less_data == o.less_data && old.gamut == o.gamut && old.print == o.print && old.pointing == o.pointing &&
+        old.scripts == o.scripts && old.visuals == o.visuals && old.styles == o.styles)
+}
+
 pub fn Page.restore_checkpoint(mut p: Page) -> bool {
-    if p.saved.is_empty_linear() || p.checkpoint_database_changed() || !p.checkpoint_ready() { return false }
+    if p.saved.is_empty_linear() || p.checkpoint_database_changed() || p.checkpoint_options_changed() || !p.checkpoint_ready() { return false }
     let a = Host.offline() ?? return false
     let b = Host.offline() catch { _ => { a.close(); return false } }
     let images = Vec.new_linear<Frozen>()

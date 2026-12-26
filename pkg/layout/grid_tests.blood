@@ -507,3 +507,45 @@ test "a height that follows the row lets it close over an item without a content
         assert rect(t,pane).h == v.4
     }
 }
+
+test "row-following heights preserve fixed and intrinsic minimum contributions" {
+    let full = css.Dim.Len(css.Len.Pct(100.0))
+    // Fixed calc-size(any, 700px) must not be treated as a percentage merely
+    // because calc-size is represented by Len.Expr.
+    let fixed = css.Dim.Len(css.Len.Expr(0))
+    for v in [(fixed,px(0.0),700.0f32,700.0f32),(full,css.Dim.MaxContent,2000.0,2000.0)] {
+        let p = page()
+        let g = grid_spec([.Fr(1.0)])
+        g.auto_rows = [.Size(.Auto)]
+        let s = grid_box(move g)
+        s.height = px(500.0)
+        let root = add(mut p,0,move s)
+        let item = style(.Block)
+        item.height = v.0
+        item.min_height = v.1
+        item.overflow_y = .Auto
+        let pane = add(mut p,root,move item)
+        let _ = add(mut p,pane,sized(20.0,2000.0))
+        // Insert calc-size(any, 700px) into the fixture's style expressions.
+        if v.0 is .Len(.Expr(_)) {
+            p.s.exprs.push(css.LenExpr.Sized { basis:px(0.0),formula:.Dim { v:700.0,u:.Px } })
+        }
+        let t = solve(p)
+        assert t.grids[0].rows[0] == v.2
+        assert rect(t,pane).h == v.3
+    }
+}
+
+test "ordinary automatic grid rows keep their content height" {
+    let p = page()
+    let g = grid_spec([.Fr(1.0)])
+    g.auto_rows = [.Size(.Auto)]
+    let s = grid_box(move g)
+    s.height = px(500.0)
+    let root = add(mut p,0,move s)
+    let pane = add(mut p,root,style(.Block))
+    let _ = add(mut p,pane,sized(20.0,2000.0))
+    let t = solve(p)
+    assert t.grids[0].rows[0] == 2000.0
+    assert rect(t,pane).h == 2000.0
+}

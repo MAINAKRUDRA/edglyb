@@ -47,6 +47,10 @@ try {
         Set-TestPath '%BLOOD_BROWSER_TEST%\Windows & npm'
         & $installer -InstallDir $dest -FromDirectory $root -AddToPath
         Assert-TestPath '%BLOOD_BROWSER_TEST%\Windows & npm'
+        # A trailing backslash on a variable-based path is still the same directory.
+        Set-TestPath '%BLOOD_BROWSER_TEST%\Windows & npm\'
+        & $installer -InstallDir $dest -FromDirectory $root -AddToPath
+        Assert-TestPath '%BLOOD_BROWSER_TEST%\Windows & npm\'
         # An empty REG_SZ is distinct from an absent value: preserve its type.
         $environment.SetValue('Path', '', 'String')
         & $installer -InstallDir $dest -FromDirectory $root -AddToPath

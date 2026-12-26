@@ -48,9 +48,11 @@ if ($AddToPath) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
     try {
         # [Environment] would expand entries like %USERPROFILE%\bin and save them that way.
-        $userPath = [string]$key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
-        if (([Environment]::ExpandEnvironmentVariables($userPath) -split ';') -notcontains $InstallDir) {
-            $kind = if ($null -ne $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')) { $key.GetValueKind('Path') } else { 'ExpandString' }
+        $userPath = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+        $isInstallDir = { $_.TrimEnd('\') -eq $InstallDir.TrimEnd('\') }
+        $expanded = [Environment]::ExpandEnvironmentVariables([string]$userPath)
+        if (-not ($expanded -split ';' | Where-Object $isInstallDir)) {
+            $kind = if ($null -ne $userPath) { $key.GetValueKind('Path') } else { 'ExpandString' }
             $entries = @($userPath, $InstallDir) | Where-Object { $_ }
             $key.SetValue('Path', ($entries -join ';'), $kind)
             # Clearing a variable that doesn't exist only tells running programs that PATH changed.
@@ -59,6 +61,6 @@ if ($AddToPath) {
     } finally {
         $key.Dispose()
     }
-    if (($env:Path -split ';') -notcontains $InstallDir) { $env:Path += ";$InstallDir" }
+    if (-not ($env:Path -split ';' | Where-Object $isInstallDir)) { $env:Path += ";$InstallDir" }
 }
 Write-Output "Installed $version at $target"

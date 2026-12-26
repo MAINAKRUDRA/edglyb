@@ -113,6 +113,10 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.private_slots = source.private_slots.clone()
     rt.class_mod = source.class_mod
     rt.next_job = source.next_job
+    rt.count_jobs = source.count_jobs
+    rt.job_then = source.job_then
+    rt.job_assimilate = source.job_assimilate
+    rt.job_call = source.job_call
     rt.unhandled = source.unhandled.clone()
     rt.exotic_mod = source.exotic_mod.clone()
     rt.symbol_registry = source.symbol_registry.clone()

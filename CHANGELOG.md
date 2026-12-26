@@ -10,6 +10,7 @@ All notable changes to Blood Browser are documented in this file.
   a link-preview image.
 - Moved the install and `npx` commands earlier in the website command-line
   sample.
+- Made `Array.prototype.copyWithin` faster on ordinary arrays, including ones with holes.
 - Added Databuddy visit counting to the published site.
 - Improved the pull request template's proof prompt.
 

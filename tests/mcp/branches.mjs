@@ -18,7 +18,10 @@ document.getElementById('add').onclick = () => fetch('/cart?_=' + Math.random(),
 const server = createServer((req, res) => {
   const key = `${req.method} ${req.url.split('?')[0]}`;
   hits[key] = (hits[key] ?? 0) + 1;
-  if (key === 'GET /shop') {
+  if (key === 'GET /state') {
+    res.writeHead(200, {'Content-Type': 'text/html', 'Set-Cookie': 'state=s1; Path=/'});
+    res.end(`<!doctype html><title>State</title><script>localStorage.state = (Number(localStorage.state) || 0) + 1;</script>`);
+  } else if (key === 'GET /shop') {
     res.writeHead(200, {'Content-Type': 'text/html', 'Set-Cookie': 'session=s1; Path=/'});
     res.end(shop);
   } else if (key === 'POST /cart') {
@@ -131,6 +134,43 @@ try {
   await ok('goto', {url: `${site}/shop`});
   assert.equal(await value('localStorage.seen'), '2');
   console.log('branches: keep passed');
+
+
+  // Checkpoint userscript values are restored before replay, so load-time increments do not double.
+  const counterScript = `// ==UserScript==\n// @name Fork counter\n// @match ${site}/state\n// @grant GM_setValue\n// @grant GM_getValue\n// ==/UserScript==\nconst n = (GM_getValue('count', 0) || 0) + 1; GM_setValue('count', n); document.documentElement.dataset.count = n;`;
+  await ok('userscripts', {action: 'add', source: counterScript});
+  await ok('goto', {url: `${site}/state`});
+  assert.equal(await value('document.title'), 'State');
+  const scriptFork = await ok('branches', {action: 'fork', count: 1});
+  const scriptForkId = scriptFork.match(/^- ([0-9A-F]{32})$/m)[1];
+  await switchTo(scriptForkId);
+  assert.equal(await value('document.documentElement.dataset.count'), '1', 'fork restored userscript values from the checkpoint before replay');
+  await switchTo(origin);
+
+  // A cookie clear cannot be silently omitted by a fork replay.
+  await ok('goto', {url: `${site}/shop`});
+  await ok('cookies', {action: 'clear'});
+  const clearedFork = await call('branches', {action: 'fork', count: 1});
+  assert.equal(clearedFork.failed, true, 'cookies clear invalidates the prior fork checkpoint');
+  assert.match(clearedFork.text, /goto or search/, clearedFork.text);
+
+  // A failed action which may mutate state invalidates replay rather than losing it.
+  await ok('goto', {url: `${site}/shop`});
+  const failedMutation = await call('evaluate', {expression: 'document.body.dataset.failed = "yes"; throw new Error("expected")'});
+  assert.equal(failedMutation.failed, true);
+  const brokenFork = await call('branches', {action: 'fork', count: 1});
+  assert.equal(brokenFork.failed, true, 'failed mutation makes the journal non-replayable');
+  assert.match(brokenFork.text, /failed evaluate may have changed page state/, brokenFork.text);
+
+  // Closing final branch tabs releases their contexts, so all eight slots can be reused.
+  await ok('goto', {url: `${site}/shop`});
+  const slots = await ok('branches', {action: 'fork', count: 8});
+  const slotIds = [...slots.matchAll(/^- ([0-9A-F]{32})$/gm)].map(m => m[1]);
+  assert.equal(slotIds.length, 8, slots);
+  for (const id of slotIds) await ok('tabs', {action: 'close', tab: id});
+  const reused = await ok('branches', {action: 'fork', count: 8});
+  assert.equal([...reused.matchAll(/^- ([0-9A-F]{32})$/gm)].length, 8, reused);
+  console.log('branches: clear, failed mutation, and closed-slot reuse passed');
 } finally {
   child.kill();
   server.close();

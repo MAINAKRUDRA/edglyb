@@ -102,3 +102,7 @@ test "markup: a drawing that hasn't ended yet hears nothing" {
 test "markup: a document opened again before load doesn't hear load for the old one" {
     assert tasks("<script>var n=0;document.onreadystatechange=()=>{if(document.readyState=='complete'&&!n++){document.open();document.write('<svg onload=L.push(document.readyState)></svg>');setTimeout(()=>document.close(),10)}}</script>", 1)? == "\"complete\""
 }
+
+test "markup: setHTML tells details in kept template contents" {
+    assert tasks("<div id=d></div><script>d.setHTML('<template id=t><details open>x</details></template>',{sanitizer:{elements:['template','details'],attributes:['open']}});document.body.append(d.firstChild.content);document.body.lastChild.addEventListener('toggle',()=>L.push('kept'))</script>", 1)? == "\"kept\""
+}

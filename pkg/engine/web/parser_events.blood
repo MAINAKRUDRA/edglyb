@@ -35,10 +35,15 @@ priv fn note_unfolded(mut h: Host, n: base.NodeId) {
 /// `setHTML` cleaned the fragment `f`: only what is left may fire events. No handler attribute is.
 priv fn sanitized_made(mut h: Host, f: base.NodeId) {
     if !h.o.scripts { return }
-    let at = f
-    while at.is_some() {
-        note_unfolded(mut h, at)
-        at = h.doc.next_in(at, f)
+    let work: Vec<base.NodeId> = [f]
+    while (try work.pop()).ok() is .Some(root) {
+        let at = root
+        while at.is_some() {
+            note_unfolded(mut h, at)
+            let content = h.doc.nodes[at.ix].content
+            if content.is_some() { work.push(content) }
+            at = h.doc.next_in(at, root)
+        }
     }
 }
 

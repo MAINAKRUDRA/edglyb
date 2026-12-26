@@ -251,7 +251,7 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) {
                 // A synthetic 3xx can enqueue Head and Done together.
                 // Its terminal event belongs to the final hop, not this one.
                 if c.nav is .Some(next) && next.req != id.raw && c.net.reqs.get_view(id.raw) is .Some(previous) && previous.id == next.loader { continue }
-                if userscript_data(mut c, mut p, id.raw, bytes, true) || download_data(mut c, mut p, id.raw, bytes, true, false) { request_done(mut c, id.raw); continue }
+                if userscript_data(mut c, mut p, id.raw, bytes, true) || download_data(mut c, mut p, id.raw, bytes, true, false) { tape_put(mut c, id.raw, .None); request_done(mut c, id.raw); continue }
                 if bytes.len() > 0 { body_came(mut c, id.raw, move bytes) }
                 tape_put(mut c, id.raw, .None)
                 request_done(mut c, id.raw)

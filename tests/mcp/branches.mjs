@@ -145,7 +145,7 @@ try {
   const scriptForkId = scriptFork.match(/^- ([0-9A-F]{32})$/m)[1];
   await switchTo(scriptForkId);
   assert.equal(await value('document.documentElement.dataset.count'), '1', 'fork restored userscript values from the checkpoint before replay');
-  await switchTo(origin);
+  // Continue from this live fork; the original main context was closed by keep.
 
   // A cookie clear cannot be silently omitted by a fork replay.
   await ok('goto', {url: `${site}/shop`});

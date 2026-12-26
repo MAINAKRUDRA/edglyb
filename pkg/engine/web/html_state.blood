@@ -10,10 +10,6 @@ pub struct HtmlState {
     pub focus_moves: u64 = 0
     /// The text of scripts as a trusted value gave it: csp_trusted.blood.
     pub trusted_scripts: Map<u32, str> = Map.new()
-    /// When a person last did something with the page, for what only they may start. 0 when that has
-    /// been used up.
-    pub activated: u64 = 0
-    pub ever_active: bool = false
     pub popovers: Vec<PopEntry> = []
     /// Fullscreen, by doc_screen.blood.
     pub screen: ScreenState = ScreenState {}

@@ -200,6 +200,14 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
         rt.host.html_api.data[i].submitting = false
         if !ok || !connected(rt.host.doc, form) { return }
     }
+    // Submit handlers may mutate method or formmethod. Re-read it after they run,
+    // while retaining the early sandbox check so a blocked ordinary submission
+    // never dispatches submit.
+    let method = submit_setting(rt.host.doc, form, button, "method")
+    if method != "dialog" && rt.host.view.no_forms {
+        rt.host.note("Blocked form submission: the frame is sandboxed and allow-forms is not set")
+        return
+    }
     let action = if button.is_some() && has_html(rt.host.doc, button, "formaction") { action_url(rt.host.doc, button, "formaction") } else { HTMLFormElement_action(rt.host.doc, form) }
     if method == "dialog" {
         let dlg = html_ancestor(rt.host.doc, form, "dialog")

@@ -60,16 +60,10 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     let v = View.new(h.o, size)
     let by = if opener { h.window_of(from) } else { NO_SLOT }
     v.creator = if opener { from } else { NO_SLOT }
-    if !h.view.free_popups {
-        v.sandbox_scripts = h.view.sandbox_scripts
-        v.boxed = h.view.boxed
-        v.no_top = h.view.no_top
-        v.no_top_active = h.view.no_top_active
-        v.opaque_origin = h.view.opaque_origin
-        v.no_popups = h.view.no_popups
-        v.no_forms = h.view.no_forms
-        v.no_modals = h.view.no_modals
-        v.free_popups = false
+    if h.view.boxed && !h.view.free_popups {
+        popup_sandbox(mut v, PopupSandbox { boxed: true, scripts: h.view.sandbox_scripts,
+            no_top: h.view.no_top, no_top_active: h.view.no_top_active, opaque: h.view.opaque_origin,
+            no_popups: h.view.no_popups, no_forms: h.view.no_forms, no_modals: h.view.no_modals })
     }
     let base_url = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
     let ix = h.add_document(move v)
@@ -386,6 +380,7 @@ pub fn Page.fresh_document(mut p: Page, url: str) {
     let blank = p.host.view.blank
     let old = p.host.at
     let v = View.new(p.host.o, p.host.view.size)
+    popup_sandbox(mut v, p.host.view.popup_sandbox)
     v.context = context
     v.creator = p.host.view.initiator
     if v.creator == NO_SLOT || frame_view(p.host, v.creator).retired { v.creator = NO_SLOT }
@@ -405,8 +400,10 @@ priv fn restart_window(mut p: Page, url: str) {
     let how = p.host.view.arrival
     let from = p.host.doc.url.clone()
     let blank = p.host.view.blank
+    let inherited = p.host.view.popup_sandbox
     let sheet = take_sheet(mut p.host)
     reset_page(mut p)
+    popup_sandbox(mut p.host.view, inherited)
     p.host.view.css.borrow_ua(mut sheet)
     journal_reset(mut p.host, window, 0)
     // Another site gets no name that the last one left.

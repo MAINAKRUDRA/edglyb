@@ -406,18 +406,18 @@ pub fn user_text(mut rt: js.Runtime, text: str) {
 }
 
 /// A person did something. What only they may start is allowed for a while.
-priv fn activate(mut h: Host) { h.html_api.activated = now(); h.html_api.ever_active = true }
+priv fn activate(mut h: Host) { h.view.activated = now(); h.view.ever_active = true }
 pub fn Page.user_gesture(mut p: Page) { activate(mut p.host) }
-priv fn user_active(h: Host) -> bool { h.html_api.activated != 0 && now() - h.html_api.activated < 5_000_000_000 }
+priv fn user_active(h: Host) -> bool { source_user_active(h, h.at) }
 /// Use the activation up, if there is one.
 priv fn take_activation(mut h: Host) -> bool {
     let yes = user_active(h)
-    h.html_api.activated = 0
+    h.view.activated = 0
     yes
 }
 
 pub fn Navigator_user_activation(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_USER_ACTIVATION) }
-pub fn UserActivation_has_been_active(rt: js.Runtime) -> bool { rt.host.html_api.ever_active }
+pub fn UserActivation_has_been_active(rt: js.Runtime) -> bool { rt.host.view.ever_active }
 pub fn UserActivation_is_active(rt: js.Runtime) -> bool { user_active(rt.host) }
 
 /// Take the focus on through the frames, after a Tab in document `doc` that left it.

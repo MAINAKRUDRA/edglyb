@@ -10,8 +10,7 @@ pub fn sandbox_frame(mut v: View, parent: View, boxed: bool, flags: str) {
     v.no_top_active = parent.no_top_active || (boxed && !has_word(flags, "allow-top-navigation") && !has_word(flags, "allow-top-navigation-by-user-activation"))
     v.opaque_origin = parent.opaque_origin || (boxed && !has_word(flags, "allow-same-origin"))
     v.no_popups = parent.no_popups || (boxed && !has_word(flags, "allow-popups"))
-    v.free_popups = (parent.free_popups || (!parent.opaque_origin && !parent.sandbox_scripts && !parent.no_popups))
-        && (if boxed { has_word(flags, "allow-popups-to-escape-sandbox") } else { parent.free_popups })
+    v.free_popups = if boxed { (!parent.boxed || parent.free_popups) && has_word(flags, "allow-popups-to-escape-sandbox") } else { parent.free_popups }
     v.no_forms = parent.no_forms || (boxed && !has_word(flags, "allow-forms"))
     v.no_modals = parent.no_modals || (boxed && !has_word(flags, "allow-modals"))
 }
@@ -26,7 +25,10 @@ pub fn sandbox_csp(mut v: View, flags: str) {
     v.no_top_active = v.no_top_active || (!has_word(flags, "allow-top-navigation") && !has_word(flags, "allow-top-navigation-by-user-activation"))
     v.opaque_origin = v.opaque_origin || !has_word(flags, "allow-same-origin")
     v.no_popups = v.no_popups || !has_word(flags, "allow-popups")
+    // Escape is an allowance: every sandbox policy (including inherited ones)
+    // must grant it. A CSP policy may only tighten an existing allowance.
     if !was_boxed { v.free_popups = has_word(flags, "allow-popups-to-escape-sandbox") }
+    else { v.free_popups = v.free_popups && has_word(flags, "allow-popups-to-escape-sandbox") }
     v.no_forms = v.no_forms || !has_word(flags, "allow-forms")
     v.no_modals = v.no_modals || !has_word(flags, "allow-modals")
 }
@@ -48,6 +50,39 @@ priv fn nested_within(h: Host, doc: u32, ancestor: u32) -> bool {
     false
 }
 
+/// The source can be a different document after a cross-window call.
+priv fn source_user_active(h: Host, doc: u32) -> bool {
+    let activated = frame_view(h, doc).activated
+    activated != 0 && now() - activated < 5_000_000_000
+}
+
+@derive(Copy)
+pub struct PopupSandbox {
+    boxed: bool = false
+    scripts: bool = false
+    no_top: bool = false
+    no_top_active: bool = false
+    opaque: bool = false
+    no_popups: bool = false
+    no_forms: bool = false
+    no_modals: bool = false
+}
+
+/// The opening document provides these flags, not a later response's CSP.
+priv fn popup_sandbox(mut v: View, flags: PopupSandbox) {
+    if !flags.boxed { return }
+    v.popup_sandbox = flags
+    v.boxed = true
+    v.sandbox_scripts = flags.scripts
+    v.no_top = flags.no_top
+    v.no_top_active = flags.no_top_active
+    v.opaque_origin = flags.opaque
+    v.no_popups = flags.no_popups
+    v.no_forms = flags.no_forms
+    v.no_modals = flags.no_modals
+    v.free_popups = false
+}
+
 /// Whether `source` is allowed by its active sandbox to navigate the browsing context of `target`.
 /// A sandboxed document may always navigate itself and its descendants. Other navigation needs
 /// `allow-top-navigation` (and a target that is top-level); a frame with only
@@ -63,7 +98,9 @@ pub fn may_navigate_target(mut h: Host, source: u32, target: u32) -> bool {
             h.note("Blocked top-level navigation from a sandboxed frame: allow-top-navigation is not set")
             return false
         }
-        if v.no_top && !user_active(h) {
+        // Activation belongs to the source document, not whichever heap happens
+        // to be current after a cross-window call.
+        if v.no_top && !source_user_active(h, source) {
             h.note("Blocked top-level navigation from a sandboxed frame without user activation")
             return false
         }

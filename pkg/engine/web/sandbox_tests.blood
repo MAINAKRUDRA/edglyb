@@ -53,8 +53,12 @@ test "sandbox allows top-level navigation only with its token, or with activatio
     defer r.close()
     let c3 = first_frame(r.host)
     assert !may_navigate_target(mut r.host, c3, r.host.at)
+    r.host.enter(c3)
     r.user_gesture()
-    assert may_navigate_target(mut r.host, c3, r.host.at)
+    assert may_navigate_target(mut r.host, c3, 0)
+    assert take_activation(mut r.host)
+    assert !may_navigate_target(mut r.host, c3, 0)
+    r.host.enter(0)
 }
 
 test "sandboxed forms and modals are blocked unless allowed, dialog methods still close" {
@@ -85,4 +89,52 @@ test "CSP sandbox sets the same flags and inherits them to child frames" {
     sandbox_frame(mut v, p.host.view, false, "")
     assert v.no_top && v.no_modals && v.boxed && !v.no_forms
     p.host.enter(top)
+}
+
+test "sandbox rechecks a form method changed by its submit handler" {
+    let p = sandbox_page("<iframe id=f sandbox='allow-scripts allow-same-origin' srcdoc=\"<dialog id=d open><form id=g method=dialog><button id=b>go</button></form></dialog>\"></iframe>")?
+    defer p.close()
+    let got = p.evaluate("var w=f.contentWindow,n=0; w.g.addEventListener('submit',()=>{n++;w.g.method='get'}); w.b.click(); [n,w.d.open].join('|')")?
+    assert got == "\"1|true\""
+}
+
+test "CSP popup escape permission is intersected with prior policies" {
+    let v = View.new(PageOptions {}, base.Size { w: 100.0, h: 100.0 })
+    sandbox_csp(mut v, "allow-scripts allow-popups allow-popups-to-escape-sandbox")
+    assert v.free_popups
+    sandbox_csp(mut v, "allow-scripts allow-popups")
+    assert !v.free_popups
+
+    let parent = View.new(PageOptions {}, base.Size { w: 100.0, h: 100.0 })
+    sandbox_frame(mut parent, View.new(PageOptions {}, base.Size { w: 100.0, h: 100.0 }), true, "allow-scripts allow-popups")
+    assert !parent.free_popups
+    sandbox_csp(mut parent, "allow-scripts allow-popups allow-popups-to-escape-sandbox")
+    assert !parent.free_popups
+}
+
+test "activation from another document does not authorize sandboxed top navigation" {
+    let p = sandbox_page("<iframe id=f sandbox='allow-scripts allow-top-navigation-by-user-activation' srcdoc='<p>x'></iframe>")?
+    defer p.close()
+    let child = first_frame(p.host)
+    let top = p.host.at
+    p.user_gesture()
+    p.host.enter(child)
+    assert !may_navigate_target(mut p.host, child, top)
+    p.host.enter(top)
+}
+
+test "a popup keeps its opening sandbox across document replacement" {
+    let p = sandbox_page("<iframe sandbox='allow-scripts allow-popups' srcdoc='<p>x'></iframe>")?
+    defer p.close()
+    let child = first_frame(p.host)
+    p.host.enter(child)
+    let size = p.host.view.size
+    let popup = open_top(mut p.host, true, "", size)
+    p.host.enter(popup)
+    for url in ["https://events.test/a", "https://events.test/b"] {
+        p.fresh_document(url)
+        assert p.host.view.boxed && p.host.view.no_forms && p.host.view.no_modals && p.host.view.opaque_origin
+        assert !p.host.view.no_popups && !p.host.view.sandbox_scripts
+        sandbox_csp(mut p.host.view, "")
+    }
 }

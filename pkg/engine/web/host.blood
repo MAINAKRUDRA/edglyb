@@ -183,6 +183,11 @@ pub struct View {
     no_top_active: bool = false
     no_forms: bool = false
     no_modals: bool = false
+    /// Transient user activation belongs to this document, not the process-wide HTML state.
+    activated: u64 = 0
+    ever_active: bool = false
+    /// Only restrictions inherited at window creation survive a new document.
+    popup_sandbox: PopupSandbox = PopupSandbox {}
     pub opaque_origin: bool = false
     pub context: u32 = NO_SLOT
     /// Of a popup's blank document: the document that opened it, whose origin it has.

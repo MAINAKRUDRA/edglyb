@@ -107,6 +107,7 @@ priv fn pointer_target(mut rt: js.Runtime, node: base.NodeId, pt: base.Point, mo
         }
     }
     if !moving { return }
+    let _ = mouse_notify(mut rt, n, "pointerrawupdate", 0, base.NO_NODE)
     let _ = mouse_notify(mut rt, n, "pointermove", 0, base.NO_NODE)
     let _ = mouse_notify(mut rt, n, "mousemove", 0, base.NO_NODE)
 }
@@ -119,8 +120,12 @@ priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, 
     let go = compat && mouse_notify(mut rt, node, "mousedown", count, base.NO_NODE)
     if go {
         focus_mouse(mut rt, node)
+        let r = node_target(rt.host.doc, node)
+        if !(html_tag(rt.host.doc, node) is "button" | "select" | "img") && !fire_event(mut rt, r, "selectstart", true, true, false) { return (compat, go) }
         mouse_caret(mut rt, node, count)
     }
+    // A slider keeps the pointer that moves it.
+    if rt.host.events.input.captured.is_none() && rt.host.doc.is_element(node, base.atom.INPUT) && input_type(rt.host.doc, node) == "range" { rt.host.events.input.captured = node }
     let cap = rt.host.events.input.captured
     if cap.is_some() { let _ = mouse_notify(mut rt, cap, "gotpointercapture", 0, base.NO_NODE) }
     (compat, go)

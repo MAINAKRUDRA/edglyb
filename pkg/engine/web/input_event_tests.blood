@@ -1,0 +1,26 @@
+namespace web
+
+test "input: selectstart, select, search and pointerrawupdate come where Chrome has them" {
+    let p = input_page("<input id=x type=search value='one'>")?
+    defer p.close()
+    let _ = p.evaluate("var L=[];for(const k of ['pointerrawupdate','pointermove','mousedown','selectstart','select','search'])x.addEventListener(k,e=>L.push(e.type))")?
+    p.click_at(60.0, 30.0)?
+    assert p.evaluate("L.splice(0).slice(0,4).join()")? == "\"pointerrawupdate,pointermove,mousedown,selectstart\""
+    p.press_on("#x", "Enter")?
+    assert p.evaluate("L.includes('search')")? == "true"
+}
+
+test "input: a slider captures the pointer while it's held" {
+    let p = input_page("<input id=x type=range>")?
+    defer p.close()
+    let _ = p.evaluate("var L=[];for(const k of ['pointerdown','gotpointercapture','pointerup','lostpointercapture'])x.addEventListener(k,e=>L.push(e.type))")?
+    p.click_at(60.0, 30.0)?
+    assert p.evaluate("L.join()")? == "\"pointerdown,gotpointercapture,pointerup,lostpointercapture\""
+}
+
+test "input: a body's onselectionchange belongs to the document" {
+    let p = input_page("<body onselectionchange='document.title=event.target.nodeName'><b id=b>text</b>")?
+    defer p.close()
+    let _ = p.evaluate("getSelection().selectAllChildren(b)")?
+    p.wait_for_function("document.title==='#document'", 1500)?
+}

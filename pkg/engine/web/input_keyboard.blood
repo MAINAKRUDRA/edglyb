@@ -206,6 +206,10 @@ priv fn key_default(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {
             synthetic_click(mut rt, n, true)
         } else if tag == "input" {
             input_commit(mut rt, n)
+            if typ == "search" {
+                let r = node_target(rt.host.doc, n)
+                let _ = fire_event(mut rt, r, "search", true, false, false)
+            }
             let form = form_owner(rt.host.doc, n)
             if form.is_some() {
                 let at = rt.host.doc.at(form).first

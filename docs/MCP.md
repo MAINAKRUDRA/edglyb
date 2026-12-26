@@ -69,7 +69,8 @@ for the life of the browser and shared by its tabs; a page sees what was
 stored before it loaded. `GM_xmlhttpRequest` reaches only hosts named by
 `@connect` (`self`, `localhost`, a domain with its subdomains, or `*`),
 skips CORS and still obeys `--allow-origin` and the private network rule.
-`@require` and `@resource` are fetched once when the script is added, under
+GM requests do not follow redirects, so an allowed origin cannot redirect a
+script to an unapproved host. `@require` and `@resource` are fetched once when the script is added, under
 the same rules, with Tampermonkey's `#sha256=` check. Popups get the
 scripts of their opener's browser. `remove` stops a script on pages loaded
 later and drops its values. `--userscript FILE` adds one to every browser

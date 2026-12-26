@@ -228,7 +228,7 @@ try {
   let id = 0;
   const waiting = new Map();
   ws.addEventListener('message', e => { const m = JSON.parse(e.data); const n = m.id; if (!Number.isSafeInteger(n)) return; const resolve = waiting.get(n); if (typeof resolve !== 'function') return; waiting.delete(n); resolve(m); });
-  const send = (command, params = {}, sessionId) => new Promise(ok => { const n = ++id; waiting.set(n, ok); ws.send(JSON.stringify({id: n, method: command, params, sessionId})); });
+  const send = (method, params = {}, sessionId) => new Promise(ok => { const n = ++id; waiting.set(n, ok); ws.send(JSON.stringify({id: n, method, params, sessionId})); });
   const {result: {targetId}} = await send('Target.createTarget', {url: `${site}/b`});
   const {result: {sessionId}} = await send('Target.attachToTarget', {targetId, flatten: true});
   let title = '';

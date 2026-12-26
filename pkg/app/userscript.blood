@@ -637,6 +637,20 @@ priv fn userscript_xhr(mut c: Cdp, mut p: web.Page, doc: u32, world: str, v: std
     net_modes(mut c, mut p)
 }
 
+/// Cancel requests belonging to a document before its slot can be reused.
+priv fn userscript_drop_document(mut c: Cdp, mut p: web.Page, doc: u32) {
+    let ids: Vec<u64> = []
+    for r in c.userscript_requests { if !r.install && r.doc == doc { ids.push(r.raw) } }
+    if ids.is_empty() { return }
+    for raw in ids {
+        let id = net.ReqId { raw }
+        p.host.io.drop_response(id)
+        p.host.io.send(.Cancel(id))
+        c.userscript_requests.retain { r => r.raw != raw }
+    }
+    net_modes(mut c, mut p)
+}
+
 /// Run the reply in the userscripts' world of a document that is still there.
 priv fn userscript_answer(mut c: Cdp, mut p: web.Page, doc: u32, world: str, n: u64, json: str) {
     if !c.frames.any({ f => f.live && f.doc == doc }) { return }

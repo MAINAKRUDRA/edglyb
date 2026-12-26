@@ -79,6 +79,15 @@ test "one-shot jobs run userscripts in pages without scripts of their own" {
     }
 }
 
+test "one-shot document-start userscripts see parser DOM events" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let source = "// ==UserScript==\n// @match *://*/*\n// @run-at document-start\n// ==/UserScript==\ndocument.addEventListener('DOMContentLoaded', () => document.documentElement.dataset.dom = 'yes'); addEventListener('load', () => document.documentElement.dataset.load = 'yes');"
+        let out = render(Job { what: .Html, html: .Some("<!doctype html><title>C</title>"), url: "https://a.test/", userscripts: [source] })
+        let text = std.text.from_utf8_lossy(out.body)
+        assert out.ok() && text.contains("data-dom=\"yes\"") && text.contains("data-load=\"yes\"")
+    }
+}
+
 test "userscript connect matching ignores URL ports but not host names" {
     assert userscript_host("127.0.0.1:8080") == "127.0.0.1"
     assert userscript_host("[::1]:8080") == "::1"

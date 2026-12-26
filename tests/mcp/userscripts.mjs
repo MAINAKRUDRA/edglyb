@@ -34,6 +34,15 @@ const api = createServer((req, res) => {
 });
 await new Promise(ok => api.listen(0, '127.0.0.1', ok));
 const apiSite = `http://127.0.0.1:${api.address().port}`;
+let oldSlowHits = 0;
+let newSlowHits = 0;
+const slow = createServer((req, res) => {
+  const old = req.url === '/old';
+  if (old) oldSlowHits++; else newSlowHits++;
+  setTimeout(() => { res.writeHead(200, {'Content-Type': 'text/plain'}); res.end(old ? 'old-only' : 'new-only'); }, old ? 250 : 700);
+});
+await new Promise(ok => slow.listen(0, '127.0.0.1', ok));
+const slowSite = `http://127.0.0.1:${slow.address().port}`;
 let allowedRedirectHits = 0;
 let deniedRedirectHits = 0;
 const denied = createServer((req, res) => {
@@ -160,6 +169,14 @@ try {
   await b.ok('goto', {url: `${site}/c`});
   assert.equal(await b.until('document.documentElement.dataset.one ?? null'), 'first-world', 'same local request id stays in first isolated world');
   assert.equal(await b.until('document.documentElement.dataset.two ?? null'), 'second-world', 'same local request id stays in second isolated world');
+  await b.ok('userscripts', {action: 'add', source: script(['@name Late', '@match http://127.0.0.1/*', '@grant GM_xmlhttpRequest', '@connect 127.0.0.1', '@noframes'],
+    `const old = location.pathname === '/c'; GM_xmlhttpRequest({url: '${slowSite}/' + (old ? 'old' : 'new'), onload: r => { document.documentElement.dataset.late = r.responseText; }});`)});
+  await b.ok('goto', {url: `${site}/c`});
+  await b.ok('goto', {url: `${site}/b`});
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(await b.value('document.documentElement.dataset.late ?? null'), null, 'old response cannot reach replacement document');
+  assert.ok(oldSlowHits >= 1 && newSlowHits >= 1, 'both old and replacement documents requested slow responses');
+  assert.equal(await b.until('document.documentElement.dataset.late ?? null'), 'new-only', 'replacement callback receives only its own response');
   assert.equal(await b.value(`fetch('${apiSite}/').then(() => 'read', () => 'blocked')`), 'blocked', 'the page itself still meets CORS');
 
   const bad = await b.call('userscripts', {action: 'add', source: script(['@name Bad', '@match http://127.0.0.1/c', `@require ${site}/lib.js#sha256=${'0'.repeat(64)}`], 'helper()')});
@@ -257,4 +274,5 @@ try {
   api.close();
   redirect.close();
   denied.close();
+  slow.close();
 }

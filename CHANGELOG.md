@@ -12,6 +12,7 @@ All notable changes to Blood Browser are documented in this file.
   sample.
 - Added Databuddy visit counting to the published site.
 - Improved the pull request template's proof prompt.
+- Sped up `indexOf`, `lastIndexOf` and `includes` on byte arrays.
 
 ### Added
 

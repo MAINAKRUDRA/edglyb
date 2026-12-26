@@ -165,6 +165,8 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
     let doc = h.at
     let url = h.doc.url.clone()
     journal_address(mut h, doc, url)
+    // Which method the last request had isn't said here: better a page too few sent again than one too many.
+    if head.redirected { h.answers(doc, net.Request { url: "" }) }
     let attached = std.text.eq_ignore_ascii_case(header(head, "content-disposition").trim(), "attachment")
         || lower(header(head, "content-disposition")).starts_with("attachment;")
     // A policy list falls back to its last understood directive.

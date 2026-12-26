@@ -85,3 +85,46 @@ test "history: saved form state excludes secret controls" {
     assert saved[1].ident == "#t" && saved[1].value == "kept"
     assert saved[2].ident == "#c" && saved[2].checked
 }
+/// Do `script`, answer the request that comes of it and say what that was.
+priv fn fetched_by(mut p: Page, script: str, redirected: bool = false) -> str {
+    p.host.io.tap.held.clear()
+    p.hops = 0
+    let _ = try p.evaluate("$script; 1")
+    let _ = try p.wait(.Delay(20), 1000)
+    if p.host.io.tap.held.is_empty() { return "nothing" }
+    let (id, req) = p.host.io.tap.held[0].clone()
+    let type = net.Header { name: "content-type", value: "text/html" }
+    p.host.on_event(.Head { id, head: net.Head { status: 200, status_text: "OK", url: req.url.clone(), redirected, headers: [type], protocol: "h2" } })
+    p.host.on_event(.Done { id, bytes: std.bytes.of_str("<p>answer</p>") })
+    let _ = try p.wait(.Load, 1000)
+    let path = strip_fragment(req.url).replace("https://a.test", "")
+    let kind = if req.headers.is_empty() { "" } else { req.headers[0].value.clone() }
+    if req.method == "GET" { "GET $path" } else { "${req.method} $path ${std.text.from_utf8(req.body) ?? "?"} $kind" }
+}
+
+test "history: a reload sends a form again, but not what came by GET" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("", "https://a.test/")
+    p.wait(.Load, 1000)?
+    p.host.io.tap.mode = .Hold
+    let form = "document.body.innerHTML = '<form method=post action=/order><input name=a value=1></form>'; document.forms[0].submit()"
+    let sent = "POST /order a=1 application/x-www-form-urlencoded"
+    assert fetched_by(mut p, form) == sent
+    assert fetched_by(mut p, "location.reload()") == sent
+    assert fetched_by(mut p, "history.go(0)") == sent
+    assert fetched_by(mut p, "location.hash = 'x'") == "nothing"
+    assert fetched_by(mut p, "location.reload()") == sent
+    // Going to the same address, going back to it and an address that a script made up only get.
+    assert fetched_by(mut p, "location = '/order'") == "GET /order"
+    assert fetched_by(mut p, form) == sent
+    assert fetched_by(mut p, "location = '/next'") == "GET /next"
+    assert fetched_by(mut p, "history.back()") == "GET /order"
+    assert fetched_by(mut p, "location.reload()") == "GET /order"
+    assert fetched_by(mut p, form) == sent
+    assert fetched_by(mut p, "history.pushState(1, '', '/made-up')") == "nothing"
+    assert fetched_by(mut p, "location.reload()") == "GET /made-up"
+    // The usual redirect behind a form, which makes a GET of it.
+    assert fetched_by(mut p, form, true) == sent
+    assert fetched_by(mut p, "location.reload()") == "GET /order"
+}

@@ -703,8 +703,8 @@ priv fn commit_ask(mut rt: js.Runtime, ask: NavAsk, taken: bool) fails { js.Thro
     let from = if !heard { js.UNDEFINED } else if ask.kind is .Traverse { nav_origin(rt) } else { Navigation_current_entry(mut rt) }
     if !(ask.kind is .Traverse) { journal_scroll(mut rt.host) }
     match ask.kind {
-        .Push => history_write(mut rt, ask.url.clone(), ask.classic, false)?
-        .Replace => history_write(mut rt, ask.url.clone(), ask.classic, true)?
+        .Push => history_write(mut rt, ask.url.clone(), ask.classic, false, ask.hash)?
+        .Replace => history_write(mut rt, ask.url.clone(), ask.classic, true, ask.hash)?
         .Traverse => {
             rt.host.doc.url = ask.url.clone()
             drop_state(mut rt)

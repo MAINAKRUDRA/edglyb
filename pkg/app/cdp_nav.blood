@@ -38,9 +38,10 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         }
         c.frames[frame].loading = false
         c.start_loading(frame)
-        let req = net.Request { url: target, dest: .Frame, mode: .Navigate, stream: true, referrer: if referrer == "" { c.frames[c.frames[frame].parent].url.clone() } else { base.own(referrer) } }
+        let req = net.Request { url: target.clone(), dest: .Frame, mode: .Navigate, stream: true, referrer: if referrer == "" { c.frames[c.frames[frame].parent].url.clone() } else { base.own(referrer) } }
         if cmd != 0 && referrer != "" { req.referer_policy = "unsafe-url" }
-        if c.form is .Some(f) {
+        if c.form.is_none() { c.form = p.host.sends_again(c.frames[frame].doc, target) }
+        if std.mem.take(mut c.form) is .Some(f) {
             req.method = f.method.clone()
             req.headers = f.headers.clone()
             take_body(mut req, f)
@@ -122,7 +123,8 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
     // An explicit browser-supplied Referer isn't the old document's
     // policy. Keep normal policy for page-initiated navigations.
     if cmd != 0 && referrer != "" { req.referer_policy = "unsafe-url" }
-    if c.form is .Some(f) {
+    if c.form.is_none() { c.form = p.host.sends_again(p.top, target) }
+    if std.mem.take(mut c.form) is .Some(f) {
         req.referer_policy = f.referer_policy.clone()
         req.method = f.method.clone()
         req.headers = f.headers.clone()
@@ -228,7 +230,8 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     if nav.session != 0 { c.answer(nav.session, nav.cmd, .Ok("{\"frameId\":\"$fid\",\"loaderId\":\"${nav.loader}\"}")) }
     // Events of this response that wait in the backlog must survive the change of documents.
     let backlog = std.mem.take(mut p.host.backlog)
-    let get = c.net.reqs.get_view(nav.req) is .Some(r) && r.req.method == "GET"
+    let asked = if c.net.reqs.get_view(nav.req) is .Some(r) { r.req.clone() } else { net.Request { url: "", method: "" } }
+    let get = asked.method == "GET"
     replace_document(mut c, mut p, nav.url, nav.loader)
     c.parkable = get && head.status == 200 && (nav.url.starts_with("https://") || nav.url.starts_with("http://"))
     p.host.view.phase = .Requested
@@ -251,6 +254,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     done.url = nav.url.clone()
     if waiting { p.host.backlog.retain { e => match e { .Head { id, .. } => id.raw != nav.req, _ => true } } }
     p.host.on_event(.Head { id: net.ReqId { raw: nav.req }, head: move done })
+    if !asked.method.is_empty() { p.host.answers(p.top, asked) }
     c.frames[0].url = p.host.doc.url.clone()
     c.committed(p, 0)
     // Scripts for new documents run before anything is parsed.
@@ -561,7 +565,8 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
         if std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment") || (mime != "" && web.shape_of(mime).is_none()) {
             nav_download(mut c, mut p, id.raw, head, head.url)
         } else {
-            let from = if c.net.reqs.get_view(id.raw) is .Some(rec) { rec.req.referrer.clone() } else { "" }
+            let asked: Option<net.Request> = if c.net.reqs.get_view(id.raw) is .Some(rec) { .Some(rec.req.clone()) } else { .None }
+            let from = if asked is .Some(req) { req.referrer.clone() } else { "" }
             c.drop_worlds(mut p, frame)
             let i = c.frames.len()
             while i > 1 {
@@ -572,6 +577,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
             c.frames[frame].seen = Steps {}
             c.frames[frame].opens = 0
             c.frames[frame].doc = p.commit_frame(c.frames[frame].doc, id, from, head.clone(), start_ns)
+            if asked is .Some(req) { p.host.answers(c.frames[frame].doc, req) }
             p.host.enter(c.frames[frame].doc)
             p.host.commit_control_navigation(id.raw)
             p.host.enter(p.top)

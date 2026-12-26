@@ -406,14 +406,31 @@ pub fn user_text(mut rt: js.Runtime, text: str) {
 }
 
 /// A person did something. What only they may start is allowed for a while.
-priv fn activate(mut h: Host) { h.view.activated = now(); h.view.ever_active = true }
+priv fn activate(mut h: Host) {
+    let at = h.at
+    let stamp = now()
+    // Notify this document, its ancestors, and its same-origin descendants.
+    // An opaque child does not gain activation from a click above it.
+    for doc in 0..h.documents() {
+        if frame_view(h, doc).retired { continue }
+        if doc == at || nested_within(h, at, doc) || (nested_within(h, doc, at) && frame_access(h, at, doc)) {
+            h.view_at(doc) { v => { v.activated = stamp; v.ever_active = true } }
+        }
+    }
+}
 pub fn Page.user_gesture(mut p: Page) { activate(mut p.host) }
 priv fn user_active(h: Host) -> bool { source_user_active(h, h.at) }
 /// Use the activation up, if there is one.
 priv fn take_activation(mut h: Host) -> bool {
-    let yes = user_active(h)
-    h.view.activated = 0
-    yes
+    if !user_active(h) { return false }
+    // Consumption is window-wide. Sticky activation remains on each view.
+    let top = frame_top(h, h.at)
+    for doc in 0..h.documents() {
+        if !frame_view(h, doc).retired && frame_top(h, doc) == top {
+            h.view_at(doc) { v => v.activated = 0 }
+        }
+    }
+    true
 }
 
 pub fn Navigator_user_activation(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_USER_ACTIVATION) }

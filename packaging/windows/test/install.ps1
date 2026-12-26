@@ -17,6 +17,46 @@ try {
     }
     $sums | Set-Content -LiteralPath (Join-Path $root 'SHA256SUMS')
     & $installer -InstallDir $dest -FromDirectory $root
+    # An empty HKEY_CURRENT_USER for this process, so that the real PATH is never touched.
+    Add-Type -Namespace BloodTest -Name Registry -MemberDefinition '[DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, IntPtr replacement);'
+    $hkcu = [IntPtr]::new([int]-2147483647)
+    $hiveName = "Software\blood-browser-test-$([guid]::NewGuid().ToString('N'))"
+    $hive = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($hiveName)
+    $sessionPath = $env:Path
+    try {
+        $environment = $hive.CreateSubKey('Environment')
+        function Set-TestPath($value) { $environment.SetValue('Path', $value, 'ExpandString') }
+        function Assert-TestPath($expected) {
+            $found = $environment.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+            if ($found -ne $expected) { throw "PATH is '$found', not '$expected'" }
+            if ($environment.GetValueKind('Path') -ne 'ExpandString') { throw 'PATH no longer expands variables' }
+        }
+        Set-TestPath 'only in the test'
+        if ([BloodTest.Registry]::RegOverridePredefKey($hkcu, $hive.Handle.DangerousGetHandle()) -ne 0 -or
+            [Environment]::GetEnvironmentVariable('Path', 'User') -ne 'only in the test') { throw 'Could not replace HKEY_CURRENT_USER' }
+
+        # -AddToPath keeps the variables in other entries, and adds its own only once.
+        $folder = [IO.Path]::GetFullPath($dest)
+        Set-TestPath '%USERPROFILE%\bin;C:\Other'
+        & $installer -InstallDir $dest -FromDirectory $root -AddToPath
+        Assert-TestPath "%USERPROFILE%\bin;C:\Other;$folder"
+        & $installer -InstallDir $dest -FromDirectory $root -AddToPath
+        Assert-TestPath "%USERPROFILE%\bin;C:\Other;$folder"
+        # Its own entry may use a variable too.
+        $env:BLOOD_BROWSER_TEST = Split-Path $folder
+        Set-TestPath '%BLOOD_BROWSER_TEST%\Windows & npm'
+        & $installer -InstallDir $dest -FromDirectory $root -AddToPath
+        Assert-TestPath '%BLOOD_BROWSER_TEST%\Windows & npm'
+        # An account may have no PATH of its own.
+        $environment.DeleteValue('Path')
+        & $installer -InstallDir $dest -FromDirectory $root -AddToPath
+        Assert-TestPath $folder
+    } finally {
+        [BloodTest.Registry]::RegOverridePredefKey($hkcu, [IntPtr]::Zero) | Out-Null
+        [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($hiveName)
+        $env:Path = $sessionPath
+        $env:BLOOD_BROWSER_TEST = $null
+    }
     & $installer -InstallDir $dest -FromDirectory $root
     if ((Get-FileHash -LiteralPath $bin).Hash -ne $expected) { throw 'Wrong installed binary' }
     Set-Content -LiteralPath (Join-Path $root $asset) -Value 'corrupt'

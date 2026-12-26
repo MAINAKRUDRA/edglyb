@@ -47,6 +47,15 @@ try {
         Set-TestPath '%BLOOD_BROWSER_TEST%\Windows & npm'
         & $installer -InstallDir $dest -FromDirectory $root -AddToPath
         Assert-TestPath '%BLOOD_BROWSER_TEST%\Windows & npm'
+        # An empty REG_SZ is distinct from an absent value: preserve its type.
+        $environment.SetValue('Path', '', 'String')
+        & $installer -InstallDir $dest -FromDirectory $root -AddToPath
+        $found = $environment.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+        if ($found -ne $folder -or $environment.GetValueKind('Path') -ne 'String') { throw 'Empty REG_SZ PATH did not retain its type' }
+        # A trailing separator remains present and does not prevent duplicate detection.
+        Set-TestPath "%USERPROFILE%\bin;$folder;"
+        & $installer -InstallDir $dest -FromDirectory $root -AddToPath
+        Assert-TestPath "%USERPROFILE%\bin;$folder;"
         # An account may have no PATH of its own.
         $environment.DeleteValue('Path')
         & $installer -InstallDir $dest -FromDirectory $root -AddToPath

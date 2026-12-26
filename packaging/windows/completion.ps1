@@ -16,13 +16,26 @@ $null = New-Module {
             $info.RedirectStandardOutput = $true
             $info.RedirectStandardError = $true
             $info.StandardOutputEncoding = [Text.Encoding]::UTF8
-            $watch = [Diagnostics.Stopwatch]::StartNew()
-            $process = [Diagnostics.Process]::Start($info)
-            $process.StandardInput.Close()
-            $null = $process.StandardError.ReadToEndAsync()
-            $output = $process.StandardOutput.ReadToEndAsync()
-            $ended = $output.Wait(3000) -and $process.WaitForExit([Math]::Max(0, 3000 - $watch.ElapsedMilliseconds))
-            if (-not $ended) { $process.Kill() } elseif ($process.ExitCode -eq 0) { $cache[$key] = $output.Result -split '\r?\n' }
+            $process = $null
+            try {
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                $process = [Diagnostics.Process]::Start($info)
+                $process.StandardInput.Close()
+                $null = $process.StandardError.ReadToEndAsync()
+                $output = $process.StandardOutput.ReadToEndAsync()
+                $ended = $output.Wait(3000) -and $process.WaitForExit([Math]::Max(0, 3000 - [int]$watch.ElapsedMilliseconds))
+                if ($ended -and $process.ExitCode -eq 0) { $cache[$key] = $output.Result -split '\r?\n' }
+            } finally {
+                if ($process) {
+                    if (-not $process.HasExited) {
+                        $treeKill = $process.GetType().GetMethod('Kill', [Type[]]@([bool]))
+                        if ($treeKill) { $null = $treeKill.Invoke($process, @($true)) } else { $process.Kill() }
+                        $null = $process.WaitForExit(1000)
+                    }
+                    $process.Close()
+                    $process.Dispose()
+                }
+            }
         }
         $cache[$key]
     }

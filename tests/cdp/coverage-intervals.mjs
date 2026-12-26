@@ -51,6 +51,27 @@ render(1);var it=steps();it.next();
     }
     return names;
   };
+  // Restoring a page must not rewind a profiler session or reuse hits from
+  // functions that only existed in the discarded branch.
+  await page('Blood.checkpoint');
+  await start(page);
+  await run('render(2)');
+  await page('Blood.restore');
+  assert.deepEqual(await hits(page), ['render']);
+  assert.deepEqual(await hits(page), []);
+  await run('save(); function discarded(){} discarded()\n//# sourceURL=discarded.js');
+  await page('Blood.restore');
+  await run('function replacement(){}\n//# sourceURL=replacement.js');
+  const restored = (await page('Profiler.takePreciseCoverage')).result;
+  assert.ok(!restored.some(s => s.url === 'discarded.js'));
+  const fresh = restored.find(s => s.url === 'replacement.js');
+  assert.equal(fresh?.functions.find(f => f.functionName === 'replacement')?.ranges[0].count, 0);
+  const kept = restored.find(s => s.url === 'dashboard.js');
+  assert.deepEqual(kept.functions.filter(f => f.ranges[0].count).map(f => f.functionName), ['save']);
+  await page('Blood.restore');
+  assert.deepEqual(await hits(page), []);
+  await page('Profiler.stopPreciseCoverage');
+
   await start(page);
   assert.deepEqual(await hits(page), []); // setup is outside the interval
   await run('render(2);render(3);save()');

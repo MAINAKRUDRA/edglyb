@@ -176,6 +176,21 @@ priv fn snapped_end(mut h: Host, s: Scroller, to: base.Point, by: bool) -> base.
     end
 }
 
+
+/// Remember the snapped area selected by a restoration, so later layouts retain it.
+pub fn remember_snap(mut h: Host, s: Scroller, to: base.Point) {
+    learn_snaps(mut h)
+    let me = snap_node(h, s)
+    if me.is_none() { return }
+    let kind = snap_type(h, me)
+    if !kind.x && !kind.y { return }
+    let key = match s { .Viewport => SNAP_VIEWPORT, .Box(n) => n.ix }
+    let all = snap_boxes(h)
+    let boxes = all.lookup(key) ?? return
+    let (_, hold) = snap_to(h, s, kind, boxes, to, to, false, SnapHold {})
+    h.cssom.holds.insert((h.at, key), hold)
+}
+
 /// After a layout: each container goes with the area it shows, or to the nearest when it had none.
 priv fn snap_again(mut h: Host) {
     learn_snaps(mut h)

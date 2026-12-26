@@ -148,7 +148,7 @@ priv fn journal_address(mut h: Host, doc: u32, url: str) {
             now.state = WireGraph {}
             h.view_at(doc) { v => v.restore = .None }
         }
-        h.view_at(doc) { v => v.scroll_due = .None }
+        h.view_at(doc) { v => { v.scroll_due = .None; v.scroll_pending = .None } }
         now.url = base.own(url)
         j.set_entry(move now)
     }
@@ -320,6 +320,8 @@ priv fn reload_scroll(mut h: Host) {
     if h.view.manual_scroll || to == h.view.scroll { return }
     h.layout_for("scroll")
     let _ = scroll_to(mut h, .Viewport, to)
+    remember_snap(mut h, .Viewport, h.view.scroll)
+    if h.view.scroll != to && h.view.scroll == within_range(h, .Viewport, to) { h.view.scroll_pending = .Some(to) }
 }
 
 /// Show entry `e` where document `doc` is: in that document if it was its, else by loading it again.

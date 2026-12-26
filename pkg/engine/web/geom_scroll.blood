@@ -70,6 +70,7 @@ pub fn scroll_offset(h: Host, s: Scroller) -> base.Point {
 }
 /// Scroll to an offset, kept inside the content. A `scroll` event follows in the next frame.
 pub fn scroll_to(mut h: Host, s: Scroller, to: base.Point) -> bool {
+    if s is .Viewport { h.view.scroll_pending = .None }
     let p = within_range(h, s, base.Point { x: if to.x.is_finite() { to.x } else { 0.0 }, y: if to.y.is_finite() { to.y } else { 0.0 } })
     let x = p.x
     let y = p.y
@@ -98,6 +99,15 @@ pub fn scroll_to(mut h: Host, s: Scroller, to: base.Point) -> bool {
 pub fn restore_scroll(mut h: Host) {
     put_back(mut h)
     snap_again(mut h)
+    if h.view.scroll_pending is .Some(to) {
+        let before = h.view.scroll
+        let p = within_range(h, .Viewport, to)
+        if p != before {
+            h.view.scroll = p
+            h.view.tree.repin(p)
+        }
+        if p == to { h.view.scroll_pending = .None }
+    }
 }
 priv fn put_back(mut h: Host) {
     h.cssom.moves += 1

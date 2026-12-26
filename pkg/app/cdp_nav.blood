@@ -137,6 +137,8 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
 
 /// The old documents of the page go; `loader` names the new one.
 priv fn replace_document(mut c: Cdp, mut p: web.Page, url: str, loader: str) {
+    // The old top document can be reused by the host; cancel its GM work first.
+    userscript_drop_document(mut c, mut p, c.frames[0].doc)
     let spare = c.config.history_cache && !(p.host.view.arrival is .Reload | .Replace) && c.frames[0].loader != loader && c.parkable && !c.wanted(.Fetch) && p.can_park()
     if c.config.history_cache && c.frames[0].loader != loader {
         if spare { p.transition("pagehide", true) } else { p.depart() }

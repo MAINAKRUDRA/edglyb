@@ -105,18 +105,14 @@ await withPage('data:text/html,<p>throttle', async ({ page }) => {
 });
 console.log('virtual time throttle watchdog OK');
 
-await withPage('data:text/html,<p>live-popup', async ({ page, send, log }) => {
-  await send('Target.setDiscoverTargets', { discover: true });
+await withPage('data:text/html,<p>live-popup', async ({ page }) => {
   const policy = params => page('Emulation.setVirtualTimePolicy', params);
-  await page('Runtime.evaluate', { expression: `window.livePopup = open('about:blank', 'live-virtual-popup'); void 0` });
-  let created;
-  for (let i = 0; i < 200 && !created; i++) {
-    created = log.find(e => e.method === 'Target.targetCreated' && e.params?.targetInfo?.title !== '');
-    if (!created) await sleep(10);
-  }
-  assert.ok(created, 'live popup target was not discovered');
+  const evaluate = async expression => (await page('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+  await evaluate(`window.livePopup = open('about:blank', 'live-virtual-popup'); livePopup !== null && !livePopup.closed`);
+  assert.equal(await evaluate('livePopup !== null && !livePopup.closed'), true);
   await assert.rejects(policy({ policy: 'pause' }), /multiple windows/);
-  await page('Runtime.evaluate', { expression: `livePopup.close(); void 0` });
+  await evaluate('livePopup.close(); livePopup.closed');
+  assert.equal(await evaluate('livePopup.closed'), true);
   await sleep(30);
   await policy({ policy: 'pause' });
   await policy({ policy: 'advance', budget: 1 });

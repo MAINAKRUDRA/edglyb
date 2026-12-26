@@ -128,9 +128,8 @@ pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_b
     // Document URLs may already have been replaced by navigate(); only the
     // captured inherited state describes the initiating client.
     if (what is .Document && h.view.secure_context) || (!(what is .Document) && mixed_client(h).starts_with("https:")) { req.chain.secure_context = true }
-    if req.referer_policy.is_empty() && !(what is .Document) && !h.view.referer_policy.is_empty() {
-        req.referer_policy = h.view.referer_policy.clone()
-    }
+    // A page's own request goes by the policy of whoever asked for the page.
+    if req.referer_policy.is_empty() { req.referer_policy = if what is .Document { h.view.referrer_rule.clone() } else { h.view.referer_policy.clone() } }
     // netio derives CORS and same-origin credentials from the client
     // URL, not from the document base used to resolve the target. An
     // inline document's principal is its creator unless sandboxed.
@@ -181,12 +180,13 @@ pub fn Host.note(mut h: Host, text: str) {
     if h.notes.len() < 200 { h.notes.push(base.own(text)) }
 }
 
-/// Start loading `url` into the current document, which must be new.
-pub fn Host.navigate(mut h: Host, url: str, referrer: str, frame_blob: bool = false) {
+/// Start loading `url` into the current document, which must be new. `rule` is the Referrer-Policy of the page at `referrer`.
+pub fn Host.navigate(mut h: Host, url: str, referrer: str, rule: str, frame_blob: bool = false) {
     h.clock.start()
     if h.at == 0 { h.quiet_two_since = now() }
     h.view.phase = .Requested
     h.view.referrer = base.own(referrer)
+    h.view.referrer_rule = base.own(rule)
     h.doc.url = base.own(url)
     if url == "about:blank" || url.is_empty() {
         h.set_content("", "about:blank")

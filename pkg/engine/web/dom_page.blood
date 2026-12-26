@@ -160,25 +160,20 @@ pub fn Document_set_dir(mut rt: js.Runtime, this: base.NodeId, v: str) {
     if e.is_some() { change_attribute(mut rt, e, base.atom.DIR, .Some(base.own(v))) }
 }
 
-/// Default strict-origin-when-cross-origin. Never expose a password or
-/// fragment from the initiating URL. Direct visits have no referrer.
-priv fn document_referrer_text(from: str, to: str) -> str {
+/// What a page at `to` hears of the one that led to it: what the `Referer` of its request said under that page's
+/// policy. Direct visits have no referrer.
+priv fn document_referrer_text(from: str, to: str, rule: str) -> str {
     if from.is_empty() { return "" }
     let source = std.url.parse(from) ?? return ""
-    if source.scheme != "http" && source.scheme != "https" { return "" }
+    // Frames without an address of their own. A blank one hears it all, as in Chrome.
+    if to == "about:blank" { return net.policy_referer("", source, source) }
+    if to == "about:srcdoc" { return net.policy_referer(rule, source, source) }
     let target = std.url.parse(to) ?? return ""
-    let inherited = to == "about:blank" || to == "about:srcdoc"
-    if !inherited && target.scheme != "https" && (source.scheme == "https" || target.scheme != "http") { return "" }
-    let origin = source.origin()
-    if inherited || origin == target.origin() {
-        let s = "$origin${source.path}"
-        if source.query is .Some(q) { s.push("?"); s.push(q) }
-        if s.len() <= 4096 { return s }
-    }
-    "$origin/"
+    if !(target.scheme is "http" | "https") { return "" }
+    net.policy_referer(rule, source, target)
 }
 
 pub fn Document_referrer(rt: js.Runtime, this: base.NodeId) -> str {
     if this != dom.PAGE { return "" }
-    document_referrer_text(rt.host.view.referrer, rt.host.doc.url)
+    document_referrer_text(rt.host.view.referrer, rt.host.doc.url, rt.host.view.referrer_rule)
 }

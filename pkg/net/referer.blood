@@ -1,0 +1,32 @@
+namespace net
+
+/// `Referer` under `strict-origin-when-cross-origin`, the default policy. "" for none.
+pub fn referer_for(page: std.url.Url, url: std.url.Url) -> str {
+    if page.scheme != "http" && page.scheme != "https" { return "" }
+    if page.scheme == "https" && url.scheme != "https" && url.scheme != "wss" { return "" }
+    if page.origin() == url.origin() || (page.host == url.host && page.port == url.port && (url.scheme == "wss" || url.scheme == "ws")) {
+        let s = "${page.scheme}://${page.host}"
+        if page.port is .Some(p) { s.push(":$p") }
+        s.push(page.path)
+        if page.query is .Some(q) { s.push("?"); s.push(q) }
+        // Past this length only the origin is sent.
+        if s.len() <= 4096 { return s }
+    }
+    "${page.origin()}/"
+}
+
+/// What a page at `page` says of itself when it asks for `target`: for the `Referer` header and for `document.referrer`.
+pub fn policy_referer(policy: str, page: std.url.Url, target: std.url.Url) -> str {
+    if page.scheme != "http" && page.scheme != "https" { return "" }
+    let downgrade = page.scheme == "https" && target.scheme != "https"
+    match policy {
+        "no-referrer" => ""
+        "origin" => "${page.origin()}/"
+        "strict-origin" => if downgrade { "" } else { "${page.origin()}/" }
+        "same-origin" => if page.origin() == target.origin() { referer_for(page,page) } else { "" }
+        "origin-when-cross-origin" => if page.origin() == target.origin() { referer_for(page,page) } else { "${page.origin()}/" }
+        "no-referrer-when-downgrade" => if downgrade { "" } else { referer_for(page,page) }
+        "unsafe-url" => referer_for(page,page)
+        _ => referer_for(page,target)
+    }
+}

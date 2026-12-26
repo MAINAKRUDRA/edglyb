@@ -2,10 +2,10 @@ namespace web
 
 test "referrer is a string and cannot leak a fragment, credentials or cross-origin path" {
     let source = "https://user:pass@news.example.test/from?x=3#fragment"
-    assert document_referrer_text(source, "https://news.example.test/other") == "https://news.example.test/from?x=3"
-    assert document_referrer_text(source, "https://other.example.test/") == "https://news.example.test/"
-    assert document_referrer_text(source, "http://news.example.test/") == ""
-    assert document_referrer_text("", "https://news.example.test/") == ""
+    assert document_referrer_text(source, "https://news.example.test/other", "") == "https://news.example.test/from?x=3"
+    assert document_referrer_text(source, "https://other.example.test/", "") == "https://news.example.test/"
+    assert document_referrer_text(source, "http://news.example.test/", "") == ""
+    assert document_referrer_text("", "https://news.example.test/", "") == ""
     verify_page("", "doc.referrer.indexOf('#')", "-1")?
 }
 
@@ -28,4 +28,65 @@ test "async rejection reporter reading the referrer does not reject recursively"
     p.wait(.Delay(25), 1000)?
     assert p.evaluate("[count,ref]")? == "[1,-1]"
     assert p.host.notes.len() == 1
+}
+
+/// What each letter below stands for.
+priv fn referrer_heard(says: str, at: u64) -> str {
+    match says.byte(at) { 'f' => "https://a.test/p?q", 'o' => "https://a.test/", _ => "" }
+}
+
+test "document.referrer goes by the policy of the page that led here" {
+    let from = "https://a.test/p?q#hash"
+    // What a page of the same origin, of another one and one without TLS hear: the full address, the origin or nothing.
+    for (rule, says) in [
+        ("", "fo-"), ("no-referrer", "---"), ("no-referrer-when-downgrade", "ff-"), ("same-origin", "f--"), ("origin", "ooo")
+        ("strict-origin", "oo-"), ("origin-when-cross-origin", "foo"), ("strict-origin-when-cross-origin", "fo-"), ("unsafe-url", "fff")
+    ] {
+        assert document_referrer_text(from, "https://a.test/x", rule) == referrer_heard(says, 0)
+        assert document_referrer_text(from, "https://b.test/", rule) == referrer_heard(says, 1)
+        assert document_referrer_text(from, "http://b.test/", rule) == referrer_heard(says, 2)
+        assert document_referrer_text(from, "about:srcdoc", rule) == referrer_heard(says, 0)
+        assert document_referrer_text(from, "about:blank", rule) == referrer_heard("f", 0)
+    }
+}
+
+/// Who the last request to `url` said it came from, and by which policy.
+priv fn sent_by(p: Page, url: str) -> str {
+    let found = "nobody"
+    for r in p.host.io.tap.held { if r.1.url == url { found = "${r.1.referrer} ${r.1.referer_policy}" } }
+    found
+}
+priv fn who(p: Page, doc: u32) -> str { let (url, rule) = p.host.sender(doc); "$url $rule" }
+
+test "frames, links, forms and scripts pass on the policy of the page that starts them" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.view.referer_policy = "no-referrer"
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("""
+        <iframe src="https://b.test/frame"></iframe>
+        <iframe src="https://b.test/loose" referrerpolicy="unsafe-url"></iframe>
+        <iframe name="one"></iframe><iframe name="two"></iframe><iframe name="three"></iframe>
+        <a id="link" target="one" href="https://b.test/link">l</a>
+        <form id="form" target="two" method="post" action="https://b.test/form"></form>
+        """, "https://a.test/secret")
+    assert sent_by(p, "https://b.test/frame") == "https://a.test/secret no-referrer"
+    assert sent_by(p, "https://b.test/loose") == "https://a.test/secret unsafe-url"
+    let _ = p.evaluate("link.click(); form.submit(); open('https://b.test/script', 'three'); 1")?
+    let _ = try p.wait(.Delay(25), 1000)
+    for way in ["link", "form", "script"] { assert sent_by(p, "https://b.test/$way") == "https://a.test/secret no-referrer" }
+}
+
+test "a page that is sent elsewhere goes by the policy of its sender" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<iframe></iframe>", "https://a.test/secret")
+    p.wait(.Load, 1000)?
+    p.host.view.referer_policy = "origin"
+    p.host.view_at(1) { v => v.referer_policy = "unsafe-url" }
+    assert who(p, 1) == "about:blank unsafe-url"
+    send_to(mut p.host, 1, "https://b.test/")
+    assert who(p, 1) == "https://a.test/secret origin"
+    send_to(mut p.host, 1, "https://b.test/", "no-referrer")
+    assert who(p, 1) == "https://a.test/secret no-referrer"
 }

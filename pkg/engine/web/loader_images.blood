@@ -233,6 +233,11 @@ priv fn referrer_rule(d: dom.Document, n: base.NodeId) -> str {
     ""
 }
 
+/// What a link says about the referrer, "" for nothing.
+priv fn link_rule(d: dom.Document, n: base.NodeId) -> str {
+    if has_word(lower(ha(d, n, "rel")), "noreferrer") { "no-referrer" } else { referrer_rule(d, n) }
+}
+
 /// A number for each rule. Two have the same length.
 priv fn rule_code(rule: str) -> u32 { if rule.is_empty() { 0 } else { rule.len().to_u32() * 256 + rule.byte(0).to_u32() } }
 

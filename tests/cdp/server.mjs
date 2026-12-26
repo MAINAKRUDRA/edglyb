@@ -119,6 +119,12 @@ export async function serve() {
       case '/worker.js': return send(200, 'js', 'onmessage=e=>postMessage("worker says "+e.data*2)');
       case '/mod.js': return send(200, 'js', 'export const twice=x=>x*2');
       case '/cross': return send(200, 'html', page('Cross', `<p>outer</p><iframe id="far" src="http://localhost:${req.socket.localPort}/frame-a"></iframe>`));
+      case '/opener': {
+        // The query is its Referrer-Policy.
+        const rule = u.search.slice(1), to = `http://localhost:${req.socket.localPort}/submit?${rule}-`;
+        const body = `<iframe src="${to}frame"></iframe><a id="link" href="${to}link">link</a><form method="post" action="${to}form"><button id="form">form</button></form>`;
+        return send(200, 'html', page('Opener', body), rule ? { 'referrer-policy': rule } : {});
+      }
       case '/hang': return;
       case '/drop': return void req.socket.destroy();
       case '/submit': return send(200, 'html', page('Submitted', `<pre id="q">${u.search.replace(/&/g, '&amp;')}</pre>`));

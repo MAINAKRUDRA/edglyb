@@ -167,6 +167,8 @@ pub struct View {
     /// Response of the document: status, headers, final URL. `None` until it came.
     pub head: Option<net.Head> = .None
     pub referrer: str = ""
+    /// The policy of the page that led here: how much of `referrer` this one and its server hear.
+    pub referrer_rule: str = ""
     pub stopped: bool = false
     pub referer_policy: str = ""
     /// Index of the document that has this one in a frame, and the frame's element there.
@@ -198,6 +200,8 @@ pub struct View {
     csp_told: Vec<CspBreach> = []
     /// Who sent this document's successor on its way: a blank one has that origin.
     pub initiator: u32 = NO_SLOT
+    /// What the link that sent it said about the referrer, "" for nothing.
+    link_rule: str = ""
     /// What the navigation that ends this document does to the history, and whether it's the empty one
     /// a frame or window begins with.
     pub arrival: Arrival = .Auto

@@ -15,12 +15,14 @@ priv fn same_but_fragment(a: str, b: str) -> bool {
 }
 
 /// Start going somewhere. The old document stays until the new one's response is here. Gives the
-/// answer to `Page.navigate` when there is one already.
-priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: str, session: u32, cmd: i64, force_load: bool = false) -> Option<str> fails { CdpError } {
+/// answer to `Page.navigate` when there is one already. `rule` is the Referrer-Policy of the page at `referrer`.
+priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: str, session: u32, cmd: i64, force_load: bool = false, rule: str = "") -> Option<str> fails { CdpError } {
     // A client's own navigation adds to the history, whatever a script had begun.
     if session != 0 { let doc = c.frames[frame].doc; p.host.view_at(doc) { v => v.arrival = .Auto } }
     let u = std.url.parse(url) catch { std.Malformed { .. } => fail cdp_fail("Cannot navigate to invalid URL") }
     let target = u.text.clone()
+    // A referrer that a client names isn't the old document's: its policy says nothing about it.
+    let policy = if cmd != 0 && referrer != "" { "unsafe-url" } else { base.own(rule) }
     // Chrome's own address for it. The front tells clients that the page has crashed.
     if frame == 0 && cmd != 0 && target is "chrome://crash" | "chrome://crash/" { assert false }
     let fid = c.frames[frame].id.clone()
@@ -38,8 +40,9 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         }
         c.frames[frame].loading = false
         c.start_loading(frame)
-        let req = net.Request { url: target, dest: .Frame, mode: .Navigate, stream: true, referrer: if referrer == "" { c.frames[c.frames[frame].parent].url.clone() } else { base.own(referrer) } }
-        if cmd != 0 && referrer != "" { req.referer_policy = "unsafe-url" }
+        let up = c.frames[frame].parent
+        if referrer == "" { p.host.view_at(c.frames[up].doc) { v => policy = v.referer_policy.clone() } }
+        let req = net.Request { url: target, dest: .Frame, mode: .Navigate, stream: true, referrer: if referrer == "" { c.frames[up].url.clone() } else { base.own(referrer) }, referer_policy: policy.clone() }
         if c.form is .Some(f) {
             req.method = f.method.clone()
             req.headers = f.headers.clone()
@@ -118,12 +121,8 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         c.committed(p, 0)
         return .Some("{\"frameId\":\"$fid\",\"loaderId\":\"$loader\"}")
     }
-    let req = net.Request { url: target.clone(), dest: .Document, mode: .Navigate, stream: true, referrer: base.own(referrer), redirect: .Manual }
-    // An explicit browser-supplied Referer isn't the old document's
-    // policy. Keep normal policy for page-initiated navigations.
-    if cmd != 0 && referrer != "" { req.referer_policy = "unsafe-url" }
+    let req = net.Request { url: target.clone(), dest: .Document, mode: .Navigate, stream: true, referrer: base.own(referrer), referer_policy: policy.clone(), redirect: .Manual }
     if c.form is .Some(f) {
-        req.referer_policy = f.referer_policy.clone()
         req.method = f.method.clone()
         req.headers = f.headers.clone()
         take_body(mut req, f)
@@ -131,7 +130,7 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
     req.cache = c.net.reload
     let start_ns = std.perf.now_ns()
     let id = p.host.start_control_navigation(move req)
-    c.nav = .Some(Nav { req: id.raw, frame, url: target, referrer: base.own(referrer), loader, session, cmd, start_ns })
+    c.nav = .Some(Nav { req: id.raw, frame, url: target, referrer: base.own(referrer), policy, loader, session, cmd, start_ns })
     .None
 }
 
@@ -195,12 +194,12 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
                 return
             }
             p.host.io.send(.Cancel(net.ReqId { raw: nav.req }))
-            let req = net.Request { url: to.clone(), dest: .Document, mode: .Navigate, stream: true, referrer: nav.referrer.clone(), redirect: .Manual }
+            let req = net.Request { url: to.clone(), dest: .Document, mode: .Navigate, stream: true, referrer: nav.referrer.clone(), referer_policy: nav.policy.clone(), redirect: .Manual }
             if c.net.reqs.get_view(nav.req) is .Some(previous) {
                 redirect_upload(mut req, previous.req, head.status)
             }
             let id = p.host.start_control_navigation(move req)
-            c.nav = .Some(Nav { req: id.raw, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd, start_ns: nav.start_ns })
+            c.nav = .Some(Nav { req: id.raw, url: to, hops: nav.hops + 1, frame: 0, referrer: nav.referrer.clone(), policy: nav.policy.clone(), loader: nav.loader.clone(), session: nav.session, cmd: nav.cmd, start_ns: nav.start_ns })
             return
         }
         nav_failed(mut c, mut p, "net::ERR_TOO_MANY_REDIRECTS")
@@ -233,6 +232,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     c.parkable = get && head.status == 200 && (nav.url.starts_with("https://") || nav.url.starts_with("http://"))
     p.host.view.phase = .Requested
     p.host.view.referrer = nav.referrer.clone()
+    p.host.view.referrer_rule = nav.policy.clone()
     p.host.doc.url = nav.url.clone()
     p.host.commit_control_navigation(nav.req)
     p.host.timing_control_navigation(nav.req, net.Request { url: nav.url.clone(), dest: .Document, mode: .Navigate }, nav.start_ns)
@@ -282,6 +282,8 @@ priv struct Nav {
     frame: u32
     url: str
     referrer: str
+    /// The Referrer-Policy it goes by.
+    policy: str
     loader: str
     /// Who gets the answer to `Page.navigate`: session index and command id. Session 0 is nobody.
     session: u32
@@ -475,7 +477,7 @@ priv fn page_wishes(mut c: Cdp, mut p: web.Page) {
             let repeat = url == c.frames[i].url
             c.form = .Some(req.clone())
             let from = req.referrer.clone()
-            let _ = try navigate(mut c, mut p, i.to_u32(), url, from, 0, 0, repeat)
+            let _ = try navigate(mut c, mut p, i.to_u32(), url, from, 0, 0, repeat, req.referer_policy)
             c.form = .None
             continue
         }
@@ -484,9 +486,9 @@ priv fn page_wishes(mut c: Cdp, mut p: web.Page) {
             let url = g.1.clone()
             c.frames[i].go = .None
             if i == 0 && c.nav is .Some(active) && active.cmd != 0 { continue }
-            let from = c.frames[i].url.clone()
-            let repeat = url == from
-            let _ = try navigate(mut c, mut p, i.to_u32(), url, from, 0, 0, repeat)
+            let (from, rule) = p.host.sender(c.frames[i].doc)
+            let repeat = url == c.frames[i].url
+            let _ = try navigate(mut c, mut p, i.to_u32(), url, from, 0, 0, repeat, rule)
         }
     }
 }
@@ -561,7 +563,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
         if std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment") || (mime != "" && web.shape_of(mime).is_none()) {
             nav_download(mut c, mut p, id.raw, head, head.url)
         } else {
-            let from = if c.net.reqs.get_view(id.raw) is .Some(rec) { rec.req.referrer.clone() } else { "" }
+            let (from, rule) = if c.net.reqs.get_view(id.raw) is .Some(rec) { (rec.req.referrer.clone(), rec.req.referer_policy.clone()) } else { ("", "") }
             c.drop_worlds(mut p, frame)
             let i = c.frames.len()
             while i > 1 {
@@ -571,7 +573,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
             c.frames[frame].loader = loader
             c.frames[frame].seen = Steps {}
             c.frames[frame].opens = 0
-            c.frames[frame].doc = p.commit_frame(c.frames[frame].doc, id, from, head.clone(), start_ns)
+            c.frames[frame].doc = p.commit_frame(c.frames[frame].doc, id, from, rule, head.clone(), start_ns)
             p.host.enter(c.frames[frame].doc)
             p.host.commit_control_navigation(id.raw)
             p.host.enter(p.top)

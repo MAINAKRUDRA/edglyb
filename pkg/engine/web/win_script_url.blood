@@ -45,12 +45,13 @@ priv fn script_url(mut rt: js.Runtime, url: str) fails { js.Throw } {
 /// Another window sent this one to `url`: `send_to`.
 priv fn sent_here(mut rt: js.Runtime, url: str) {
     if rt.host.view.retired || is_unloading(rt.host, rt.host.at) { return }
-    let from = rt.host.view.initiator
+    let from = std.mem.replace(mut rt.host.view.initiator, NO_SLOT)
+    let rule = std.mem.take(mut rt.host.view.link_rule)
     let old = rt.host.doc.url.clone()
     let same = fragment_only(old, url)
     let kind: NavigationType = if old == url || !rt.host.view.load_over { .Replace } else { .Push }
     // A page doesn't hear where strangers send it.
     let known = same || from >= rt.host.documents() || frame_access(rt.host, from, rt.host.at)
     let go = !known || (navigate_turn(mut rt, NavAsk { kind, url: base.own(url), same, hash: same }) catch { js.Throw { v } => { report_event_error(mut rt, v); false } })
-    if go && !same { leave_for(mut rt, base.own(url), .Auto); rt.host.view.initiator = from }
+    if go && !same { leave_for(mut rt, base.own(url), .Auto); rt.host.view.initiator = from; rt.host.view.link_rule = rule }
 }

@@ -214,6 +214,7 @@ priv fn form_to_frame(mut h: Host, old: u32, move req: net.Request) {
     h.enter(id)
     h.view.phase = .Requested
     h.view.referrer = req.referrer.clone()
+    h.view.referrer_rule = req.referer_policy.clone()
     h.doc.url = req.url.clone()
     req.dest = .Frame
     let _ = h.request(move req,.Document)

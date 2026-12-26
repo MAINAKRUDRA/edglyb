@@ -107,6 +107,25 @@ t('an explicit Referer does not leak through a no-referrer document',async({page
   const request=await observed;
   eq((await request.allHeaders()).referer,undefined);
 });
+t('Referrer-Policy counts for the pages a page opens',async({page,base,other,server,eq})=>{
+  // What a page of another origin hears of the one that opened it, in the header and in document.referrer.
+  const full=u=>u, origin=()=>base+'/', none=()=>'';
+  for(const [rule,says] of [['no-referrer',none],['same-origin',none],['strict-origin',origin],['unsafe-url',full],['',origin]]){
+    const from=`${base}/opener?${rule}`;
+    const heard=async(way,frame)=>{
+      const sent=server.seen.find(r=>r.query===`?${rule}-${way}`);
+      eq([way,rule,sent?.headers.referer??'',await frame.evaluate(()=>document.referrer)],[way,rule,says(from),says(from)]);
+    };
+    for(const way of ['link','form','script']){
+      await page.goto(from);
+      if(way==='link') await heard('frame',page.frames()[1]);
+      const to=`${other}/submit?${rule}-${way}`;
+      if(way==='script') await page.evaluate(u=>{location.href=u},to); else await page.click('#'+way);
+      await page.waitForURL(to);
+      await heard(way,page.mainFrame());
+    }
+  }
+});
 t('window.stop exists in child frames and releases the parent',async({page,base,eq})=>{
   await page.route('**/child-stop',r=>r.fulfill({contentType:'text/html',body:'<script>setTimeout(()=>window.stop(),50)</script><link rel="stylesheet" href="/blocked.css">'}));
   await page.route('**/blocked.css',()=>{});

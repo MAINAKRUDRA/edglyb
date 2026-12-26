@@ -169,13 +169,14 @@ priv fn page_domain(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method: 
             let url = if c.unreached != "" { c.unreached.clone() } else { c.frames[0].url.clone() }
             let back = c.frames[0].url.clone()
             let from = p.host.view.referrer.clone()
+            let rule = p.host.view.referrer_rule.clone()
             if j_has(v, "loaderId") && j_str(v, "loaderId") != c.frames[0].loader { fail cdp_fail("Reload was aborted because the loader changed") }
             c.net.reload = if j_bool(v, "ignoreCache", false) { .Reload } else { .NoCache }
             defer { c.net.reload = .Default }
             p.host.view.arrival = .Reload
             // A page is reloaded even when its address has a fragment.
             c.frames[0].url = ""
-            let _ = navigate(mut c, mut p, 0, url, from, 0, 0)?
+            let _ = navigate(mut c, mut p, 0, url, from, 0, 0, false, rule)?
             c.frames[0].url = back
         }
         "Page.stopLoading" => if c.nav is .Some(n) {

@@ -32,5 +32,3 @@ test "a page that goes elsewhere on the way has the whole time in the new docume
     p.wait(.Advance(4000),20000)?
     assert p.evaluate("location.href==='about:blank'&&performance.now()>=4000")? == "true"
 }
-
-

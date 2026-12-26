@@ -96,7 +96,8 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
         if action == "clear" {
             f.contexts[c].cookies = "[]"
             share_cookies(mut f,c,.None)
-            return .Some(ToolResult { text:"Cookies cleared." })
+            for i in 0..f.targets.len() { if f.targets[i].live && f.targets[i].ctx == ctx { f.targets[i].checkpoint = .None } }
+            return .Some(ToolResult { text:"Cookies cleared. Open the page again before forking." })
         } else {
             let text = ""
             for cookie in jar_of(f,c) { text.push("${cookie.name} ${cookie.domain}${cookie.path}\n") }
@@ -141,7 +142,13 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
             if action == "switch" { tab = which }
             else {
                 if f.targets[t].id == tab { tab = "" }
+                let closing_ctx = f.targets[t].ctx.clone()
                 close_target(mut f,t)
+                if closing_ctx != browser.context && browser.forks.contains(closing_ctx) {
+                    let any = false
+                    for x in f.targets { if x.live && x.ctx == closing_ctx { any = true } }
+                    if !any { dispose_context(mut f,closing_ctx); browser.forks.retain { x => x != closing_ctx } }
+                }
             }
         }
         if action == "open" {
@@ -174,7 +181,7 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
         return .Some(tool_bad("Blocked by --allow-origin. Choose an allowed site."))
     }
     if name is "goto" | "search" && find_context(f,f.targets[t].ctx) is .Some(c) {
-        f.targets[t].checkpoint = .Some(Checkpoint { cookies:f.contexts[c].cookies.clone(), storage:f.contexts[c].storage.clone() })
+        f.targets[t].checkpoint = .Some(Checkpoint { cookies:f.contexts[c].cookies.clone(), storage:f.contexts[c].storage.clone(), userscripts:f.contexts[c].userscripts.clone(), userscript_values:f.contexts[c].userscript_values.clone() })
     }
     browser.call = base.own(name)
     let credential = ""

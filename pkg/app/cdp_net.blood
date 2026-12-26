@@ -165,7 +165,7 @@ priv fn response_json(h: net.Head, size: u64, started: f64) -> str {
 priv fn net_modes(mut c: Cdp, mut p: web.Page) {
     let hold = c.wanted(.Fetch) || !c.net.blocked.is_empty() || c.branch.playing
     sync_policy(c, mut p)
-    p.host.tools.watch.insert(c.win, (hold, c.wanted(.Network) || c.wanted(.Fetch) || !c.downloads.is_empty() || !c.userscript_requests.is_empty() || c.branch.recording))
+    p.host.tools.watch.insert(c.win, (hold, c.wanted(.Network) || c.wanted(.Fetch) || !c.downloads.is_empty() || !c.userscript_requests.is_empty() || (c.branch.recording && !c.branch.full)))
     let any_hold = false
     let bodies = false
     p.host.tools.watch.for_each { _, w => { if w.0 { any_hold = true }; if w.1 { bodies = true } } }

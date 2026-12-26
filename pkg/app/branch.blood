@@ -34,7 +34,7 @@ priv struct BranchPage {
 }
 
 /// Saved by the front at each goto or search: what a fork starts from.
-priv struct Checkpoint { cookies: str, storage: Map<str, str> }
+priv struct Checkpoint { cookies: str, storage: Map<str, str>, userscripts: Vec<Userscript> = [], userscript_values: Map<str, str> = Map.new() }
 
 priv fn tape_key(method: str, url: str, body: [u8]) -> str {
     let bare = url[..url.find("#") ?? url.len()]
@@ -77,7 +77,7 @@ priv fn tape_put(mut c: Cdp, raw: u64, hop: Option<net.Head>) {
     if c.net.reqs.get_view(raw) is .Some(rec) {
         let head: Option<net.Head> = if hop is .Some(h) { .Some(h.clone()) } else { rec.head.clone() }
         let web_url = rec.req.url.starts_with("http:") || rec.req.url.starts_with("https:")
-        if head is .Some(h) && web_url && !(rec.req.dest is .WebSocket) && h.protocol != "cache" {
+        if head is .Some(h) && web_url && !(rec.req.dest is .WebSocket) {
             let headers: Vec<net.Header> = []
             for x in h.headers { if !(x.name is "content-encoding" | "content-length" | "transfer-encoding") { headers.push(x.clone()) } }
             let body: Vec<u8> = if hop.is_some() { [] } else { std.slice.to_vec(rec.body.view_of()) }
@@ -121,7 +121,13 @@ priv fn branch_begin(mut c: Cdp, mut p: web.Page) {
 /// Keep a finished call for replay. Reads change nothing, but a wait may be what made the next step work.
 priv fn branch_record(mut c: Cdp, result: ToolResult) {
     let name = c.tools.name.clone()
-    if result.failed || c.branch.broken != "" || name is "branches" | "userscripts" { return }
+    if c.branch.broken != "" || name is "branches" | "userscripts" { return }
+    if result.failed {
+        if !tool_named(name).map({ x => x.read && name != "wait" }).unwrap_or(false) {
+            c.branch.broken = "A failed $name may have changed page state. Open the page again before forking."
+        }
+        return
+    }
     let tool = tool_named(name) ?? return
     if tool.read && name != "wait" { return }
     let m = c.tools.message.clone()
@@ -247,10 +253,13 @@ priv fn branch_open(mut f: Front, mut browser: ToolBrowser, result: ToolResult) 
         let from: view Context = f.contexts[c]
         let made = Context { id: id.clone(), cookies: mark.cookies.clone(), storage: mark.storage.clone(), names: Map.new(), downloads: from.downloads.clone(),
             proxy: from.proxy.clone(), no_proxy: from.no_proxy.clone(), grants: from.grants.clone(), browser_insecure: from.browser_insecure,
-            userscripts: from.userscripts.clone(), userscript_values: from.userscript_values.clone() }
+            userscripts: mark.userscripts.clone(), userscript_values: mark.userscript_values.clone() }
         f.contexts.push(made)
+        let .Some(n) = open_target(mut f, id.clone(), "about:blank", "") else {
+            f.contexts.retain { x => x.id != id }
+            continue
+        }
         browser.forks.push(id.clone())
-        let .Some(n) = open_target(mut f, id, "about:blank", "") else { break }
         f.targets[n].checkpoint = .Some(mark.clone())
         f.targets[n].branch = "Replaying ${steps.len()} steps"
         control(mut f, n.to_u64(), msg)

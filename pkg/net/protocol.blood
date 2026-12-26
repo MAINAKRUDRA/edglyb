@@ -5,6 +5,8 @@
 /// has one place to live.
 namespace net
 
+pub const FONT_CACHE: str = "fonts.idx"
+
 @derive(Copy, Eq, Hash, Show)
 pub struct ReqId { pub raw: u64 }
 
@@ -234,7 +236,7 @@ pub enum Event {
     Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [] }
     Cookies { id: ReqId, text: str }
     CookieList { id: ReqId, cookies: Vec<Cookie> }
-    Fonts { id: ReqId, files: Vec<FontFile>, watch: Vec<FontFile> = [], hit: bool = false }
+    Fonts { id: ReqId, files: Vec<FontFile>, watch: Vec<FontFile> = [], hit: bool = false, saved: Vec<u8> = [] }
     /// Response body bytes on the wire, before decompression and including
     /// HTTP/1 chunk framing. Inspector-only, sent just before Done.
     EncodedSize { id: ReqId, bytes: u64 }

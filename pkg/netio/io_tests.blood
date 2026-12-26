@@ -37,3 +37,26 @@ test "closing with queued requests joins without waiting for a peer" {
         assert n == 10 && std.perf.now_ns() - start < 5000000000
     }
 }
+
+test "a cold font reader serves other commands while waiting for the first index" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("font-index")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let lock = std.sys.Fs.open(tmp.join("fonts.idx.lock")?, .ReadWriteCreateNoFollow)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+        let cfg = Config { profile_dir: tmp.path(), font_dirs: [tmp.path()] }
+        let ok = with_io(cfg, { move h =>
+            let fonts = h.fresh_id()
+            let cookies = h.fresh_id()
+            h.send(.ListFonts(fonts))
+            h.send(.AllCookies(cookies))
+            let responsive = h.next(3000000000) is .Some(.CookieList { id, .. }) && id == cookies
+            h.send(.SaveCache { name: FONT_CACHE, bytes: b"index" })
+            let reused = h.next(3000000000) is .Some(.Fonts { id: got, saved, .. }) && got == fonts && saved == b"index"
+            h.close()
+            responsive && reused
+        })
+        assert ok
+    }
+}

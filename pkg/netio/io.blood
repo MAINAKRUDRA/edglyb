@@ -90,6 +90,8 @@ priv struct DnsWait { look: Lookup, fd: Vec<std.os.Fd>, live: bool }
 
 pub linear struct Io {
     config: net.Config
+    font_lock: Vec<std.os.Fd>
+    font_wait: Option<FontWait> = .None
     parked: u64 = 0
     events: std.sync.Sink<net.Event>
     bell: Option<net.Bell>
@@ -251,6 +253,7 @@ priv fn io_open(config: net.Config, events: std.sync.Sink<net.Event>, boot: std.
     }
     Io {
         config: config.clone(), events: events.share(), bell: .None, poller: move opened
+        font_lock: Vec.new_linear<std.os.Fd>()
         jobs: [], free_jobs: [], ids: Map.new()
         groups: [], group_of: std.SecureMap.with_key(sip), dirty: []
         conns: Vec.new_linear<Conn>(), free_conns: [], open: 0
@@ -287,9 +290,10 @@ priv fn refuse_all(cmds: std.sync.Channel<net.Cmd>, events: std.sync.Sink<net.Ev
     }
 }
 
-pub fn Io.close(move io: Io) needs { std.sys.Net, std.sys.Poll, std.sys.Process } {
+pub fn Io.close(move io: Io) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process } {
     for i in 0..io.conns.len_linear() { io.conn_shut(i.to_u32(), true) }
-    let Io { events, bell, poller, conns, lookups, root_checks, .. } = move io
+    let Io { events, bell, poller, conns, lookups, root_checks, font_lock, .. } = move io
+    Vec.drain_with(move font_lock, { move fd => std.sys.Fs.close_quiet(move fd) })
     Vec.drain_with(move root_checks, { move item => { let RootCheck { child, .. } = move item; child.abort() } })
     Vec.drain_with(move conns, { move c => c.discard() })
     Vec.drain_with(move lookups, { move l => { let DnsWait { fd, .. } = move l; Vec.drain_with(move fd, { move f => std.sys.Net.close_quiet(move f) }) } })
@@ -371,6 +375,7 @@ pub fn Io.emit(io: Io, move e: net.Event) {
 /// Everything whose time has come, and when to look next.
 priv fn Io.tick(mut io: Io) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } {
     io.next = std.u64.MAX
+    if io.font_wait is .Some(wait) { list_or_wait(mut io, wait) }
     for i in 0..io.jobs.len() {
         if io.jobs[i].phase is .Free { continue }
         if io.now >= io.jobs[i].end_ns { io.job_fail(i.to_u32(), .Timeout, "the request took too long"); continue }
@@ -389,7 +394,7 @@ priv fn Io.tick(mut io: Io) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.s
 priv fn Io.command(mut io: Io, move c: net.Cmd)
     needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.TlsRoots } {
     match move c {
-        .ParkPage(ticket) => park_page(mut io,ticket)
+        .ParkPage(ticket) => { io.font_wait = .None; release_font_lock(mut io); park_page(mut io,ticket) }
         .BeginPage {id,previous,config} => begin_page(mut io,id,previous,move config)
         .Start { id, req } => io.job_start(id, move req)
         .PreflightAnswer { parent, status, headers } => {
@@ -435,13 +440,11 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
             }
         }
         .LoadCache { id, name } => { let bytes = load_profile(io.config, name); io.emit(.Done { id, bytes: move bytes }) }
-        .SaveCache { name, bytes } => save_profile(io.config, name, bytes)
-        .ListFonts(id) => {
-            let w = Watch {}
-            let files = list_fonts(io.config, mut w)
-            if !w.valid { w.entries = [] }
-            io.emit(.Fonts { id, files: move files, watch: move w.entries })
+        .SaveCache { name, bytes } => {
+            save_profile(io.config, name, bytes)
+            if name == FONT_CACHE { release_font_lock(mut io) }
         }
+        .ListFonts(id) => list_or_wait(mut io, FontWait { id, until: io.now + 1_000_000_000 })
         .CheckFonts { id, files, watch } => {
             let hit = !watch.is_empty() && unchanged(watch) && unchanged(files)
             io.emit(.Fonts { id, files: move files, watch: move watch, hit })

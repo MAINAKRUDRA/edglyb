@@ -149,7 +149,7 @@ test "an incomplete font index sample gets one full read even if layout stopped 
     for late in [false, true] {
         let h = Host.offline()?
         defer h.close()
-        h.fonts_listed([net.FontFile { path: "large.ttc", size: FONT_HEAD + FONT_TAIL + 1, mtime: 0 }], [], false)
+        h.fonts_listed([net.FontFile { path: "large.ttc", size: FONT_HEAD + FONT_TAIL + 1, mtime: 0 }], [], false, b"")
         if late {
             h.deadline = 0
             h.fonts_ready()
@@ -170,7 +170,7 @@ test "late font replies cannot seed the next page's font cache" {
     let h = Host.offline()?
     defer h.close()
     let file = net.FontFile { path: "large.ttc", size: FONT_HEAD + FONT_TAIL + 1, mtime: 0, ino: 1, ctime: 1 }
-    h.fonts_listed([file.clone()], [move file], false)
+    h.fonts_listed([file.clone()], [move file], false, b"")
     h.deadline = 0
     h.fonts_ready()
     assert h.font.watch.is_empty()

@@ -60,6 +60,52 @@ priv fn save_profile(c: Config, name: str, bytes: [u8]) needs { std.sys.Fs } {
     let _ = try std.sys.Fs.write_atomic(std.path.join(c.profile_dir, name), bytes)
 }
 
+priv struct FontWait { id: ReqId, until: u64 }
+
+priv fn release_font_lock(mut io: Io) needs { std.sys.Fs } {
+    if move (try io.font_lock.pop_linear()) is .Ok(fd) { std.sys.Fs.close_quiet(move fd) }
+}
+
+/// Lock a sibling: saving the index replaces its inode. Only contention
+/// should delay layout. A missing or read-only cache remains optional.
+priv fn Io.font_busy(mut io: Io) -> bool needs { std.sys.Fs } {
+    let dir = io.config.profile_dir
+    if dir.is_empty() || !io.font_lock.is_empty_linear() { return false }
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let path = std.path.join(dir, "fonts.idx.lock")
+    let .Ok(fd) = move (try std.sys.Fs.open(path, .ReadWriteCreateNoFollow)) else { return false }
+    if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Err(e) {
+        std.sys.Fs.close_quiet(move fd)
+        return e.kind is .WouldBlock
+    }
+    io.font_lock.push_linear(move fd)
+    false
+}
+
+/// Keep servicing unrelated I/O while another worker builds the first
+/// index. Bound the wait so a stuck writer cannot stall font discovery.
+priv fn list_or_wait(mut io: Io, wait: FontWait) needs { std.sys.Fs } {
+    let saved = load_profile(io.config, FONT_CACHE)
+    if saved.is_empty() && io.now < wait.until {
+        if io.font_busy() {
+            io.font_wait = .Some(wait.clone())
+            io.soon(io.now + 10_000_000)
+            return
+        }
+        // A writer may have finished between the miss and the lock.
+        if !io.font_lock.is_empty_linear() {
+            saved = load_profile(io.config, FONT_CACHE)
+            if !saved.is_empty() { release_font_lock(mut io) }
+        }
+    }
+    io.font_wait = .None
+    let w = Watch {}
+    let files = list_fonts(io.config, mut w)
+    if files.is_empty() { release_font_lock(mut io) }
+    if !w.valid { w.entries = [] }
+    io.emit(.Fonts { id: wait.id, files: move files, watch: move w.entries, saved: move saved })
+}
+
 /// Retain the discovery inputs, not just the resulting files. Directory
 /// identity/ctime catches additions and replacements. Missing paths are
 /// negative probes. Never reuse a partial scan or an ambiguous timestamp.

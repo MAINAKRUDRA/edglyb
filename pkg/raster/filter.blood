@@ -185,9 +185,13 @@ priv struct Blur {
     wide: u64
 }
 
-priv fn blur_plan(n: u64, sigma: f32) -> Blur {
+priv fn blur_plan(n: u64, sigma: f32, with_line: bool = true) -> Blur {
     let s = clamp32(sigma, 0.0, 682.0)
-    let g = Blur { src: Vec.filled(n, 0.0), tmp: Vec.filled(n, 0.0), weights: [], r: 0, wide: 0 }
+    let g = Blur {
+        src: if with_line { Vec.filled(n, 0.0) } else { [] }
+        tmp: if with_line { Vec.filled(n, 0.0) } else { [] }
+        weights: [], r: 0, wide: 0
+    }
     if s >= 2.0 {
         // Variance of a discrete box of radius r is r(r+1)/3.
         let r = ((s * s + 0.25).sqrt() - 0.5).floor()
@@ -403,8 +407,9 @@ priv fn blur_region(mut d:[u8], w:u64, h:u64, channels:u64, sx:f32, sy:f32, acti
     let b = std.num.min(h,active.3+ry)
     if sx > 0.0 {
         let n = r - l
-        let g = blur_plan(n,sx)
-        if channels == 4 && n > 0 && n <= 16384 {
+        let use_row_4 = channels == 4 && n > 0 && n <= 16384
+        let g = blur_plan(n, sx, !use_row_4)
+        if use_row_4 {
             let src = Vec.filled(n * 4, 0.0f32)
             let tmp = Vec.filled(n * 4, 0.0f32)
             for y in active.1..active.3 {
@@ -418,10 +423,12 @@ priv fn blur_region(mut d:[u8], w:u64, h:u64, channels:u64, sx:f32, sy:f32, acti
     }
     if sy > 0.0 {
         let n = b - t
-        let g = blur_plan(n,sy)
         let x = l * channels
         let x_end = r * channels
-        if n > 0 && n <= 16384 && x_end - x >= 16 {
+        let use_strip = n > 0 && n <= 16384 && x_end - x >= 16
+        let need_tail = !use_strip || (x_end - x) % 16 != 0
+        let g = blur_plan(n, sy, need_tail)
+        if use_strip {
             let src = Vec.filled(n * 16, 0.0f32)
             let tmp = Vec.filled(n * 16, 0.0f32)
             while x + 16 <= x_end {

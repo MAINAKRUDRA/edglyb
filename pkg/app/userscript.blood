@@ -581,11 +581,22 @@ priv fn userscript_store(mut c: Cdp, mut p: web.Page, _doc: u32, world: str, v: 
 }
 
 /// `@connect` as Tampermonkey reads it: a host and its subdomains, `self`, `localhost` or `*`.
+priv fn userscript_host(host: str) -> str {
+    let h = host.trim()
+    if h.starts_with("[") {
+        let end = h.find("]") ?? return lower_ascii(h)
+        return lower_ascii(h[1..end])
+    }
+    let colon = h.rfind(":") ?? return lower_ascii(h)
+    if h[..colon].contains(":") { return lower_ascii(h) }
+    lower_ascii(h[..colon])
+}
+
 priv fn userscript_reaches(connects: Vec<str>, host: str, page: str) -> bool {
-    let h = lower_ascii(host)
+    let h = userscript_host(host)
     for c in connects {
         if c == "*" || c == h || h.ends_with(".$c") { return true }
-        if c == "self" && h == lower_ascii(page) { return true }
+        if c == "self" && h == userscript_host(page) { return true }
         if c == "localhost" && is_loopback_name(h) { return true }
     }
     false

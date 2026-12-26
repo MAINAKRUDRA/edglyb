@@ -104,6 +104,18 @@ try {
   await session.send('Blood.checkpoint');
   await restore();
   assert.equal(await page.evaluate(() => item()), 'after');
+
+  // A page without scripts has no heap until something asks for one.
+  const plain = await browser.newPage();
+  const ps = await plain.context().newCDPSession(plain);
+  await plain.route('http://localhost/plain', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<input id=i value=init>' }),
+  );
+  await plain.goto('http://localhost/plain');
+  await ps.send('Blood.checkpoint');
+  await ps.send('Blood.begin');
+  await assert.rejects(ps.send('Blood.checkpoint'), /\(observation\)/);
+  await ps.send('Blood.end');
 } finally {
   await browser.close();
 }

@@ -3,17 +3,38 @@ namespace web
 /// Restrict snapshots to a single settled document with no outstanding
 /// external work. Never fork the multithreaded page process or copy an IO
 /// handle. The browser context and effects outside the page stay live.
-pub fn Page.checkpoint_ready(p: Page) -> bool {
+/// A document without scripts has no heap until something asks for one.
+/// Make it now, as a Runtime command would, so the page can be copied.
+pub fn Page.prepare_checkpoint(mut p: Page) {
+    if p.top == 0 && p.host.at == 0 && p.host.documents() == 1 && p.runtimes.is_empty_linear() {
+        if p.open_heap(0) is .Some(h) { p.close_heap(h) }
+    }
+}
+
+pub fn Page.checkpoint_ready(p: Page) -> bool { p.checkpoint_blocker() == "" }
+
+/// Why the page cannot be copied now, or "" when it can.
+pub fn Page.checkpoint_blocker(p: Page) -> str {
     let h: view Host = p.host
-    if p.top != 0 || h.at != 0 || h.documents() != 1 || !p.active.is_empty_linear() ||
-        h.unsettled || h.closing || h.active != 0 || h.view.pending != 0 ||
-        !(h.view.phase is .Complete) || !h.loads.is_empty() || !h.bound.is_empty() ||
-        !h.backlog.is_empty() || !h.scheduler.micro.is_empty() || !h.tops.is_empty() ||
-        !h.platform.workers.is_empty() || !h.services.registrations.is_empty() ||
-        !h.network.persistent.is_empty() || h.awaited.is_some() ||
-        h.doc.nodes.len() > 100_000 || p.runtimes.len_linear() != 1 { return false }
+    if p.top != 0 || h.at != 0 || h.documents() != 1 || !h.tops.is_empty() { return "more than one document" }
+    if !p.active.is_empty_linear() || h.active != 0 || h.awaited.is_some() { return "a script is running" }
+    if h.unsettled { return "unsettled" }
+    if h.closing { return "closing" }
+    if h.view.pending != 0 { return "view pending" }
+    if !(h.view.phase is .Complete) { return "document not complete" }
+    if !h.loads.is_empty() { return "pending loads" }
+    if !h.bound.is_empty() { return "bound" }
+    if !h.backlog.is_empty() { return "backlog" }
+    if !h.scheduler.micro.is_empty() { return "pending microtasks" }
+    if !h.platform.workers.is_empty() || !h.services.registrations.is_empty() { return "workers" }
+    if !h.network.persistent.is_empty() { return "open connections" }
+    if h.doc.nodes.len() > 100_000 { return "document too large" }
+    if p.runtimes.len_linear() != 1 { return "more than one heap" }
     let rt: view js.Runtime = p.runtimes[0]
-    rt.peer_heaps.is_empty_linear() && rt.frames.is_empty() && !rt.out_of_memory && rt.live_bytes + rt.metadata_bytes < 64 * 1024 * 1024
+    if !rt.peer_heaps.is_empty_linear() { return "peer heaps" }
+    if !rt.frames.is_empty() { return "script frames" }
+    if rt.out_of_memory || rt.live_bytes + rt.metadata_bytes >= 64 * 1024 * 1024 { return "heap too large" }
+    ""
 }
 
 priv fn copy_document(move source: Host, move heap: js.Runtime, since: u64, move host: Host, move dummy: Host, mut p: Page, restore: bool) {

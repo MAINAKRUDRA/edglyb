@@ -22,9 +22,14 @@ priv fn checkpoint_command(mut c: Cdp, mut p: web.Page, session: u32, method: st
     if c.saved_checkpoint is .Some(saved) && saved.owner != session {
         fail cdp_fail("Another session owns this checkpoint")
     }
-    if c.home != 0 || !c.lead || c.frames.is_empty() || c.nav.is_some() ||
-        !c.waits.is_empty() || p.host.observe || !p.checkpoint_ready() {
-        fail cdp_fail("A checkpoint needs one idle document without pending work or observation")
+    if method == "Blood.checkpoint" && c.home == 0 && c.lead && c.nav.is_none() { p.prepare_checkpoint() }
+    let why = if c.home != 0 || !c.lead || c.frames.is_empty() { "not the top page" }
+        else if c.nav.is_some() { "navigation" }
+        else if !c.waits.is_empty() { "awaited promise" }
+        else if p.host.observe { "observation" }
+        else { p.checkpoint_blocker() }
+    if why != "" {
+        fail cdp_fail("A checkpoint needs one idle document without pending work or observation ($why)")
     }
     if method == "Blood.checkpoint" {
         c.saved_checkpoint = .None
@@ -59,3 +64,4 @@ priv fn checkpoint_command(mut c: Cdp, mut p: web.Page, session: u32, method: st
     else { fail unknown(method) }
     "{}"
 }
+

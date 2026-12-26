@@ -179,10 +179,10 @@ await c.detach()
   A different document, new execution world, workers or pending external
   work can prevent restore. An IndexedDB commit, deletion or incoming database
   update invalidates the saved checkpoint. Take a new checkpoint after the
-  change. Detach to release the slot. Use fresh locators
-  after restore. Network effects, cookies, persistent storage, elapsed time
-  and changes on a server are outside the checkpoint. Never use restore to
-  undo a transaction.
+  change. Detach to release the slot. Use fresh locators after restore. An
+  error names what prevents a checkpoint. Network effects, cookies,
+  persistent storage, elapsed time and changes on a server are outside the
+  checkpoint. Never use restore to undo a transaction.
 
 Run `node tests/cdp/observation.mjs BIN` and `node tests/cdp/checkpoint.mjs BIN`
 with Playwright Core installed to print the evidence from local fixtures.

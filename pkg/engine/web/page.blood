@@ -207,6 +207,8 @@ pub fn Page.set_content(mut p: Page, text: str, url: str) -> Loaded {
     p.host.view.arrival = .Auto
     if p.host.view.phase is .Empty { journal_begin(mut p.host, p.host.at, place, .None) } else { restart_window(mut p, place) }
     p.host.set_content(text, place)
+    // Always preloads need their heap before parsing can dispatch DOM events.
+    always_heaps(mut p)
     let _ = script_tasks(mut p)
     p.loaded()
 }

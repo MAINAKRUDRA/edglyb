@@ -179,6 +179,10 @@ pub struct View {
     /// `allow-top-navigation`.
     boxed: bool = false
     no_top: bool = false
+    /// Also refuses top-level navigation when the user activated the page.
+    no_top_active: bool = false
+    no_forms: bool = false
+    no_modals: bool = false
     pub opaque_origin: bool = false
     pub context: u32 = NO_SLOT
     /// Of a popup's blank document: the document that opened it, whose origin it has.
@@ -420,6 +424,8 @@ pub linear struct Host {
     pub o: PageOptions
     /// Index of the document now in `doc` and `view`: 0 is the page itself, others are frames.
     pub at: u32
+    /// Document a peer call came from while it runs in another frame's heap; `NO_SLOT` normally.
+    pub nav_from: u32 = NO_SLOT
     /// Every other document, by index. The entry at `at` holds nothing of use.
     priv parked: Vec<Parked>
     /// Windows of this process, once there is more than the page itself: win_popup.blood.

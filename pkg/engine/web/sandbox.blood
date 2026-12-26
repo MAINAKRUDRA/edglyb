@@ -1,0 +1,74 @@
+/// Sandbox restrictions from an `<iframe sandbox>` attribute or a CSP `sandbox` directive.
+/// A descendant can only add restrictions, never relax what an enclosing document imposed.
+namespace web
+
+/// Apply the sandbox tokens of a frame owner to a new document view.
+pub fn sandbox_frame(mut v: View, parent: View, boxed: bool, flags: str) {
+    v.sandbox_scripts = parent.sandbox_scripts || (boxed && !has_word(flags, "allow-scripts"))
+    v.boxed = parent.boxed || boxed
+    v.no_top = parent.no_top || (boxed && !has_word(flags, "allow-top-navigation"))
+    v.no_top_active = parent.no_top_active || (boxed && !has_word(flags, "allow-top-navigation") && !has_word(flags, "allow-top-navigation-by-user-activation"))
+    v.opaque_origin = parent.opaque_origin || (boxed && !has_word(flags, "allow-same-origin"))
+    v.no_popups = parent.no_popups || (boxed && !has_word(flags, "allow-popups"))
+    v.free_popups = (parent.free_popups || (!parent.opaque_origin && !parent.sandbox_scripts && !parent.no_popups))
+        && (if boxed { has_word(flags, "allow-popups-to-escape-sandbox") } else { parent.free_popups })
+    v.no_forms = parent.no_forms || (boxed && !has_word(flags, "allow-forms"))
+    v.no_modals = parent.no_modals || (boxed && !has_word(flags, "allow-modals"))
+}
+
+/// Apply one CSP `sandbox` directive to an already existing document. Multiple directives
+/// add their restrictions together, and an attribute's restrictions already on the view stay.
+pub fn sandbox_csp(mut v: View, flags: str) {
+    let was_boxed = v.boxed
+    v.boxed = true
+    v.sandbox_scripts = v.sandbox_scripts || !has_word(flags, "allow-scripts")
+    v.no_top = v.no_top || !has_word(flags, "allow-top-navigation")
+    v.no_top_active = v.no_top_active || (!has_word(flags, "allow-top-navigation") && !has_word(flags, "allow-top-navigation-by-user-activation"))
+    v.opaque_origin = v.opaque_origin || !has_word(flags, "allow-same-origin")
+    v.no_popups = v.no_popups || !has_word(flags, "allow-popups")
+    if !was_boxed { v.free_popups = has_word(flags, "allow-popups-to-escape-sandbox") }
+    v.no_forms = v.no_forms || !has_word(flags, "allow-forms")
+    v.no_modals = v.no_modals || !has_word(flags, "allow-modals")
+}
+
+/// The document whose script initiated the operation now running, if a peer call entered
+/// another frame's heap; otherwise the current document.
+pub fn Host.nav_source(h: Host) -> u32 {
+    if h.nav_from != NO_SLOT && h.nav_from < h.documents() && !frame_view(h, h.nav_from).retired { h.nav_from } else { h.at }
+}
+
+priv fn nested_within(h: Host, doc: u32, ancestor: u32) -> bool {
+    let d = doc
+    for _i in 0..MAX_FRAME_DEPTH {
+        let p = frame_view(h, d).parent
+        if p == NO_SLOT || p == d { return false }
+        if p == ancestor { return true }
+        d = p
+    }
+    false
+}
+
+/// Whether `source` is allowed by its active sandbox to navigate the browsing context of `target`.
+/// A sandboxed document may always navigate itself and its descendants. Other navigation needs
+/// `allow-top-navigation` (and a target that is top-level); a frame with only
+/// `allow-top-navigation-by-user-activation` needs a transient user activation first.
+pub fn may_navigate_target(mut h: Host, source: u32, target: u32) -> bool {
+    if source >= h.documents() || target >= h.documents() { return true }
+    if source == target { return true }
+    let v: view View = frame_view(h, source)
+    if !v.boxed { return true }
+    if nested_within(h, target, source) { return true }
+    if frame_view(h, target).parent == NO_SLOT {
+        if v.no_top_active {
+            h.note("Blocked top-level navigation from a sandboxed frame: allow-top-navigation is not set")
+            return false
+        }
+        if v.no_top && !user_active(h) {
+            h.note("Blocked top-level navigation from a sandboxed frame without user activation")
+            return false
+        }
+        return true
+    }
+    h.note("Blocked navigation from a sandboxed frame to another browsing context")
+    false
+}

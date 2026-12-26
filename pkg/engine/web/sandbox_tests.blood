@@ -1,0 +1,88 @@
+/// Sandbox restrictions from iframe attributes and CSP directives: forms, modals,
+/// top-level navigation and the restriction flags descendants inherit.
+namespace web
+
+priv fn first_frame(h: Host) -> u32 {
+    let k = h.view.frames.keys_view()[0]
+    h.view.frames.lookup(k) ?? 0
+}
+
+priv fn sandbox_page(markup: str) -> Page fails { std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    let _ = p.set_content("<!doctype html><body>$markup</body>", "https://events.test/page")
+    let _ = try p.wait(.Load, 1000)
+    move p
+}
+
+test "sandbox flags come from the attribute and descendants cannot relax them" {
+    let p = sandbox_page("<iframe id=f sandbox='allow-scripts allow-same-origin' srcdoc='<p>x'></iframe>")?
+    defer p.close()
+    let child = first_frame(p.host)
+    let v: view View = frame_view(p.host, child)
+    assert v.boxed && v.no_forms && v.no_modals && v.no_top && v.no_top_active && !v.sandbox_scripts && !v.opaque_origin
+
+    let parent = View.new(PageOptions {}, base.Size { w: 100.0, h: 100.0 })
+    sandbox_frame(mut parent, View.new(PageOptions {}, base.Size { w: 100.0, h: 100.0 }), true, "allow-scripts allow-forms allow-modals allow-top-navigation")
+    assert !parent.no_forms && !parent.no_modals && !parent.no_top && !parent.no_top_active
+    let childv = View.new(PageOptions {}, base.Size { w: 100.0, h: 100.0 })
+    sandbox_frame(mut childv, parent, true, "allow-scripts allow-forms allow-modals allow-top-navigation")
+    assert !childv.no_forms
+    let stricter = View.new(PageOptions {}, base.Size { w: 100.0, h: 100.0 })
+    sandbox_frame(mut stricter, parent, true, "allow-scripts")
+    assert stricter.no_forms && stricter.no_modals && stricter.no_top && stricter.no_top_active
+    let relaxed = View.new(PageOptions {}, base.Size { w: 100.0, h: 100.0 })
+    sandbox_frame(mut relaxed, stricter, true, "allow-scripts allow-forms allow-modals allow-top-navigation")
+    assert relaxed.no_forms && relaxed.no_modals && relaxed.no_top && relaxed.no_top_active
+}
+
+test "sandbox allows top-level navigation only with its token, or with activation" {
+    let p = sandbox_page("<iframe id=f sandbox='allow-scripts' srcdoc='<p>x'></iframe>")?
+    defer p.close()
+    let child = first_frame(p.host)
+    let top = p.host.at
+    assert !may_navigate_target(mut p.host, child, top)
+
+    let q = sandbox_page("<iframe id=f sandbox='allow-scripts allow-top-navigation' srcdoc='<p>x'></iframe>")?
+    defer q.close()
+    let c2 = first_frame(q.host)
+    assert may_navigate_target(mut q.host, c2, q.host.at)
+    // A sandboxed frame may always navigate itself.
+    assert may_navigate_target(mut p.host, child, child)
+
+    let r = sandbox_page("<iframe id=f sandbox='allow-scripts allow-top-navigation-by-user-activation' srcdoc='<p>x'></iframe>")?
+    defer r.close()
+    let c3 = first_frame(r.host)
+    assert !may_navigate_target(mut r.host, c3, r.host.at)
+    r.user_gesture()
+    assert may_navigate_target(mut r.host, c3, r.host.at)
+}
+
+test "sandboxed forms and modals are blocked unless allowed, dialog methods still close" {
+    let p = sandbox_page("<iframe id=f sandbox='allow-scripts allow-same-origin' srcdoc=\"<form id=g action='/go'><button id=b>go</button></form><dialog id=d open><form id=h method=dialog><button id=hb value=no>close</button></form></dialog>\"></iframe>")?
+    defer p.close()
+    p.host.platform.confirm_answer = true
+    p.host.platform.prompt_answer = .Some("yes")
+    let got = p.evaluate("var w=f.contentWindow, n=0; w.g.addEventListener('submit', e=>{n++; e.preventDefault()}); w.g.querySelector('#b').click(); w.g.submit(); var modal=[w.confirm('x'), w.prompt('x')].join(); w.h.querySelector('#hb').click(); [n, modal, w.d.open].join('|')")?
+    assert got == "\"0|false,|false\""
+    let q = sandbox_page("<iframe id=f sandbox='allow-scripts allow-same-origin allow-forms allow-modals' srcdoc=\"<form id=g action='/go'><button id=b>go</button></form>\"></iframe>")?
+    defer q.close()
+    q.host.platform.confirm_answer = true
+    let got2 = q.evaluate("var w=f.contentWindow, n=0; w.g.addEventListener('submit', e=>{n++; e.preventDefault()}); w.g.querySelector('#b').click(); [n, w.confirm('x')].join('|')")?
+    assert got2 == "\"1|true\""
+}
+
+test "CSP sandbox sets the same flags and inherits them to child frames" {
+    let p = sandbox_page("<iframe id=f srcdoc='<p>x'></iframe>")?
+    defer p.close()
+    let child = first_frame(p.host)
+    p.host.enter(child)
+    let head = net.Head { status: 200, status_text: "OK", url: "https://events.test/frame", redirected: false, headers: [net.Header { name: "content-security-policy", value: "sandbox allow-scripts allow-forms" }], protocol: "http/1.1" }
+    csp_document(mut p.host, head)
+    assert p.host.view.boxed && p.host.view.no_modals && p.host.view.no_top && p.host.view.no_top_active && !p.host.view.no_forms && !p.host.view.sandbox_scripts
+    let top = 0
+    assert !may_navigate_target(mut p.host, child, top)
+    let v = View.new(PageOptions {}, base.Size { w: 100.0, h: 100.0 })
+    sandbox_frame(mut v, p.host.view, false, "")
+    assert v.no_top && v.no_modals && v.boxed && !v.no_forms
+    p.host.enter(top)
+}

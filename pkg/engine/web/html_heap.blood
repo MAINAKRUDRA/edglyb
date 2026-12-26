@@ -101,7 +101,7 @@ priv fn peer_switch(mut rt: js.Runtime, doc: u32, pos: u32) {
 
 @derive(Copy)
 /// `depth`: what the entered heap had counted. Meanwhile it goes on from the caller's count, as they share the stack.
-priv struct ReturnTo { doc: u32, pos: u32, depth: u32 }
+priv struct ReturnTo { doc: u32, pos: u32, depth: u32, nav_from: u32 }
 
 /// In calls through natives: see `js.Runtime.native_limit`. tests/smoke/depth.mjs measures whether it is enough.
 priv const CROSSING: u32 = 1
@@ -130,6 +130,8 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
         fail rt.type_error("Inactive frame")
     }
     let doc = rt.host.at
+    let nav_from = rt.host.nav_from
+    rt.host.nav_from = doc
     rt.host.html_api.bridge.depth += 1
     let depth = rt.depth
     peer_switch(mut rt, target, pos)
@@ -137,7 +139,7 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
     rt.no_gc += 1
     if fresh { initialize_realm(mut rt) }
     rt.set_deadline(rt.host.deadline)
-    ReturnTo { doc, pos, depth: own }
+    ReturnTo { doc, pos, depth: own, nav_from }
 }
 priv fn peer_leave(mut rt: js.Runtime, back: ReturnTo) {
     ask_frame(mut rt)
@@ -146,6 +148,7 @@ priv fn peer_leave(mut rt: js.Runtime, back: ReturnTo) {
     if rt.next_job < rt.jobs.len() && rt.host.html_api.bridge.depth == 1 { rt.host.schedule(.Details, NO_SLOT, 0, false) }
     rt.depth = back.depth
     peer_switch(mut rt, back.doc, back.pos)
+    rt.host.nav_from = back.nav_from
     rt.host.html_api.bridge.depth -= 1
 }
 

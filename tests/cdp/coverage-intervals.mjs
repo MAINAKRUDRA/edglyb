@@ -119,8 +119,17 @@ render(1);var it=steps();it.next();
     const workerPageSession = (await c.send('Target.attachToTarget', { targetId: workerPageId, flatten: true })).sessionId;
     const workerPage = (method, params) => c.send(method, params, workerPageSession);
     await workerPage('Page.enable');
+    // A local page can finish loading before the navigate response arrives.
+    const workerLoaded = new Promise(resolve => {
+      const onLoad = event => {
+        if (event.method !== 'Page.loadEventFired' || event.sessionId !== workerPageSession) return;
+        c.listeners.delete(onLoad);
+        resolve();
+      };
+      c.listeners.add(onLoad);
+    });
     await workerPage('Page.navigate', { url: server.base + '/sw-app/' });
-    await new Promise(resolve => c.listeners.add(event => { if (event.method === 'Page.loadEventFired' && event.sessionId === workerPageSession) resolve(); }));
+    await workerLoaded;
     await workerPage('Runtime.evaluate', { expression: "navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready)", awaitPromise: true });
     const { targetInfos } = await c.send('Target.getTargets');
     const sw = targetInfos.find(t => t.type === 'service_worker');

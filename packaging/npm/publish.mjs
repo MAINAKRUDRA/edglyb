@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -10,8 +11,11 @@ const launcher = '@context-dot-dev/blood-browser';
 // Verify the new platform first so a missing trusted publisher cannot leave a partial Unix release.
 const packages = ['-win32-x64', '-linux-x64', '-linux-arm64', '-darwin-arm64', ''].map(suffix => launcher + suffix);
 
-async function metadata(name) {
-  const res = await fetch(registry + name.replaceAll('/', '%2f'), {
+// registry.npmjs.org's CDN ignores a no-cache request header and serves packuments up to 300 seconds old, longer
+// than the wait after publishing. A query it has not seen goes to the registry itself.
+let reads = 0;
+export async function metadata(name, from = registry) {
+  const res = await fetch(from + name.replaceAll('/', '%2f') + '?fresh=' + Date.now() + '-' + reads++, {
     headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(15000),
   });
   // A package with a new trusted publisher may not have any versions yet.
@@ -20,9 +24,11 @@ async function metadata(name) {
   return res.json();
 }
 
-function publish(file) {
-  execFileSync('npm', ['publish', file, '--registry', registry, '--access', 'public', '--tag', 'latest',
-    '--ignore-scripts', '--provenance'], { stdio: 'inherit' });
+// npm reads a bare "npm/<file>.tgz" as the GitHub repository npm/<file>.tgz. An absolute path is always a local tarball.
+// Tests pass a local registry and --dry-run; publishing uses the defaults.
+export function publish(file, { to = registry, extra = [] } = {}) {
+  execFileSync('npm', ['publish', path.resolve(file), '--registry', to, '--access', 'public', '--tag', 'latest',
+    '--ignore-scripts', '--provenance', ...extra], { stdio: 'inherit' });
 }
 
 export async function publishAll(version, read = metadata, upload = publish) {

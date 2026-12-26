@@ -691,6 +691,12 @@ priv fn userscript_data(mut c: Cdp, mut p: web.Page, raw: u64, bytes: [u8], last
     }
     if large { userscript_answer(mut c, mut p, r.doc, r.world, r.n, "{\"error\":\"Response larger than 8 MiB\"}"); return true }
     let body = r.body.view_of()
+    // GM consumes the response before net_notes records ordinary requests.
+    // Save its complete payload once, before the callback can start more work.
+    if c.branch.recording && !c.branch.full && !c.branch.served.contains(raw) {
+        if !body.is_empty() { body_came(mut c, raw, std.slice.to_vec(body)) }
+        tape_put(mut c, mut p, raw, .None)
+    }
     let text = std.text.from_utf8_lossy(body)
     let data = if r.binary { std.enc.base64_str(body, .Standard) } else { "" }
     userscript_answer(mut c, mut p, r.doc, r.world, r.n, "{\"status\":${r.status},\"statusText\":${q(r.status_text)},\"finalUrl\":${q(r.url)},\"headers\":${q(r.headers)},\"type\":${q(r.mime)},\"text\":${q(text)},\"data\":${q(data)}}")

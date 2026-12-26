@@ -108,7 +108,7 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
     if name == "userscripts" {
         let c = find_context(f,ctx) ?? return .Some(tool_bad("Browser closed. Open a new one."))
         if userscript_tool(mut f,c,action,args,!browser.masks.is_empty(),mut draft) is .Some(r) {
-            if action is "add" | "remove" { for i in 0..f.targets.len() { if f.targets[i].live && f.targets[i].ctx == ctx { f.targets[i].checkpoint = .None } } }
+            if !r.failed && (action is "add" | "remove") { for i in 0..f.targets.len() { if f.targets[i].live && f.targets[i].ctx == ctx { f.targets[i].checkpoint = .None } } }
             return .Some(r)
         }
     }

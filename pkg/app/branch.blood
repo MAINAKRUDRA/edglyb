@@ -63,16 +63,22 @@ priv fn tape_pick(tape: [TapeEntry], key: str, path: str) -> Option<u64> {
     .None
 }
 
-priv fn tape_add(mut b: BranchPage, move e: TapeEntry) -> bool {
+priv fn tape_add(mut b: BranchPage, move e: TapeEntry) {
     let size = e.body.len() + 512
-    if b.full || b.tape.len() >= TAPE_ENTRIES || b.tape_bytes + size > TAPE_BYTES { b.full = true; return true }
+    if b.full || b.tape.len() >= TAPE_ENTRIES || b.tape_bytes + size > TAPE_BYTES { b.full = true; return }
     b.tape_bytes += size
     b.tape.push(move e)
-    false
+}
+
+/// Stop retaining bodies for this journal as soon as the tape reaches capacity.
+priv fn tape_record(mut c: Cdp, mut p: web.Page, move e: TapeEntry) {
+    if !c.branch.recording || c.branch.full { return }
+    tape_add(mut c.branch, move e)
+    if c.branch.full { net_modes(mut c, mut p) }
 }
 
 /// Keep what request `raw` got: the redirect `hop`, or its whole response.
-priv fn tape_put(mut c: Cdp, raw: u64, hop: Option<net.Head>) {
+priv fn tape_put(mut c: Cdp, mut p: web.Page, raw: u64, hop: Option<net.Head>) {
     if !c.branch.recording || c.branch.full || c.branch.served.contains(raw) { return }
     let entry: Option<TapeEntry> = .None
     if c.net.reqs.get_view(raw) is .Some(rec) {
@@ -86,7 +92,7 @@ priv fn tape_put(mut c: Cdp, raw: u64, hop: Option<net.Head>) {
                 status: h.status, text: h.status_text.clone(), headers, body })
         }
     }
-    if entry is .Some(e) { tape_add(mut c.branch, e.clone()) }
+    if entry is .Some(e) { tape_record(mut c, mut p, e.clone()) }
 }
 
 /// Answer a held request from the tape. False: nothing was recorded for it.
@@ -99,7 +105,7 @@ priv fn tape_answer(mut c: Cdp, mut p: web.Page, id: net.ReqId, req: net.Request
     let e = c.branch.source[at].clone()
     c.branch.source[at].used = true
     let _ = c.branch.served.insert(id.raw)
-    if c.branch.recording { tape_add(mut c.branch, e.clone()) }
+    if c.branch.recording && !c.branch.full { tape_record(mut c, mut p, e.clone()) }
     if can_auth(req) {
         for h in e.headers { if h.name == "set-cookie" { p.host.io.send(.PutCookies([(req.url.clone(), h.value.clone())])) } }
     }
@@ -116,7 +122,8 @@ priv fn branch_begin(mut c: Cdp, mut p: web.Page) {
     c.branch.tape_bytes = 0
     c.branch.full = false
     c.branch.served = Set.new()
-    if !c.branch.recording { c.branch.recording = true; net_modes(mut c, mut p) }
+    c.branch.recording = true
+    net_modes(mut c, mut p)
 }
 
 /// Keep a finished call for replay. Reads change nothing, but a wait may be what made the next step work.

@@ -24,6 +24,10 @@ const server = createServer((req, res) => {
   } else if (key === 'GET /shop') {
     res.writeHead(200, {'Content-Type': 'text/html', 'Set-Cookie': 'session=s1; Path=/'});
     res.end(shop);
+  } else if (key === 'POST /gm') {
+    res.writeHead(200, {'Content-Type': 'text/plain'});
+    res.write('saved-');
+    res.end(String(hits[key]));
   } else if (key === 'POST /cart') {
     cart += 1;
     res.writeHead(200, {'Content-Type': 'application/json'});
@@ -137,15 +141,41 @@ try {
 
 
   // Checkpoint userscript values are restored before replay, so load-time increments do not double.
-  const counterScript = `// ==UserScript==\n// @name Fork counter\n// @match ${site}/state\n// @grant GM_setValue\n// @grant GM_getValue\n// ==/UserScript==\nconst n = (GM_getValue('count', 0) || 0) + 1; GM_setValue('count', n); document.documentElement.dataset.count = n;`;
-  await ok('userscripts', {action: 'add', source: counterScript});
+  const counterScript = `// ==UserScript==
+// @name Fork counter
+// @match ${site}/state
+// @grant GM_setValue
+// @grant GM_getValue
+// @grant GM_xmlhttpRequest
+// @connect 127.0.0.1
+// ==/UserScript==
+const n = (GM_getValue('count', 0) || 0) + 1;
+GM_setValue('count', n);
+document.documentElement.dataset.count = n;
+GM_xmlhttpRequest({method: 'POST', url: '${site}/gm', data: 'update',
+  onload: r => { document.documentElement.dataset.saved = r.responseText; }});
+`;
+  const installed = await ok('userscripts', {action: 'add', source: counterScript});
+  const scriptId = installed.match(/Installed (u[0-9a-f]+)/)[1];
+  const stale = await call('branches', {action: 'fork', count: 1});
+  assert.equal(stale.failed, true, 'adding a script invalidates the previous checkpoint');
+  assert.match(stale.text, /goto or search/);
   await ok('goto', {url: `${site}/state`});
   assert.equal(await value('document.title'), 'State');
+  const saved = 'document.documentElement.dataset.saved ?? null';
+  assert.equal(await until(saved, 'saved-1'), 'saved-1');
+  assert.equal(hits['POST /gm'], 1);
   const scriptFork = await ok('branches', {action: 'fork', count: 1});
   const scriptForkId = scriptFork.match(/^- ([0-9A-F]{32})$/m)[1];
   await switchTo(scriptForkId);
   assert.equal(await value('document.documentElement.dataset.count'), '1', 'fork restored userscript values from the checkpoint before replay');
-  // Continue from this live fork; the original main context was closed by keep.
+  assert.equal(await until(saved, 'saved-1'), 'saved-1', 'replay returns all GM response bytes');
+  assert.equal(hits['POST /gm'], 1, 'a fork must not repeat a GM POST');
+  await ok('userscripts', {action: 'remove', id: scriptId});
+  const removed = await call('branches', {action: 'fork', count: 1});
+  assert.equal(removed.failed, true, 'removing a script invalidates its checkpoint');
+  assert.match(removed.text, /goto or search/);
+  console.log('branches: script changes invalidate checkpoints and GM POST replays once passed');
 
   // A cookie clear cannot be silently omitted by a fork replay.
   await ok('goto', {url: `${site}/shop`});

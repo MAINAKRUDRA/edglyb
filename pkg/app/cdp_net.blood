@@ -227,7 +227,7 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) {
     let notes = take_notes(c, mut p)
     for note in move notes {
         match move note {
-            .Hop { id, head } => { tape_put(mut c, id.raw, .Some(head.clone())); record_redirect(mut c, id, head) }
+            .Hop { id, head } => { tape_put(mut c, mut p, id.raw, .Some(head.clone())); record_redirect(mut c, id, head) }
             .ProxyPrompt { id, challenge } => proxy_prompt(mut c, mut p, id, challenge)
             .Pause(id) => response_pause(mut c, mut p, id)
             .Buffered(id) => answer_reads(mut c, p, id.raw)
@@ -246,16 +246,14 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) {
                     finish_frame_request(mut c, mut p, id, .Some(head.clone()))
                 }
             }
-            .Data { id, bytes, .. } => if c.branch.recording && c.userscript_requests.any({ r => r.raw == id.raw && !r.install }) { body_came(mut c, id.raw, bytes.clone()) }
-                if userscript_data(mut c, mut p, id.raw, bytes, false) || download_data(mut c, mut p, id.raw, bytes, false, false) {} else { body_came(mut c, id.raw, move bytes) }
+            .Data { id, bytes, .. } => if userscript_data(mut c, mut p, id.raw, bytes, false) || download_data(mut c, mut p, id.raw, bytes, false, false) {} else { body_came(mut c, id.raw, move bytes) }
             .Done { id, bytes, .. } => {
                 // A synthetic 3xx can enqueue Head and Done together.
                 // Its terminal event belongs to the final hop, not this one.
                 if c.nav is .Some(next) && next.req != id.raw && c.net.reqs.get_view(id.raw) is .Some(previous) && previous.id == next.loader { continue }
-                if c.branch.recording && c.userscript_requests.any({ r => r.raw == id.raw && !r.install }) { body_came(mut c, id.raw, bytes.clone()) }
-                if userscript_data(mut c, mut p, id.raw, bytes, true) || download_data(mut c, mut p, id.raw, bytes, true, false) { tape_put(mut c, id.raw, .None); request_done(mut c, id.raw); if c.branch.full { net_modes(mut c, mut p) }; continue }
+                if userscript_data(mut c, mut p, id.raw, bytes, true) || download_data(mut c, mut p, id.raw, bytes, true, false) { request_done(mut c, id.raw); continue }
                 if bytes.len() > 0 { body_came(mut c, id.raw, move bytes) }
-                tape_put(mut c, id.raw, .None)
+                tape_put(mut c, mut p, id.raw, .None)
                 request_done(mut c, id.raw)
             }
             .EncodedSize { id, bytes } => encoded_size(mut c,id.raw,bytes)

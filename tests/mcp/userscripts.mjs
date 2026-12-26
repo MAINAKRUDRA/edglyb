@@ -34,6 +34,20 @@ const api = createServer((req, res) => {
 });
 await new Promise(ok => api.listen(0, '127.0.0.1', ok));
 const apiSite = `http://127.0.0.1:${api.address().port}`;
+let deniedRedirectHits = 0;
+const denied = createServer((req, res) => {
+  deniedRedirectHits++;
+  res.writeHead(200, {'Content-Type': 'text/plain'});
+  res.end('denied');
+});
+await new Promise(ok => denied.listen(0, '127.0.0.1', ok));
+const deniedSite = `http://127.0.0.1:${denied.address().port}`;
+const redirect = createServer((req, res) => {
+  res.writeHead(302, {Location: `${deniedSite}/destination`});
+  res.end();
+});
+await new Promise(ok => redirect.listen(0, '127.0.0.1', ok));
+const redirectSite = `http://127.0.0.1:${redirect.address().port}`;
 
 function browser(args = []) {
   const child = spawn(bin, ['mcp', '--allow-private-networks', ...args], {stdio: ['pipe', 'pipe', 'inherit']});
@@ -117,6 +131,11 @@ try {
   await b.ok('tabs', {action: 'open'});
   await b.ok('goto', {url: `${site}/c`});
   assert.equal(await b.until('document.documentElement.dataset.n ?? null'), '3', 'values are shared by the tabs of a browser');
+  await b.ok('userscripts', {action: 'add', source: script(['@name Structured', '@match http://127.0.0.1/c', '@grant GM_setValue', '@grant GM_getValue', '@noframes'],
+    `GM_setValue('number', 7); GM_setValue('nested', {yes: true}); GM.getValue('number').then(n => { document.documentElement.dataset.number = typeof n + ':' + n; }); GM.getValue('nested').then(o => { document.documentElement.dataset.nested = o.yes ? 'yes' : 'no'; });`)});
+  await b.ok('goto', {url: `${site}/c`});
+  assert.equal(await b.until('document.documentElement.dataset.number ?? null'), 'number:7', 'numeric values round-trip without JSON quoting');
+  assert.equal(await b.until('document.documentElement.dataset.nested ?? null'), 'yes', 'nested values round-trip without JSON quoting');
 
   await b.ok('userscripts', {action: 'add', source: script(['@name Api', '@match http://127.0.0.1/c', '@grant GM_xmlhttpRequest', '@connect 127.0.0.1', '@noframes'],
     `GM_xmlhttpRequest({url: '${apiSite}/', headers: {'X-Test': 'yes'}, responseType: 'json', onload: r => { document.documentElement.dataset.api = r.status + ':' + r.response.got; }, onerror: e => { document.documentElement.dataset.api = 'error:' + e.error; }});`)});
@@ -125,6 +144,18 @@ try {
   await b.ok('goto', {url: `${site}/c`});
   assert.equal(await b.until('document.documentElement.dataset.api ?? null'), '200:yes', 'GM_xmlhttpRequest reaches another origin without CORS');
   assert.match(await b.until('document.documentElement.dataset.denied ?? null'), /@connect 127\.0\.0\.1/, 'hosts outside @connect are refused');
+  await b.ok('userscripts', {action: 'add', source: script(['@name Redirect', '@match http://127.0.0.1/c', '@grant GM_xmlhttpRequest', `@connect 127.0.0.1:${redirect.address().port}`, '@noframes'],
+    `GM_xmlhttpRequest({url: '${redirectSite}/', onerror: e => { document.documentElement.dataset.redirect = e.error; }, onload: () => { document.documentElement.dataset.redirect = 'loaded'; }});`)});
+  await b.ok('goto', {url: `${site}/c`});
+  assert.match(await b.until('document.documentElement.dataset.redirect ?? null'), /redirect|error/i, 'redirect is not followed by GM request');
+  assert.equal(deniedRedirectHits, 0, 'denied redirect destination was never contacted');
+  await b.ok('userscripts', {action: 'add', source: script(['@name RequestOne', '@match http://127.0.0.1/c', '@grant GM_xmlhttpRequest', '@connect 127.0.0.1', '@noframes'],
+    `GM_xmlhttpRequest({url: '${apiSite}/one', onload: r => { document.documentElement.dataset.one = r.status + ':one'; }});`)});
+  await b.ok('userscripts', {action: 'add', source: script(['@name RequestTwo', '@match http://127.0.0.1/c', '@grant GM_xmlhttpRequest', '@connect 127.0.0.1', '@noframes'],
+    `GM_xmlhttpRequest({url: '${apiSite}/two', onload: r => { document.documentElement.dataset.two = r.status + ':two'; }});`)});
+  await b.ok('goto', {url: `${site}/c`});
+  assert.equal(await b.until('document.documentElement.dataset.one ?? null'), '200:one', 'same local request id stays in first isolated world');
+  assert.equal(await b.until('document.documentElement.dataset.two ?? null'), '200:two', 'same local request id stays in second isolated world');
   assert.equal(await b.value(`fetch('${apiSite}/').then(() => 'read', () => 'blocked')`), 'blocked', 'the page itself still meets CORS');
 
   const bad = await b.call('userscripts', {action: 'add', source: script(['@name Bad', '@match http://127.0.0.1/c', `@require ${site}/lib.js#sha256=${'0'.repeat(64)}`], 'helper()')});
@@ -220,4 +251,6 @@ try {
   svc.kill();
   server.close();
   api.close();
+  redirect.close();
+  denied.close();
 }

@@ -544,7 +544,7 @@ priv fn userscript_events(mut c: Cdp, mut p: web.Page) {
             "xhr" => userscript_xhr(mut c, mut p, call.0, call.1, v)
             "abort" => {
                 let n = j_num(v, "n", 0.0).to_u64()
-                if c.userscript_requests.find_index({ r => !r.install && r.doc == call.0 && r.n == n }) is .Some(i) {
+                if c.userscript_requests.find_index({ r => !r.install && r.doc == call.0 && r.world == call.1 && r.n == n }) is .Some(i) {
                     let id = net.ReqId { raw: c.userscript_requests[i].raw }
                     p.host.io.drop_response(id)
                     p.host.io.send(.Cancel(id))
@@ -595,14 +595,14 @@ priv fn userscript_xhr(mut c: Cdp, mut p: web.Page, doc: u32, world: str, v: std
     let n = j_num(v, "n", 0.0).to_u64()
     let i = c.userscripts.find_index({ u => u.world == world && u.world != "" }) ?? return
     let url = j_str(v, "url")
-    let .Ok(addr) = try std.url.parse(url) else { userscript_answer(mut c, mut p, doc, n, "{\"error\":\"Invalid URL\"}"); return }
-    if !(addr.scheme is "http" | "https") || !addr.userinfo.is_empty() { userscript_answer(mut c, mut p, doc, n, "{\"error\":\"Only HTTP(S) URLs without credentials\"}"); return }
+    let .Ok(addr) = try std.url.parse(url) else { userscript_answer(mut c, mut p, doc, world, n, "{\"error\":\"Invalid URL\"}"); return }
+    if !(addr.scheme is "http" | "https") || !addr.userinfo.is_empty() { userscript_answer(mut c, mut p, doc, world, n, "{\"error\":\"Only HTTP(S) URLs without credentials\"}"); return }
     let page = if c.frames.find_index({ f => f.live && f.doc == doc }) is .Some(k) { std.url.parse(c.frames[k].url) ?? addr } else { addr }
     if !userscript_reaches(c.userscripts[i].connects, addr.host, page.host) {
-        userscript_answer(mut c, mut p, doc, n, "{\"error\":${q("Add // @connect ${addr.host} to the userscript.")}}")
+        userscript_answer(mut c, mut p, doc, world, n, "{\"error\":${q("Add // @connect ${addr.host} to the userscript.")}}")
         return
     }
-    if c.userscript_requests.len() >= USERSCRIPT_REQUESTS { userscript_answer(mut c, mut p, doc, n, "{\"error\":\"Too many requests at once\"}"); return }
+    if c.userscript_requests.len() >= USERSCRIPT_REQUESTS { userscript_answer(mut c, mut p, doc, world, n, "{\"error\":\"Too many requests at once\"}"); return }
     let headers: Vec<net.Header> = []
     let given = j_at(v, "headers")
     for k in j_keys(given) {
@@ -621,10 +621,9 @@ priv fn userscript_xhr(mut c: Cdp, mut p: web.Page, doc: u32, world: str, v: std
 }
 
 /// Run the reply in the userscripts' world of a document that is still there.
-priv fn userscript_answer(mut c: Cdp, mut p: web.Page, doc: u32, n: u64, json: str) {
+priv fn userscript_answer(mut c: Cdp, mut p: web.Page, doc: u32, world: str, n: u64, json: str) {
     if !c.frames.any({ f => f.live && f.doc == doc }) { return }
-    let i = c.userscript_requests.find_index({ r => !r.install && r.doc == doc && r.n == n }) ?? return
-    let h = p.open_world(doc, c.userscript_requests[i].world.clone()) ?? return
+    let h = p.open_world(doc, world) ?? return
     p.runtimes[h.ix].set_deadline(web.deadline_in(3000))
     let code = "globalThis[Symbol.for('blood-browser.userscript-replies')]?.get($n)?.($json)"
     let _ = p.runtimes[h.ix].eval_script(code, "") catch {
@@ -641,9 +640,10 @@ priv fn userscript_head(mut c: Cdp, mut p: web.Page, raw: u64, head: net.Head) {
         if !userscript_reaches(c.userscript_requests[i].connects, addr.host, c.userscript_requests[i].page_host) {
             let doc = c.userscript_requests[i].doc
             let n = c.userscript_requests[i].n
+            let world = c.userscript_requests[i].world.clone()
             let _ = c.userscript_requests.remove(i) catch { NotFound {} => return }
             if c.userscript_requests.is_empty() { net_modes(mut c, mut p) }
-            userscript_answer(mut c, mut p, doc, n, "{\"error\":\"Redirect escaped @connect permission\"}")
+            userscript_answer(mut c, mut p, doc, world, n, "{\"error\":\"Redirect escaped @connect permission\"}")
             return
         }
     }
@@ -672,11 +672,11 @@ priv fn userscript_data(mut c: Cdp, mut p: web.Page, raw: u64, bytes: [u8], last
         c.userscript_install = .Some(move job)
         return true
     }
-    if large { userscript_answer(mut c, mut p, r.doc, r.n, "{\"error\":\"Response larger than 8 MiB\"}"); return true }
+    if large { userscript_answer(mut c, mut p, r.doc, r.world, r.n, "{\"error\":\"Response larger than 8 MiB\"}"); return true }
     let body = r.body.view_of()
     let text = std.text.from_utf8_lossy(body)
     let data = if r.binary { std.enc.base64_str(body, .Standard) } else { "" }
-    userscript_answer(mut c, mut p, r.doc, r.n, "{\"status\":${r.status},\"statusText\":${q(r.status_text)},\"finalUrl\":${q(r.url)},\"headers\":${q(r.headers)},\"type\":${q(r.mime)},\"text\":${q(text)},\"data\":${q(data)}}")
+    userscript_answer(mut c, mut p, r.doc, r.world, r.n, "{\"status\":${r.status},\"statusText\":${q(r.status_text)},\"finalUrl\":${q(r.url)},\"headers\":${q(r.headers)},\"type\":${q(r.mime)},\"text\":${q(text)},\"data\":${q(data)}}")
     true
 }
 
@@ -691,7 +691,7 @@ priv fn userscript_failed(mut c: Cdp, mut p: web.Page, raw: u64, kind: net.Error
         return
     }
     let timeout = kind is .Timeout
-    userscript_answer(mut c, mut p, r.doc, r.n, "{\"error\":${q(message)},\"timeout\":$timeout}")
+    userscript_answer(mut c, mut p, r.doc, r.world, r.n, "{\"error\":${q(message)},\"timeout\":$timeout}")
 }
 
 /// The userscripts tool in a tab: fetch @require and @resource, then hand the

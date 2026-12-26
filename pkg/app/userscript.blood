@@ -449,19 +449,31 @@ priv fn userscript_fetched(mut f: Front, t: u64, v: std.json.Value) needs { std.
     userscript_send(mut f, c)
 }
 
-/// A page saved a script's values: keep them for the browser and tell its other pages.
-priv fn userscript_values(mut f: Front, c: u64, t: u64, v: std.json.Value, body: [u8]) needs { std.sys.Poll, Sys } {
-    let id = j_str(v, "id")
-    let values = j_at(v, "values")
-    if !userscript_known(f, c, id) || !values.is_object() { return }
-    let text = values.encode()
-    if text.len() > USERSCRIPT_VALUES { return }
-    f.contexts[c].userscript_values.insert(id, text)
-    let msg = std.text.from_utf8_slice(body) ?? return
-    let from = host_of(f, t)
-    for i in 0..f.targets.len() {
-        if i != from && (f.targets[i].fd >= 0 || f.targets[i].waiting) && f.targets[i].ctx == f.contexts[c].id { to_page(mut f, i, FRAME_CTL, 0, msg) }
+/// Replace or remove exactly one decoded value in an authoritative object.
+priv fn userscript_mutate_values(old: str, key: str, value: std.json.Value, remove: bool) -> Option<str> {
+    if key == "" { return .None }
+    let values = std.json.Value.parse(old) ?? return .None
+    if !values.is_object() { return .None }
+    let fields: Vec<str> = []
+    for name in j_keys(values) {
+        if name != key { fields.push("${q(name)}:${j_at(values, name).encode()}") }
     }
+    if !remove { fields.push("${q(key)}:${value.encode()}") }
+    let next = "{${std.text.join(fields, ",")}}"
+    if next.len() > USERSCRIPT_VALUES { return .None }
+    .Some(next)
+}
+
+/// A page mutates one value. The front owns the authoritative object so stale
+/// snapshots from two tabs can never overwrite each other.
+priv fn userscript_values(mut f: Front, c: u64, _t: u64, v: std.json.Value, _body: [u8]) needs { std.sys.Poll, Sys } {
+    let id = j_str(v, "id")
+    let key = j_str(v, "key")
+    if key == "" || !userscript_known(f, c, id) { return }
+    let old = f.contexts[c].userscript_values.get_view(id) ?? "{}"
+    let text = userscript_mutate_values(old, key, j_at(v, "value").clone(), j_bool(v, "remove", false)) ?? return
+    f.contexts[c].userscript_values.insert(id, text)
+    userscript_send(mut f, c)
 }
 
 // -- In the page process --------------------------------------------------------------------------
@@ -560,24 +572,17 @@ priv fn userscript_store(mut c: Cdp, mut p: web.Page, _doc: u32, world: str, v: 
     let i = c.userscripts.find_index({ u => u.world == world && u.world != "" }) ?? return
     let id = c.userscripts[i].id.clone()
     let key = j_str(v, "key")
-    if key == "" { return }
-    let values = std.json.Value.parse(c.userscript_values.get_view(id) ?? "{}") ?? return
-    if !values.is_object() { return }
-    let fields: Vec<str> = []
-    for name in j_keys(values) {
-        if name != key { fields.push("${q(name)}:${j_at(values, name).encode()}") }
-    }
+    let saved = std.json.Value.Null
     if set {
-        let text = j_str(v, "value")
-        if text.len() > USERSCRIPT_VALUES { return }
-        let value = std.json.Value.parse(text) ?? return
-        fields.push("${q(key)}:${value.encode()}")
+        let raw = j_str(v, "value")
+        if raw.len() > USERSCRIPT_VALUES { return }
+        saved = std.json.Value.parse(raw) ?? return
     }
-    let text = "{${std.text.join(fields, ",")}}"
-    if text.len() > USERSCRIPT_VALUES { return }
-    c.userscript_values.insert(id.clone(), text.clone())
+    let old = c.userscript_values.get_view(id) ?? "{}"
+    let text = userscript_mutate_values(old, key, saved.clone(), !set) ?? return
+    c.userscript_values.insert(id.clone(), text)
     sync_preload(c, mut p)
-    c.tell_front("{\"op\":\"userscriptValues\",\"id\":${q(id)},\"values\":$text}")
+    c.tell_front("{\"op\":\"userscriptValues\",\"id\":${q(id)},\"key\":${q(key)},\"value\":${saved.encode()},\"remove\":${!set}}")
 }
 
 /// `@connect` as Tampermonkey reads it: a host and its subdomains, `self`, `localhost` or `*`.

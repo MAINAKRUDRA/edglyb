@@ -92,3 +92,14 @@ test "userscript redirects are manual so unapproved hops are never sent" {
     let r = net.Request { url: "https://allowed.test/redirect", redirect: .Manual }
     assert r.redirect is .Manual
 }
+
+test "userscript authoritative mutations preserve keys, types, delete and quota" {
+    let first = userscript_mutate_values("{}", "a", std.json.Value.parse("1")?, false) ?? fail bad("set")
+    let second = userscript_mutate_values(first, "b", std.json.Value.parse("{\"nested\":true}")?, false) ?? fail bad("set")
+    let both = std.json.Value.parse(second)?
+    assert j_at(both,"a").as_i64() == .Some(1) && j_at(both,"b").encode() == "{\"nested\":true}"
+    let deleted = userscript_mutate_values(second, "a", .Null, true) ?? fail bad("delete")
+    let after = std.json.Value.parse(deleted)?
+    assert !j_has(after,"a") && j_at(after,"b").encode() == "{\"nested\":true}"
+    assert userscript_mutate_values("{}", "k", std.json.Value.parse(q("x".repeat(USERSCRIPT_VALUES)))?, false).is_none()
+}

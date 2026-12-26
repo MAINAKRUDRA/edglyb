@@ -31,10 +31,12 @@ try {
         $wanted = @('SHA256SUMS', $asset, 'NOTICES.txt' | ForEach-Object { "$($case.From)/$_" })
         if ("$downloads" -ne "$wanted") { throw "Downloaded $downloads, not $wanted" }
     }
-    foreach ($case in @(@{ Version = 'v0.0.0'; Error = '*not v0.0.0*' }, @{ Version = '../v1.0.0'; Error = '*release tag*' })) {
+    foreach ($case in @(@{ Version = 'v0.0.0'; Error = '*not v0.0.0*' }, @{ Version = ''; Error = '*release tag*' }, @{ Version = 'V1.0.0'; Error = '*release tag*' }, @{ Version = "v1.0.0`n"; Error = '*release tag*' }, @{ Version = "v١.٠.٠"; Error = '*release tag*' }, @{ Version = '../v1.0.0'; Error = '*release tag*' })) {
+        $downloads.Clear()
         $failure = ''
         try { & $installer -InstallDir $dest -Version $case.Version } catch { $failure = $_.Exception.Message }
         if ($failure -notlike $case.Error) { throw "-Version $($case.Version) gave '$failure'" }
+        if ($downloads.Count -ne 0) { throw "Refused -Version $($case.Version) downloaded $downloads" }
         if ((Get-FileHash -LiteralPath $bin).Hash -ne $expected) { throw 'A refused version damaged the old installation' }
     }
     Remove-Item -LiteralPath Function:\Invoke-WebRequest

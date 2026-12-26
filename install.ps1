@@ -14,8 +14,8 @@ $InstallDir = [IO.Path]::GetFullPath($InstallDir)
 if ($AddToPath -and $InstallDir.Contains(';')) { throw 'PATH entries cannot contain semicolons.' }
 $asset = 'blood-browser-windows-x64.exe'
 $target = Join-Path $InstallDir 'blood-browser.exe'
-if ($Version -and $Version -notmatch '^v\d+\.\d+\.\d+$') { throw '-Version needs a release tag, such as v1.2.3.' }
-$release = if ($Version) { "download/$Version" } else { 'latest/download' }
+if ($PSBoundParameters.ContainsKey('Version') -and $Version -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw '-Version needs a release tag, such as v1.2.3.' }
+$release = if ($PSBoundParameters.ContainsKey('Version')) { "download/$Version" } else { 'latest/download' }
 $base = "https://github.com/context-dot-dev/blood-browser/releases/$release"
 $stage = Join-Path $InstallDir ([guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($stage) | Out-Null
@@ -38,7 +38,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $installed -notmatch '^blood-browser \d+\.\d+\.\d+$') {
         throw 'The new browser could not start. Check that the processor supports x86-64-v3.'
     }
-    if ($Version -and $installed -ne "blood-browser $($Version.Substring(1))") { throw "This is $installed, not $Version." }
+    if ($PSBoundParameters.ContainsKey('Version') -and $installed -ne "blood-browser $($Version.Substring(1))") { throw "This is $installed, not $Version." }
     [IO.File]::Copy((Join-Path $stage 'NOTICES.txt'), (Join-Path $InstallDir 'NOTICES.txt'), $true)
     if ([IO.File]::Exists($target)) {
         [IO.File]::Replace($exe, $target, (Join-Path $stage 'previous.exe'))

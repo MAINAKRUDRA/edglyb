@@ -1,7 +1,7 @@
 /// From a page's bytes to text: finding the encoding, and decoding while the parser goes on.
 namespace html
 
-/// How many bytes to wait for before guessing without a `charset` in the header.
+/// How many bytes to wait for before guessing without a `charset` in the header, while the head goes on.
 const SNIFF_BYTES: u64 = 1024
 /// A longer head is looked through to its end, but no further than this.
 const HEAD_BYTES: u64 = 524288
@@ -72,7 +72,8 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
             s.raw.push_bytes(raw.view_of()[m.1..])
         } else {
             let known = find_encoding(s.label)
-            let enough = known.is_some() || ended || raw.len() >= SNIFF_BYTES
+            // A page that comes in parts is read from where its head is over: nothing there would name an encoding, as in Chrome.
+            let enough = known.is_some() || ended || raw.len() >= SNIFF_BYTES || !(head_scan(raw) is .More)
             let upto = std.num.min(raw.len(), SNIFF_BYTES)
             let found: Option<u64> = if enough && known.is_none() { prescan(raw.view_of()[0..upto]) } else { .None }
             if enough && known.is_none() && found.is_none() && raw.len() > SNIFF_BYTES {

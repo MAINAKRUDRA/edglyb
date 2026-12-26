@@ -32,6 +32,27 @@ test "stateful late charset changes must replay even ASCII prefixes" {
     assert d.encoding == "ISO-2022-JP"
 }
 
+/// The text of a page of which `first` has come, and its encoding when `rest` is there too.
+priv fn in_parts(first: str, rest: str) -> str {
+    let p = Parser.new(Options {})
+    let doc = dom.Document.new()
+    p.feed(mut doc, first)
+    let _ = p.run(mut doc)
+    let early = doc.text_content(doc.root)
+    p.feed(mut doc, rest)
+    p.finish()
+    while !(p.run(mut doc) is .Done) {}
+    "$early|${doc.text_content(doc.root)}|${doc.encoding}"
+}
+
+test "a page that names no encoding shows its first part before the rest is there" {
+    assert in_parts("<!doctype html><title>t</title><p>First</p>", "<p>Last</p>") == "tFirst|tFirstLast|windows-1252"
+    assert in_parts("<meta charset=utf-8><title>t</title><p>First</p>", "<p>é</p>") == "tFirst|tFirsté|UTF-8"
+    // The head may still name one. Behind it a `<meta>` counts as long as all was ASCII.
+    assert in_parts("<!doctype html><title>t</title>", "<meta charset=utf-8><p>é</p>") == "|té|UTF-8"
+    assert in_parts("<title>t</title><p>First</p>", "<meta charset=utf-8><p>é</p>") == "tFirst|tFirsté|UTF-8"
+}
+
 /// `\u{e6}` is the letter that the byte 0xBF stands for in ISO-8859-2 as `ż`.
 test "a late meta in a long head counts for the title before it, and one behind the head doesn't" {
     let pad: str = ""

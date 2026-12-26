@@ -217,6 +217,10 @@
 {"html": "<p><script type=\"math/tex; mode=display\">a=b</script>", "expected": "$$\na=b\n$$\n", "mode": "md", "roundtrip": false}
 {"html": "<mjx-container data-tex=\"x_1\"></mjx-container>", "expected": "$x_1$\n", "mode": "md", "roundtrip": false}
 {"html": "<p>Half is <mjx-container class=\"MathJax\" jax=\"CHTML\"><mjx-math aria-hidden=\"true\"></mjx-math><mjx-assistive-mml><math><mfrac><mn>1</mn><mn>2</mn></mfrac></math></mjx-assistive-mml></mjx-container> here.", "expected": "Half is $\\frac{1}{2}$ here.\n", "mode": "md", "roundtrip": false}
+{"html": "<p>A<mjx-container class=\"MathJax hidden\" data-tex=\"x\"></mjx-container>B</p>", "expected": "AB\n", "mode": "md", "roundtrip": false}
+{"html": "<p>A<mjx-container class=\"MathJax material-icons\" data-tex=\"x\"></mjx-container>B</p>", "expected": "AB\n", "mode": "md", "roundtrip": false}
+{"html": "<p>A<mjx-container class=\"MathJax\" hidden data-tex=\"x\"></mjx-container>B</p>", "expected": "AB\n", "mode": "md", "roundtrip": false}
+{"html": "<p>A<mjx-container class=\"MathJax\" style=\"display:none\" data-tex=\"x\"></mjx-container>B</p>", "expected": "AB\n", "mode": "md", "roundtrip": false}
 {"html": "<span class=katex><math><semantics><mi>n</mi><annotation encoding=\"application/x-tex\">n^2</annotation></semantics></math><span class=katex-html>n2</span></span>", "expected": "$n^2$\n", "mode": "md", "roundtrip": false}
 {"html": "<pre><code class=\"language-JS\">a = 3</code></pre>", "expected": "```js\na = 3\n```\n", "mode": "md", "roundtrip": true}
 {"html": "<pre><code class=\"lang-html\">a = 3</code></pre>", "expected": "```html\na = 3\n```\n", "mode": "md", "roundtrip": true}

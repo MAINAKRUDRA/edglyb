@@ -14,6 +14,10 @@ pub fn Host.page_time_ms(h: Host) -> f64 {
 
 /// Freeze in place, including any alarms registered before the command.
 pub fn Page.pause_time(mut p: Page) -> f64 {
+    // Scheduler state is shared by popup windows; virtual time is document-scoped.
+    if p.host.window_of(p.top) != p.host.window_of(p.host.at) { return -1.0 }
+    if !p.host.tops.is_empty() && p.host.window_of(p.top) != 0 { return -1.0 }
+    if p.host.tops.len() > 1 { return -1.0 }
     if p.host.scheduler.virtual_ns == 0 {
         p.host.scheduler.virtual_ns = now()
         p.host.scheduler.virtual_base = p.host.scheduler.virtual_ns

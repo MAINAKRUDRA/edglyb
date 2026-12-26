@@ -230,7 +230,8 @@ priv fn dispatch(mut p: Page, move task: Task) -> bool {
     }
     if p.host.tools.slowdown > 1.0 {
         // The page thread has nothing else to do on a slow machine either.
-        let until = now() + ((now() - start).to_f64() * (p.host.tools.slowdown - 1.0)).to_u64()
+        let delayed = now() + ((now() - start).to_f64() * (p.host.tools.slowdown - 1.0)).to_u64()
+        let until = std.num.min(delayed, p.host.deadline)
         while now() < until {}
     }
     if p.host.o.timings {

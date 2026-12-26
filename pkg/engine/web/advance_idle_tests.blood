@@ -32,3 +32,15 @@ test "a page that goes elsewhere on the way has the whole time in the new docume
     p.wait(.Advance(4000),20000)?
     assert p.evaluate("location.href==='about:blank'&&performance.now()>=4000")? == "true"
 }
+
+
+test "idle work uses wall time while page time is frozen" {
+    let p = Page.open(net.Handle.offline()?,PageOptions { scripts:true, visuals:false })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><body>ok","https://example.test/")
+    p.wait(.Load,2000)?
+    let _ = p.pause_time()
+    p.execute("var idle_left;requestIdleCallback(d=>{let end=performance.now()+1;while(performance.now()<end){} idle_left=d.timeRemaining()})")?
+    assert p.step_time(1_000_000)
+    assert p.evaluate("idle_left===0")? == "true"
+}

@@ -8,7 +8,11 @@ const site = createServer((req, res) => {
   if (req.url === '/')
     return res.end(`<button id="go">go</button><p id="one"></p>
     <p id="two"></p><p id="literal"></p><p id="later"></p>
+    <div id="ce"><x-drop></x-drop></div>
     <script>
+    customElements.define('x-drop', class extends HTMLElement {
+      disconnectedCallback() { document.querySelector('#ce').append('literal'); }
+    });
     document.querySelector('button').onclick = () => {
       setTimeout(async () => {
         const row = await (await fetch('/one')).json();
@@ -73,6 +77,21 @@ try {
   assert.deepEqual((await send('drain')).entries, []);
   await act(5, "for(let i=0;i<520;i++)document.body.setAttribute('data-i',i)");
   assert.equal((await send('end')).truncated, true);
+
+  // Custom element reactions keep their own attribution.
+  await send('begin');
+  await act(6, "void fetch('/one').then(r=>r.json()).then(row=>{document.querySelector('#ce').textContent=row.label})");
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#ce').textContent === 'identicalliteral',
+    null,
+    { timeout: 5000 },
+  );
+  const more = (await send('end')).entries;
+  const request = (action) => more.find((e) => e.kind === 'request' && e.action === action);
+  const inserted = (target, value) => more.find((e) => e.kind === 'insert' && e.target === target && e.value === value);
+  assert.equal(inserted('ce', 'identical').valueResponse, request(6).id);
+  assert.equal(inserted('ce', 'literal').valueResponse, '0');
 } finally {
   site.close();
   await browser.close();

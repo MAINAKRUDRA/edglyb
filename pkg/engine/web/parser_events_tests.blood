@@ -106,3 +106,11 @@ test "markup: a document opened again before load doesn't hear load for the old 
 test "markup: setHTML tells details in kept template contents" {
     assert tasks("<div id=d></div><script>d.setHTML('<template id=t><details open>x</details></template>',{sanitizer:{elements:['template','details'],attributes:['open']}});document.body.append(d.firstChild.content);document.body.lastChild.addEventListener('toggle',()=>L.push('kept'))</script>", 1)? == "\"kept\""
 }
+
+test "markup: document capture observes dispatched SVG loads but does not trigger them" {
+    // Chrome 151, with and without an element listening to the same drawing.
+    let listen = "<script>document.addEventListener('load',e=>L.push(e.target.id),true)</script>"
+    assert heard("$listen<svg id=o><svg id=i></svg></svg>", "ready window")? == "\"ready window\""
+    assert heard("$listen<svg id=o onload='void 0'><svg id=i onload='void 0'></svg></svg>", "i ready o window")? == "\"i ready o window\""
+    assert heard("$listen<div id=d><script>d.addEventListener('load',()=>{},true)</script><svg id=o><svg id=i></svg></svg></div>", "i ready o window")? == "\"i ready o window\""
+}

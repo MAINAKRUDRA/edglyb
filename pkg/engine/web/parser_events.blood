@@ -123,7 +123,9 @@ priv fn drawings_loaded(mut rt: js.Runtime, list: Vec<base.NodeId>) {
     }
 }
 
-/// By itself, or because an element around it listens to what goes by on its way down.
+/// A drawing's own handler or a capturing ancestor element triggers dispatch.
+/// Chrome does not start an SVG load for a document-only listener. Once
+/// dispatched, the ordinary event path includes document capture as well.
 priv fn hears_load(h: Host, n: base.NodeId) -> bool {
     if node_hears(h, n, "load") { return true }
     let at = n

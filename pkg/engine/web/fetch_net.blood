@@ -217,7 +217,7 @@ priv fn fetch_head(mut rt: js.Runtime, h: Handle, head: net.Head) {
         if !null_status(head.status) && rt.host.slots.request.at[h.ix].method != "HEAD" {
             let net_id = rt.host.slots.request.at[h.ix].id
             let response_epoch = rt.host.cause.epoch
-            let stream = add_readable_stream(mut rt,ReadableStream { bytes:true,high:0.0,net_id,response_epoch })
+            let stream = add_readable_stream(mut rt,ReadableStream { bytes:true,high:0.0,net_id,response_epoch,response_id:net_id })
             r.body = wrap_readable_stream(mut rt,stream)
             rt.host.slots.request.at[h.ix].received = r.body
         }

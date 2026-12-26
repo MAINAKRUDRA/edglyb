@@ -8,7 +8,7 @@ const site = createServer((req, res) => {
   if (req.url === '/')
     return res.end(`<button id="go">go</button><p id="one"></p>
     <p id="two"></p><p id="literal"></p><p id="later"></p>
-    <div id="ce"><x-drop></x-drop></div>
+    <div id="ce"><x-drop></x-drop></div><p id="cl"></p>
     <script>
     customElements.define('x-drop', class extends HTMLElement {
       disconnectedCallback() { document.querySelector('#ce').append('literal'); }
@@ -31,7 +31,7 @@ const site = createServer((req, res) => {
     };
     </script>`);
   setTimeout(
-    () => res.end(req.url === '/one' ? '{"label":"identical"}' : 'second'),
+    () => res.end(req.url === '/one' || req.url === '/clone' ? '{"label":"identical"}' : 'second'),
     req.url === '/one' ? 100 : 1,
   );
 });
@@ -86,15 +86,17 @@ try {
   await act(5, "for(let i=0;i<520;i++)document.body.setAttribute('data-i',i)");
   assert.equal((await send('end')).truncated, true);
 
-  // Custom element reactions and queued async generator requests keep
-  // their own attribution.
+  // Custom element reactions, queued async generator requests and cloned
+  // responses keep their own attribution.
   await send('begin');
   await act(6, "void fetch('/one').then(r=>r.json()).then(row=>{document.querySelector('#ce').textContent=row.label})");
   await act(7, 'void gen.next()');
   await act(8, "void gen.next('second')");
+  await act(9, "void fetch('/clone').then(r=>r.clone().json()).then(row=>{document.querySelector('#cl').textContent=row.label})");
   await page.waitForFunction(
     () =>
       document.body.hasAttribute('data-gen-second') &&
+      document.querySelector('#cl').textContent === 'identical' &&
       document.querySelector('#ce').textContent === 'identicalliteral',
     null,
     { timeout: 5000 },
@@ -106,6 +108,7 @@ try {
   assert.equal(inserted('ce', 'literal').valueResponse, '0');
   assert.equal(more.find((e) => e.name === 'data-gen-first').action, 7);
   assert.equal(more.find((e) => e.name === 'data-gen-second').action, 8);
+  assert.equal(inserted('cl', 'identical').valueResponse, request(9).id);
 } finally {
   site.close();
   await browser.close();

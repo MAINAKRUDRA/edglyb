@@ -16,7 +16,7 @@ priv fn body_mime(rt: js.Runtime, r: Ref) -> str {
 
 priv fn body_response(rt: js.Runtime, i: u32) -> u64 {
     if !rt.host.observe { return 0 }
-    if rt.host.slots.readable_stream.at[i].response_epoch == rt.host.observation { rt.host.slots.readable_stream.at[i].net_id } else { 0 }
+    if rt.host.slots.readable_stream.at[i].response_epoch == rt.host.observation { rt.host.slots.readable_stream.at[i].response_id } else { 0 }
 }
 
 priv fn body_value(mut rt: js.Runtime, kind: u32, mime: str, move b: Vec<u8>, response: u64 = 0) -> js.Value fails { js.Throw } {

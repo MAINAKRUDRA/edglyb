@@ -280,6 +280,7 @@ priv fn sync_frames(mut c: Cdp, mut p: web.Page) {
                 p.host.enter(p.top)
                 if !gone {
                     let f = i.to_u32()
+                    userscript_drop_document(mut c, mut p, c.frames[i].doc)
                     cancel_frame_request(mut c, mut p, f)
                     for k in 1..c.frames.len() {
                         if c.frames[k].live && c.frames[k].parent == f { drop_frame(mut c, mut p, k.to_u32()) }

@@ -17,22 +17,22 @@ pub fn Page.checkpoint_ready(p: Page) -> bool { p.checkpoint_blocker() == "" }
 pub fn Page.checkpoint_blocker(p: Page) -> str {
     let h: view Host = p.host
     if p.top != 0 || h.at != 0 || h.documents() != 1 || !h.tops.is_empty() { return "more than one document" }
-    if !p.active.is_empty_linear() || h.active != 0 || h.awaited.is_some() { return "a script is running" }
-    if h.unsettled { return "unsettled" }
-    if h.closing { return "closing" }
-    if h.view.pending != 0 { return "view pending" }
+    if !p.active.is_empty_linear() { return "a script is running" }
+    if h.active != 0 || h.awaited.is_some() { return "requests in flight" }
+    if h.unsettled { return "page did not settle" }
+    if h.closing { return "document is closing" }
+    if h.view.pending != 0 { return "rendering pending" }
     if !(h.view.phase is .Complete) { return "document not complete" }
-    if !h.loads.is_empty() { return "pending loads" }
-    if !h.bound.is_empty() { return "bound" }
-    if !h.backlog.is_empty() { return "backlog" }
+    if !h.loads.is_empty() { return "loads in flight" }
+    if !h.bound.is_empty() || !h.backlog.is_empty() { return "network events pending" }
     if !h.scheduler.micro.is_empty() { return "pending microtasks" }
     if !h.platform.workers.is_empty() || !h.services.registrations.is_empty() { return "workers" }
     if !h.network.persistent.is_empty() { return "open connections" }
     if h.doc.nodes.len() > 100_000 { return "document too large" }
-    if p.runtimes.len_linear() != 1 { return "more than one heap" }
+    if p.runtimes.len_linear() != 1 { return "no single heap" }
     let rt: view js.Runtime = p.runtimes[0]
-    if !rt.peer_heaps.is_empty_linear() { return "peer heaps" }
-    if !rt.frames.is_empty() { return "script frames" }
+    if !rt.peer_heaps.is_empty_linear() { return "shared heaps" }
+    if !rt.frames.is_empty() { return "a script is running" }
     if rt.out_of_memory || rt.live_bytes + rt.metadata_bytes >= 64 * 1024 * 1024 { return "heap too large" }
     ""
 }

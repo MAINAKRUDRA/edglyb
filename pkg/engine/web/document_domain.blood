@@ -22,7 +22,12 @@ priv fn domain_of_url(d: dom.Document, opaque: bool) -> str {
 pub fn Document_set_domain(mut rt: js.Runtime, this: base.NodeId, value: str) fails { js.Throw } {
     let own = Document_domain(rt, this)
     let to = base.own(value).ascii_lower_str()
-    let registrable = if own.is_empty() { "" } else { net.site_of(own) }
+    // The root dot is not a label in the public suffix list. Preserve it
+    // when comparing the registrable domain with the requested suffix.
+    let rooted = own.ends_with(".")
+    let host = if rooted { own[..own.len() - 1] } else { own }
+    let site = if host.is_empty() { "" } else { net.site_of(host) }
+    let registrable = if rooted { "$site." } else { site }
     let keeps_registrable = to == registrable ||
         (to.len() > registrable.len() && to.ends_with(registrable) && to.byte(to.len() - registrable.len() - 1) == '.')
     let fits = (to == own || (own.ends_with(".$to") && to.contains(".") && !numeric_end(own))) && keeps_registrable

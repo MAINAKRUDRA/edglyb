@@ -42,3 +42,14 @@ test "Origin: values, and windows with bars or without" {
     assert p.evaluate("try { Origin.from({}) } catch (e) { e.name }")? == "\"TypeError\""
     assert p.evaluate("[toolbar.visible, open('', '', 'width=300').toolbar.visible, open('', '', 'noopener=0').menubar.visible, open('', '', 'popup=0,width=3').statusbar.visible].join()")? == "\"true,false,true,true\""
 }
+
+test "document.domain: preserve the root dot while checking public suffixes" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    defer p.close()
+    let _ = p.set_content("<p>x</p>", "https://a.b.co.uk./page")
+    assert p.evaluate("document.domain")? == "\"a.b.co.uk.\""
+    assert p.evaluate("var t = v => { try { document.domain = v; return 'ok' } catch (e) { return e.name } }; t('co.uk.')")? == "\"SecurityError\""
+    assert p.evaluate("t('b.co.uk')")? == "\"SecurityError\""
+    assert p.evaluate("t('b.co.uk.')")? == "\"ok\""
+    assert p.evaluate("document.domain")? == "\"b.co.uk.\""
+}

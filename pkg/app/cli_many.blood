@@ -11,7 +11,7 @@ priv fn as_output(end: End) -> Output {
 }
 
 /// A sliding window bounds both process count and out-of-order results behind a slow URL.
-priv fn many(b: Batch) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
+priv fn many(b: Batch) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys , app.WinProcInfo} fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
     defer { std.sys.Poll.close(mut poller) ?? () }
     let width = std.num.min(b.width, b.urls.len())

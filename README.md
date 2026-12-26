@@ -200,7 +200,7 @@ It's early, and it's moving fast. Not there yet:
 - **Audio and video** don't play.
 - **Sites that block bots** will block this one too. It gives its own name and doesn't hide.
 - **Very heavy web apps** can be slow.
-- **Windows x64** has an experimental [single-page source build](#windows-x64). For the full CLI use WSL or Docker. Intel Macs can use Docker.
+- **Windows x64** has a native build from source and an npm package. Intel Macs can use Docker.
 - **It hasn't had a security audit.** Don't open pages you don't trust on a machine with secrets.
 
 [What works and what doesn't](docs/SUPPORT.md) · [How close it gets to Chrome](docs/CONFORMANCE.md)
@@ -220,14 +220,15 @@ From the repository root, run
 ```powershell
 blood pkg fetch
 New-Item -ItemType Directory -Force out | Out-Null
-blood build app.main --dev -o out/blood-browser.exe
+blood build app.main --release -o out/blood-browser.exe
 ./out/blood-browser.exe doctor
 ./out/blood-browser.exe html example.com
 node tests/smoke/smoke.mjs out/blood-browser.exe --js
 ```
 
-This preview renders one URL or inline document per invocation. The worker
-pool, servers, MCP, agent and saved scripts still need Unix process support.
+To install the finished program from a GitHub release, or build and install it
+from a checkout, run `./install.ps1` (or `./install.ps1 build`). The same
+program is published on npm as `@context-dot-dev/blood-browser-win32-x64`.
 
 ### Linux and macOS
 

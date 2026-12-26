@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 const registry = 'https://registry.npmjs.org/';
 const launcher = '@context-dot-dev/blood-browser';
-const packages = ['-linux-x64', '-linux-arm64', '-darwin-arm64', ''].map(suffix => launcher + suffix);
+const packages = ['-linux-x64', '-linux-arm64', '-darwin-arm64', '-win32-x64', ''].map(suffix => launcher + suffix);
 
 async function metadata(name) {
   const res = await fetch(registry + name.replaceAll('/', '%2f'), {

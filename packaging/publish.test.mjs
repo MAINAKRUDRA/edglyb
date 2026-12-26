@@ -57,7 +57,7 @@ test('stamp the CLI, package and embedded MCP version in a disposable checkout',
 test('stop on partial failure, resume in platform-first order, and never overwrite a version', async t => {
   sandbox(t);
   mkdirSync('npm');
-  const files = ['-linux-x64', '-linux-arm64', '-darwin-arm64', ''].map(suffix =>
+  const files = ['-linux-x64', '-linux-arm64', '-darwin-arm64', '-win32-x64', ''].map(suffix =>
     'npm/context-dot-dev-blood-browser' + suffix + '-0.1.2.tgz');
   for (const file of files) writeFileSync(file, file);
   const uploaded = [];

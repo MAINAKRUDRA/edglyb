@@ -200,6 +200,7 @@ priv fn discover(mut h: Host, n: base.NodeId) {
             if tag == base.atom.SVG && h.o.scripts && connected(h.doc,n) { start_svg_clock(mut h,n) }
             if tag == base.atom.STYLE && connected(h.doc, n) { add_style(mut h, n, false) }
             if tag == base.atom.USE && connected(h.doc,n) { svg_instance(mut h,n) }
+            if connected(h.doc, n) { note_timed(mut h, n) }
             if tag == base.atom.IMAGE && connected(h.doc, n) { svg_image(mut h, n) }
             return
         }

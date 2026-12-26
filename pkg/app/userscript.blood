@@ -623,7 +623,7 @@ priv fn userscript_xhr(mut c: Cdp, mut p: web.Page, doc: u32, world: str, v: std
     let timeout = j_num(v, "timeout", 0.0).to_u64()
     let req = net.Request {
         url: base.own(url), method: j_str(v, "method"), headers, body: std.bytes.of_str(j_str(v, "data")), dest: .Other, mode: .NoCors
-        credentials: if j_bool(v, "anonymous", false) { .Omit } else { .Include }, redirect: .Follow, referrer: page.text.clone()
+        credentials: if j_bool(v, "anonymous", false) { .Omit } else { .Include }, redirect: .Manual, referrer: page.text.clone()
         timeout_ms: if timeout == 0 || timeout > 60000 { 60000 } else { timeout }
     }
     let started = p.host.io.start(move req)

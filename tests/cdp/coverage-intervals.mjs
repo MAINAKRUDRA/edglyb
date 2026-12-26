@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { Connection } from '../lab/cdp.mjs';
+import { serve } from './server.mjs';
 
 const child = spawn(process.argv[2], ['--remote-debugging-port=0', 'about:blank']);
 const timeout = setTimeout(() => child.kill(), 30000);
@@ -87,7 +88,38 @@ render(1);var it=steps();it.next();
   await run('warm(5)');
   assert.deepEqual(await hits(page), ['warm']);
   await page('Profiler.stopPreciseCoverage');
-  console.log('Precise coverage intervals, warm calls, UTF-16 ranges and independent sessions passed');
+
+  // A service-worker session moves to the page's sleeping list on navigation.
+  // Its interval must keep recording both the wake-up script and later work,
+  // and stop must disable recording after it sleeps again.
+  const server = await serve();
+  try {
+    const { targetId: workerPageId } = await c.send('Target.createTarget', { url: 'about:blank' });
+    const workerPageSession = (await c.send('Target.attachToTarget', { targetId: workerPageId, flatten: true })).sessionId;
+    const workerPage = (method, params) => c.send(method, params, workerPageSession);
+    await workerPage('Page.enable');
+    await workerPage('Page.navigate', { url: server.base + '/sw-app/' });
+    await new Promise(resolve => c.listeners.add(event => { if (event.method === 'Page.loadEventFired' && event.sessionId === workerPageSession) resolve(); }));
+    await workerPage('Runtime.evaluate', { expression: "navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready)", awaitPromise: true });
+    const { targetInfos } = await c.send('Target.getTargets');
+    const sw = targetInfos.find(t => t.type === 'service_worker');
+    assert.ok(sw, 'service worker target');
+    const { sessionId: swSession } = await c.send('Target.attachToTarget', { targetId: sw.targetId, flatten: true });
+    const worker = (method, params) => c.send(method, params, swSession);
+    await worker('Profiler.enable');
+    await worker('Profiler.startPreciseCoverage');
+    await workerPage('Page.navigate', { url: 'about:blank' });
+    // This command wakes it; startup and evaluation must be observed.
+    await worker('Runtime.evaluate', { expression: 'function afterWake(){return 1} afterWake()\n//# sourceURL=sw-wake.js' });
+    const { result: workerResult } = await worker('Profiler.takePreciseCoverage');
+    const woke = workerResult.find(s => s.functions.some(f => f.functionName === 'afterWake'));
+    assert.ok(woke?.functions.some(f => f.functionName === 'afterWake' && f.ranges[0].count === 1));
+    await worker('Profiler.stopPreciseCoverage');
+    await workerPage('Page.navigate', { url: server.base + '/sw-app/' });
+    await workerPage('Page.navigate', { url: 'about:blank' });
+    await assert.rejects(worker('Profiler.takePreciseCoverage'), /not been started/);
+  } finally { server.close(); }
+  console.log('Precise coverage intervals, warm calls, UTF-16 ranges, independent sessions and sleeping service workers passed');
 } finally {
   clearTimeout(timeout);
   c?.ws.close();

@@ -16,6 +16,28 @@ try {
         "$hash  $file"
     }
     $sums | Set-Content -LiteralPath (Join-Path $root 'SHA256SUMS')
+    # -Version downloads that release, and only installs the version it asked for.
+    $downloads = [Collections.Generic.List[string]]::new()
+    function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile) {
+        $downloads.Add($Uri)
+        Copy-Item -LiteralPath (Join-Path $root (Split-Path -Leaf $Uri)) -Destination $OutFile
+    }
+    $releases = 'https://github.com/context-dot-dev/blood-browser/releases'
+    $tag = "$(& $Exe version)" -replace '^blood-browser ', 'v'
+    foreach ($case in @(@{ Options = @{}; From = "$releases/latest/download" }, @{ Options = @{ Version = $tag }; From = "$releases/download/$tag" })) {
+        $downloads.Clear()
+        $options = $case.Options
+        & $installer -InstallDir $dest @options
+        $wanted = @('SHA256SUMS', $asset, 'NOTICES.txt' | ForEach-Object { "$($case.From)/$_" })
+        if ("$downloads" -ne "$wanted") { throw "Downloaded $downloads, not $wanted" }
+    }
+    foreach ($case in @(@{ Version = 'v0.0.0'; Error = '*not v0.0.0*' }, @{ Version = '../v1.0.0'; Error = '*release tag*' })) {
+        $failure = ''
+        try { & $installer -InstallDir $dest -Version $case.Version } catch { $failure = $_.Exception.Message }
+        if ($failure -notlike $case.Error) { throw "-Version $($case.Version) gave '$failure'" }
+        if ((Get-FileHash -LiteralPath $bin).Hash -ne $expected) { throw 'A refused version damaged the old installation' }
+    }
+    Remove-Item -LiteralPath Function:\Invoke-WebRequest
     & $installer -InstallDir $dest -FromDirectory $root
     & $installer -InstallDir $dest -FromDirectory $root
     if ((Get-FileHash -LiteralPath $bin).Hash -ne $expected) { throw 'Wrong installed binary' }

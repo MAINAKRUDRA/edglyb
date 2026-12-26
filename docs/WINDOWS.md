@@ -16,6 +16,8 @@ The experimental CLI requires an x86-64-v3 CPU with AVX2. It supports HTML, text
 
 For a specific release, put its `SHA256SUMS`, `NOTICES.txt` and `blood-browser-windows-x64.exe` in one directory. Use `.\install.ps1 -FromDirectory .` there. Use `-InstallDir` for a custom destination. To uninstall, remove `blood-browser.exe` and `NOTICES.txt` from the installation directory and remove its entry from your user PATH if you added it.
 
+To download and install a specific release instead of the latest, pass its tag, for example `.\install.ps1 -Version v1.2.3`. The release must include the Windows executable.
+
 ## Standalone executable
 
 Download `blood-browser-windows-x64.exe` and `SHA256SUMS` from the same GitHub release. The experimental executable is unsigned and requires an x86-64-v3 CPU, including AVX2. In PowerShell, check the hash before running it.

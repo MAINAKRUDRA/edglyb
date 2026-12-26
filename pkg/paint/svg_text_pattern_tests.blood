@@ -68,7 +68,7 @@ test "SVG text pattern recursion shares the budget" {
     let g = Svg { d, root: svg, css: .Some(st), images: Images.new() }
     // This reaches recursive text-pattern painting before its node budget is spent,
     // unlike the separate depth-12 pattern guard.
-    svg_node(mut p,mut db,g,svg,Pen { size:base.Size { w:60.0,h:30.0 } },0,mut budget)
+    svg_node(mut p,mut db,g,outer,Pen { size:base.Size { w:60.0,h:30.0 } },0,mut budget)
     assert budget == 0
     svg_node(mut p,mut db,g,after,Pen { size:base.Size { w:60.0,h:30.0 } },1,mut budget)
     let bm = p.c.canvas.finish()

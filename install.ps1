@@ -17,18 +17,21 @@ $target = Join-Path $InstallDir 'blood-browser.exe'
 $base = 'https://github.com/context-dot-dev/blood-browser/releases/latest/download'
 $stage = Join-Path $InstallDir ([guid]::NewGuid().ToString('N'))
 if ($Uninstall) {
+    $removedBrowser = $false
     if ($FromDirectory -or $AddToPath) { throw '-Uninstall can only be combined with -InstallDir.' }
     if ([IO.File]::Exists($target)) {
         Remove-Item -Force -LiteralPath $target
+        $removedBrowser = $true
         $notices = Join-Path $InstallDir 'NOTICES.txt'
         if ([IO.File]::Exists($notices)) { Remove-Item -Force -LiteralPath $notices }
-        if (-not (Get-ChildItem -Force -LiteralPath $InstallDir)) { Remove-Item -LiteralPath $InstallDir }
+        if ([IO.Directory]::Exists($InstallDir) -and -not (Get-ChildItem -Force -LiteralPath $InstallDir)) { Remove-Item -LiteralPath $InstallDir }
         Write-Output "Removed $target"
     } else {
         Write-Output "Blood Browser is not installed in $InstallDir"
     }
-    # Other programs in the folder may need its PATH entry.
-    if ([IO.Directory]::Exists($InstallDir)) { return }
+    # Other programs in the folder may need its PATH entry. Do not remove a
+    # stale user PATH entry unless this invocation removed our executable.
+    if ([IO.Directory]::Exists($InstallDir) -or -not $removedBrowser) { return }
     $isOurs = { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -eq $InstallDir.TrimEnd('\') }
     $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
     try {

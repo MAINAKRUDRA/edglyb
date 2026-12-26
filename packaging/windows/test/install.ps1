@@ -20,7 +20,7 @@ try {
     & $installer -InstallDir $dest -FromDirectory $root
     if ((Get-FileHash -LiteralPath $bin).Hash -ne $expected) { throw 'Wrong installed binary' }
     # An empty HKEY_CURRENT_USER for this process, so that the real PATH is never touched.
-    Add-Type -Namespace BloodTest -Name Registry -MemberDefinition '[DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, IntPtr replacement);'
+    Add-Type -Namespace BloodUninstallTest -Name Registry -MemberDefinition '[DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, IntPtr replacement);'
     $hkcu = [IntPtr]::new([int]-2147483647)
     $hiveName = "Software\blood-browser-test-$([guid]::NewGuid().ToString('N'))"
     $hive = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($hiveName)
@@ -34,7 +34,7 @@ try {
             if ($environment.GetValueKind('Path') -ne 'ExpandString') { throw 'PATH no longer expands variables' }
         }
         Set-TestPath 'only in the test'
-        if ([BloodTest.Registry]::RegOverridePredefKey($hkcu, $hive.Handle.DangerousGetHandle()) -ne 0 -or
+        if ([BloodUninstallTest.Registry]::RegOverridePredefKey($hkcu, $hive.Handle.DangerousGetHandle()) -ne 0 -or
             [Environment]::GetEnvironmentVariable('Path', 'User') -ne 'only in the test') { throw 'Could not replace HKEY_CURRENT_USER' }
 
         # Uninstalling removes the browser, its folder and its PATH entry, and nothing else.
@@ -61,8 +61,13 @@ try {
         Set-Content -LiteralPath (Join-Path $gone 'NOTICES.txt') -Value 'Mine'
         & $installer -InstallDir $gone -Uninstall
         if (-not (Test-Path -LiteralPath (Join-Path $gone 'NOTICES.txt'))) { throw 'Uninstall removed an unrelated file' }
+        # A missing install must not claim or remove a pre-existing PATH entry.
+        Remove-Item -Recurse -Force -LiteralPath $gone
+        Set-TestPath "C:\Other;$gone"
+        & $installer -InstallDir $gone -Uninstall
+        Assert-TestPath "C:\Other;$gone"
     } finally {
-        [BloodTest.Registry]::RegOverridePredefKey($hkcu, [IntPtr]::Zero) | Out-Null
+        [BloodUninstallTest.Registry]::RegOverridePredefKey($hkcu, [IntPtr]::Zero) | Out-Null
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($hiveName)
         $env:Path = $sessionPath
     }

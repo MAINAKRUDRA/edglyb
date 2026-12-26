@@ -113,8 +113,13 @@ priv fn mathml(d: dom.Document, root: base.NodeId) -> str {
             else {
                 // On their own these group, comment or align in TeX.
                 for c in std.bytes.of_str(v).view_of() {
-                    if c is '{' | '}' | '%' | '#' | '&' | '_' | '$' { out.push_byte('\\') }
-                    out.push_byte(c)
+                    if c == '\\' { out.push_str(r"\backslash{}") }
+                    else if c == '^' { out.push_str(r"\mathord{\char`\^}") }
+                    else if c == '~' { out.push_str(r"\mathord{\char`\~}") }
+                    else {
+                        if c is '{' | '}' | '%' | '#' | '&' | '_' | '$' { out.push_byte('\\') }
+                        out.push_byte(c)
+                    }
                 }
             }
         } else if x.kind is .Element {

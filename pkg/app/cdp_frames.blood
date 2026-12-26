@@ -369,7 +369,7 @@ priv fn in_document(d: dom.Document, n: base.NodeId) -> bool { n.is_some() && n.
 /// `inner`: the frame around it goes too.
 priv fn drop_frame(mut c: Cdp, mut p: web.Page, f: u32, inner: bool = false) {
     if !c.frames[f].live { return }
-    userscript_drop_document(mut c, mut p, c.frames[f].doc)
+    if c.frames[f].worker == 0 { userscript_drop_document(mut c, mut p, c.frames[f].doc) }
     cancel_frame_request(mut c, mut p, f)
     if c.frames[f].worker != 0 {
         c.drop_worlds(mut p, f)

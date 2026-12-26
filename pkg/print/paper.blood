@@ -149,6 +149,7 @@ pub fn page_setup(size: str, margin: str, landscape: bool, scale: f32, sheets: [
     let declarations: Vec<Descriptor> = []
     for i in 0..sheets.len() {
         let sheet = sheets[i]
+        if sheet.tree.is_some() { continue }
         let held = if sheet.same == css.OWN_RULES { i } else { sheet.same.to_u64() }
         if held >= sheets.len() { continue }
         for rule in sheets[held].at_rules {

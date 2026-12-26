@@ -158,6 +158,18 @@ priv fn uniform_size(name: str) -> u32 {
 }
 
 priv const DRAW_ALLOWANCE: u64 = 2400000000
+
+/// Charge idle wall time once and advance the timestamp even if the caller
+/// returns before drawing. Keeping this separate makes the saturation and
+/// rejected-draw behavior testable without a live clock.
+priv fn replenish_draw_allowance(mut g: Context, now: u64) {
+    if g.last_draw_ns != 0 && now > g.last_draw_ns {
+        let idle = now-g.last_draw_ns
+        g.spent = if idle >= g.spent { 0 } else { g.spent-idle }
+    }
+    g.last_draw_ns = now
+}
+
 priv struct DrawArgs { indexed: bool, instanced: bool, u: [u32;12] }
 
 priv fn draw_call(mut g: Context, name: str, a: Args, schedule: (mut Context, move DrawArgs) -> Reply) -> Reply {
@@ -204,10 +216,7 @@ priv fn draw_using(mut g: Context, args: DrawArgs,
     // mid-draw (missing wedges of geometry, then whole objects) in any
     // animated WebGL scene, however light each individual frame was.
     let began = std.perf.now_ns()
-    if g.last_draw_ns != 0 && began > g.last_draw_ns {
-        let idle = began-g.last_draw_ns
-        g.spent = if idle >= g.spent { 0 } else { g.spent-idle }
-    }
+    replenish_draw_allowance(mut g,began)
     let generous = g.spent < DRAW_ALLOWANCE
     let stop = began+(if generous { 1200000000u64 } else { 350000000u64 })
     g.state.until = if g.deadline_ns == 0 { stop } else { std.num.min(stop,g.deadline_ns) }

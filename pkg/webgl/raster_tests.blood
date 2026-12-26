@@ -193,10 +193,28 @@ test "a canvas has an allowance for long draws, and after it a short limit" {
     // renders, waits, and renders again gets the long limit back instead
     // of being throttled for the life of the context.
     g.spent = DRAW_ALLOWANCE+500000000
-    g.last_draw_ns = std.perf.now_ns()-DRAW_ALLOWANCE-1000000000
+    let idle = DRAW_ALLOWANCE+1000000000
+    let now = std.perf.now_ns()
+    // Keep the synthetic timestamp in range even if a clock starts near zero.
+    g.last_draw_ns = if now > idle { now-idle } else { 1 }
     let resumed = std.perf.now_ns()
     let _ = call(mut g,"drawArrays",[4,0,3])
     assert g.error == 0 && g.state.until >= resumed+1200000000
+}
+
+test "idle allowance is charged once and saturates" {
+    let g = Context.new(Attributes { two:true },2,2)
+    g.spent = 900
+    g.last_draw_ns = 100
+    replenish_draw_allowance(mut g,400)
+    assert g.spent == 600 && g.last_draw_ns == 400
+    // A second rejected-draw path at the same timestamp must not credit the
+    // original 300ns idle interval again. This fails if the timestamp is not
+    // advanced when the first caller returns early.
+    replenish_draw_allowance(mut g,400)
+    assert g.spent == 600 && g.last_draw_ns == 400
+    replenish_draw_allowance(mut g,1200)
+    assert g.spent == 0 && g.last_draw_ns == 1200
 }
 
 test "parallel tile rows preserve quad coordinates, blending, coverage and draw budget" {

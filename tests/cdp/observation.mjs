@@ -13,6 +13,14 @@ const site = createServer((req, res) => {
     customElements.define('x-drop', class extends HTMLElement {
       disconnectedCallback() { document.querySelector('#ce').append('literal'); }
     });
+    window.gen = (async function* () {
+      let v = 'first';
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 30));
+        document.body.setAttribute('data-gen-' + v, '1');
+        v = yield v;
+      }
+    })();
     document.querySelector('button').onclick = () => {
       setTimeout(async () => {
         const row = await (await fetch('/one')).json();
@@ -78,11 +86,15 @@ try {
   await act(5, "for(let i=0;i<520;i++)document.body.setAttribute('data-i',i)");
   assert.equal((await send('end')).truncated, true);
 
-  // Custom element reactions keep their own attribution.
+  // Custom element reactions and queued async generator requests keep
+  // their own attribution.
   await send('begin');
   await act(6, "void fetch('/one').then(r=>r.json()).then(row=>{document.querySelector('#ce').textContent=row.label})");
+  await act(7, 'void gen.next()');
+  await act(8, "void gen.next('second')");
   await page.waitForFunction(
     () =>
+      document.body.hasAttribute('data-gen-second') &&
       document.querySelector('#ce').textContent === 'identicalliteral',
     null,
     { timeout: 5000 },
@@ -92,6 +104,8 @@ try {
   const inserted = (target, value) => more.find((e) => e.kind === 'insert' && e.target === target && e.value === value);
   assert.equal(inserted('ce', 'identical').valueResponse, request(6).id);
   assert.equal(inserted('ce', 'literal').valueResponse, '0');
+  assert.equal(more.find((e) => e.name === 'data-gen-first').action, 7);
+  assert.equal(more.find((e) => e.name === 'data-gen-second').action, 8);
 } finally {
   site.close();
   await browser.close();

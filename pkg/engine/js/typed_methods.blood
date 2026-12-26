@@ -52,7 +52,7 @@ priv fn typed_method(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw }
         }
         let count = if typed { typed_length(rt, src) } else { rt.length_of(src)? }
         if off + count > available { fail rt.range_error("Source too large") }
-        if typed && copy_elements(mut rt, v, off, src, 0, count) { return UNDEFINED }
+        if typed && copy_elements(mut rt, v, off, src, 0, count, true) { return UNDEFINED }
         let temp: Vec<Value> = []
         let overlap = typed && shared_owner(rt, rt.hidden(src, 0)) == shared_owner(rt, rt.hidden(v, 0))
         if overlap {

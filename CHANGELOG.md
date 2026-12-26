@@ -11,6 +11,7 @@ All notable changes to Blood Browser are documented in this file.
 - Moved the install and `npx` commands earlier in the website command-line
   sample.
 - Added Databuddy visit counting to the published site.
+- Reduced memory use when `TypedArray.set` copies between views of the same type and buffer.
 - Improved the pull request template's proof prompt.
 
 ### Added

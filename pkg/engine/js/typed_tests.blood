@@ -52,6 +52,15 @@ test "typed array constructors, overlap and BigInt element conversion" {
     assert (try typed_write(mut rt, unsigned, 0, Value.int(1))).is_err()
 }
 
+test "typed array set snapshots overlapping bytes without converting the elements" {
+    verify_script("let a=new Uint16Array([8,1,2,3,4,9]); a.subarray(1).set(a.subarray(1,4),1); a.join()", "8,1,1,2,3,9")?
+    verify_script("let a=new BigInt64Array([1n,2n,3n]); a.set(a.subarray(1)); a.join()", "2,3,3")?
+    verify_script("let u=new Uint8Array([9,8,7,6,0,0,0,0]); let a=new Uint16Array(u.buffer); a.set(u.subarray(0,4)); a.join()", "9,8,7,6")?
+    verify_script("let a=new Uint8Array(new SharedArrayBuffer(4)); a.set([1,2,3,4]); a.set(new Uint8Array(structuredClone(a.buffer),0,3),1); a.join()", "1,1,2,3")?
+    verify_script("let u=new Uint32Array([0x7fc01234,0]); let a=new Float32Array(u.buffer); a.set(a.subarray(0,1),1); u[1]===u[0]", "true")?
+    verify_script("let a=new Uint8Array([1,2,3,4]); a.constructor={[Symbol.species]:function(){return new Uint8Array(a.buffer,1,3)}}; a.slice(0,3).join()", "1,1,1")?
+}
+
 test "integer-indexed exotic properties" {
     let rt = Runtime.new()?
     defer rt.close()

@@ -14,6 +14,11 @@ priv const USERSCRIPT_RESPONSE: u64 = 8388608
 priv const USERSCRIPT_WORLD: str = "blood-userscripts"
 priv const USERSCRIPT_BINDING: str = "__bloodUserscripts"
 
+/// Each granted script gets an opaque isolated world. Keeping grants and
+/// values out of a shared world prevents one userscript from impersonating
+/// another through its binding or global state.
+priv fn userscript_world(id: str) -> str { "${USERSCRIPT_WORLD}-$id" }
+
 @derive(std.Json)
 priv struct Userscript {
     id: str
@@ -49,6 +54,9 @@ priv struct UserscriptRequest {
     headers: str = ""
     mime: str = ""
     body: std.bytes.Bytes = std.bytes.Bytes.new()
+    world: str = ""
+    connects: Vec<str> = []
+    page_host: str = ""
 }
 
 priv struct UserscriptInstall {
@@ -92,11 +100,11 @@ priv const USERSCRIPT_RUNTIME: str = r#"(cfg, body) => {
     return style;
   };
   const copy = (v) => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
-  const values = Object.assign(Object.create(null), (globalThis[Symbol.for('blood-browser.userscript-values')] || {})[cfg.id]);
-  const save = () => { if (send) send(JSON.stringify({ op: 'values', id: cfg.id, values: JSON.stringify(values) })); };
-  const GM_setValue = (key, value) => { values[String(key)] = copy(value); save(); };
+  const values = Object.assign(Object.create(null), globalThis[Symbol.for('blood-browser.userscript-values')] || {});
+  const save = (op, key, value) => { if (send) send(JSON.stringify({ op, key: String(key), value: JSON.stringify(value) })); };
+  const GM_setValue = (key, value) => { key = String(key); value = copy(value); values[key] = value; save('valueSet', key, value); };
   const GM_getValue = (key, fallback) => Object.hasOwn(values, String(key)) ? copy(values[String(key)]) : fallback;
-  const GM_deleteValue = (key) => { delete values[String(key)]; save(); };
+  const GM_deleteValue = (key) => { key = String(key); delete values[key]; save('valueDelete', key, null); };
   const GM_listValues = () => Object.keys(values);
   const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const resources = cfg.resources || {};
@@ -231,7 +239,7 @@ priv fn read_userscript(text: str, id: str) -> (Userscript, str) {
     let cfg = "{\"id\":${q(id)},\"name\":${q(name)},\"version\":${q(version)},\"runAt\":${q(run_at)},\"noframes\":$noframes,\"isolated\":$isolated,\"match\":${std.json.encode<Vec<str>>(matches)},\"include\":${std.json.encode<Vec<str>>(includes)},\"exclude\":${std.json.encode<Vec<str>>(excludes)},\"excludeMatch\":${std.json.encode<Vec<str>>(exclude_matches)}}"
     for x in includes { matches.push(x.clone()) }
     let u = Userscript {
-        id: base.own(id), name, run_at, world: if isolated { USERSCRIPT_WORLD } else { "" }, matches
+        id: base.own(id), name, run_at, world: if isolated { userscript_world(id) } else { "" }, matches
         connects, required, resources, cfg, text: base.own(text)
     }
     if u.required.is_empty() && u.resources.is_empty() { let _ = finish_userscript(mut u, []) }
@@ -336,7 +344,7 @@ priv fn load_userscripts(mut cfg: CdpConfig) -> str needs { std.sys.Host, std.ta
         cfg.userscripts.push(move u)
     }
     if !cfg.userscripts.any({ u => u.source == "" }) { return "" }
-    let job = Job { allow_private: cfg.page.private_networks, allow_file: false, user_agent: cfg.page.user_agent.clone(), proxy: cfg.page.proxy.clone() }
+    let job = Job { allow_private: cfg.page.private_networks, allow_file: false, user_agent: cfg.page.user_agent.clone(), proxy: cfg.page.proxy.clone(), insecure: cfg.page.insecure, host_rules: cfg.page.host_rules.clone() }
     let settings = net_config(job) ?? return "invalid proxy for userscripts"
     settings.allow_origins = cfg.page.allow_origins.clone()
     net.with_io(settings, { move io =>
@@ -459,18 +467,20 @@ priv fn userscript_values(mut f: Front, c: u64, t: u64, v: std.json.Value, body:
 // -- In the page process --------------------------------------------------------------------------
 
 priv fn userscript_preload(c: Cdp, mut all: Vec<web.ToolScript>) {
-    if c.userscripts.any({ u => u.world != "" }) {
-        let values: Vec<str> = []
-        c.userscript_values.for_each { id, v => values.push("${q(id)}:$v") }
-        let source = "globalThis[Symbol.for('blood-browser.userscript-values')] = {${std.text.join(values, ",")}};"
-        all.push(web.ToolScript { window: c.window, world: USERSCRIPT_WORLD, source, inherit: true })
+    for u in c.userscripts {
+        if u.world != "" {
+            let values = c.userscript_values.get_view(u.id) ?? "{}"
+            let source = "globalThis[Symbol.for('blood-browser.userscript-values')] = $values;"
+            all.push(web.ToolScript { window: c.window, world: u.world.clone(), source, inherit: true })
+        }
+        all.push(web.ToolScript { window: c.window, world: u.world.clone(), source: u.source.clone(), inherit: true })
     }
-    for u in c.userscripts { all.push(web.ToolScript { window: c.window, world: u.world.clone(), source: u.source.clone(), inherit: true }) }
 }
 
 priv fn userscript_bindings(c: Cdp, mut p: web.Page) {
-    if !c.userscripts.any({ u => u.world != "" }) { return }
-    p.host.tools.bindings.push(web.ToolBinding { window: c.window, name: USERSCRIPT_BINDING, world: .Some(USERSCRIPT_WORLD) })
+    for u in c.userscripts {
+        if u.world != "" { p.host.tools.bindings.push(web.ToolBinding { window: c.window, name: USERSCRIPT_BINDING, world: .Some(u.world.clone()) }) }
+    }
 }
 
 /// Keep the list for every new document, and run new arrivals in what is
@@ -514,23 +524,24 @@ priv fn userscript_events(mut c: Cdp, mut p: web.Page) {
     if c.userscripts.is_empty() || p.host.tools.events.is_empty() { return }
     let mine: Set<u32> = Set.new()
     for e in p.host.tools.events {
-        if e is .Binding { doc, world, name, .. } && name == USERSCRIPT_BINDING && world == USERSCRIPT_WORLD && p.host.window_of(doc) == c.window { mine.insert(doc) }
+        if e is .Binding { doc, world, name, .. } && name == USERSCRIPT_BINDING && c.userscripts.any({ u => u.world == world }) && p.host.window_of(doc) == c.window { mine.insert(doc) }
     }
     if mine.len() == 0 { return }
-    let calls: Vec<(u32, str)> = []
+    let calls: Vec<(u32, str, str)> = []
     p.host.tools.events.retain { e =>
         let keep = true
-        if e is .Binding { doc, world, name, payload } && name == USERSCRIPT_BINDING && world == USERSCRIPT_WORLD && mine.contains(doc) {
-            calls.push((doc, payload.clone()))
+        if e is .Binding { doc, world, name, payload } && name == USERSCRIPT_BINDING && c.userscripts.any({ u => u.world == world }) && mine.contains(doc) {
+            calls.push((doc, world.clone(), payload.clone()))
             keep = false
         }
         keep
     }
     for call in calls {
-        let v = std.json.Value.parse(call.1) ?? continue
+        let v = std.json.Value.parse(call.2) ?? continue
         match j_str(v, "op") {
-            "values" => userscript_store(mut c, mut p, v)
-            "xhr" => userscript_xhr(mut c, mut p, call.0, v)
+            "valueSet" => userscript_store(mut c, mut p, call.0, call.1, v, true)
+            "valueDelete" => userscript_store(mut c, mut p, call.0, call.1, v, false)
+            "xhr" => userscript_xhr(mut c, mut p, call.0, call.1, v)
             "abort" => {
                 let n = j_num(v, "n", 0.0).to_u64()
                 if c.userscript_requests.find_index({ r => !r.install && r.doc == call.0 && r.n == n }) is .Some(i) {
@@ -545,16 +556,28 @@ priv fn userscript_events(mut c: Cdp, mut p: web.Page) {
     }
 }
 
-priv fn userscript_store(mut c: Cdp, mut p: web.Page, v: std.json.Value) {
-    let id = j_str(v, "id")
-    if !c.userscripts.any({ u => u.id == id && u.world != "" }) { return }
-    let text = j_str(v, "values")
+priv fn userscript_store(mut c: Cdp, mut p: web.Page, _doc: u32, world: str, v: std.json.Value, set: bool) {
+    let i = c.userscripts.find_index({ u => u.world == world && u.world != "" }) ?? return
+    let id = c.userscripts[i].id.clone()
+    let key = j_str(v, "key")
+    if key == "" { return }
+    let values = std.json.Value.parse(c.userscript_values.get_view(id) ?? "{}") ?? return
+    if !values.is_object() { return }
+    let fields: Vec<str> = []
+    for name in j_keys(values) {
+        if name != key { fields.push("${q(name)}:${j_at(values, name).encode()}") }
+    }
+    if set {
+        let text = j_str(v, "value")
+        if text.len() > USERSCRIPT_VALUES { return }
+        let value = std.json.Value.parse(text) ?? return
+        fields.push("${q(key)}:${value.encode()}")
+    }
+    let text = "{${std.text.join(fields, ",")}}"
     if text.len() > USERSCRIPT_VALUES { return }
-    let parsed = std.json.Value.parse(text) ?? return
-    if !parsed.is_object() { return }
-    c.userscript_values.insert(id.clone(), parsed.encode())
+    c.userscript_values.insert(id.clone(), text.clone())
     sync_preload(c, mut p)
-    c.tell_front("{\"op\":\"userscriptValues\",\"id\":${q(id)},\"values\":${parsed.encode()}}")
+    c.tell_front("{\"op\":\"userscriptValues\",\"id\":${q(id)},\"values\":$text}")
 }
 
 /// `@connect` as Tampermonkey reads it: a host and its subdomains, `self`, `localhost` or `*`.
@@ -568,10 +591,9 @@ priv fn userscript_reaches(connects: Vec<str>, host: str, page: str) -> bool {
     false
 }
 
-priv fn userscript_xhr(mut c: Cdp, mut p: web.Page, doc: u32, v: std.json.Value) {
+priv fn userscript_xhr(mut c: Cdp, mut p: web.Page, doc: u32, world: str, v: std.json.Value) {
     let n = j_num(v, "n", 0.0).to_u64()
-    let id = j_str(v, "id")
-    let i = c.userscripts.find_index({ u => u.id == id && u.world != "" }) ?? return
+    let i = c.userscripts.find_index({ u => u.world == world && u.world != "" }) ?? return
     let url = j_str(v, "url")
     let .Ok(addr) = try std.url.parse(url) else { userscript_answer(mut c, mut p, doc, n, "{\"error\":\"Invalid URL\"}"); return }
     if !(addr.scheme is "http" | "https") || !addr.userinfo.is_empty() { userscript_answer(mut c, mut p, doc, n, "{\"error\":\"Only HTTP(S) URLs without credentials\"}"); return }
@@ -594,14 +616,15 @@ priv fn userscript_xhr(mut c: Cdp, mut p: web.Page, doc: u32, v: std.json.Value)
         timeout_ms: if timeout == 0 || timeout > 60000 { 60000 } else { timeout }
     }
     let started = p.host.io.start(move req)
-    c.userscript_requests.push(UserscriptRequest { raw: started.raw, doc, n, binary: j_bool(v, "binary", false), url: base.own(url) })
+    c.userscript_requests.push(UserscriptRequest { raw: started.raw, doc, n, binary: j_bool(v, "binary", false), url: base.own(url), world: world.clone(), connects: c.userscripts[i].connects.clone(), page_host: page.host.clone() })
     net_modes(mut c, mut p)
 }
 
 /// Run the reply in the userscripts' world of a document that is still there.
 priv fn userscript_answer(mut c: Cdp, mut p: web.Page, doc: u32, n: u64, json: str) {
     if !c.frames.any({ f => f.live && f.doc == doc }) { return }
-    let h = p.open_world(doc, USERSCRIPT_WORLD) ?? return
+    let i = c.userscript_requests.find_index({ r => !r.install && r.doc == doc && r.n == n }) ?? return
+    let h = p.open_world(doc, c.userscript_requests[i].world.clone()) ?? return
     p.runtimes[h.ix].set_deadline(web.deadline_in(3000))
     let code = "globalThis[Symbol.for('blood-browser.userscript-replies')]?.get($n)?.($json)"
     let _ = p.runtimes[h.ix].eval_script(code, "") catch {
@@ -611,8 +634,19 @@ priv fn userscript_answer(mut c: Cdp, mut p: web.Page, doc: u32, n: u64, json: s
     p.host.enter(p.top)
 }
 
-priv fn userscript_head(mut c: Cdp, raw: u64, head: net.Head) {
+priv fn userscript_head(mut c: Cdp, mut p: web.Page, raw: u64, head: net.Head) {
     let i = c.userscript_requests.find_index({ r => r.raw == raw }) ?? return
+    if !c.userscript_requests[i].install {
+        let .Ok(addr) = try std.url.parse(head.url) else { return }
+        if !userscript_reaches(c.userscript_requests[i].connects, addr.host, c.userscript_requests[i].page_host) {
+            let doc = c.userscript_requests[i].doc
+            let n = c.userscript_requests[i].n
+            let _ = c.userscript_requests.remove(i) catch { NotFound {} => return }
+            if c.userscript_requests.is_empty() { net_modes(mut c, mut p) }
+            userscript_answer(mut c, mut p, doc, n, "{\"error\":\"Redirect escaped @connect permission\"}")
+            return
+        }
+    }
     c.userscript_requests[i].status = head.status
     c.userscript_requests[i].status_text = head.status_text.clone()
     c.userscript_requests[i].url = head.url.clone()

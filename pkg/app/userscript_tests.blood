@@ -4,7 +4,7 @@ test "userscript metadata picks the world, timing and matches" {
     let text = "// ==UserScript==\n// @name   Hide ads\n// @match  https://*.example.com/*\n// @include /shop\\.test/\n// @run-at document-start\n// @grant  GM_addStyle\n// ==/UserScript==\nGM_addStyle('.ad{display:none}')"
     let (u, why) = read_userscript(text, "u1")
     assert why == ""
-    assert u.name == "Hide ads" && u.run_at == "document-start" && u.world == USERSCRIPT_WORLD
+    assert u.name == "Hide ads" && u.run_at == "document-start" && u.world == userscript_world("u1")
     assert u.matches.len() == 2 && u.matches[1] == "/shop\\.test/"
     assert u.source.contains("\"runAt\":\"document-start\"") && u.source.contains("GM_addStyle('.ad{display:none}')")
     assert u.source.ends_with("//# sourceURL=userscript:Hide%20ads\n")

@@ -105,7 +105,9 @@ try {
   await restore();
   assert.equal(await page.evaluate(() => item()), 'after');
 
-  // A page without scripts has no heap until something asks for one.
+  // Checkpoint a page without scripts straight after navigation. Playwright
+  // first injects its helpers in the branch, so they are missing from the
+  // restored heap: restore must replace the contexts that held them.
   const plain = await browser.newPage();
   const ps = await plain.context().newCDPSession(plain);
   await plain.route('http://localhost/plain', (route) =>
@@ -113,6 +115,20 @@ try {
   );
   await plain.goto('http://localhost/plain');
   await ps.send('Blood.checkpoint');
+  await plain.fill('#i', 'typed');
+  await plain.evaluate(() => setTimeout(() => (window.fired = true), 50));
+  await plain.waitForFunction(() => window.fired, null, { timeout: 3000 });
+  const contexts = [];
+  await ps.send('Runtime.enable');
+  ps.on('Runtime.executionContextCreated', (e) => contexts.push(e.context.id));
+  await ps.send('Blood.restore');
+  assert.equal(contexts.length > 0, true);
+  assert.equal(await plain.inputValue('#i', { timeout: 3000 }), 'init');
+  await plain.fill('#i', 'again', { timeout: 3000 });
+  await plain.evaluate(() => setTimeout(() => (window.fired = true), 50));
+  await plain.waitForFunction(() => window.fired, null, { timeout: 3000 });
+  await ps.send('Blood.restore');
+  assert.equal(await plain.inputValue('#i', { timeout: 3000 }), 'init');
   await ps.send('Blood.begin');
   await assert.rejects(ps.send('Blood.checkpoint'), /\(observation\)/);
   await ps.send('Blood.end');

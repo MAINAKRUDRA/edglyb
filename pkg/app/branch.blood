@@ -63,11 +63,12 @@ priv fn tape_pick(tape: [TapeEntry], key: str, path: str) -> Option<u64> {
     .None
 }
 
-priv fn tape_add(mut b: BranchPage, move e: TapeEntry) {
+priv fn tape_add(mut b: BranchPage, move e: TapeEntry) -> bool {
     let size = e.body.len() + 512
-    if b.full || b.tape.len() >= TAPE_ENTRIES || b.tape_bytes + size > TAPE_BYTES { b.full = true; return }
+    if b.full || b.tape.len() >= TAPE_ENTRIES || b.tape_bytes + size > TAPE_BYTES { b.full = true; return true }
     b.tape_bytes += size
     b.tape.push(move e)
+    false
 }
 
 /// Keep what request `raw` got: the redirect `hop`, or its whole response.

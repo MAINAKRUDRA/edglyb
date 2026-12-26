@@ -446,6 +446,7 @@ priv fn userscript_fetched(mut f: Front, t: u64, v: std.json.Value) needs { std.
     let c = find_context(f, f.targets[t].ctx) ?? return
     if f.contexts[c].userscripts.len() >= USERSCRIPT_LIMIT { return }
     f.contexts[c].userscripts.push(move u)
+    for i in 0..f.targets.len() { if f.targets[i].live && f.targets[i].ctx == f.contexts[c].id { f.targets[i].checkpoint = .None } }
     userscript_send(mut f, c)
 }
 

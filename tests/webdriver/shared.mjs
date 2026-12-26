@@ -18,9 +18,19 @@ try {
   const open = async (url) => {
     const ws = new WebSocket(url), wait = new Map(), events = []; let n = 0;
     await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
-    ws.onmessage = ({ data }) => { const v = JSON.parse(data); if (v.id) wait.get(v.id)(v); else events.push(v); };
+    ws.onmessage = ({ data }) => {
+      let v; try { v = JSON.parse(data); } catch { return; }
+      if (!Number.isSafeInteger(v?.id)) { events.push(v); return; }
+      const pending = wait.get(v.id);
+      if (typeof pending !== 'function') return;
+      wait.delete(v.id);
+      pending(v);
+    };
     const closed = new Promise((ok) => { ws.onclose = ok; });
-    const send = (method, params = {}) => new Promise((ok, no) => { wait.set(++n, (v) => (v.error ? no(Error(`${method}: ${JSON.stringify(v)}`)) : ok(v.result))); ws.send(JSON.stringify({ id: n, method, params })); });
+    const send = (method, params = {}) => new Promise((ok, no) => {
+      wait.set(++n, (v) => (v.error ? no(Error(`${method}: ${JSON.stringify(v)}`)) : ok(v.result)));
+      ws.send(JSON.stringify({ id: n, method, params }));
+    });
     const call = async (context, functionDeclaration) => { const r = await send('script.callFunction', { functionDeclaration, awaitPromise: true, target: { context } }); return r.result?.value ?? r; };
     return { events, send, call, closed, ws };
   };
@@ -88,12 +98,36 @@ try {
   }
   assert.equal((await ask('{}')).result.value, 'TypeError');
 
+  // Initial script URLs don't navigate. Their load notifications must
+  // not carry a made-up navigation ID. A later real commit does have one.
+  await two.call(context, `()=>{const f=document.createElement('iframe');f.id='scriptFrame';f.src='javascript:void(0)';document.body.append(f)}`);
+  const scriptFrame = created(two).at(-1).context;
+  const frameEvents = type => two.events.filter(e => e.params.context === scriptFrame && e.method === 'browsingContext.' + type);
+  const waitLoad = async count => {
+    for (let i=0; i<100 && frameEvents('load').length < count; ++i) await new Promise(r=>setTimeout(r,10));
+    assert.equal(frameEvents('load').length, count);
+  };
+  await waitLoad(1);
+  assert.equal(frameEvents('navigationCommitted').length, 0);
+  for (const type of ['domContentLoaded', 'load']) assert.equal(frameEvents(type)[0].params.navigation, null);
+  await two.call(context, `()=>{document.getElementById('scriptFrame').srcdoc='<p>next</p>'}`);
+  await waitLoad(2);
+  const navigation = frameEvents('navigationCommitted').at(-1).params.navigation;
+  assert.ok(navigation);
+  assert.equal(frameEvents('load')[1].params.navigation, navigation);
+  await two.call(context, `()=>document.getElementById('scriptFrame').remove()`);
+
   // A blank window went nowhere. Printing doesn't wait for a font that never comes.
   await two.call(context, `()=>{open('about:blank')}`); await two.call(context, '()=>new Promise(r=>setTimeout(r,100))');
   const blank = created(two).at(-1).context;
   assert.deepEqual(two.events.filter((e) => e.params.context === blank).map((e) => e.method), ['browsingContext.contextCreated']);
   await two.call(context, `()=>{const f=new FontFace('n','url(${near}/never)');document.fonts.add(f);void f.load()}`);
-  const began = Date.now(); assert.match((await two.send('browsingContext.print', { context })).data, /^JVBERi0/); assert.ok(Date.now() - began < 3000);
+  await two.call(context, `()=>{document.body.insertAdjacentHTML('beforeend','<h1>Print heading</h1>')}`);
+  const began = Date.now();
+  const pdf = (await two.send('browsingContext.print', { context })).data;
+  assert.ok(Date.now() - began < 3000);
+  assert.match(pdf, /^JVBERi0/);
+  assert.ok(/\/Outlines\s+\d+\s+0\s+R/.test(Buffer.from(pdf, 'base64').toString('latin1')), 'print retains bookmarks');
 
   // A window that hasn't said where it is yet shows its blank document.
   await two.call(context, `()=>{open('${near}/slow')}`);

@@ -23,7 +23,7 @@ Or install the command once: `npm install -g @context-dot-dev/blood-browser`, th
   Ubuntu 20.04, Debian 10, RHEL 8, Amazon Linux 2023 or newer.
 - macOS 15 or later on Apple silicon.
 
-Windows x64 needs a release that includes `@context-dot-dev/blood-browser-win32-x64`.
+The experimental Windows x64 CLI requires an x86-64-v3 CPU and a release that includes `@context-dot-dev/blood-browser-win32-x64`.
 If your release has no Windows program, use WSL or Docker. Intel Macs and musl (Alpine)
 can use the Docker image `ghcr.io/context-dot-dev/blood-browser`.
 

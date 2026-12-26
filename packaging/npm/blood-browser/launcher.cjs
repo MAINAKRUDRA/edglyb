@@ -52,7 +52,10 @@ function older(version, than) {
 function unsupported() {
   const { platform, arch } = process;
   if (platform === 'win32') {
-    if (arch === 'x64' && require('./package.json').optionalDependencies[SCOPE + '-win32-x64']) return undefined;
+    if (require('./package.json').optionalDependencies[SCOPE + '-win32-x64']) {
+      if (arch === 'x64') return undefined;
+      return 'the Windows program requires x86-64 (AVX2). This Node is ' + arch + '.';
+    }
     return 'there is no Windows program yet. Use WSL (Ubuntu 22.04 or newer) or Docker: ' + DOCKER + ' html example.com';
   }
   if (platform === 'darwin' && arch === 'x64') {
@@ -63,7 +66,7 @@ function unsupported() {
     return 'the Linux program needs glibc, and this system uses musl (Alpine?). Use a glibc distribution, or Docker: ' + DOCKER;
   }
   if (!['linux-x64', 'linux-arm64', 'darwin-arm64'].includes(platform + '-' + arch)) {
-    return 'there is no program for ' + platform + ' on ' + arch + '. There are programs for Linux on x86-64 and Arm64 and for macOS on Apple silicon.';
+    return 'there is no program for ' + platform + ' on ' + arch + '. See the supported platforms in the package README.';
   }
   return undefined;
 }
@@ -145,8 +148,19 @@ const relay = (signal) => {
 for (const signal of forwarded) process.on(signal, relay);
 // Orphaned: whoever started this has gone without a word (a killed npx). Stop the program as it would have been.
 const parent = process.ppid;
+function parentGone() {
+  if (process.platform !== 'win32') return process.ppid !== parent;
+  // Windows keeps the original parent ID even after exit. Signal 0 only probes liveness.
+  if (parent <= 0) return false;
+  try {
+    process.kill(parent, 0);
+    return false;
+  } catch (error) {
+    return error.code === 'ESRCH';
+  }
+}
 const watch = setInterval(() => {
-  if (process.ppid !== parent) {
+  if (parentGone()) {
     clearInterval(watch);
     relay('SIGTERM');
   }

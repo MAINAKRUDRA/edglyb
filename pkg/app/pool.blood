@@ -490,11 +490,13 @@ pub fn Pool.pause(p: Pool) -> Option<u64> {
 pub fn Pool.stop(mut p: Pool, mut poller: std.sys.Poller) needs { std.sys.Poll, std.sys.ProcSys, std.sys.Process, std.sys.Net, Sys } {
     for f in mut p.finished { release_relay(mut f.relay) }
     for i in 0..p.workers.len() { p.end_worker(mut poller, i) }
-    if !(std.os.target() is .Windows) {
+    if std.os.target() is .Windows {
+        p.dead.clear()
+    } else {
         for pid in p.dead {
             let st = std.sys.SpawnStatus { value: 0 }
             let _ = std.sys.ProcSys.wait(pid, mut st, 0) ?? 0
         }
+        p.dead.clear()
     }
-    p.dead.clear()
 }

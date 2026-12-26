@@ -9,6 +9,16 @@ pub const WORKER_ARG: str = "__worker"
 /// The few system calls the service and its workers need that `std.sys` doesn't offer on plain
 /// descriptor numbers.
 pub shareable extern service Sys {
+    @target(os: "windows")
+    fn resolve_root(der: [u8]) -> i32 = "blood_windows_chain";
+    @target(os: "windows")
+    fn job_init() -> i32 = "blood_windows_job_init";
+    @target(os: "windows")
+    fn job_add(pid: u32) -> i32 = "blood_windows_job_add";
+    @target(os: "windows")
+    fn stdio_socket() -> i32 = "blood_windows_stdio_socket";
+    @target(os: "windows")
+    fn win_write(fd: i32, bytes: [u8]) -> i64 = "blood_windows_fd_write";
     @target(os: "linux")
     fn parent_pid() -> i32 = "getppid";
     @target(os: "linux")

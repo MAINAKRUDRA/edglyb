@@ -86,13 +86,14 @@ try {
   await act(5, "for(let i=0;i<520;i++)document.body.setAttribute('data-i',i)");
   assert.equal((await send('end')).truncated, true);
 
-  // Custom element reactions, queued async generator requests and cloned
-  // responses keep their own attribution.
+  // Custom element reactions, queued async generator requests, cloned
+  // responses and synchronous XHR callbacks keep their own attribution.
   await send('begin');
   await act(6, "void fetch('/one').then(r=>r.json()).then(row=>{document.querySelector('#ce').textContent=row.label})");
   await act(7, 'void gen.next()');
   await act(8, "void gen.next('second')");
   await act(9, "void fetch('/clone').then(r=>r.clone().json()).then(row=>{document.querySelector('#cl').textContent=row.label})");
+  await act(10, "const x=new XMLHttpRequest();x.open('GET','/sync',false);x.onload=()=>document.body.setAttribute('data-sync','1');x.send()");
   await page.waitForFunction(
     () =>
       document.body.hasAttribute('data-gen-second') &&
@@ -109,6 +110,7 @@ try {
   assert.equal(more.find((e) => e.name === 'data-gen-first').action, 7);
   assert.equal(more.find((e) => e.name === 'data-gen-second').action, 8);
   assert.equal(inserted('cl', 'identical').valueResponse, request(9).id);
+  assert.equal(more.find((e) => e.name === 'data-sync').response, request(10).id);
 } finally {
   site.close();
   await browser.close();

@@ -41,3 +41,18 @@ test "the limit is for a frame that keeps leaving by itself, not for the forms s
         assert (p.host.view.frames.get(owner.ix)? == id) == limited
     }
 }
+
+test "a page that is loaded again goes back to where it was scrolled before it hears load" {
+    // What the page does, and where Chrome has it afterwards.
+    for v in [("location.reload()","1500"),("history.go(0)","1500"),("location.href = location.href","0"),
+              ("history.scrollRestoration = 'manual'; location.reload()","0")] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+        defer p.close()
+        let _ = p.goto("data:text/html,<body style='margin:0'><div style='height:4000px'></div><script>onload=()=>{document.title=scrollY}</script>")?
+        p.wait(.Load, 2000)?
+        assert p.evaluate("document.title")? == "\"0\""
+        let _ = p.evaluate("window.old = 1; scrollTo(0, 1500); ${v.0}; 1")?
+        p.wait(.Function("!window.old && document.readyState === 'complete' && document.title !== ''"), 2000)?
+        assert p.evaluate("scrollY + ' ' + document.title")? == "\"${v.1} ${v.1}\""
+    }
+}

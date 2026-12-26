@@ -122,6 +122,7 @@ priv fn journal_arrive(mut h: Host, doc: u32, how: Arrival, from: str, blank: bo
         if e.has_state { let state = e.state.clone(); h.view_at(doc) { v => v.restore = .Some(state.clone()) } }
         let manual = e.manual
         h.view_at(doc) { v => v.manual_scroll = manual }
+        if how is .Reload { let to = e.scroll; h.view_at(doc) { v => v.scroll_due = .Some(to) } }
         j.set_entry(move now)
         h.came.insert(context, Came { how, from: .None })
     } else {
@@ -147,6 +148,7 @@ priv fn journal_address(mut h: Host, doc: u32, url: str) {
             now.state = WireGraph {}
             h.view_at(doc) { v => v.restore = .None }
         }
+        h.view_at(doc) { v => v.scroll_due = .None }
         now.url = base.own(url)
         j.set_entry(move now)
     }
@@ -301,9 +303,23 @@ priv fn ask_pages(mut p: Page, j: Journal, changed: [u32], window: u32, to: u64)
 priv fn journal_scroll(mut h: Host) {
     let context = context_of(h, h.at)
     let p = h.view.scroll
+    let manual = h.view.manual_scroll
     let j = take_journal(mut h, h.at)
-    if j.entry(context, j.at) is .Some(e) && e.scroll != p { let now = e.to_owned(); now.scroll = p; j.set_entry(move now) }
+    if j.entry(context, j.at) is .Some(e) && (e.scroll != p || e.manual != manual) {
+        let now = e.to_owned()
+        now.scroll = p
+        now.manual = manual
+        j.set_entry(move now)
+    }
     put_journal(mut h, h.at, move j)
+}
+
+/// A page that was loaded again goes back to where it was scrolled, unless it does that by itself.
+priv fn reload_scroll(mut h: Host) {
+    let .Some(to) = std.mem.take(mut h.view.scroll_due) else { return }
+    if h.view.manual_scroll || to == h.view.scroll { return }
+    h.layout_for("scroll")
+    let _ = scroll_to(mut h, .Viewport, to)
 }
 
 /// Show entry `e` where document `doc` is: in that document if it was its, else by loading it again.

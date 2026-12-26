@@ -20,7 +20,7 @@ Both: --allow-origin URL (repeat to restrict browser network origins);
 Without --tools all tools are available. Local files and private networks are off by default.
 """
 
-priv fn mcp_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { ApiError, std.sys.IoError } {
+priv fn mcp_command(args: Vec<str>) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, Sys } fails { ApiError, std.sys.IoError } {
     if args.contains("--help") || args.contains("-h") { std.sys.Stdio.write_out(MCP_HELP)?; return 0 }
     let cfg = tool_config(args)?
     cdp_serve(cfg)?
@@ -79,13 +79,6 @@ priv fn tool_config(args:Vec<str>) -> CdpConfig needs { std.sys.Host } fails { A
                 let grant = if k == "--secret-service" { base.own("service:$name") } else { name.clone() }
                 if opts.grants.any({ g => (g.0 == grant || g.0 == "service:$name" || g.0 == name) && g.1 == site.origin() }) { fail bad("credential name already granted for this origin") }
                 opts.grants.push((grant,site.origin()))
-            }
-            "--userscript" => {
-                if opts.userscripts.len() >= USERSCRIPT_LIMIT { fail bad("At most 32 userscripts") }
-                let text = std.sys.Fs.read_text(v) ?? fail bad("cannot read userscript $v")
-                let (u, why) = read_userscript(text, "f${opts.userscripts.len() + 1}")
-                if why != "" { fail bad("$v: $why") }
-                opts.userscripts.push(move u)
             }
             "--download-dir" => opts.downloads = v
             "--search-url" => {

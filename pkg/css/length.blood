@@ -125,9 +125,14 @@ pub fn origin_of(mut st: Styles, v: Val) -> (Len, Len) {
 priv fn expr(mut st: Styles, move e: LenExpr) -> u32 {
     let p = Print {}
     press_expr(mut p, e)
-    if st.expr_ids.lookup((p.a, p.b)) is .Some(i) && st.exprs[i] == e { return i }
+    let key = (p.a, p.b)
+    if st.expr_ids.lookup(key) is .Some(ids) {
+        for i in ids { if st.exprs[i] == e { return i } }
+    }
     let i = st.exprs.len().to_u32()
-    st.expr_ids.insert((p.a, p.b), i)
+    let ids = st.expr_ids.remove(key) ?? []
+    ids.push(i)
+    st.expr_ids.insert(key, move ids)
     st.exprs.push(move e)
     i
 }

@@ -485,7 +485,7 @@ pub struct Styles {
     pub root_face: u32 = NO_STYLE
     pub exprs: Vec<LenExpr>
     /// By hash: the number of each of `exprs`.
-    pub expr_ids: Map<(u64, u64), u32> = Map.new()
+    pub expr_ids: Map<(u64, u64), Vec<u32>> = Map.new()
     pub strings: Vec<str>
     /// `dom.Document.version` these were computed for.
     pub version: u64

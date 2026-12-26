@@ -34,7 +34,7 @@ test "frames of an animation don't store the same length expressions again" {
     let node = d.create_element("i")
     d.append(d.root,node)
     let e = Engine.new(Media {})
-    e.set_sheets([parse_sheet("i{width:min(50%,40px);height:calc(max(10%,3px) + 1px);margin-left:clamp(1px,5%,9px);max-width:calc-size(auto,size + 2px)}","")])
+    e.set_sheets([parse_sheet("i{width:min(50%,40px);height:calc(max(10%,3px) + 1px);margin-left:clamp(1px,5%,9px);max-width:calc-size(auto,size + 2px);min-width:calc-size(auto,size + 1.000001px);min-height:calc-size(auto,size + 1.000002px)}","")])
     let st = e.style_all(mut d)
     let sample = AnimSample { progress:0.25,frames:[
         AnimFrame { offset:0.0,decls:Decls.parse("opacity:0") }

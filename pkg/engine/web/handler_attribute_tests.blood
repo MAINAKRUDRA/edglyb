@@ -1,0 +1,22 @@
+namespace web
+
+/// What a page with `body` wrote to `L`, once there are `count` entries and a little later.
+priv fn handler_page(body: str, count: u32) -> str fails { std.sys.IoError, ScriptError } {
+    let p = input_page("<script>var L=[]</script>$body")?
+    defer p.close()
+    let _ = p.wait_for_function("L.length>=$count", 1500) catch { LoadError { .. } => {} }
+    let _ = p.evaluate("new Promise(r=>setTimeout(r,20))")?
+    p.evaluate("L.join(' ')")?
+}
+
+test "handler attributes: a frameset hears load in a document without scripts" {
+    assert handler_page("<iframe srcdoc=\"<frameset onload='parent.L.push(event.type)'></frameset>\"></iframe>", 1)? == "\"load\""
+}
+
+test "handler attributes: a body hears storage in a document without scripts" {
+    assert handler_page("<iframe srcdoc=\"<body onstorage='parent.L.push(event.type,event.newValue)'>\" onload='localStorage.x=1'></iframe>", 2)? == "\"storage 1\""
+}
+
+test "handler attributes: print() is announced before and after" {
+    assert handler_page("<script>onbeforeprint=()=>L.push('before');onafterprint=()=>L.push('after');print();L.push('done')</script>", 3)? == "\"before after done\""
+}

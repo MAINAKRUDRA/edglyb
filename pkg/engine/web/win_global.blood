@@ -23,7 +23,11 @@ pub fn Window_status(rt: js.Runtime) -> str { rt.host.platform.realm.status.clon
 pub fn Window_set_status(mut rt: js.Runtime, move value: str) { rt.host.platform.realm.status = move value }
 pub fn Window_focus() {}
 pub fn Window_blur() {}
-pub fn Window_print(mut rt: js.Runtime) { rt.host.note("window.print ignored") }
+pub fn Window_print(mut rt: js.Runtime) {
+    rt.host.note("window.print ignored")
+    let _ = fire_event(mut rt, WINDOW, "beforeprint", false, false, false)
+    let _ = fire_event(mut rt, WINDOW, "afterprint", false, false, false)
+}
 
 pub fn Window_alert(mut rt: js.Runtime) { rt.host.note("alert") }
 pub fn Window_alert_2(mut rt: js.Runtime, message: str) { rt.host.note("alert: $message") }

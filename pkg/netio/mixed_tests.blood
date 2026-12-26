@@ -23,3 +23,13 @@ test "mixed content: an HTTPS page cannot load active content over untrusted HTT
     assert !blocked(.NoCors, Dest.Script, "http://a.test/page", "http://cdn.test/x")?
     assert blocked(.NoCors, Dest.Script, "https://a.test/page", "http://127.0.0.1.evil.test/x")?
 }
+
+test "mixed content: inherited security and form restrictions persist on a redirect" {
+    let target = std.url.parse("http://cdn.test/result")?
+    let blank = std.url.parse("about:blank")?
+    assert blocks_mixed_content(.NoCors, .Script, .Some(blank), target, Chain { secure_context: true })
+    let form = Chain { secure_context: true, form_submission: true, hops: 1 }
+    assert blocks_mixed_content(.Navigate, .Document, .None, target, form)
+    assert !blocks_mixed_content(.Navigate, .Document, .None, target, Chain { secure_context: true, hops: 1 })
+    assert !blocks_mixed_content(.Navigate, .Document, .None, std.url.parse("http://localhost/x")?, form)
+}

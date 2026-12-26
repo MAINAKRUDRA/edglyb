@@ -3,12 +3,8 @@
 /// is not mixed content.
 namespace net
 
-pub fn blocks_mixed_content(mode: Mode, dest: Dest, page: Option<std.url.Url>, url: std.url.Url) -> bool {
-    if page is .Some(origin) {
-        if origin.scheme == "https" && !is_trustworthy(url) {
-            if dest == .Document && mode == .Navigate { return false }
-            return true
-        }
-    }
-    false
+pub fn blocks_mixed_content(mode: Mode, dest: Dest, page: Option<std.url.Url>, url: std.url.Url, chain: Chain = Chain {}) -> bool {
+    if dest == .Document && mode == .Navigate && !chain.form_submission { return false }
+    let secure = chain.secure_context || (page is .Some(origin) && origin.scheme == "https")
+    secure && !is_trustworthy(url)
 }

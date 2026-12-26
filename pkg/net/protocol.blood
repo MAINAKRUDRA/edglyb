@@ -42,6 +42,12 @@ pub enum SiteRel { Same, SameSite, Cross }
 /// CORS, cookie, total deadline and redirect-limit policy as one I/O job.
 @derive(Copy)
 pub struct Chain {
+    /// Whether this request was initiated by an HTTPS document. This is separate
+    /// from CORS origin state so opaque/sandboxed and inherited clients retain it.
+    pub secure_context: bool = false
+    /// A navigation created by HTML form submission. Unlike ordinary navigations,
+    /// it remains mixed-content checked across redirects.
+    pub form_submission: bool = false
     /// A redirect rewrote a body-bearing request to GET. Client header
     /// overrides replayed on later hops must not restore the old body type.
     pub dropped_body: bool = false

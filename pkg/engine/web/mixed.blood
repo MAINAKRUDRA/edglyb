@@ -17,6 +17,10 @@ pub fn trustworthy_http_host(host: str) -> bool {
     true
 }
 
+priv fn mixed_client(h: Host) -> view str {
+    frame_tree(h, creator_document(h, h.at, false)).url
+}
+
 /// Whether a form submission from `page` to `target` is mixed content.
 pub fn mixed_http(page: str, target: std.url.Url) -> bool {
     if !page.starts_with("https:") || target.scheme != "http" { return false }

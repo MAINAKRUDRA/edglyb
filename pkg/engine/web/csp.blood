@@ -224,6 +224,30 @@ priv fn csp_inline(mut h: Host, name: str, node: base.NodeId, text: str) -> bool
     ok
 }
 
+/// Whether the document's enforced `worker-src` (falling back to `script-src` and `default-src`)
+/// lets `url` start a worker. Local `blob:` and `data:` schemes need their own source expression;
+/// `'self'` and `*` do not cover them. Browsers check this before the worker's hidden document exists.
+pub fn csp_worker_source(mut h: Host, url: str) -> bool {
+    if h.view.csp.is_empty() { return true }
+    let local = url.starts_with("blob:") || url.starts_with("data:")
+    if !local { return csp_url(mut h, "worker-src", url, base.NO_NODE, false, false) }
+    let scheme = if url.starts_with("blob:") { "blob:" } else { "data:" }
+    let ok = true
+    for i in 0..h.view.csp.len() {
+        let k = csp_rule(h.view.csp[i], "worker-src") ?? continue
+        let r: view CspRule = h.view.csp[i].rules[k]
+        if r.sources.any({ s => base.own(s).ascii_lower_str() == scheme }) { continue }
+        let report = h.view.csp[i].report
+        if !report { ok = false }
+        let all = csp_text(r)
+        let what = "Creating a worker from '$url' violates"
+        let msg = if report { "$what the following Content Security Policy directive: \"$all\". The policy is report-only, so the violation has been logged but no further action has been taken." } else { "$what the following Content Security Policy directive: \"$all\". Note that '$scheme' is required to enable this scheme. The action has been blocked." }
+        csp_say(mut h, if report { "info" } else { "error" }, msg, url)
+        csp_breach(mut h, "worker-src", all, url, report, base.NO_NODE)
+    }
+    ok
+}
+
 /// `'sha256-…'` and the like, for the text itself.
 priv fn csp_hash(source: str, text: str) -> bool {
     if !source.starts_with("'") || !source.ends_with("'") || source.len() < 10 { return false }

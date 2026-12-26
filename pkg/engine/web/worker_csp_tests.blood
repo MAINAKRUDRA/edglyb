@@ -1,0 +1,58 @@
+/// Content Security Policy applies to workers: `worker-src` to the constructor and
+/// the worker's own `script-src` to what it imports.
+namespace web
+
+priv fn worker_policy_page(policy: str) -> Page fails { std.sys.IoError } {
+    let p = input_page("<div id=d></div>")?
+    let _ = p.set_content("<!doctype html><head><meta http-equiv=Content-Security-Policy content=\"$policy\"></head><body></body>", "https://events.test/page")
+    let _ = try p.wait(.Load, 1000)
+    let _ = try p.evaluate("var errors = 0; 1")
+    p
+}
+
+test "worker-src blocks a dedicated worker before it is created" {
+    let p = worker_policy_page("worker-src 'none'")?
+    defer p.close()
+    let _ = p.evaluate("var w = new Worker('/worker.js'); w.onerror = () => errors++; 1")?
+    let _ = p.wait(.Delay(30), 1000)?
+    assert p.host.worker_targets().is_empty()
+    assert p.evaluate("errors")? == "1"
+}
+
+test "worker-src falls back to script-src and default-src, and allows an allowed script" {
+    let p = worker_policy_page("default-src 'none'; script-src 'self'")?
+    defer p.close()
+    let _ = p.evaluate("var a = new Worker('/a.js'), b = new SharedWorker('/b.js'); a.onerror = () => errors++; b.onerror = () => errors++; 1")?
+    assert p.host.worker_targets().len() == 2
+    let _ = p.wait(.Delay(30), 1000)?
+
+    let q = worker_policy_page("script-src 'none'")?
+    defer q.close()
+    let _ = q.evaluate("var a = new Worker('/a.js'); a.onerror = () => errors++; 1")?
+    assert q.host.worker_targets().is_empty()
+    let _ = q.wait(.Delay(30), 1000)?
+    assert q.evaluate("errors")? == "1"
+
+    let r = worker_policy_page("worker-src 'self'; script-src 'none'")?
+    defer r.close()
+    let _ = r.evaluate("var a = new Worker('/a.js'); a.onerror = () => errors++; 1")?
+    assert r.host.worker_targets().len() == 1
+}
+
+test "worker-src schemes cover blob and data URLs but 'self' covers neither" {
+    let p = worker_policy_page("worker-src blob: 'self'")?
+    defer p.close()
+    let _ = p.evaluate("var u = URL.createObjectURL(new Blob(['postMessage(1)'], { type: 'text/javascript' })); var a = new Worker(u), b = new Worker('data:text/javascript,postMessage(1)'); a.onerror = () => errors++; b.onerror = () => errors++; 1")?
+    let _ = p.wait(.Delay(30), 1000)?
+    assert p.host.worker_targets().len() == 1 && p.evaluate("errors")? == "1"
+}
+
+test "a worker's own script-src blocks importScripts" {
+    let p = worker_policy_page("worker-src data:; script-src 'none'")?
+    defer p.close()
+    let _ = p.evaluate("var result, w = new Worker('data:text/javascript,try%7BimportScripts(%22https%3A%2F%2Fevents.test%2Fdep.js%22)%3BpostMessage(%22ran%22)%7Dcatch(e)%7BpostMessage(e.name)%7D'); w.onmessage = e => result = e.data; 1")?
+    let _ = p.wait(.Function("result !== undefined"), 1000) catch {
+        LoadError { .. } => { for note in p.host.notes { let _ = dbg(note.clone()) } }
+    }
+    assert p.evaluate("result")? == "\"NetworkError\""
+}

@@ -73,6 +73,9 @@ priv fn start_worker(mut rt: js.Runtime, url: str, name: str, shared: bool, modu
     if !own && !script.starts_with("data:") && (fetch_origin(script) != origin || origin == "null") {
         return NO_SLOT
     }
+    // The worker's hidden document has no policy of its own yet, so the
+    // creator's worker-src has to decide before any request starts.
+    if !csp_worker_source(mut rt.host, script) { return NO_SLOT }
     if shared {
         for i in 0..rt.host.platform.workers.len() {
             let w: view WorkerInfo = rt.host.platform.workers[i]

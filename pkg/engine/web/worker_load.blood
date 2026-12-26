@@ -27,6 +27,9 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     let ix = h.platform.realm.worker_ix
     if ix >= h.platform.workers.len() { return .None }
     let url = strip_fragment(address)
+    // Workers have their own policy from their response headers; imports are
+    // ordinary script requests under it, whether classic or module.
+    if !(kind is .Entry) && !csp_url(mut h, "script-src-elem", url, base.NO_NODE, false, false) { return .None }
     if url.starts_with("data:") {
         let comma = url.find(",") catch { NotFound {} => return .None }
         if comma < 5 || url.len() > 33554432 { return .None }

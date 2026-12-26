@@ -112,6 +112,12 @@ pub fn Document.by_id(d: Document, root: base.NodeId, id: base.Atom) -> base.Nod
     best
 }
 
+/// Whether more than one node has `id`, in any tree.
+pub fn Document.id_shared(d: Document, id: base.Atom) -> bool {
+    if id == base.NO_ATOM || id.ix >= d.id_heads.len() || d.id_heads[id.ix].is_none() { return false }
+    d.nodes[d.id_heads[id.ix].ix].id_next.is_some()
+}
+
 priv fn first_by_walk(d: Document, root: base.NodeId, id: base.Atom) -> base.NodeId {
     let at = d.next_in(root, root)
     while at.is_some() {

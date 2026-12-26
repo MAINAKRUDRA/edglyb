@@ -98,3 +98,43 @@ test "strip blur matches reference on cropped active regions" {
         }
     }
 }
+
+test "strip blur matches reference across the 16384 length cutoff on both axes" {
+    for n in [16384u64, 16385] {
+        // Horizontal 4-channel row (use_row_4 true at 16384, fallback to g.line at 16385).
+        let h_src = Vec.zeroed_u8(n * 4)
+        fill_noise_bytes(mut h_src, 0x11223344 + n.to_u32())
+        let h_got = h_src.clone()
+        let h_ref = h_src.clone()
+        blur_region(mut h_got, n, 1, 4, 3.0, 0.0, (0, 0, n, 1))
+        blur_region_ref(mut h_ref, n, 1, 4, 3.0, 0.0, (0, 0, n, 1))
+        assert h_got == h_ref
+
+        // Vertical 16-byte strip (exact multiple of 16, plus fallback to g.line at 16385).
+        let v_src = Vec.zeroed_u8(4 * n * 4)
+        fill_noise_bytes(mut v_src, 0x55667788 + n.to_u32())
+        let v_got = v_src.clone()
+        let v_ref = v_src.clone()
+        blur_region(mut v_got, 4, n, 4, 0.0, 3.0, (0, 0, 4, n))
+        blur_region_ref(mut v_ref, 4, n, 4, 0.0, 3.0, (0, 0, 4, n))
+        assert v_got == v_ref
+
+        // Vertical 1-channel strip (16 bytes wide).
+        let m_src = Vec.zeroed_u8(16 * n)
+        fill_noise_bytes(mut m_src, 0x99AABBCC + n.to_u32())
+        let m_got = m_src.clone()
+        let m_ref = m_src.clone()
+        blur_region(mut m_got, 16, n, 1, 0.0, 3.0, (0, 0, 16, n))
+        blur_region_ref(mut m_ref, 16, n, 1, 0.0, 3.0, (0, 0, 16, n))
+        assert m_got == m_ref
+    }
+
+    // Vertical strip with a 4-byte tail at the cutoff (need_tail = true with use_strip = true).
+    let t_src = Vec.zeroed_u8(5 * 16384 * 4)
+    fill_noise_bytes(mut t_src, 0xDDEEFF00)
+    let t_got = t_src.clone()
+    let t_ref = t_src.clone()
+    blur_region(mut t_got, 5, 16384, 4, 0.0, 3.0, (0, 0, 5, 16384))
+    blur_region_ref(mut t_ref, 5, 16384, 4, 0.0, 3.0, (0, 0, 5, 16384))
+    assert t_got == t_ref
+}

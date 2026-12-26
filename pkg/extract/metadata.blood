@@ -139,8 +139,9 @@ pub fn metadata_at(d: dom.Document, root: base.NodeId) -> str {
         else if a == base.atom.SCRIPT && has_decl(attr_or(d, n, base.atom.TYPE), "application/ld+json") {
             if (try std.json.Value.parse(d.text_content(n))).ok() is .Some(v) { m.json_ld.push(v.clone()) }
         } else if a == base.atom.TIME {
-            if attr_or(d, n, base.atom.ITEMPROP) == "dateModified" { m.modified = micro_value(d, n, b) }
-            else if attr_or(d, n, base.atom.ITEMPROP) == "datePublished" { if m.published.is_empty() { m.published = micro_value(d, n, b) } }
+            let props = words(attr_or(d, n, base.atom.ITEMPROP))
+            if props.contains("dateModified") { m.modified = micro_value(d, n, b) }
+            if props.contains("datePublished") { if m.published.is_empty() { m.published = micro_value(d, n, b) } }
             else if first.is_empty() { first = micro_value(d, n, b) }
         }
     }

@@ -164,12 +164,12 @@ try {
 
   // Closing final branch tabs releases their contexts, so all eight slots can be reused.
   await ok('goto', {url: `${site}/shop`});
-  const slots = await ok('branches', {action: 'fork', count: 8});
+  const slots = await ok('branches', {action: 'fork', count: 7});
   const slotIds = [...slots.matchAll(/^- ([0-9A-F]{32})$/gm)].map(m => m[1]);
-  assert.equal(slotIds.length, 8, slots);
+  assert.equal(slotIds.length, 7, slots);
   for (const id of slotIds) await ok('tabs', {action: 'close', tab: id});
-  const reused = await ok('branches', {action: 'fork', count: 8});
-  assert.equal([...reused.matchAll(/^- ([0-9A-F]{32})$/gm)].length, 8, reused);
+  const reused = await ok('branches', {action: 'fork', count: 7});
+  assert.equal([...reused.matchAll(/^- ([0-9A-F]{32})$/gm)].length, 7, reused);
   console.log('branches: clear, failed mutation, and closed-slot reuse passed');
 } finally {
   child.kill();

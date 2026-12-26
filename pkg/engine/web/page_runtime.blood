@@ -189,6 +189,7 @@ priv fn run_task(mut rt: js.Runtime) -> bool fails { js.Throw } {
     match move task {
         .Network(e) => network_event(mut rt, move e)
         .HtmlResources => resource_events(mut rt)
+        .Fragment => { let _ = fragment_scroll(mut rt) }
         .ScriptUrl(url) => script_url(mut rt, url)?
         .Unload { ask } => unload_here(mut rt, ask)
         .Traverse { url, state } => traverse_here(mut rt, url, state)

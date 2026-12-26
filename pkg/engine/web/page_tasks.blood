@@ -18,6 +18,8 @@ pub enum Task {
     Predicate(str)
     Network(BoundEvent)
     HtmlResources
+    /// To what the fragment of the address names, once the document is whole.
+    Fragment
     /// Another entry of the same document's history.
     Traverse { url: str, state: Option<WireGraph> }
     /// Before that: whether the page wants to stay. `slot` is the place of the entry in its journal.

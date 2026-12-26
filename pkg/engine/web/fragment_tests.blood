@@ -1,0 +1,16 @@
+namespace web
+
+test "target: the style follows the fragment" {
+    let p = input_page("<style>:target{color:rgb(1,2,3)}</style><b id=x>x</b><b id=y>y</b>")?
+    defer p.close()
+    assert p.evaluate("location.hash='x';getComputedStyle(x).color")? == "\"rgb(1, 2, 3)\""
+    assert p.evaluate("location.hash='y';[getComputedStyle(x).color,getComputedStyle(y).color].join('|')")? == "\"rgb(0, 0, 0)|rgb(1, 2, 3)\""
+}
+
+test "fragment: a page opened with one focuses and scrolls to what it names" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    let _ = p.set_content("<script>var L=[]</script><div style='height:3000px'></div><b id=x tabindex=1 onfocus='L.push(event.type)'>x</b>", "https://events.test/#x")
+    p.wait_for_function("L.length===1", 1500)?
+    assert p.evaluate("[document.activeElement.id,scrollY>1000].join()")? == "\"x,true\""
+}

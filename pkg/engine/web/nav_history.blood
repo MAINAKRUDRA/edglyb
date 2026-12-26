@@ -811,6 +811,11 @@ priv fn navigation_scroll(mut rt: js.Runtime) {
     if fragment_scroll(mut rt) || at_scroll_origin(rt.host) { return }
     let _ = Window_scroll_to_2(mut rt, 0.0, 0.0)
 }
+/// Whether a new document has a fragment to go to, and somebody who could see that.
+priv fn arrives_at_fragment(h: Host) -> bool {
+    if h.view.arrival is .Traverse | .Reload || !h.doc.url.contains("#") { return false }
+    h.view.scripts.realm != NO_SLOT || h.doc.atoms.find("onfocus").is_some() || h.doc.atoms.find("onfocusin").is_some() || h.doc.atoms.find("onscroll").is_some() || h.doc.atoms.find("onscrollend").is_some()
+}
 /// To the element or the top that the fragment of the address names. False if it names nothing here.
 priv fn fragment_scroll(mut rt: js.Runtime) -> bool {
     let url = rt.host.doc.url.clone()
@@ -823,7 +828,12 @@ priv fn fragment_scroll(mut rt: js.Runtime) -> bool {
         on = html_by_id(rt.host.doc, rt.host.doc.root, plain)
         name = move plain
     }
-    if on.is_some() { let _ = try Element_scroll_into_view(mut rt, on, js.UNDEFINED); return true }
+    if on.is_some() {
+        let _ = try Element_scroll_into_view(mut rt, on, js.UNDEFINED)
+        // What can have the focus gets it.
+        if focus_target(mut rt.host, on) == on { input_focus(mut rt, on) }
+        return true
+    }
     if !name.is_empty() && lower(name) != "top" { return false }
     if !at_scroll_origin(rt.host) { let _ = Window_scroll_to_2(mut rt, 0.0, 0.0) }
     true

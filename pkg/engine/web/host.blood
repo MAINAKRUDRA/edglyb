@@ -127,6 +127,9 @@ pub struct SheetSlot {
     /// How deep in imports it is: loops end at `MAX_IMPORT_DEPTH`.
     pub depth: u32
     pub importer: u32 = NO_SLOT
+    /// A `<style>` that tells its element only when its imports have ended, and whether one failed.
+    pub waits: bool = false
+    pub broken: bool = false
     pub import_scopes: Vec<str> = []
     pub import_layer: str = ""
     /// The `disabled` attribute, or set by a script.

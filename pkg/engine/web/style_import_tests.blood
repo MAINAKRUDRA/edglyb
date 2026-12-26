@@ -1,0 +1,22 @@
+namespace web
+
+/// What a page with `body` wrote to `L`, once there are `count` entries and a little later.
+priv fn import_page(body: str, count: u32) -> str fails { std.sys.IoError, ScriptError } {
+    let p = input_page("<script>var L=[]</script>$body")?
+    defer p.close()
+    let _ = p.wait_for_function("L.length>=$count", 1500) catch { LoadError { .. } => {} }
+    let _ = p.evaluate("new Promise(r=>setTimeout(r,20))")?
+    p.evaluate("L.join(' ')")?
+}
+
+test "styles: an import that fails tells its style element, once" {
+    assert import_page("<style onload='L.push(1)' onerror='L.push(2)'>a{}</style>", 1)? == "\"1\""
+    let p = input_page("<script>var L=[]</script><style onload='L.push(1)' onerror='L.push(2)'>@import 'https://events.test/x.css';</style>")?
+    defer p.close()
+    let found: u64 = 0
+    for id in p.host.loads.keys_view() { if p.host.loads.get_view(id) is .Some(r) && r.what is .Sheet(_) { found = id } }
+    assert found != 0
+    p.host.on_event(.Failed { id: net.ReqId { raw: found }, kind: .Connect, message: "refused" })
+    p.wait_for_function("L.length===1", 1500)?
+    assert p.evaluate("L.join()")? == "\"2\""
+}

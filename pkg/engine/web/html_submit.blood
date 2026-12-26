@@ -207,6 +207,8 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
     }
     let .Ok(url) = try std.url.parse(action) else { return }
     if !(url.scheme is "http" | "https") && !(url.scheme == "file" && rt.host.doc.url.starts_with("file:")) { return }
+    // `form-action` is checked after the submit event and applies to every submitter, target and method.
+    if !csp_url(mut rt.host, "form-action", action, base.NO_NODE, false, false) { return }
     let enc = if method == "post" { submit_setting(rt.host.doc, form, button, "enctype") } else { "" }
     let .Ok(entries) = try html_form_data(mut rt, form, button) else { return }
     if !connected(rt.host.doc, form) { return }

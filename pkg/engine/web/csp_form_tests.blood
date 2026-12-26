@@ -1,0 +1,44 @@
+/// Content Security Policy `form-action`: where forms may send what they collect.
+namespace web
+
+priv fn form_action_page(policy: str, markup: str) -> Page fails { std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    let _ = p.set_content("<!doctype html><head><meta http-equiv=Content-Security-Policy content=\"$policy\"></head><body>$markup</body>", "https://events.test/dir/page")
+    let _ = try p.wait(.Load, 1000)
+    let _ = p.evaluate("var log=[], put=x=>log.push(String(x)); addEventListener('securitypolicyviolation', e=>put([e.effectiveDirective, e.blockedURI, e.disposition].join(':'))); 1")?
+    move p
+}
+
+test "form-action: refuses another origin after the submit event and reports it" {
+    let p = form_action_page("form-action 'self'", "<form id=f action='https://other.test/leave'><button id=b>go</button></form>")?
+    defer p.close()
+    assert goes(mut p, "f.addEventListener('submit', e=>{ put('submit'); e.preventDefault() }); b.click(); 1", "submit|form-action:https://other.test/leave:enforce")?
+}
+
+test "form-action: allows the page's own origin and a same-origin path" {
+    let p = form_action_page("form-action 'self' https://api.test/sub/", "<form id=f action='/same'><button id=b>go</button></form><form id=g action='https://api.test/sub/x'></form>")?
+    defer p.close()
+    assert goes(mut p, "f.addEventListener('submit', e=>{ put('self'); e.preventDefault() }); b.click(); g.addEventListener('submit', e=>{ put('host'); e.preventDefault() }); g.submit(); 1", "self")?
+}
+
+test "form-action: checks the submitter's formaction override and form.submit()" {
+    let p = form_action_page("form-action 'self'", "<form id=f action='/ok'><button id=b formaction='https://other.test/out'>go</button></form>")?
+    defer p.close()
+    assert goes(mut p, "f.addEventListener('submit', e=>{ put('submit'); e.preventDefault() }); b.click(); 1", "submit|form-action:https://other.test/out:enforce")?
+    assert goes(mut p, "f.addEventListener('submit', e=>{ put('again'); e.preventDefault() }); f.submit(); 1", "form-action:https://other.test/out:enforce")?
+}
+
+test "form-action: an absent directive allows, an empty one refuses" {
+    let p = form_action_page("default-src 'self'", "<form id=f action='https://other.test/x'></form>")?
+    defer p.close()
+    assert goes(mut p, "f.addEventListener('submit', e=>{ put('allowed'); e.preventDefault() }); f.submit(); 1", "allowed")?
+    let q = form_action_page("form-action", "<form id=f action='https://other.test/x'></form>")?
+    defer q.close()
+    assert goes(mut q, "f.submit(); 1", "form-action:https://other.test/x:enforce")?
+}
+
+test "form-action: a method=dialog form closes its dialog instead of navigating" {
+    let p = form_action_page("form-action 'none'", "<dialog id=d open><form id=f method=dialog><button id=b value=closed>go</button></form></dialog>")?
+    defer p.close()
+    assert goes(mut p, "b.click(); put(d.open); 1", "false")?
+}

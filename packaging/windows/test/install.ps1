@@ -31,7 +31,22 @@ try {
         $wanted = @('SHA256SUMS', $asset, 'NOTICES.txt' | ForEach-Object { "$($case.From)/$_" })
         if ("$downloads" -ne "$wanted") { throw "Downloaded $downloads, not $wanted" }
     }
-    foreach ($case in @(@{ Version = 'v0.0.0'; Error = '*not v0.0.0*' }, @{ Version = ''; Error = '*release tag*' }, @{ Version = 'V1.0.0'; Error = '*release tag*' }, @{ Version = "v1.0.0`n"; Error = '*release tag*' }, @{ Version = "v١.٠.٠"; Error = '*release tag*' }, @{ Version = '../v1.0.0'; Error = '*release tag*' })) {
+    # A syntactically valid but unavailable release is fetched, then rejected without replacing the old installation.
+    $downloads.Clear()
+    $failure = ''
+    try { & $installer -InstallDir $dest -Version 'v0.0.0' } catch { $failure = $_.Exception.Message }
+    if ($failure -notlike '*not v0.0.0*') { throw "-Version v0.0.0 gave '$failure'" }
+    if ($downloads.Count -ne 3) { throw "-Version v0.0.0 downloaded $downloads" }
+    if ((Get-FileHash -LiteralPath $bin).Hash -ne $expected) { throw 'A refused version damaged the old installation' }
+    # Malformed tags fail before any download. Construct the Arabic digits to keep this script Windows PowerShell 5.1-safe when BOM-less.
+    $nonAsciiTag = 'v' + [string][char]0x0661 + '.' + [string][char]0x0660 + '.' + [string][char]0x0660
+    foreach ($case in @(
+        @{ Version = ''; Error = '*release tag*' }
+        @{ Version = 'V1.0.0'; Error = '*release tag*' }
+        @{ Version = "v1.0.0`n"; Error = '*release tag*' }
+        @{ Version = $nonAsciiTag; Error = '*release tag*' }
+        @{ Version = '../v1.0.0'; Error = '*release tag*' }
+    )) {
         $downloads.Clear()
         $failure = ''
         try { & $installer -InstallDir $dest -Version $case.Version } catch { $failure = $_.Exception.Message }

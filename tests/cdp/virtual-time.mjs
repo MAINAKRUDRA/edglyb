@@ -56,3 +56,51 @@ await withPage('data:text/html,<p>ready', async ({ page, log, sessionId, send })
   assert.equal(await evaluate('Date.now()-start'), 1300);
 });
 console.log('bounded virtual time OK');
+
+await withPage('data:text/html,<p>idle', async ({ page }) => {
+  const policy = params => page('Emulation.setVirtualTimePolicy', params);
+  const evaluate = async expression => (await page('Runtime.evaluate', { expression, returnByValue: true })).result.value;
+  await policy({ policy: 'pause' });
+  await evaluate(`
+    var idleSamples = [];
+    requestIdleCallback(d => {
+      idleSamples.push(d.timeRemaining());
+      for (let i = 0; i < 20000000 && d.timeRemaining() > 0; i++) Math.sqrt(i);
+      idleSamples.push(d.timeRemaining());
+    });
+    void 0
+  `);
+  await policy({ policy: 'advance', budget: 1 });
+  const samples = await evaluate('idleSamples');
+  assert.equal(samples.length, 2);
+  assert.ok(samples[0] > samples[1], `idle allowance did not fall: ${samples}`);
+});
+console.log('virtual time idle allowance OK');
+
+await withPage('data:text/html,<p>popup', async ({ page }) => {
+  const policy = params => page('Emulation.setVirtualTimePolicy', params);
+  await policy({ policy: 'pause' });
+  const { result } = await page('Runtime.evaluate', { expression: `open('about:blank', 'virtual-time-popup') === null`, returnByValue: true });
+  assert.equal(result.value, true);
+  await page('Runtime.evaluate', { expression: `window.popupSafe = 1`, returnByValue: true });
+  const value = await page('Runtime.evaluate', { expression: `popupSafe`, returnByValue: true });
+  assert.equal(value.result.value, 1);
+  await policy({ policy: 'advance', budget: 1 });
+});
+console.log('virtual time popup safety OK');
+
+await withPage('data:text/html,<p>throttle', async ({ page }) => {
+  const policy = params => page('Emulation.setVirtualTimePolicy', params);
+  await page('Emulation.setCPUThrottlingRate', { rate: 100 });
+  await policy({ policy: 'pause' });
+  await page('Runtime.evaluate', { expression: `setTimeout(() => { let x = 0; for (let i = 0; i < 25000000; i++) x += i; window.heavy = x }, 1); void 0` });
+  const began = performance.now();
+  await assert.rejects(policy({ policy: 'advance', budget: 1 }), /before the budget expired/);
+  assert.ok(performance.now() - began < 3500, 'throttled virtual advance exceeded watchdog');
+  await page('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await page('Runtime.evaluate', { expression: `window.normal = 0; setTimeout(() => window.normal = 1, 1); void 0` });
+  await new Promise(r => setTimeout(r, 30));
+  const after = await page('Runtime.evaluate', { expression: 'normal', returnByValue: true });
+  assert.equal(after.result.value, 0);
+});
+console.log('virtual time throttle watchdog OK');

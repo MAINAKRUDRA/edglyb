@@ -20,9 +20,14 @@ priv fn win_idle_deadline(mut rt: js.Runtime, timeout: u64) -> js.Value {
     let idle_now = if rt.host.scheduler.virtual_ns != 0 { now() } else { t }
     let stop = idle_now + std.num.min(rt.host.deadline.saturating_sub(now()), 50_000_000)
     for alarm in rt.host.scheduler.alarms {
-        if !(alarm.kind is .Idle) && alarm.at < stop { stop = alarm.at }
+        if !(alarm.kind is .Idle) {
+            // Alarm deadlines are page time; turn them into a remaining duration
+            // before limiting a wall-clock idle allowance under virtual time.
+            let wait = alarm.at.saturating_sub(t)
+            stop = std.num.min(stop, idle_now + wait)
+        }
     }
-    if timeout <= t { stop = t }
+    if timeout <= t { stop = idle_now }
     let h = add_idle_deadline(mut rt, IdleDeadline { stop, timed_out: timeout <= t })
     wrap_idle_deadline(mut rt, h)
 }

@@ -46,6 +46,13 @@ pub const WIRE: ReqId = ReqId { raw: 0xFFFF_FFFF_FFFF_FFFF }
 
 priv fn clock(h: Handle) -> f64 { h.epoch_ms + (std.perf.now_ns() - h.epoch_ns).to_f64() / 1000000.0 }
 
+/// Show watchers a request the page answers itself, without the network.
+pub fn Handle.note_start(mut h: Handle, id: ReqId, req: Request) {
+    if h.tap.mode is .Off { return }
+    if h.tap.bodies { let _ = h.tap.copied.insert(id.raw) }
+    h.tap.notes.push(.Start { id, req: req.clone(), held: false, at: h.now_ms() })
+}
+
 priv fn tapped_start(mut h: Handle, id: ReqId, move req: Request) {
     let at = clock(h)
     req.inspect = h.tap.bodies

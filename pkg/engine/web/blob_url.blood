@@ -116,10 +116,7 @@ priv fn blob_request(mut h: Host, req: net.Request, frame_blob: bool) -> net.Req
 
 /// Answer from the object. Clients that watch the network see it like any other request.
 priv fn blob_response(mut h: Host, id: net.ReqId, req: net.Request, b: Blob, move url: str) {
-    if !(h.io.tap.mode is .Off) {
-        let at = h.io.now_ms()
-        h.io.tap.notes.push(.Start { id,req:req.clone(),held:false,at })
-    }
+    h.io.note_start(id, req)
     let len = b.data.len()
     let start: u64 = 0
     let end = len

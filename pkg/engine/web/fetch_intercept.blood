@@ -186,10 +186,7 @@ priv fn service_answer(mut rt:js.Runtime, raw:u64, move answer:Option<SavedRespo
     if !f.external && !rt.host.loads.contains(raw) { return }
     let id = net.ReqId {raw}
     let url = strip_fragment(f.req.url)
-    if !(rt.host.io.tap.mode is .Off) {
-        let at = rt.host.io.now_ms()
-        rt.host.io.tap.notes.push(.Start {id,req:f.req.clone(),held:false,at})
-    }
+    rt.host.io.note_start(id, f.req)
     match move answer {
         .Some(r) => {
             let SavedResponse {status,text,fields,bytes,..} = move r
@@ -224,10 +221,7 @@ priv fn service_stream_start(mut rt:js.Runtime,raw:u64,ref:Ref) fails { js.Throw
     let saved = saved_response(rt,Handle {ix:ref.ix})
     let head = net.Head {status:saved.status,status_text:saved.text.clone(),url:strip_fragment(f.req.url),
         headers:saved.fields.clone(),redirected:saved.redirected,protocol:"serviceworker"}
-    if rt.host.io.tap.mode != .Off {
-        let at = rt.host.io.now_ms()
-        rt.host.io.tap.notes.push(.Start {id,req:f.req.clone(),held:false,at})
-    }
+    rt.host.io.note_start(id, f.req)
     f.stream = .Some(root)
     rt.host.services.fetches.insert(raw,move f)
     rt.host.service_emit(.Head {id,head:move head})

@@ -282,8 +282,9 @@ pub fn Io.job_fail(mut io: Io, j: u32, kind: net.ErrorKind, message: str) needs 
     io.job_detach(j)
     if io.jobs[ji].issuer { io.issuer_came(j, []); return }
     let id = io.jobs[ji].id
+    let cookies = io.jobs[ji].cookies
     if kind == .ProxyAuth && !io.jobs[ji].req.inspect { io.refuse(id, .Proxy, "the proxy rejected the credentials") }
-    else { io.emit(.Failed { id, kind, message: net.own(message), sent: move sent }) }
+    else { io.emit(.Failed { id, kind, message: net.own(message), sent: move sent, cookies }) }
     io.job_free(j)
 }
 

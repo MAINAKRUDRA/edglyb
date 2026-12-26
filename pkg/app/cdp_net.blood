@@ -284,7 +284,8 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) {
                 let _ = c.net.sockets.remove(id.raw)
                 c.emit(.Network, "Network.webSocketClosed", "{\"requestId\":\"${c.id[..6]}.${id.raw}\",\"timestamp\":${num(mono())}}")
             }
-            .Failed { id, kind, message, sent, .. } => {
+            .Failed { id, kind, message, sent, cookies, .. } => {
+                if cookies { p.host.tools.cookies_dirty = true }
                 if c.net.sockets.remove(id.raw).is_some() {
                     let name = "${c.id[..6]}.${id.raw}"
                     c.emit(.Network, "Network.webSocketFrameError", "{\"requestId\":\"$name\",\"timestamp\":${num(mono())},\"errorMessage\":${q(message)}}")

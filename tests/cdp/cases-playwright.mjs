@@ -178,6 +178,8 @@ t('cookies', async ({ page, context, base, eq, ok }) => { await context.addCooki
 t('storageState', async ({ browser, page, context, base, eq }) => { await page.goto(base + '/set-cookie'); await page.evaluate(() => localStorage.setItem('x', 'y')); const s = await context.storageState(); eq(s.cookies.length, 2); eq(s.origins[0].localStorage, [{ name: 'x', value: 'y' }]); const c = await browser.newContext({ storageState: s }); const p = await c.newPage(); await p.goto(base + '/'); eq(await p.evaluate(() => localStorage.getItem('x')), 'y'); await c.close(); });
 t('cookies from fetch and XMLHttpRequest reach the context', async ({ context, page, base, eq, ok }) => {
   const other = await context.newPage(); await page.goto(base + '/');
+  eq(await page.evaluate(() => fetch('/set-cookie-redirect', { redirect: 'error' }).then(() => 'ok', () => 'failed')), 'failed');
+  eq((await context.cookies()).map(c => c.name), ['moved'], 'a refused redirect');
   for (const how of ['fetch', 'xhr']) for (const [path, names] of [['/set-cookie', ['a', 'secret']], ['/set-cookie-redirect', ['moved']]]) {
     await context.clearCookies();
     await page.evaluate(([how, path]) => how === 'fetch' ? fetch(path).then(r => r.text()) : new Promise(done => { const x = new XMLHttpRequest(); x.onload = done; x.open('GET', path); x.send(); }), [how, path]);

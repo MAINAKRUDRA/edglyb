@@ -166,6 +166,8 @@ pub struct Head {
     pub corp_blocked: bool = false
     /// The redirect chain crossed origins, even if the final URL came back.
     pub cors: bool = false
+    /// The jar took cookies from this exchange, though a script's answer doesn't show them.
+    pub cookies: bool = false
 }
 
 pub enum Cmd {

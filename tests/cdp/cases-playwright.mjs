@@ -176,6 +176,15 @@ t('httpCredentials', async ({ browser, base, eq }) => { const c = await browser.
 t('offline', async ({ page, context, base, ok }) => { await context.setOffline(true); const e = await page.goto(base + '/').catch(e => e); ok(/ERR_INTERNET_DISCONNECTED/.test(e.message), e.message); await context.setOffline(false); ok((await page.goto(base + '/')).ok()); });
 t('cookies', async ({ page, context, base, eq, ok }) => { await context.addCookies([{ name: 'k', value: 'v', url: base }]); await page.goto(base + '/headers'); ok((await page.textContent('#h')).includes('k=v')); await page.goto(base + '/set-cookie'); eq((await context.cookies()).map(c => c.name).sort(), ['a', 'k', 'secret']); eq((await context.cookies(base)).find(c => c.name === 'secret').httpOnly, true); await context.clearCookies(); eq(await context.cookies(), []); });
 t('storageState', async ({ browser, page, context, base, eq }) => { await page.goto(base + '/set-cookie'); await page.evaluate(() => localStorage.setItem('x', 'y')); const s = await context.storageState(); eq(s.cookies.length, 2); eq(s.origins[0].localStorage, [{ name: 'x', value: 'y' }]); const c = await browser.newContext({ storageState: s }); const p = await c.newPage(); await p.goto(base + '/'); eq(await p.evaluate(() => localStorage.getItem('x')), 'y'); await c.close(); });
+t('cookies from fetch and XMLHttpRequest reach the context', async ({ context, page, base, eq, ok }) => {
+  const other = await context.newPage(); await page.goto(base + '/');
+  for (const how of ['fetch', 'xhr']) for (const [path, names] of [['/set-cookie', ['a', 'secret']], ['/set-cookie-redirect', ['moved']]]) {
+    await context.clearCookies();
+    await page.evaluate(([how, path]) => how === 'fetch' ? fetch(path).then(r => r.text()) : new Promise(done => { const x = new XMLHttpRequest(); x.onload = done; x.open('GET', path); x.send(); }), [how, path]);
+    eq((await context.storageState()).cookies.map(c => c.name).sort(), names, how + ' ' + path);
+    await other.goto(base + '/headers'); ok((await other.textContent('#h')).includes(names[0] + '=1'), how + ' ' + path);
+  }
+});
 t('several contexts and pages', async ({ browser, context, page, base, eq }) => { const c = await browser.newContext(); const p = await c.newPage(); await Promise.all([page.goto(base + '/'), p.goto(base + '/second')]); eq([await page.title(), await p.title()], ['Home', 'Second']); const q = await context.newPage(); eq(context.pages().length, 2); await q.close(); eq(context.pages().length, 1); await c.close(); });
 t('localStorage is shared in a context', async ({ page, context, base, eq }) => { await page.goto(base + '/'); await page.evaluate(() => localStorage.setItem('s', '1')); const p = await context.newPage(); await p.goto(base + '/second'); eq(await p.evaluate(() => localStorage.getItem('s')), '1'); });
 t('a request through the context', async ({ context, page, base, eq }) => { await page.goto(base + '/set-cookie'); const r = await context.request.get(base + '/api/echo'); eq((await r.json()).headers.cookie.includes('a=1'), true); });

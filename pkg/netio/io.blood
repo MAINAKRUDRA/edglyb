@@ -42,6 +42,8 @@ priv struct Job {
     tainted: bool = false
     /// Cross-origin under CORS: the answer must allow it.
     cors: bool = false
+    /// An answer on the way stored cookies.
+    cookies: bool = false
     /// This exchange is the `OPTIONS` that asks for permission.
     preflight: bool = false
     /// Not a page's request: this fetches an issuer's certificate, and nobody hears of it.

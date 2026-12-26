@@ -179,8 +179,23 @@ priv fn tokens_of(rt: js.Runtime, this: Handle) -> Vec<str> {
     split_tokens(attr_or_empty(rt.host.doc, t.on, t.attr))
 }
 
-pub fn DOMTokenList_length(rt: js.Runtime, this: Handle) -> u32 { tokens_of(rt, this).len().to_u32() }
-pub fn DOMTokenList_item(rt: js.Runtime, this: Handle, i: u32) -> Option<str> { tokens_of(rt, this).get_cloned(i.to_u64()) }
+// The DOM already keeps class tokens in first-seen order on every attribute change.
+pub fn DOMTokenList_length(rt: js.Runtime, this: Handle) -> u32 {
+    let t: view DOMTokenList = rt.host.slots.dom_token_list.at[this.ix]
+    if t.attr == base.atom.CLASS { return rt.host.doc.nodes[t.on.ix].classes.len().to_u32() }
+    tokens_of(rt, this).len().to_u32()
+}
+
+pub fn DOMTokenList_item(rt: js.Runtime, this: Handle, i: u32) -> Option<str> {
+    let t: view DOMTokenList = rt.host.slots.dom_token_list.at[this.ix]
+    if t.attr == base.atom.CLASS {
+        let classes: [base.Atom] = rt.host.doc.nodes[t.on.ix].classes
+        if i >= classes.len() { return .None }
+        return .Some(base.own(rt.host.doc.atoms.text(classes[i])))
+    }
+    tokens_of(rt, this).get_cloned(i.to_u64())
+}
+
 pub fn DOMTokenList_contains(rt: js.Runtime, this: Handle, token: str) -> bool {
     let t: view DOMTokenList = rt.host.slots.dom_token_list.at[this.ix]
     if t.attr == base.atom.CLASS {

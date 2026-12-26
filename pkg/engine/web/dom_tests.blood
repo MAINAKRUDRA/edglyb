@@ -40,6 +40,17 @@ test "DOM: create, append, move and remove" {
     verify_page("<b></b><i></i>", "doc.body.replaceChild(doc.createTextNode('t'), doc.body.firstChild); doc.body.append('u', doc.createElement('q')); doc.body.innerHTML", "t<i></i>u<q></q>")?
 }
 
+test "DOM: classList reads stay live and keep the first occurrence of each token" {
+    verify_page("<a class='a b a' rel='next next prev'></a>", """
+        const a = doc.body.firstChild, list = a.classList;
+        const before = J(list.length, list[0], list.item(1), list.item(2) === null, list[2] === undefined);
+        a.setAttribute('class', 'B\\tβ B  b');
+        const after = J(list.length, list[0], list[1], list.item(2));
+        a.removeAttribute('class');
+        J(before, after, list.length, list.item(0) === null, a.relList.length, a.relList[1])
+        """, "2,a,b,true,true,3,B,β,b,0,true,2,prev")?
+}
+
 test "DOM: attributes, classList and nodes of attributes" {
     verify_page("<p></p>", "let p = doc.body.firstChild; p.setAttribute('Data-X', 1); p.className = 'a b'; p.classList.add('c', 'a'); p.classList.toggle('b'); p.id = 'z'; p.outerHTML + p.getAttribute('data-x')", "<p data-x=\"1\" class=\"a c\" id=\"z\"></p>1")?
     verify_page("<p title=t></p>", "let p = doc.body.firstChild; let a = p.getAttributeNode('title'); a.value = 'u'; let same = a === p.attributes[0] && a === p.attributes.title; p.removeAttribute('title'); J(same, a.value, a.ownerElement, p.attributes.length)", "true,u,,0")?

@@ -226,6 +226,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $exe = (Resolve-Path in/blood-browser-windows-x64.exe).Path
           & $exe doctor
+          # Properties > Details must show this program's version, not the compiler's.
+          $details = (Get-Item $exe).VersionInfo
+          if ("blood-browser $($details.ProductVersion)" -ne (& $exe version)) {
+            throw "Wrong version details: $($details.ProductName) $($details.ProductVersion)"
+          }
           ./packaging/windows/test/install.ps1 -Exe $exe
           node tests/smoke/smoke.mjs $exe --js
           node packaging/npm/pack.mjs --out packages --allow-missing --no-dry-run --win32-x64 $exe

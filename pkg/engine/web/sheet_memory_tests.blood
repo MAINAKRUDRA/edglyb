@@ -34,8 +34,32 @@ test "a sheet that many trees adopt is held once and still cascades by tree" {
     let sheets = sheets_in_order(rt.host)
     assert sheets.len() == 80
     assert [s.same for s in sheets if !s.rules.is_empty()] == [css.OWN_RULES, css.OWN_RULES]
+    // Consumers outside the cascade still need the repeated entry's source.
+    let repeated = sheets[2]
+    assert repeated.same != css.OWN_RULES && repeated.rules.is_empty() && repeated.source == sheets[1].source
     // The tree that holds the rules can go, and an edit reaches all the others.
     assert run(mut rt, "roots[0].host.remove(); roots[1].adoptedStyleSheets = []; a.insertRule('p{color:lime}', a.cssRules.length); [1, 2, 3, 39].map(i => getComputedStyle(roots[i].firstChild).color).join()") == "rgb(0, 0, 0),rgb(0, 255, 0),rgb(0, 0, 255),rgb(0, 0, 255)"
     assert run(mut rt, "getComputedStyle(out).color") == "rgb(0, 0, 0)"
     assert run(mut rt, "document.adoptedStyleSheets = [b]; getComputedStyle(out).color + getComputedStyle(roots[1].firstChild).color") == "rgb(0, 0, 255)rgb(0, 0, 0)"
+}
+
+test "repeated adopted sheets retain source for print page rules" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals:false, scripts:true })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><body>print", "https://example.test/")
+    p.wait(.Load, 2000)?
+    assert p.evaluate("""
+        var a = new CSSStyleSheet(), b = new CSSStyleSheet();
+        a.replaceSync('@page { size: 400px 500px }');
+        b.replaceSync('@page { size: 600px 700px }');
+        var shadow = document.createElement('div').attachShadow({mode:'open'});
+        var c = new CSSStyleSheet(); c.replaceSync('@page { size: 800px 900px }');
+        shadow.adoptedStyleSheets = [c];
+        document.adoptedStyleSheets = [a, b, a]; 'ready'
+        """)? == "\"ready\""
+    p.host.ensure_style()
+    let sheets = sheets_in_order(p.host)
+    assert sheets.len() == 3 && sheets[2].same == 0 && sheets[2].at_rules.is_empty() && sheets[2].source == sheets[0].source
+    let page = print.paper("letter", "0", false, 1.0, sheets) ?? print.Paper {}
+    assert page.w == 400.0 && page.h == 500.0
 }

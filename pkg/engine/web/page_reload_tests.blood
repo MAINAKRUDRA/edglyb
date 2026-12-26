@@ -86,7 +86,8 @@ test "a reload follows the restored snap area through a later layout" {
 }
 
 test "a reload waits for late content unless the page takes over scrolling" {
-    for (action, want) in [("", "1500"), ("document.body.style.height=(innerHeight+100)+'px'; scrollTo(0,50)", "50"), ("history.scrollRestoration='manual';history.scrollRestoration='auto'", "0")] {
+    for (action, want) in [("", "1500"), ("scrollTo(0,0)", "0"), ("scrollTo({top:0,behavior:'smooth'})", "0"),
+            ("document.body.style.height=(innerHeight+100)+'px'; scrollTo(0,50)", "50"), ("history.scrollRestoration='manual';history.scrollRestoration='auto'", "0")] {
         let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
         defer p.close()
         let _ = p.set_content("<body style='margin:0;height:4000px'>", "https://events.test/reload")

@@ -56,12 +56,22 @@ priv fn begun_command(rest: std.sync.Channel<Vec<u8>>) -> Vec<u8> { match move r
 /// Take the commands that have come, without waiting. `rest` holds the beginning of a command whose end
 /// is still on its way: nothing here may block for it, and when a script sends something in between, the
 /// reader thread goes on from there. An empty frame means the front process has gone.
-priv fn line_read(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut wire: Vec<Vec<u8>>) needs { Sys , std.sys.Net} {
+priv fn line_read(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut wire: Vec<Vec<u8>>) needs { Sys, std.sys.Net, std.sys.Poll } {
     let begun = std.bytes.Bytes.from_vec(begun_command(rest))
     // One read takes what a client sends at once. Only a long command is worth asking again.
     loop {
-        let got = chan_recv_some(line.wire, mut line.buf.slice_mut(0, 16384), 16384)
-        if got < 0 { break }
+        // The page shares this socket with a blocking reader and writer. On Windows
+        // test readiness without changing the socket mode for either thread.
+        let got = if std.os.target() is .Windows {
+            line.events.clear()
+            if (try std.sys.Poll.wait(mut line.poller, mut line.events, .Some(0))).is_err() { wire.push([]); return }
+            if !line.events.any({ e => e.token.raw == LINE_WIRE }) { break }
+            chan_recv_block(line.wire, mut line.buf.slice_mut(0, 16384))
+        } else { chan_recv_some(line.wire, mut line.buf.slice_mut(0, 16384), 16384) }
+        if got < 0 {
+            if std.os.target() is .Windows || got == -2 { wire.push([]); return }
+            break
+        }
         if got == 0 { wire.push([]); return }
         let n = got.to_u64()
         if begun.is_empty() {

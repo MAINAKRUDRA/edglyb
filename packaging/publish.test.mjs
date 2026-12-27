@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { plan, stamp } from './version.mjs';
 import { metadata, publishAll } from './npm/publish.mjs';
 

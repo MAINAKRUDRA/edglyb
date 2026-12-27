@@ -348,9 +348,8 @@ priv fn map_area(mut h: Host, n: base.NodeId, x: f32, y: f32) -> base.NodeId {
     let dy = y - m.f
     let lx = (m.d * dx - m.c * dy) / det
     let ly = (m.a * dy - m.b * dx) / det
-    let box = h.view.tree.boxes[b]
-    let px = lx - box.border.l - box.padding.l
-    let py = ly - box.border.t - box.padding.t
+    let px = lx
+    let py = ly
     let map = h.doc.find(h.doc.root_of(n), base.atom.MAP)
     while map.is_some() && !(h.doc.is_element(map, base.atom.MAP) && attr_or_empty(h.doc, map, base.atom.NAME) == use[1..]) { map = h.doc.next_in(map, h.doc.root_of(n)) }
     if map.is_none() { return map }

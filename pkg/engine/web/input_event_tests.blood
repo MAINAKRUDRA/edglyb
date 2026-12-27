@@ -97,4 +97,8 @@ test "input: middle and right slider presses leave pointer delivery at the hit t
     user_up(mut p.runtimes[heap.ix], y, Pointer { at: end, button: 2 })
     p.close_heap(heap)
     assert p.evaluate("log.join()")? == "\"y:pointerup,y:pointerup\""
+    // A whole click is a new primary action even after the client last sent a right release.
+    let _ = p.evaluate("log=[]")?
+    p.click_at(60.0, 30.0)?
+    assert p.evaluate("log.join()")? == "\"x:gotpointercapture,x:pointerup,x:lostpointercapture\""
 }

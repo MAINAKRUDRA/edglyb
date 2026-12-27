@@ -26,7 +26,11 @@ type Engine = keyof typeof names;
 /** The most processor time the machine may have lost to others: the bench's own limit. */
 const STEAL = 0.01;
 
-const median = (v: number[]) => { const a = [...v].sort((x, y) => x - y), i = (a.length - 1) / 2; return (a[Math.floor(i)] + a[Math.ceil(i)]) / 2; };
+function median(values: number[]): number {
+  if (!values.length || !values.every(Number.isFinite)) throw new Error('missing measurement');
+  const sorted = [...values].sort((x, y) => x - y), i = (sorted.length - 1) / 2;
+  return (sorted[Math.floor(i)] + sorted[Math.ceil(i)]) / 2;
+}
 const read = <T,>(file: string) => JSON.parse(readFileSync(file, 'utf8')) as T;
 const lines = <T,>(file: string) => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as T);
 const machine = (m: { cpu: string; cores: number; date: string; commit: string }) => `${m.cores} cores of an ${m.cpu}, ${m.date.slice(0, 10)}, revision ${m.commit.slice(0, 8)}`;

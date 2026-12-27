@@ -42,6 +42,8 @@ priv struct Job {
     tainted: bool = false
     /// Cross-origin under CORS: the answer must allow it.
     cors: bool = false
+    /// An answer on the way stored cookies.
+    cookies: bool = false
     /// This exchange is the `OPTIONS` that asks for permission.
     preflight: bool = false
     /// Not a page's request: this fetches an issuer's certificate, and nobody hears of it.
@@ -86,7 +88,8 @@ priv struct Group {
     root_attempts: Vec<[u8; 32]> = []
 }
 
-priv struct DnsWait { look: Lookup, fd: Vec<std.os.Fd>, live: bool }
+/// `tx` holds what a TCP connection has still to send from `tx_at` on, and `rx` part of an answer.
+priv struct DnsWait { look: Lookup, fd: Vec<std.os.Fd>, live: bool, tx: std.bytes.Bytes, tx_at: u64 = 0, rx: std.bytes.Bytes }
 
 pub linear struct Io {
     config: net.Config
@@ -556,7 +559,7 @@ pub fn Io.dns_ask(mut io: Io, host: str) needs { std.sys.Net, std.sys.Poll, std.
     let ids = io.dns_ids()
     let look = Lookup.new(io.dns, host, gen, ids)
     if slot == io.lookups.len_linear() {
-        io.lookups.push_linear(DnsWait { look: move look, fd: Vec.new_linear<std.os.Fd>(), live: true })
+        io.lookups.push_linear(DnsWait { look: move look, fd: Vec.new_linear<std.os.Fd>(), live: true, tx: std.bytes.Bytes.new(), rx: std.bytes.Bytes.new() })
     } else {
         io.lookups[slot].look = move look
         io.lookups[slot].live = true
@@ -616,6 +619,7 @@ priv fn Io.dns_done(mut io: Io, i: u64, addrs: Vec<std.sys.IpAddr>) needs { std.
 
 priv fn Io.dns_event(mut io: Io, i: u64, gen: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     if i >= io.lookups.len_linear() || !io.lookups[i].live || io.lookups[i].look.gen != gen { return }
+    if io.lookups[i].look.stream { io.dns_stream_event(i); return }
     for _ in 0..32 {
         if io.lookups[i].fd.is_empty_linear() { return }
         io.net_in.clear()
@@ -625,6 +629,65 @@ priv fn Io.dns_event(mut io: Io, i: u64, gen: u32) needs { std.sys.Net, std.sys.
             .Waiting => io.soon(io.lookups[i].look.deadline_ns)
             .Done => { io.dns_finish(i); return }
             .NextTry => { io.dns_send(i); return }
+            .AskStream => { io.dns_stream(i); return }
+        }
+    }
+}
+
+/// Ask the same server over TCP. When that can't start, the next server is asked.
+priv fn Io.dns_stream(mut io: Io, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    io.dns_drop_socket(i)
+    let .Some((addr, tx)) = io.lookups[i].look.ask_stream(io.dns, io.now) else { io.dns_send(i); return }
+    io.lookups[i].tx = move tx
+    io.lookups[i].tx_at = 0
+    io.lookups[i].rx.clear()
+    let .Ok(start) = move (try std.sys.Net.connect_start(addr)) else { io.dns_send(i); return }
+    let connected = start is .Connected { .. }
+    let fd = match move start { .Connected { fd } => fd, .InProgress { fd } => fd }
+    let token = std.sys.Token { raw: TOKEN_DNS | (io.lookups[i].look.gen.to_u64() << 32) | i }
+    let interest = if connected { std.sys.Interest.of(.Readable).with(.Writable) } else { std.sys.Interest.of(.Writable) }
+    let ok = try std.sys.Poll.register_fd(mut io.poller, fd.borrow(), token, interest)
+    io.lookups[i].fd.push_linear(move fd)
+    if ok is .Err(_) { io.dns_send(i); return }
+    // connect_start may finish synchronously; do not wait for a new writable edge.
+    if connected { io.dns_stream_event(i); return }
+    io.soon(io.lookups[i].look.deadline_ns)
+}
+
+priv fn Io.dns_stream_event(mut io: Io, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+    if io.lookups[i].fd.is_empty_linear() { return }
+    if io.lookups[i].tx_at < io.lookups[i].tx.len() {
+        if io.lookups[i].tx_at == 0 && (try std.sys.Net.connect_finish(io.lookups[i].fd[0])) is .Err(_) { io.dns_send(i); return }
+        match try write_packet(io.lookups[i].fd, io.lookups[i].tx, io.lookups[i].tx_at) {
+            .Ok(n) => io.lookups[i].tx_at += n
+            .Err(e) => { if !(e.kind is .WouldBlock) { io.dns_send(i) }; return }
+        }
+        if io.lookups[i].tx_at < io.lookups[i].tx.len() { return }
+        let token = std.sys.Token { raw: TOKEN_DNS | (io.lookups[i].look.gen.to_u64() << 32) | i }
+        if (try std.sys.Poll.modify_fd(mut io.poller, io.lookups[i].fd[0].borrow(), token, std.sys.Interest.of(.Readable))) is .Err(_) { io.dns_send(i); return }
+    }
+    io.net_in.clear()
+    let got = read_packet(io.lookups[i].fd, mut io.net_in, 65_536)
+    if got == -1 { return }
+    if got <= 0 {
+        // A resolver may close after replying to one family. Keep that usable address.
+        if !io.lookups[i].look.addrs().is_empty() { io.dns_finish(i) } else { io.dns_send(i) }
+        return
+    }
+    io.lookups[i].rx.push_bytes(io.net_in)
+    while io.lookups[i].rx.len() >= 2 {
+        let end = 2 + std.bytes.load_u16_be(io.lookups[i].rx, 0).to_u64()
+        if io.lookups[i].rx.len() < end { return }
+        let state = io.lookups[i].look.take(io.lookups[i].rx.view_range(2, end), io.now)
+        io.lookups[i].rx.consume(end)
+        match state {
+            .Waiting => io.soon(io.lookups[i].look.deadline_ns)
+            .Done => { io.dns_finish(i); return }
+            .NextTry | .AskStream => {
+                // A valid reply for the other family is still useful if this family failed.
+                if !io.lookups[i].look.addrs().is_empty() { io.dns_finish(i) } else { io.dns_send(i) }
+                return
+            }
         }
     }
 }

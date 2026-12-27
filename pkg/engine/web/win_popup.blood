@@ -455,14 +455,21 @@ pub fn Host.crowded(h: Host) -> bool {
 /// A page can go through any number of frames. Give back the trees and heaps of those it left longest
 /// ago. Only between tasks: no script is running.
 priv fn sweep_documents(mut p: Page) {
-    let old: Vec<u32> = []
+    let retired: Vec<u32> = []
+    let deferred = false
     for d in 1..p.host.documents() {
-        if d == p.host.at || d == p.top || frame_view(p.host, d).gone { continue }
-        let ended = p.host.platform.workers.any({ w => w.doc == d && w.stopped })
-        if frame_view(p.host, d).retired || ended { old.push(d) }
+        if d == p.top || frame_view(p.host, d).gone { continue }
+        if p.host.platform.workers.any({ w => w.doc == d && w.stopped }) {
+            // hollow needs the parked document. A just-stopped worker may
+            // still be current until the next document switch.
+            if d == p.host.at { deferred = true }
+            else { hollow(mut p, d) }
+        } else if d != p.host.at && frame_view(p.host, d).retired {
+            retired.push(d)
+        }
     }
-    if old.len() > KEEP_RETIRED { for i in 0..old.len() - KEEP_RETIRED { hollow(mut p, old[i]) } }
-    p.host.sweep_at = p.host.documents() + 12
+    if retired.len() > KEEP_RETIRED { for i in 0..retired.len() - KEEP_RETIRED { hollow(mut p, retired[i]) } }
+    p.host.sweep_at = if deferred { 0 } else { p.host.documents() + 12 }
 }
 
 priv fn hollow(mut p: Page, d: u32) {

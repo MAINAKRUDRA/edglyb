@@ -115,18 +115,25 @@ priv fn pointer_target(mut rt: js.Runtime, node: base.NodeId, pt: base.Point, mo
 }
 
 /// Whether the pointer events let mouse events come, and those the press do what it does.
+priv fn click_disabled(d: dom.Document, n: base.NodeId) -> bool {
+    n.is_some() && html_tag(d, n) is "button" | "input" | "select" | "textarea" && control_disabled(d, n)
+}
+
 priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, bool, bool) {
+    rt.host.events.input.pointer_focus = true
     rt.host.events.input.down = true
-    html_flag(mut rt.host.doc, node, dom.F_ACTIVE, true)
+    let disabled = click_disabled(rt.host.doc, node)
+    if !disabled { html_flag(mut rt.host.doc, node, dom.F_ACTIVE, true) }
     let compat = mouse_notify(mut rt, node, "pointerdown", 0, base.NO_NODE)
-    let go = compat && mouse_notify(mut rt, node, "mousedown", count, base.NO_NODE)
+    let enabled = !disabled && !click_disabled(rt.host.doc, node)
+    let go = enabled && compat && mouse_notify(mut rt, node, "mousedown", count, base.NO_NODE)
     let allow_selection = go
     let preserve_selection = if go {
         let field = if is_field(rt.host.doc, node) { field_ix(mut rt.host, node) } else { 0 }
         let selection = if is_field(rt.host.doc, node) { rt.host.html_api.data[field].selection_moves } else { 0 }
         focus_mouse(mut rt, node)
         // Focusing runs user focus handlers synchronously. A handler may set a
-        // text-control selection; the first click must not replace it.
+        // text-control selection; the first click must not replace it with a caret.
         let unchanged = !is_field(rt.host.doc, node) || rt.host.html_api.data[field].selection_moves == selection
         if unchanged && rt.host.events.input.button == 0 {
             let r = node_target(rt.host.doc, node)
@@ -150,21 +157,26 @@ priv fn input_up(mut rt: js.Runtime, pressed: base.NodeId, node: base.NodeId, co
     let cap = rt.host.events.input.captured
     let n = if cap.is_some() { cap } else { node }
     let _ = mouse_notify(mut rt, n, "pointerup", 0, base.NO_NODE)
-    if compat { let _ = mouse_notify(mut rt, n, "mouseup", count, base.NO_NODE) }
+    if compat && n.is_some() && connected(rt.host.doc, n) && !click_disabled(rt.host.doc, n) { let _ = mouse_notify(mut rt, n, "mouseup", count, base.NO_NODE) }
     rt.host.events.input.captured = base.NO_NODE
     if cap.is_some() { let _ = mouse_notify(mut rt, cap, "lostpointercapture", 0, base.NO_NODE) }
 }
 
 priv fn input_click(mut rt: js.Runtime, node: base.NodeId, count: i32) {
-    if rt.host.doc.has_attr(node, base.atom.DISABLED) { return }
+    rt.host.events.input.pop_light_primary = node.is_some()
+    rt.host.events.input.pop_light_down = if node.is_some() { pop_light_target(rt, node) } else { base.NO_NODE }
     let (compat, go, preserve) = input_down(mut rt, node, count)
     if go && !preserve && count == 2 && is_field(rt.host.doc, node) && !is_slider(rt.host.doc, node) {
         let pt = rt.host.events.input.point
         press_select(mut rt, node, Pointer { at: pt, count })
         rt.host.events.input.press = .None
     }
+    let down = rt.host.events.input.pop_light_down
+    rt.host.events.input.pop_light_primary = false
+    rt.host.events.input.pop_light_down = base.NO_NODE
+    pop_light_dismiss(mut rt, down, node)
     input_up(mut rt, node, node, count, compat)
-    if !connected(rt.host.doc, node) { return }
+    if node.is_none() || !connected(rt.host.doc, node) || click_disabled(rt.host.doc, node) { return }
     let _ = mouse_notify(mut rt, node, "click", count, base.NO_NODE)
     if count == 2 { let _ = mouse_notify(mut rt, node, "dblclick", 2, base.NO_NODE) }
 }

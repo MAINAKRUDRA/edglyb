@@ -97,6 +97,7 @@ export async function serve() {
       case '/headers': return send(200, 'html', page('Headers', `<pre id="h">${JSON.stringify(req.headers).replace(/</g, '&lt;')}</pre>`));
       case '/redirect': return send(302, 'txt', '', { location: '/second' });
       case '/redirect2': return send(301, 'txt', '', { location: '/redirect' });
+      case '/set-cookie-redirect': return send(302, 'txt', '', { location: '/second', 'set-cookie': 'moved=1; Path=/' });
       case '/set-cookie': return send(200, 'html', page('Cookies', 'set'), { 'set-cookie': ['a=1; Path=/', 'secret=s; Path=/; HttpOnly'] });
       case '/missing': return send(404, 'html', page('Missing', '<h1>Not found</h1>'));
       case '/error': return send(500, 'html', page('Error', 'broken'));

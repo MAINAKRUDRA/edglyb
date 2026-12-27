@@ -170,6 +170,8 @@ pub struct Head {
     pub corp_blocked: bool = false
     /// The redirect chain crossed origins, even if the final URL came back.
     pub cors: bool = false
+    /// The jar took cookies from this exchange, though a script's answer doesn't show them.
+    pub cookies: bool = false
 }
 
 pub enum Cmd {
@@ -237,7 +239,8 @@ pub enum Event {
     /// The end of a response. `bytes` is the whole body unless it was streamed. Already decompressed.
     Done { id: ReqId, bytes: Vec<u8> }
     /// `sent` is for inspectors: the headers of a request that got no response.
-    Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [] }
+    /// `cookies`: the jar took cookies from an answer before the request failed.
+    Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [], cookies: bool = false }
     Cookies { id: ReqId, text: str }
     CookieList { id: ReqId, cookies: Vec<Cookie> }
     Fonts { id: ReqId, files: Vec<FontFile>, watch: Vec<FontFile> = [], hit: bool = false, index: Vec<u8> = [] }

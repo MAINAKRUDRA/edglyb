@@ -160,6 +160,11 @@ t('navigation timing is present over CDP after initial, repeat URL, and redirect
   ok(Math.abs(timeline.raf - timeline.timeline) < 25, JSON.stringify(timeline));
   ok(Math.abs(timeline.start - timeline.timeline) < 1, JSON.stringify(timeline));
   ok(timeline.progress >= 0 && timeline.progress < 25, JSON.stringify(timeline));
+  const starts = JSON.parse((await p.send('Runtime.evaluate', { expression: `(() => { const t=document.timeline.currentTime; const make=start => { const a=document.body.animate({opacity:[0,1]}, {duration:1000,fill:'both'}); a.startTime=start; return a.currentTime; }; return JSON.stringify({zero:make(t),past:make(t-25),future:make(t+25),reverse:(() => { const a=document.body.animate({opacity:[0,1]}, {duration:1000,fill:'both'}); a.playbackRate=-1; a.startTime=t+25; return a.currentTime; })()}) })()` })).result.value);
+  eq(starts.zero, 0);
+  ok(starts.past > 0, JSON.stringify(starts));
+  ok(starts.future < 0, JSON.stringify(starts));
+  ok(starts.reverse > 0, JSON.stringify(starts));
   await p.send('Page.navigate', { url: base + '/slow?ms=180' });
   const scrollTimeline = JSON.parse((await p.send('Runtime.evaluate', { expression: `(() => { document.body.style.height='4000px'; const timeline=new ScrollTimeline({source:document.scrollingElement}); const animation=document.body.animate({opacity:[0,1]}, {duration:1000,timeline,fill:'both'}); animation.startTime=0; scrollTo(0, 1200); return JSON.stringify({start:animation.startTime,progress:animation.currentTime.value}) })()`, awaitPromise: true })).result.value);
   eq(scrollTimeline.start, 0);

@@ -64,6 +64,7 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
         v.sandbox_scripts = h.view.sandbox_scripts
         v.opaque_origin = h.view.opaque_origin
         v.no_popups = h.view.no_popups
+        v.no_modals = h.view.no_modals
     }
     let base_url = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
     let ix = h.add_document(move v)

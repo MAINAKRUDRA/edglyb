@@ -53,3 +53,16 @@ test "handler attributes: reentrant print is ignored" {
 test "handler attributes: printing child cannot start an overlapping parent print" {
     assert handler_page("<script>onbeforeprint=()=>L.push('parent')</script><iframe srcdoc=\"<script>let once=false;onbeforeprint=()=>{parent.L.push('before');if(!once){once=true;parent.print();print()}};onafterprint=()=>parent.L.push('after');setTimeout(print,0)</script>\"></iframe>", 2)? == "\"before after\""
 }
+
+test "handler attributes: policy-denied print is inert" {
+    let p = input_page("<script>var L=[];onbeforeprint=()=>L.push('before');onafterprint=()=>L.push('after')</script>")?
+    defer p.close()
+    p.host.view.no_modals = true
+    assert p.evaluate("print();L.join(' ')")? == "\"\""
+}
+
+test "handler attributes: allowed print remains observable" {
+    let p = input_page("<script>var L=[];onbeforeprint=()=>L.push('before');onafterprint=()=>L.push('after')</script>")?
+    defer p.close()
+    assert p.evaluate("print();L.join(' ')")? == "\"before after\""
+}

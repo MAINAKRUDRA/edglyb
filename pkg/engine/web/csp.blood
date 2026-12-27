@@ -55,6 +55,7 @@ priv fn csp_document(mut h: Host, head: net.Head) {
             }
             if !has_word(flags, "allow-same-origin") { h.view.opaque_origin = true }
             if !has_word(flags, "allow-popups") { h.view.no_popups = true }
+            if !has_word(flags, "allow-modals") { h.view.no_modals = true }
         }
     }
     h.view.csp = move out

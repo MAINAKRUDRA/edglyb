@@ -37,6 +37,7 @@ function validate(meta,rows,gates) {
         (n!==1 || c!==1 || !['screenshot '+pages[0],'markdown '+pages[0]].includes(cell))) throw Error('wrong page '+cell);
     }
     if(sweep || (full && cell.startsWith('pps '))) {
+      if(!cell.endsWith(' ×'+c)) throw Error('wrong client count '+cell);
       const expected=[...ok].filter(id=>!full || id.includes('/')).filter(id=>!cell.includes('markdown') || !noMarkdown.has(id));
       const n=pages?.length;
       if(!n || n<2*c || n%expected.length || !clients.includes(c) ||

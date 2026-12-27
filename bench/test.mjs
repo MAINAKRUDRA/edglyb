@@ -111,6 +111,12 @@ test('real-page sweep needs all six client counts, balanced pages and whole-tree
     function save() {fs.writeFileSync(dir+'/raw.jsonl',rows.map(r=>JSON.stringify(r)).join('\n'));}
     save();
     assert.equal(Object.keys(report(dir).cells).length,12);
+    const other=rows.find(row=>row.c===2 && row.i===rows[1].i && row.cell.startsWith('pps manuals screenshot '));
+    const swap=()=>{ [rows[1].cell,other.cell]=[other.cell,rows[1].cell]; };
+    swap();
+    save();
+    assert.throws(()=>report(dir),/client count/);
+    swap();
     rows[1].perPageCpuSec*=2;
     save();
     assert.throws(()=>report(dir),/accounting/);

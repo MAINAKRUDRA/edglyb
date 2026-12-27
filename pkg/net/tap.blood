@@ -15,7 +15,7 @@ pub enum TapNote {
     Head { id: ReqId, head: Head, at: f64 }
     Data { id: ReqId, bytes: Vec<u8>, at: f64 }
     Done { id: ReqId, bytes: Vec<u8>, at: f64 }
-    Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [], at: f64 }
+    Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [], cookies: bool = false, at: f64 }
     WsOpen { id: ReqId, url: str }
     EncodedSize { id: ReqId, bytes: u64 }
     WsHandshake { id: ReqId, status: u16, reason: str, raw: str }
@@ -113,9 +113,9 @@ priv fn tapped_event(mut h: Handle, ev: Event) {
             let copy = h.tap.copied.remove(id.raw) && h.tap.bodies
             h.tap.notes.push(.Done { id, bytes: if copy { bytes.clone() } else { [] }, at })
         }
-        .Failed { id, kind, message, sent } => {
+        .Failed { id, kind, message, sent, cookies } => {
             let _ = h.tap.copied.remove(id.raw)
-            h.tap.notes.push(.Failed { id, kind, message: message.clone(), sent: sent.clone(), at })
+            h.tap.notes.push(.Failed { id, kind, message: message.clone(), sent: sent.clone(), cookies, at })
         }
         .EncodedSize { id, bytes } => h.tap.notes.push(.EncodedSize { id, bytes })
         .WsHandshake { id, status, reason, raw } => h.tap.notes.push(.WsHandshake { id, status, reason: reason.clone(), raw: raw.clone() })

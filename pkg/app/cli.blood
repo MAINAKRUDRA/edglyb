@@ -263,8 +263,8 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
     let output: Option<str> = .None
     let header = true
     let flag = "--print-to-pdf="
-    let budget = "--virtual-time-budget="
-    let advance: u64 = 0
+    let budget_flag = "--virtual-time-budget="
+    let budget: str = ""
     let urls: Vec<str> = []
     let options = true
     let i: u64 = 0
@@ -289,11 +289,14 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
             output = .Some(base.own(a[flag.len()..]))
         }
         if a == "--no-pdf-header-footer" { header = false }
-        if a.starts_with(budget) { advance = number_in("--virtual-time-budget", a[budget.len()..], 600_000)? }
+        if a.starts_with(budget_flag) { budget = base.own(a[budget_flag.len()..]) }
     }
     let .Some(path) = output else { return .None }
     let out: Vec<str> = ["pdf", "-o", path]
-    if advance > 0 { out.push("--advance-ms=$advance") }
+    if budget != "" {
+        let ms = std.num.min(number_in("--virtual-time-budget", budget, std.u64.MAX)?, 600_000)
+        out.push("--advance-ms=$ms")
+    }
     for url in urls { out.push(url.clone()) }
     if header { out.push("--header-footer") }
     out.push("--print-background")

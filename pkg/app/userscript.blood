@@ -380,7 +380,7 @@ priv fn userscript_known(f: Front, c: u64, id: str) -> bool {
 }
 
 /// Tell one page every userscript that applies to its browser, and what they stored.
-priv fn userscript_config(mut f: Front, t: u64, always: bool) needs { std.sys.Poll, Sys } {
+priv fn userscript_config(mut f: Front, t: u64, always: bool) needs { std.sys.Poll, std.sys.Net, Sys } {
     if !f.targets[t].live || f.targets[t].addon != "" || f.targets[t].inspected != "" { return }
     let list: Vec<str> = []
     let values: Vec<str> = []
@@ -393,7 +393,7 @@ priv fn userscript_config(mut f: Front, t: u64, always: bool) needs { std.sys.Po
     control(mut f, t, "{\"op\":\"userscripts\",\"scripts\":[${std.text.join(list, ",")}],\"values\":{${std.text.join(values, ",")}}}")
 }
 
-priv fn userscript_send(mut f: Front, c: u64) needs { std.sys.Poll, Sys } {
+priv fn userscript_send(mut f: Front, c: u64) needs { std.sys.Poll, std.sys.Net, Sys } {
     let ctx = f.contexts[c].id.clone()
     for t in 0..f.targets.len() {
         if f.targets[t].ctx == ctx { userscript_config(mut f, t, true) }
@@ -401,7 +401,7 @@ priv fn userscript_send(mut f: Front, c: u64) needs { std.sys.Poll, Sys } {
 }
 
 /// Some: the answer. None: `draft` goes to the tab to fetch @require and @resource first.
-priv fn userscript_tool(mut f: Front, c: u64, action: str, args: std.json.Value, masked: bool, mut draft: str) -> Option<ToolResult> needs { std.sys.Random, std.sys.Poll, Sys } {
+priv fn userscript_tool(mut f: Front, c: u64, action: str, args: std.json.Value, masked: bool, mut draft: str) -> Option<ToolResult> needs { std.sys.Random, std.sys.Poll, std.sys.Net, Sys } {
     if action == "add" {
         if masked { return .Some(tool_bad("Userscripts are disabled in a browser that used a secret. Start a clean session.")) }
         if !j_has(args, "source") { return .Some(tool_bad("Missing required argument: source.")) }
@@ -438,7 +438,7 @@ priv fn userscript_installed(line: str) -> str {
 }
 
 /// The tab fetched what the script needs. Only the installation the front sent counts.
-priv fn userscript_fetched(mut f: Front, t: u64, v: std.json.Value) needs { std.sys.Poll, Sys } {
+priv fn userscript_fetched(mut f: Front, t: u64, v: std.json.Value) needs { std.sys.Poll, std.sys.Net, Sys } {
     if !j_has(v, "userscript") { return }
     let u = std.json.decode<Userscript>(j_at(v, "userscript").encode()) ?? return
     if u.id == "" || f.targets[t].userscript_pending != u.id || u.source == "" { return }
@@ -466,7 +466,7 @@ priv fn userscript_mutate_values(old: str, key: str, value: std.json.Value, remo
 
 /// A page mutates one value. The front owns the authoritative object so stale
 /// snapshots from two tabs can never overwrite each other.
-priv fn userscript_values(mut f: Front, c: u64, _t: u64, v: std.json.Value, _body: [u8]) needs { std.sys.Poll, Sys } {
+priv fn userscript_values(mut f: Front, c: u64, _t: u64, v: std.json.Value, _body: [u8]) needs { std.sys.Poll, std.sys.Net, Sys } {
     let id = j_str(v, "id")
     let key = j_str(v, "key")
     if key == "" || !userscript_known(f, c, id) { return }

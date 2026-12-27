@@ -101,3 +101,18 @@ test "a listener of an inner frame that is blurred can focus something in the fr
         i.onblur=()=>n++; x.onblur=()=>i.focus(); x.focus(); f.blur(); [n,d.activeElement===i,document.activeElement===document.body].join()
         """)? == "\"0,true,true\""
 }
+
+test "a frame blur leaves a self-refocused child inactive until a different target is focused" {
+    let p = input_page("<iframe id=f srcdoc='<input id=i><button id=b></button>'></iframe>")?
+    defer p.close()
+    p.wait_for_function("f.contentDocument?.getElementById('b')", 1000)?
+    assert p.evaluate("""
+        var d=f.contentDocument,i=d.getElementById('i'),b=d.getElementById('b');
+        i.focus(); i.onblur=()=>i.focus(); f.blur();
+        [document.activeElement===document.body,d.activeElement===i,d.hasFocus()].join()
+        """)? == "\"true,true,false\""
+    // Repeating focus on the same child leaves the frame inactive.
+    assert p.evaluate("i.focus();[document.activeElement===document.body,d.activeElement===i,d.hasFocus()].join()")? == "\"true,true,false\""
+    // Once the listener is removed, a different target reactivates the parent frame.
+    assert p.evaluate("i.onblur=null;b.focus();[document.activeElement===f,d.activeElement===b,d.hasFocus()].join()")? == "\"true,true,true\""
+}

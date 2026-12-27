@@ -504,3 +504,21 @@ t('focus select preserves email and number input actions', async ({ page, eq }) 
   await page.click('#n'); await page.keyboard.type('7');
   eq(await page.inputValue('#n'), '7');
 });
+
+t('user-opened sandbox tabs stay separate from script popups', async ({ page, context, base, eq }) => {
+  await page.goto(base + '/');
+  await page.setContent(`<iframe sandbox="allow-scripts allow-popups" srcdoc='<a target="_blank" href="${base}/second">go</a>'></iframe>`);
+  const link = page.frames()[1].locator('a');
+  let popups = 0;
+  page.on('popup', () => ++popups);
+  for (const options of [{ button: 'middle' }, { modifiers: ['Control'] }, {}]) {
+    const [tab] = await Promise.all([context.waitForEvent('page'), link.click(options)]);
+    await tab.waitForLoadState();
+    eq(tab.url(), base + '/second');
+    eq(await tab.evaluate(() => window.opener === null), true);
+    const popup = !options.button && !options.modifiers;
+    eq((await tab.opener()) === page, popup);
+    eq(popups, popup ? 1 : 0);
+    await tab.close();
+  }
+});

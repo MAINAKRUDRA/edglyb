@@ -9,6 +9,9 @@ pub struct Top {
     pub doc: u32
     /// The context of the window that opened it, or `NO_SLOT`.
     pub opener: u32 = NO_SLOT
+    /// The creating window reported to automation, even with noopener.
+    /// A modifier or middle click opens an independent tab instead.
+    pub client_opener: u32 = NO_SLOT
     /// The exact document allowed by its sandbox to navigate this auxiliary window.
     pub sandbox_opener: u32 = NO_SLOT
     pub name: str = ""
@@ -56,11 +59,11 @@ priv fn know_main(mut h: Host) {
 }
 
 /// A new window that shows a blank document of whoever opens it. Gives its context.
-priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
+priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size, alone: bool = false) -> u32 {
     know_main(mut h)
     let from = h.at
     let v = View.new(h.o, size)
-    let by = if opener { h.window_of(from) } else { NO_SLOT }
+    let by = h.window_of(from)
     v.creator = if opener { from } else { NO_SLOT }
     if h.view.boxed && !h.view.free_popups {
         popup_sandbox(mut v, PopupSandbox { boxed: true, scripts: h.view.sandbox_scripts,
@@ -70,7 +73,12 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     let base_url = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
     let ix = h.add_document(move v)
     h.parked[ix].view.context = ix
-    h.tops.push(Top { context: ix, doc: ix, opener: by, sandbox_opener: if opener && h.view.boxed { from } else { NO_SLOT }, name: base.own(name) })
+    h.tops.push(Top {
+        context: ix, doc: ix, name: base.own(name)
+        opener: if opener { by } else { NO_SLOT }
+        client_opener: if alone { NO_SLOT } else { by }
+        sandbox_opener: if opener && h.view.boxed { from } else { NO_SLOT }
+    })
     if opener {
         for i in 0..h.tools.preload.len() {
             let script = h.tools.preload[i].clone()
@@ -209,7 +217,7 @@ priv fn open_apart(mut h: Host, url: str, quiet: bool, name: str, alone: bool = 
     if h.tools.on && !(h.view.boxed && !h.view.free_popups) { h.tools.popups.push(Detached { window: h.window_of(h.at), url: base.own(url), referrer, alone }); return }
     if h.tops.len() >= MAX_WINDOWS { return }
     let size = h.view.size
-    let c = open_top(mut h, false, name, size)
+    let c = open_top(mut h, false, name, size, alone)
     if url != "about:blank" { send_to(mut h, c, url, false) }
 }
 

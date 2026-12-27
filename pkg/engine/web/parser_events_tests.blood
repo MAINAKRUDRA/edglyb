@@ -114,3 +114,21 @@ test "markup: document capture observes dispatched SVG loads but does not trigge
     assert heard("$listen<svg id=o onload='void 0'><svg id=i onload='void 0'></svg></svg>", "i ready o window")? == "\"i ready o window\""
     assert heard("$listen<div id=d><script>d.addEventListener('load',()=>{},true)</script><svg id=o><svg id=i></svg></svg></div>", "i ready o window")? == "\"i ready o window\""
 }
+
+test "markup: SVG playback keeps the same time origin across SVG and window load" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let url = "https://clock.test/markup"
+    p.host.platform.realm.timing.nav = ResourceClock { initiator: "navigation", url: url.clone() }
+    let _ = p.set_content("""
+        <script>var held, running, atLoad, beforeWindow;
+        window.addEventListener('load', () => {
+            atLoad = other.getCurrentTime();
+            running = paused.getCurrentTime();
+        })</script>
+        <svg id=paused onload="this.pauseAnimations();held=this.getCurrentTime();beforeWindow=performance.getEntriesByType('navigation')[0].loadEventStart"></svg>
+        <svg id=other></svg>
+        """, url)
+    p.wait(.Load, 2000)?
+    assert p.evaluate("beforeWindow===0 && paused.animationsPaused() && running===held && atLoad>=held")? == "true"
+}

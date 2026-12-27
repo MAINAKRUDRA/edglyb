@@ -80,3 +80,34 @@ test "form-action: named frame carries the policy and redirect report returns to
     assert p.host.view.csp_told.len() == 1
     assert p.host.view.csp_told[0].report && p.host.view.csp_told[0].blocked == "https://other.test/done"
 }
+
+test "form-action: DevTools takes only the full named-frame request and cancellation sends nothing" {
+    for cancel in [true, false] {
+        let p = form_action_page("form-action 'self'", "<iframe id=w name=dest srcdoc='<p>ready</p>'></iframe><form id=f target=dest action='/submit'><input name=x value=y></form>")?
+        defer p.close()
+        let out = std.sync.Channel.unbounded<Vec<u8>>()
+        p.host.tools.connect(out.sink(), .None)
+        out.release()
+        p.host.io.tap.mode = .Hold
+        let guard = if cancel { "e.preventDefault()" } else { "" }
+        let _ = p.evaluate("var seen=0; w.contentWindow.navigation.onnavigate=e=>{seen++; $guard}; f.submit(); 1")?
+        for _i in 0..6 { let _ = p.pump(now() + 5_000_000) }
+        assert p.evaluate("seen")? == "1"
+        let nav = p.take_navigation(1)
+        if cancel { assert nav.is_none() }
+        else {
+            let .Some(r) = nav else { assert false; return }
+            assert r.url == "https://events.test/submit?x=y" && r.form_action.len() == 1
+        }
+        assert p.take_refresh(1).is_none() && p.take_navigation(1).is_none()
+        assert p.host.io.tap.held.is_empty()
+    }
+}
+
+test "form-action: intercept cannot commit after the navigate handler added a policy" {
+    let p = form_action_page("form-action 'self'", "<form id=f action='/submit'></form>")?
+    defer p.close()
+    let _ = p.evaluate("navigation.onnavigate=e=>{let m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"form-action 'none'\";document.head.append(m);e.intercept({handler(){put('ran')}})}; f.submit(); 1")?
+    assert p.host.doc.url == "https://events.test/dir/page"
+    assert !p.host.view.csp_told.is_empty() && p.host.html_api.navigation.is_none()
+}

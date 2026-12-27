@@ -107,7 +107,9 @@ priv fn pointer_target(mut rt: js.Runtime, node: base.NodeId, pt: base.Point, mo
         }
     }
     if !moving { return }
-    let _ = mouse_notify(mut rt, n, "pointerrawupdate", 0, base.NO_NODE)
+    if WindowOrWorkerGlobalScope_is_secure_context(rt.host.doc) {
+        let _ = mouse_notify(mut rt, n, "pointerrawupdate", 0, base.NO_NODE)
+    }
     let _ = mouse_notify(mut rt, n, "pointermove", 0, base.NO_NODE)
     let _ = mouse_notify(mut rt, n, "mousemove", 0, base.NO_NODE)
 }
@@ -126,11 +128,11 @@ priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, 
         // Focusing runs user focus handlers synchronously. A handler may set a
         // text-control selection; the first click must not replace it.
         let unchanged = !is_field(rt.host.doc, node) || rt.host.html_api.data[field].selection_moves == selection
-        if input_focused(rt.host) == node && unchanged {
+        if unchanged && rt.host.events.input.button == 0 {
             let r = node_target(rt.host.doc, node)
-            if !(html_tag(rt.host.doc, node) is "button" | "select" | "img") && !fire_event(mut rt, r, "selectstart", true, true, false) {
+            if !(html_tag(rt.host.doc, node) is "button" | "select" | "img" | "video" | "canvas" | "iframe") && !is_slider(rt.host.doc, node) && !fire_event(mut rt, r, "selectstart", true, true, false) {
                 allow_selection = false
-            } else { mouse_caret(mut rt, node, count) }
+            } else if input_focused(rt.host) == node { mouse_caret(mut rt, node, count) }
         }
         !unchanged
     } else { false }

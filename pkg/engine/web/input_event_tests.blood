@@ -59,3 +59,25 @@ test "input: double click select follows final textarea selection" {
     p.double_click("#x")?
     assert p.evaluate("seen.length===1 && seen[0]===[x.selectionStart,x.selectionEnd].join(':') && x.selectionStart<x.selectionEnd")? == "true"
 }
+
+test "input: document listeners cancel selection on ordinary text" {
+    let p = input_page("<p id=x>select this word</p>")?
+    defer p.close()
+    let _ = p.evaluate("var events=[];document.addEventListener('selectstart',e=>{events.push(e.target.id);e.preventDefault()})")?
+    let n = p.find("#x")?
+    let .Some(heap) = p.open_heap(0) else { assert false; return }
+    let packet = Pointer { at:base.Point { x:30.0,y:20.0 },count:2 }
+    user_down(mut p.runtimes[heap.ix],n,Pointer { buttons:1,..packet })
+    user_up(mut p.runtimes[heap.ix],n,packet)
+    p.close_heap(heap)
+    assert p.evaluate("events.join()==='x' && getSelection().toString()===''")? == "true"
+}
+
+test "input: insecure document receives pointermove without raw updates" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<div style='width:100px;height:100px'></div>", "http://events.test/")
+    let _ = p.evaluate("var events=[]; for(const k of ['pointerrawupdate','pointermove'])document.addEventListener(k,e=>events.push(e.type))")?
+    p.hover_at(20.0,20.0)?
+    assert p.evaluate("events.join()")? == "\"pointermove\""
+}

@@ -27,6 +27,7 @@ priv struct Userscript {
     /// Empty for the page's own world.
     world: str
     matches: Vec<str>
+    grants: Vec<str> = []
     connects: Vec<str> = []
     required: Vec<str> = []
     /// `name url` for each @resource.
@@ -100,11 +101,23 @@ priv const USERSCRIPT_RUNTIME: str = r#"(cfg, body) => {
     return style;
   };
   const copy = (v) => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
-  const values = Object.assign(Object.create(null), globalThis[Symbol.for('blood-browser.userscript-values')] || {});
-  const save = (op, key, value) => { if (send) send(JSON.stringify({ op, key: String(key), value: JSON.stringify(value) })); };
-  const GM_setValue = (key, value) => { key = String(key); value = copy(value); values[key] = value; save('valueSet', key, value); };
+  const jobStore = cfg.isolated && !send && globalThis.__bloodPreloadValues;
+  const values = Object.assign(Object.create(null), jobStore ? JSON.parse(jobStore()) : globalThis[Symbol.for('blood-browser.userscript-values')] || {});
+  const save = (op, key, value) => {
+    if (value === undefined && op === 'valueSet') throw new TypeError('Expected a JSON value');
+    if (jobStore || send) {
+      // Re-read before updating one key so another frame's changes survive.
+      const current = Object.assign(Object.create(null), jobStore ? JSON.parse(jobStore()) : values);
+      if (op === 'valueDelete') delete current[key]; else current[key] = value;
+      const encoded = JSON.stringify(current);
+      if (new TextEncoder().encode(encoded).length > 1048576) throw new RangeError('Userscript values exceed 1 MiB');
+      if (jobStore) jobStore(encoded);
+      else send(JSON.stringify({ op, key, value: JSON.stringify(value) }));
+    }
+  };
+  const GM_setValue = (key, value) => { key = String(key); value = copy(value); save('valueSet', key, value); values[key] = value; };
   const GM_getValue = (key, fallback) => Object.hasOwn(values, String(key)) ? copy(values[String(key)]) : fallback;
-  const GM_deleteValue = (key) => { key = String(key); delete values[key]; save('valueDelete', key, null); };
+  const GM_deleteValue = (key) => { key = String(key); save('valueDelete', key, null); delete values[key]; };
   const GM_listValues = () => Object.keys(values);
   const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const resources = cfg.resources || {};
@@ -144,7 +157,7 @@ priv const USERSCRIPT_RUNTIME: str = r#"(cfg, body) => {
     return { abort() { if (replies.delete(n)) { send(JSON.stringify({ op: 'abort', n })); d.onabort?.({ context: d.context }); } } };
   };
   const later = (f) => (...a) => Promise.resolve().then(() => f(...a));
-  const GM = Object.freeze({
+  const apis = {
     info: GM_info, addStyle: GM_addStyle, log: console.log.bind(console),
     setValue: later(GM_setValue), getValue: later(GM_getValue), deleteValue: later(GM_deleteValue), listValues: later(GM_listValues),
     getResourceText: later(GM_getResourceText), getResourceUrl: later(GM_getResourceURL),
@@ -154,12 +167,22 @@ priv const USERSCRIPT_RUNTIME: str = r#"(cfg, body) => {
       onerror: (e) => { d.onerror?.(e); no(e); },
       ontimeout: (e) => { d.ontimeout?.(e); no(e); },
     })),
-  });
-  const granted = cfg.isolated
-    ? [GM, GM_info, GM_addStyle, GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_getResourceText, GM_getResourceURL, GM_xmlhttpRequest, GM.log]
-    : [undefined, GM_info, GM_addStyle];
+  };
+  // A grant names a capability. Its legacy and promise forms are aliases.
+  const legacy = ['GM_setValue','GM_getValue','GM_deleteValue','GM_listValues','GM_getResourceText','GM_getResourceURL','GM_xmlhttpRequest','GM_log'];
+  const modern = ['setValue','getValue','deleteValue','listValues','getResourceText','getResourceUrl','xmlHttpRequest','log'];
+  const functions = [GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_getResourceText, GM_getResourceURL, GM_xmlhttpRequest, apis.log];
+  const exposed = { info: GM_info };
+  const style = !cfg.isolated || cfg.grants.includes('GM_addStyle') || cfg.grants.includes('GM.addStyle');
+  if (style) exposed.addStyle = apis.addStyle;
+  for (let i = 0; i < legacy.length; i++) {
+    if (cfg.isolated && (cfg.grants.includes(legacy[i]) || cfg.grants.includes('GM.' + modern[i]))) {
+      exposed[modern[i]] = apis[modern[i]];
+    } else functions[i] = undefined;
+  }
+  const granted = [cfg.isolated ? Object.freeze(exposed) : undefined, GM_info, style ? GM_addStyle : undefined, ...functions];
   const run = () => {
-    try { body.call(window, ...granted.concat(new Array(11 - granted.length)), window); }
+    try { body.call(window, ...granted, cfg.grants.includes('unsafeWindow') ? window : undefined); }
     catch (e) { console.error('Userscript ' + cfg.name + ' failed:', e); }
   };
   const ready = cfg.runAt === 'document-idle' ? () => setTimeout(run) : run;
@@ -240,11 +263,12 @@ priv fn read_userscript(text: str, id: str) -> (Userscript, str) {
     }
     if name == "" { name = base.own(id) }
     let isolated = grants.any({ g => g != "none" })
-    let cfg = "{\"id\":${q(id)},\"name\":${q(name)},\"version\":${q(version)},\"runAt\":${q(run_at)},\"noframes\":$noframes,\"isolated\":$isolated,\"match\":${std.json.encode<Vec<str>>(matches)},\"include\":${std.json.encode<Vec<str>>(includes)},\"exclude\":${std.json.encode<Vec<str>>(excludes)},\"excludeMatch\":${std.json.encode<Vec<str>>(exclude_matches)}}"
+    if isolated && grants.contains("none") { return (refused, "@grant none cannot be combined with other grants.") }
+    let cfg = "{\"id\":${q(id)},\"name\":${q(name)},\"version\":${q(version)},\"runAt\":${q(run_at)},\"noframes\":$noframes,\"isolated\":$isolated,\"grants\":${std.json.encode<Vec<str>>(grants)},\"match\":${std.json.encode<Vec<str>>(matches)},\"include\":${std.json.encode<Vec<str>>(includes)},\"exclude\":${std.json.encode<Vec<str>>(excludes)},\"excludeMatch\":${std.json.encode<Vec<str>>(exclude_matches)}}"
     for x in includes { matches.push(x.clone()) }
     let u = Userscript {
         id: base.own(id), name, run_at, world: if isolated { userscript_world(id) } else { "" }, matches
-        connects, required, resources, cfg, text: base.own(text)
+        grants, connects, required, resources, cfg, text: base.own(text)
     }
     if u.required.is_empty() && u.resources.is_empty() { let _ = finish_userscript(mut u, []) }
     (u, "")
@@ -310,7 +334,7 @@ priv fn userscript_file(head: net.Head, bytes: [u8]) -> Option<UserscriptFile> {
 }
 
 priv fn userscript_request(url: str, referrer: str) -> net.Request {
-    net.Request { url: userscript_fetch_url(url), dest: .Other, mode: .NoCors, credentials: .Omit, redirect: .Follow, timeout_ms: 15000, referrer: base.own(referrer) }
+    net.Request { url: userscript_fetch_url(url), dest: .Other, mode: .NoCors, credentials: .Omit, redirect: .Follow, cache: .NoStore, response_limit: USERSCRIPT_FETCHED, timeout_ms: 15000, referrer: base.own(referrer) }
 }
 
 /// Fetches on a handle nothing else uses, waiting for each file.
@@ -467,7 +491,6 @@ priv fn userscript_fetched(mut f: Front, t: u64, v: std.json.Value) needs { std.
 
 /// Replace or remove exactly one decoded value in an authoritative object.
 priv fn userscript_mutate_values(old: str, key: str, value: std.json.Value, remove: bool) -> Option<str> {
-    if key == "" { return .None }
     let values = std.json.Value.parse(old) ?? return .None
     if !values.is_object() { return .None }
     let fields: Vec<str> = []
@@ -485,7 +508,7 @@ priv fn userscript_mutate_values(old: str, key: str, value: std.json.Value, remo
 priv fn userscript_values(mut f: Front, c: u64, _t: u64, v: std.json.Value, _body: [u8]) needs { std.sys.Poll, std.sys.Net, Sys } {
     let id = j_str(v, "id")
     let key = j_str(v, "key")
-    if key == "" || !userscript_known(f, c, id) { return }
+    if j_at(v, "key").as_str().is_none() || !userscript_known(f, c, id) { return }
     let old = f.contexts[c].userscript_values.get_view(id) ?? "{}"
     let text = userscript_mutate_values(old, key, j_at(v, "value").clone(), j_bool(v, "remove", false)) ?? return
     f.contexts[c].userscript_values.insert(id, text)
@@ -498,7 +521,7 @@ priv fn userscript_preload(c: Cdp, mut all: Vec<web.ToolScript>) {
     for u in c.userscripts {
         if u.world != "" {
             let values = c.userscript_values.get_view(u.id) ?? "{}"
-            let source = "globalThis[Symbol.for('blood-browser.userscript-values')] = $values;"
+            let source = "globalThis[Symbol.for('blood-browser.userscript-values')] = JSON.parse(${q(values)});"
             all.push(web.ToolScript { window: c.window, world: u.world.clone(), source, inherit: true })
         }
         all.push(web.ToolScript { window: c.window, world: u.world.clone(), source: u.source.clone(), inherit: true })
@@ -507,7 +530,7 @@ priv fn userscript_preload(c: Cdp, mut all: Vec<web.ToolScript>) {
 
 priv fn userscript_bindings(c: Cdp, mut p: web.Page) {
     for u in c.userscripts {
-        if u.world != "" { p.host.tools.bindings.push(web.ToolBinding { window: c.window, name: USERSCRIPT_BINDING, world: .Some(u.world.clone()) }) }
+        if userscript_allows(u, "valueSet") || userscript_allows(u, "valueDelete") || userscript_allows(u, "xhr") { p.host.tools.bindings.push(web.ToolBinding { window: c.window, name: USERSCRIPT_BINDING, world: .Some(u.world.clone()) }) }
     }
 }
 
@@ -547,6 +570,17 @@ priv fn userscript_saved(mut c: Cdp, mut p: web.Page, v: std.json.Value) {
     sync_preload(c, mut p)
 }
 
+/// Check grants in the controller as well as in the script wrapper.
+priv fn userscript_allows(u: Userscript, op: str) -> bool {
+    if u.world.is_empty() { return false }
+    match op {
+        "valueSet" => u.grants.contains("GM_setValue") || u.grants.contains("GM.setValue")
+        "valueDelete" => u.grants.contains("GM_deleteValue") || u.grants.contains("GM.deleteValue")
+        "xhr" | "abort" => u.grants.contains("GM_xmlhttpRequest") || u.grants.contains("GM.xmlHttpRequest")
+        _ => false
+    }
+}
+
 /// Calls of the binding from the isolated world, which only userscripts share.
 priv fn userscript_events(mut c: Cdp, mut p: web.Page) {
     if c.userscripts.is_empty() || p.host.tools.events.is_empty() { return }
@@ -566,7 +600,9 @@ priv fn userscript_events(mut c: Cdp, mut p: web.Page) {
     }
     for call in calls {
         let v = std.json.Value.parse(call.2) ?? continue
-        match j_str(v, "op") {
+        let op = j_str(v, "op")
+        if !c.userscripts.any({ u => u.world == call.1 && userscript_allows(u, op) }) { continue }
+        match op {
             "valueSet" => userscript_store(mut c, mut p, call.0, call.1, v, true)
             "valueDelete" => userscript_store(mut c, mut p, call.0, call.1, v, false)
             "xhr" => userscript_xhr(mut c, mut p, call.0, call.1, v)
@@ -587,6 +623,7 @@ priv fn userscript_events(mut c: Cdp, mut p: web.Page) {
 priv fn userscript_store(mut c: Cdp, mut p: web.Page, _doc: u32, world: str, v: std.json.Value, set: bool) {
     let i = c.userscripts.find_index({ u => u.world == world && u.world != "" }) ?? return
     let id = c.userscripts[i].id.clone()
+    if j_at(v, "key").as_str().is_none() { return }
     let key = j_str(v, "key")
     let saved = std.json.Value.Null
     if set {
@@ -645,6 +682,7 @@ priv fn userscript_xhr(mut c: Cdp, mut p: web.Page, doc: u32, world: str, v: std
     let req = net.Request {
         url: base.own(url), method: j_str(v, "method"), headers, body: std.bytes.of_str(j_str(v, "data")), dest: .Other, mode: .NoCors
         credentials: if j_bool(v, "anonymous", false) { .Omit } else { .Include }, redirect: .Manual, referrer: page.text.clone()
+        cache: .NoStore, response_limit: USERSCRIPT_RESPONSE
         timeout_ms: if timeout == 0 || timeout > 60000 { 60000 } else { timeout }
     }
     let started = p.host.io.start(move req)
@@ -706,8 +744,13 @@ priv fn userscript_head(mut c: Cdp, mut p: web.Page, raw: u64, head: net.Head) {
 /// Bytes of a userscript's request. True when it was one.
 priv fn userscript_data(mut c: Cdp, mut p: web.Page, raw: u64, bytes: [u8], last: bool) -> bool {
     let i = c.userscript_requests.find_index({ r => r.raw == raw }) ?? return false
-    c.userscript_requests[i].body.push_bytes(bytes)
-    let large = c.userscript_requests[i].body.len() > USERSCRIPT_RESPONSE
+    let limit = if c.userscript_requests[i].install { USERSCRIPT_FETCHED } else { USERSCRIPT_RESPONSE }
+    let large = bytes.len() > limit.saturating_sub(c.userscript_requests[i].body.len())
+    if !large { c.userscript_requests[i].body.push_bytes(bytes) }
+    else if !last {
+        p.host.io.drop_response(net.ReqId { raw })
+        p.host.io.send(.Cancel(net.ReqId { raw }))
+    }
     if !last && !large { return true }
     let r = c.userscript_requests.remove(i) catch { NotFound {} => return true }
     if c.userscript_requests.is_empty() { net_modes(mut c, mut p) }
@@ -737,7 +780,8 @@ priv fn userscript_failed(mut c: Cdp, mut p: web.Page, raw: u64, kind: net.Error
         return
     }
     let timeout = kind is .Timeout
-    userscript_answer(mut c, mut p, r.doc, r.world, r.n, "{\"error\":${q(message)},\"timeout\":$timeout}")
+    let why = if kind is .TooLarge { "Response larger than 8 MiB" } else { base.own(message) }
+    userscript_answer(mut c, mut p, r.doc, r.world, r.n, "{\"error\":${q(why)},\"timeout\":$timeout}")
 }
 
 /// The userscripts tool in a tab: fetch @require and @resource, then hand the

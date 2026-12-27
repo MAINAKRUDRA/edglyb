@@ -72,7 +72,10 @@ priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.Wor
     // Use the same identity in script feature selection and HTTP requests.
     page.host.tools.agent = job.user_agent.clone()
     let window = page.host.window_of(page.top)
-    for u in scripts { page.host.tools.preload.push(web.ToolScript { window, world: u.world.clone(), source: u.source.clone(), always: true, inherit: true }) }
+    for u in scripts {
+        if userscript_allows(u, "valueSet") || userscript_allows(u, "valueDelete") { page.host.tools.preload_values.insert(u.world.clone(), "{}") }
+        page.host.tools.preload.push(web.ToolScript { window, world: u.world.clone(), source: u.source.clone(), always: true, inherit: true })
+    }
     page.host.borrow_fonts(mut cache)
     let reuse = cache.scripts.enabled && job.session_ticket != 0 && share && job.cookies.is_empty()
     if reuse { std.mem.swap(mut page.host.script_cache, mut cache.scripts) }

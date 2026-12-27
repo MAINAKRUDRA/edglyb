@@ -60,13 +60,15 @@ the whole `source`, starting with a `// ==UserScript==` block with at
 least one `@match` or `@include`. The script runs at once on matching open
 pages and on every matching page loaded later, at its `@run-at` (default
 `document-idle`). With `@grant none`, or no grant, it shares the page's
-world with only `GM_info` and `GM_addStyle`. Any other grant runs it in an
-isolated world that also has `GM_setValue`, `GM_getValue`,
+world with only `GM_info` and `GM_addStyle`. Other grants run it in an isolated world. Each capability needs its own
+`@grant`. Legacy and promise names grant the same operation. Supported names include `GM_setValue`, `GM_getValue`,
 `GM_deleteValue`, `GM_listValues`, `GM_getResourceText`,
 `GM_getResourceURL`, `GM_xmlhttpRequest`, `GM_log`, their `GM.*` promise
-forms and `unsafeWindow` (that world's window). Values are kept per script
-for the life of the browser and shared by its tabs; a page sees what was
-stored before it loaded. `GM_xmlhttpRequest` reaches only hosts named by
+forms and `unsafeWindow` (that world's window). Use `@grant none` alone.
+Storage is limited to 1 MiB of JSON per script. Values last for the life of
+the browser and are shared by its tabs. A page sees what was stored before
+it loaded. In one-shot commands, values last only for the current job,
+including navigations. Responses to GM requests are limited to 8 MiB. `GM_xmlhttpRequest` reaches only hosts named by
 `@connect` (`self`, `localhost`, a domain with its subdomains, or `*`),
 skips CORS and still obeys `--allow-origin` and the private network rule.
 GM requests do not follow redirects, so an allowed origin cannot redirect a

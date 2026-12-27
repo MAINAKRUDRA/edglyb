@@ -269,6 +269,7 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
     let budget_flag = "--virtual-time-budget="
     let budget: str = ""
     let urls: Vec<str> = []
+    let files: Vec<str> = []
     let options = true
     let i: u64 = 0
     while i < args.len() {
@@ -286,6 +287,13 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
         }
         if !options { continue }
         if a == "--" { options = false; continue }
+        // Preserve both spellings and all occurrences for the one-shot page.
+        if a.starts_with("--userscript=") { files.push(a); continue }
+        if a == "--userscript" {
+            if i < args.len() { files.push("--userscript=${args[i]}"); i += 1 }
+            else { files.push("--userscript=") }
+            continue
+        }
         // Do not treat a launcher's next argument as either a URL or a switch.
         if launch_takes_value(a) {
             if i < args.len() { i += 1 }
@@ -305,6 +313,7 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
         let ms = std.num.min(number_in("--virtual-time-budget", budget, std.u64.MAX)?, 600_000)
         out.push("--advance-ms=$ms")
     }
+    for file in files { out.push(file.clone()) }
     for url in urls { out.push(url.clone()) }
     if header { out.push("--header-footer") }
     out.push("--print-background")

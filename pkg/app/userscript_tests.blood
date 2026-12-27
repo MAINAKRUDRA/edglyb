@@ -96,6 +96,9 @@ test "userscript connect matching ignores URL ports but not host names" {
 }
 
 test "userscript authoritative mutations preserve keys, types, delete and quota" {
+    let empty = userscript_mutate_values("{}", "", std.json.Value.parse("7")?, false) ?? fail bad("empty key")
+    assert j_at(std.json.Value.parse(empty)?, "").as_i64() == .Some(7)
+    assert userscript_mutate_values(empty, "", .Null, true) == .Some("{}")
     let first = userscript_mutate_values("{}", "a", std.json.Value.parse("1")?, false) ?? fail bad("set")
     let second = userscript_mutate_values(first, "b", std.json.Value.parse("{\"nested\":true}")?, false) ?? fail bad("set")
     let both = std.json.Value.parse(second)?
@@ -119,4 +122,10 @@ test "userscript dependencies use browser proxy rules and configured origins" {
     let c = userscript_network(CdpPageConfig { proxy: "http://127.0.0.1:8080", no_proxy: "a.test,b.test;c.test", allow_origins: ["https://a.test"], private_networks: false })?
     assert c.browser_proxy && c.proxy.is_some() && !c.allow_private && !c.allow_file
     assert c.no_proxy == ["a.test", "b.test", "c.test"] && c.allow_origins == ["https://a.test"]
+}
+
+test "userscript bindings require a grant for the specific operation" {
+    let (u, why) = read_userscript("// ==UserScript==\n// @match https://a.test/*\n// @grant GM.setValue\n// @connect *\n// ==/UserScript==\n", "cap")
+    assert why == "" && userscript_allows(u, "valueSet")
+    assert !userscript_allows(u, "valueDelete") && !userscript_allows(u, "xhr") && !userscript_allows(u, "abort")
 }

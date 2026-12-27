@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
 import {promisify} from 'node:util';
+import {gzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import {createServer} from 'node:http';
 import {mkdtempSync, writeFileSync} from 'node:fs';
@@ -12,6 +13,7 @@ import {createInterface} from 'node:readline';
 const bin = resolve(process.argv[2]);
 const pages = {
   '/a': '<!doctype html><title>A</title><script>window.pageRan = true</script><p id=ad>ad</p><iframe src="/frame"></iframe>',
+  '/follow': '<!doctype html><a href="/c" id="next">next</a>',
   '/b': '<!doctype html><title>B</title><p id=ad>ad</p>',
   '/frame': '<!doctype html><title>F</title><script>parent.frameRan = true</script>',
   '/c': '<!doctype html><title>C</title><p>c</p>',
@@ -29,6 +31,31 @@ await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 const site = `http://127.0.0.1:${server.address().port}`;
 // Another origin that sends no CORS headers.
 const api = createServer((req, res) => {
+  if (req.url === '/compressed') {
+    res.writeHead(200, {'Content-Encoding': 'gzip'});
+    res.end(gzipSync(Buffer.alloc(8 * 1024 * 1024 + 1)));
+    return;
+  }
+  if (req.url === '/large') {
+    // Send just headers. A bounded request must reject these before waiting for the body.
+    res.writeHead(200, {'Content-Length': 8 * 1024 * 1024 + 1});
+    res.flushHeaders();
+    return;
+  }
+  if (req.url === '/chunked') {
+    res.writeHead(200, {'Content-Type': 'application/octet-stream'});
+    const block = Buffer.alloc(64 * 1024);
+    let remaining = 129;
+    function write() {
+      while (remaining > 0) {
+        remaining--;
+        if (!res.write(block)) { res.once('drain', write); return; }
+      }
+      // Deliberately leave it open. The client must stop on the extra chunk.
+    }
+    write();
+    return;
+  }
   res.writeHead(200, {'Content-Type': 'application/json'});
   res.end(req.url === '/one' ? 'first-world' : req.url === '/two' ? 'second-world' : JSON.stringify({got: req.headers['x-test'] ?? null}));
 });
@@ -168,6 +195,13 @@ try {
   await b.ok('tabs', {action: 'open'});
   await b.ok('goto', {url: `${site}/c`});
   assert.equal(await b.until('document.documentElement.dataset.n ?? null'), '3', 'values are shared by the tabs of a browser');
+  await b.ok('userscripts', {action: 'add', source: script(['@name Empty key', '@match http://127.0.0.1/c', '@grant GM_setValue', '@grant GM_getValue', '@noframes'],
+    "document.documentElement.dataset.emptyKey = GM_getValue('', 'missing'); GM_setValue('', 7);")});
+  assert.equal(await b.until('document.documentElement.dataset.emptyKey ?? null'), 'missing');
+  await b.ok('tabs', {action: 'open'});
+  await b.ok('goto', {url: `${site}/c`});
+  assert.equal(await b.until('document.documentElement.dataset.emptyKey ?? null'), '7', 'empty storage keys survive a new tab');
+  console.log('empty GM value key in a new tab passed');
   await b.ok('userscripts', {action: 'add', source: script(['@name Structured', '@match http://127.0.0.1/c', '@grant GM_setValue', '@grant GM_getValue', '@noframes'],
     `if (!GM_getValue('written', false)) { GM_setValue('number', 7); GM_setValue('nested', {yes: true}); GM_setValue('written', true); } GM.getValue('number').then(n => { document.documentElement.dataset.number = typeof n + ':' + n; }); GM.getValue('nested').then(o => { document.documentElement.dataset.nested = o.yes ? 'yes' : 'no'; });`)});
   await b.ok('goto', {url: `${site}/c`});
@@ -208,7 +242,7 @@ try {
   const bad = await b.call('userscripts', {action: 'add', source: script(['@name Bad', '@match http://127.0.0.1/c', `@require ${site}/lib.js#sha256=${'0'.repeat(64)}`], 'helper()')});
   assert.equal(bad.failed, true);
   assert.match(bad.text, /SHA-256/);
-  await b.ok('userscripts', {action: 'add', source: script(['@name Lib', '@match http://127.0.0.1/c', '@grant GM_getResourceText', `@require ${site}/lib.js#sha256=${libHash}`, `@resource notes ${site}/notes.txt`, '@noframes'],
+  await b.ok('userscripts', {action: 'add', source: script(['@name Lib', '@match http://127.0.0.1/c', '@grant GM_getResourceText', '@grant GM_getResourceURL', `@require ${site}/lib.js#sha256=${libHash}`, `@resource notes ${site}/notes.txt`, '@noframes'],
     "document.documentElement.dataset.lib = helper() + '|' + GM_getResourceText('notes') + '|' + GM_getResourceURL('notes').slice(0, 22);")});
   await b.ok('goto', {url: `${site}/c`});
   assert.equal(await b.until('document.documentElement.dataset.lib ?? null'), 'from lib|hello notes|data:text/plain;base64', '@require and @resource');
@@ -225,6 +259,27 @@ try {
 } finally {
   b.child.kill();
 }
+
+const bounded = browser();
+try {
+  await bounded.start;
+  await bounded.ok('goto', {url: `${site}/c`});
+  await bounded.ok('userscripts', {action: 'add', source: script(['@name Limited', '@match http://127.0.0.1/c', '@grant GM.log', '@connect *'],
+    "document.documentElement.dataset.limited = [typeof GM.log, typeof GM.setValue, typeof GM_xmlhttpRequest, typeof GM.xmlHttpRequest, typeof globalThis.__bloodUserscripts].join('/');")});
+  assert.equal(await bounded.until('document.documentElement.dataset.limited ?? null'), 'function/undefined/undefined/undefined/undefined');
+  const mixed = await bounded.call('userscripts', {action: 'add', source: script(['@match http://127.0.0.1/c', '@grant none', '@grant GM_setValue'], 'void 0;')});
+  assert.equal(mixed.failed, true);
+  await bounded.ok('userscripts', {action: 'add', source: script(['@name Value cap', '@match http://127.0.0.1/c', '@grant GM.getValue', '@grant GM.setValue'],
+    "GM_setValue('', 4); try { GM_setValue('', 'x'.repeat(1048576)); } catch (e) { document.documentElement.dataset.cap = e.name + '/' + GM_getValue(''); }")});
+  assert.equal(await bounded.until('document.documentElement.dataset.cap ?? null'), 'RangeError/4');
+  console.log('per-operation grants, mixed none rejection and storage quota passed');
+  for (const path of ['large', 'chunked', 'compressed']) {
+    await bounded.ok('userscripts', {action: 'add', source: script(['@name Bounded ' + path, '@match http://127.0.0.1/c', '@grant GM_xmlhttpRequest', '@connect 127.0.0.1'],
+      `GM_xmlhttpRequest({url: '${apiSite}/${path}', timeout: 4000, onerror: e => { document.documentElement.dataset.${path} = e.error; }, ontimeout: () => { document.documentElement.dataset.${path} = 'timeout'; }});`)});
+    assert.equal(await bounded.until('document.documentElement.dataset.' + path + ' ?? null'), 'Response larger than 8 MiB', path);
+  }
+  console.log('declared, chunked and compressed GM response limits passed');
+} finally { bounded.child.kill(); }
 
 const dir = mkdtempSync(join(tmpdir(), 'userscripts-'));
 const file = join(dir, 'title.user.js');
@@ -273,6 +328,14 @@ try {
   g.child.kill();
 }
 
+const storage = join(dir, 'store.user.js');
+writeFileSync(storage, script(['@name Job', '@match http://127.0.0.1/*', '@grant GM_setValue', '@grant GM_getValue', '@grant GM_deleteValue', '@run-at document-end'],
+  "if (location.pathname === '/follow') { GM_setValue('', 7); GM_setValue('x', {n: 12}); GM_setValue('gone', 1); GM_deleteValue('gone'); } else { document.documentElement.dataset.job = [GM_getValue('', 0), GM_getValue('x', {}).n, GM_getValue('gone', 'gone')].join('/'); }"));
+const follow = await promisify(execFile)(bin, ['html', site + '/follow', '--userscript', storage, '--actions', JSON.stringify([{click: '#next'}, {wait_for: '[data-job]'}])]);
+assert.ok(follow.stdout.includes('data-job="7/12/gone"'), follow.stdout);
+const fresh = await promisify(execFile)(bin, ['html', site + '/c', '--userscript', storage]);
+assert.ok(fresh.stdout.includes('data-job="0//gone"'), fresh.stdout);
+console.log('one-shot values survive navigation and are cleared for the next job');
 const {stdout: html} = await promisify(execFile)(bin, ['html', `${site}/c`, '--userscript', file, '--userscript', libFile], {encoding: 'utf8'});
 assert.match(html, /<title>C \(userscript\)<\/title>/, 'one-shot commands run userscripts');
 assert.match(html, /data-lib="from lib"/, '@require in a one-shot command');

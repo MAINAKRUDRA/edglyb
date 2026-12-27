@@ -20,21 +20,37 @@ pub fn Window_named_get(mut rt: js.Runtime, name: str) -> js.Value fails { js.Th
     if id != NO_SLOT { return peer_window(mut rt, id)? }
     let n = window_named_node(rt.host.doc, mut rt.host.view.scripts, name)
     if n.is_none() { return js.EMPTY }
-    if named_twice(rt.host.doc, rt.host.view.scripts, name) {
+    if named_twice(rt.host.doc, mut rt.host.view.scripts, n, name) {
         let key = rt.host.doc.atoms.intern(name)
         let root = rt.host.doc.root
-        let h = add_html_collection(mut rt, HTMLCollection { f: Found { kind: .WindowNamed, root, name: key } })
-        if HTMLCollection_length(mut rt, h) > 1 { return wrap_html_collection(mut rt, h) }
+        return wrap_html_collection(mut rt, add_html_collection(mut rt, HTMLCollection { f: Found { kind: .WindowNamed, root, name: key } }))
     }
     wrap_node(mut rt, n)
 }
 
-/// Whether a second element may have the name. Cheap: it's asked at every use of a named element.
-priv fn named_twice(d: dom.Document, scripts: Scripts, name: str) -> bool {
+/// Whether a second visible candidate exists. Do not count the same node twice.
+priv fn named_twice(d: dom.Document, mut scripts: Scripts, first: base.NodeId, name: str) -> bool {
     let id = d.atoms.find(name) ?? base.NO_ATOM
-    let count = if d.id_shared(id) { 2u32 } else if d.by_id(d.root, id).is_some() { 1 } else { 0 }
-    for n in scripts.named { if d.attr(n, base.atom.NAME) is .Some(s) && s == name { count += 1 } }
-    count > 1
+    if d.id_shared(id) {
+        let at = d.id_heads[id.ix]
+        while at.is_some() {
+            if at != first && d.root_of(at) == d.root { return true }
+            at = d.nodes[at.ix].id_next
+        }
+    }
+    if scripts.named_shape != d.shape {
+        scripts.named.clear()
+        let at = d.at(d.root).first
+        while at.is_some() {
+            if win_named_element(d, at) { scripts.named.push(at) }
+            at = d.next_in(at, d.root)
+        }
+        scripts.named_shape = d.shape
+    }
+    for at in scripts.named {
+        if at != first && d.attr(at, base.atom.NAME) is .Some(s) && s == name { return true }
+    }
+    false
 }
 
 // A failed global lookup must not walk the whole document for every

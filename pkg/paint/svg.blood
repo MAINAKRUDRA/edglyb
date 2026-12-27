@@ -483,7 +483,7 @@ priv fn svg_node(mut p: Painter, mut db: fonts.FontDb, g: Svg, n: base.NodeId, o
                     p.c.fill(q,a.rule,svg_source(g,a.paint_fill,a,bounds,a.fill,a.fill_alpha),.SrcOver)
                 }
             } else if step == 1 {
-                svg_stroke(mut p,g,n,a,q,bounds)
+                svg_stroke(mut p,mut db,g,n,a,q,bounds,depth,mut budget)
             } else if tag is "line" | "path" | "polyline" | "polygon" {
                 svg_markers(mut p,mut db,g,n,a,q,depth,mut budget)
             }

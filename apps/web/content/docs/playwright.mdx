@@ -16,6 +16,16 @@ Leave it running on a private machine. Without a token, local clients
 can control the browser. If the port is taken, export a different
 `CDP_PORT` in both terminals.
 
+With a token (`--token` or `BLOOD_BROWSER_TOKEN`), a loopback client
+needs it too. `connectOverCDP('http://127.0.0.1:9222/?token=…')` does not
+work: Playwright rebuilds the WebSocket address from `/json/version`
+without the query and the socket answers 401. Give it the WebSocket
+address directly:
+
+```js
+const browser = await chromium.connectOverCDP(`ws://127.0.0.1:${port}/?token=${token}`);
+```
+
 ## Attach and interact
 
 Save as `notes.mjs` and run with Node in a second terminal.

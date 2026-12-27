@@ -339,12 +339,20 @@ priv fn map_area(mut h: Host, n: base.NodeId, x: f32, y: f32) -> base.NodeId {
     if n.is_none() || !h.doc.is_element(n, base.atom.IMG) { return base.NO_NODE }
     let use = base.own(attr_or_empty(h.doc, n, base.atom.USEMAP).trim())
     if use.len() < 2 || !use.starts_with("#") { return base.NO_NODE }
-    let rects = client_rects(mut h, n)
-    if rects.is_empty() { return base.NO_NODE }
-    let px = x - rects[0].x
-    let py = y - rects[0].y
-    let map = h.doc.find(h.doc.root, base.atom.MAP)
-    while map.is_some() && !(h.doc.is_element(map, base.atom.MAP) && attr_or_empty(h.doc, map, base.atom.NAME) == use[1..]) { map = h.doc.next_in(map, h.doc.root) }
+    let b = fresh_box(mut h, n)
+    if b == layout.NONE { return base.NO_NODE }
+    let m = box_matrix(h, b, layout.NONE)
+    let det = m.a * m.d - m.b * m.c
+    if det == 0.0 || !det.is_finite() { return base.NO_NODE }
+    let dx = x - m.e
+    let dy = y - m.f
+    let lx = (m.d * dx - m.c * dy) / det
+    let ly = (m.a * dy - m.b * dx) / det
+    let box = h.view.tree.boxes[b]
+    let px = lx - box.border.l - box.padding.l
+    let py = ly - box.border.t - box.padding.t
+    let map = h.doc.find(h.doc.root_of(n), base.atom.MAP)
+    while map.is_some() && !(h.doc.is_element(map, base.atom.MAP) && attr_or_empty(h.doc, map, base.atom.NAME) == use[1..]) { map = h.doc.next_in(map, h.doc.root_of(n)) }
     if map.is_none() { return map }
     let at = map
     while at.is_some() {
@@ -356,15 +364,22 @@ priv fn map_area(mut h: Host, n: base.NodeId, x: f32, y: f32) -> base.NodeId {
 priv fn area_covers(shape: str, coords: str, x: f32, y: f32) -> bool {
     if shape == "default" { return true }
     let c: Vec<f32> = []
-    for part in coords.replace(";", ",").replace(" ", ",").split(",") { if !part.is_empty() { c.push((std.num.parse_f64(part) ?? 0.0).to_f32()) } }
+    let words = base.own(coords).replace(",", " ").replace("\t", " ").replace("\n", " ").replace("\r", " ").replace("\x0c", " ")
+    for part in words.split(" ") {
+        if part.is_empty() { continue }
+        let v = (std.num.parse_f64(part) ?? return false).to_f32()
+        if !v.is_finite() { return false }
+        c.push(v)
+    }
     if shape is "circle" | "circ" {
-        if c.len() < 3 { return false }
+        if c.len() != 3 || c[2] < 0.0 { return false }
         let dx = x - c[0]
         let dy = y - c[1]
         return dx * dx + dy * dy <= c[2] * c[2]
     }
     if shape is "poly" | "polygon" {
         let count = c.len() / 2
+        if count < 3 { return false }
         let inside = false
         for i in 0..count {
             let j = (i + count - 1) % count

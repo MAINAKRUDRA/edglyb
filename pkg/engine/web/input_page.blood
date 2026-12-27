@@ -107,7 +107,7 @@ priv fn send_input(mut p: Page, move a: InputAction) fails { LoadError } {
 }
 
 priv fn input_coordinate(mut p: Page, x: f32, y: f32) -> base.NodeId fails { LoadError } {
-    let n = hit_test(mut p.host, x, y)
+    let n = pointer_hit(mut p.host, x, y)
     if n.is_none() { fail LoadError { kind: .NoSuchElement, message: "No target at ($x,$y)" } }
     n
 }

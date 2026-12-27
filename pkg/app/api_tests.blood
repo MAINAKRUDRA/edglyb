@@ -96,3 +96,8 @@ test "a request may carry userscripts as a list of sources" {
     assert r.job.userscripts.len() == 1 && r.job.userscripts[0].contains("@match")
     assert refusal(.Html, "{\"url\":\"a\",\"userscripts\":\"// x, y\"}", "").contains("list of strings")
 }
+
+test "timezone is accepted as a job field" {
+    let r = read_request(.Evaluate, r#"{"html":"<p>x","script":"1","timezone":"Asia/Tokyo"}"#, "")?
+    assert r.job.timezone == "Asia/Tokyo"
+}

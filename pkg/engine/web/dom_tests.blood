@@ -105,6 +105,21 @@ test "DOM: custom elements" {
     verify_page("", "var out; customElements.whenDefined('q-q').then(c => out = c === Q); class Q extends HTMLElement {}; customElements.define('q-q', Q)", "true")?
 }
 
+test "DOM: querySelectorAll by id respects scope, duplicates and snapshots" {
+    verify_page("<div id=root><i id=x></i></div><b id=y></b>", """
+        const root = doc.querySelector('#root'), all = id => root.querySelectorAll('#' + id);
+        const old = all('x'), b = doc.querySelector('b');
+        const outside = all('y').length;
+        b.id = 'x';
+        root.append(b);
+        const both = all('x');
+        old[0].removeAttribute('id');
+        J(outside, all('root').length, all('missing').length, old.length, both.length,
+          both[0] === old[0], both[1] === b, all('x')[0] === b)
+        """, "0,0,0,1,2,true,true,true")?
+    verify_page("<div></div>", "let s=doc.querySelector('div').attachShadow({mode:'open'}); s.innerHTML='<i id=x></i>'; J(doc.querySelectorAll('#x').length,s.querySelectorAll('#x').length)", "0,1")?
+}
+
 test "DOM: shadow roots and slots" {
     verify_page("<div><b slot=x>1</b><i>2</i></div>", "var out = ''; let h = doc.body.firstChild; let s = h.attachShadow({mode: 'open'}); s.innerHTML = '<slot name=x></slot><slot></slot>'; let [a, b] = s.querySelectorAll('slot'); out += J(a.assignedNodes()[0].tagName, b.assignedNodes()[0].tagName, h.firstChild.assignedSlot === a, h.shadowRoot === s, s.host === h, h.getRootNode() === doc, a.getRootNode() === s); s.addEventListener('slotchange', e => out += ' ' + (e.target === a ? 'a' : 'b')); h.firstChild.remove()", "B,I,true,true,true,true,true a b")?
     verify_page("<div></div>", "let h = doc.body.firstChild; h.attachShadow({mode: 'closed'}); let e; try { h.attachShadow({mode: 'open'}) } catch (x) { e = x.name } J(h.shadowRoot, e)", ",NotSupportedError")?

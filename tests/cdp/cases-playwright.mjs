@@ -71,6 +71,39 @@ t('getAttribute, innerHTML, inputValue', async ({ page, base, eq }) => { await p
 t('click', async ({ page, base, eq }) => { await page.goto(base + '/button'); await page.click('#b'); await page.getByRole('button').click(); eq(await page.textContent('#b'), 'clicked 2'); });
 t('double click', async ({ page, base, ok }) => { await page.goto(base + '/mouse'); await page.dblclick('#pad', { position: { x: 10, y: 20 } }); const l = await page.evaluate(() => log); ok(l.includes('dblclick@10,20/0') && l.filter(x => x.startsWith('click')).length === 2, l.join()); });
 t('right click and modifiers', async ({ page, base, ok, eq }) => { await page.goto(base + '/mouse'); await page.evaluate(() => pad.addEventListener('click', e => { window.shift = e.shiftKey; })); await page.click('#pad', { modifiers: ['Shift'] }); eq(await page.evaluate(() => window.shift), true); await page.click('#pad', { button: 'right', position: { x: 5, y: 5 } }); ok((await page.evaluate(() => log)).includes('contextmenu@5,5/2')); });
+t('popover light dismissal respects primary presses and disabled form controls', async ({ page, eq }) => {
+  await page.setContent(`<button id=open popovertarget=pop>open</button><button id=outside>outside</button><button id=disabled disabled>disabled</button><fieldset disabled><button id=fieldset>fieldset</button></fieldset><input id=late type=checkbox onmouseup="this.disabled=true"><div id=pop popover>popover</div><script>window.disabledEvents=[]; for (const id of ['disabled','fieldset']) for (const type of ['pointerdown','mousedown','pointerup','mouseup','click']) document.getElementById(id).addEventListener(type,()=>disabledEvents.push(id+':'+type));</script>`);
+  await page.click('#open'); await page.click('#disabled', { force: true });
+  eq(await page.evaluate(() => [pop.matches(':popover-open'), disabledEvents]), [false, ['disabled:pointerdown','disabled:pointerup']]);
+  await page.click('#open'); await page.click('#fieldset', { force: true });
+  eq(await page.evaluate(() => [pop.matches(':popover-open'), disabledEvents]), [false, ['disabled:pointerdown','disabled:pointerup','fieldset:pointerdown','fieldset:pointerup']]);
+  await page.click('#late'); eq(await page.evaluate(() => [late.disabled, late.checked]), [true, false]);
+  await page.setContent(`<button id=cap disabled>cap</button><script>window.captureEvents=[]; for (const type of ['pointerdown','gotpointercapture','pointerup','lostpointercapture','mousedown','mouseup','click']) cap.addEventListener(type, e => { captureEvents.push(type); if (type === 'pointerdown') cap.setPointerCapture(e.pointerId); });</script>`);
+  await page.click('#cap', { force: true }); eq(await page.evaluate(() => captureEvents), ['pointerdown','gotpointercapture','pointerup','lostpointercapture']);
+  await page.setContent(`<button id=a>one</button><button id=b>two</button><button id=d disabled>disabled</button><script>window.release=[]; a.onpointerdown=()=>a.disabled=true; for (const x of [a,b,d]) x.onmouseup=()=>release.push(x.id);</script>`);
+  await page.mouse.move(10, 10); await page.mouse.down(); await page.mouse.move(70, 10); await page.mouse.up(); eq(await page.evaluate(() => release), ['b']);
+  await page.setContent(`<button id=a>one</button><button id=d disabled>disabled</button><script>window.release=[]; a.onpointerdown=e=>e.preventDefault(); a.onmouseup=()=>release.push('canceled'); d.onmouseup=()=>release.push('disabled');</script>`);
+  await page.click('#a'); eq(await page.evaluate(() => release), []); await page.click('#d', { force: true }); eq(await page.evaluate(() => release), []);
+  await page.setContent(`<button id=open popovertarget=pop>open</button><button id=outside>outside</button><div id=pop popover>popover</div>`);
+  await page.click('#open'); await page.click('#outside', { button: 'right' }); eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+  await page.click('#outside', { button: 'middle' }); eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+  await page.click('#outside'); eq(await page.evaluate(() => pop.matches(':popover-open')), false);
+  await page.setContent('<button id=up onpointerup="pop.showPopover()">up</button><div id=pop popover>p</div>'); await page.click('#up'); eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+});
+
+t('commandfor light-dismiss invokers require an enabled button and a popover command', async ({ page, eq }) => {
+  await page.setContent('<style>button,div{display:block;margin:10px;width:120px;height:30px}#pop{position:absolute;left:300px;top:300px}</style><button id=open popovertarget=pop>open</button><button id=custom commandfor=pop command=--custom>custom</button><div id=unrelated commandfor=pop command=show-popover>unrelated</div><button id=disabled commandfor=pop command=show-popover disabled>disabled</button><button id=command commandfor=pop command=show-popover>command</button><div id=pop popover>p</div>');
+  for (const id of ['custom', 'unrelated', 'disabled']) {
+    await page.click('#open', { force: true });
+    eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+    await page.click('#' + id, { force: true });
+    eq(await page.evaluate(() => pop.matches(':popover-open')), false);
+  }
+  await page.click('#open', { force: true });
+  eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+  await page.click('#command', { force: true });
+  eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+});
 t('click waits until enabled', async ({ page, eq }) => { await page.setContent('<button id=b disabled onclick="window.hit=1">x</button>'); setTimeout(() => page.evaluate(() => { document.getElementById('b').disabled = false; }).catch(() => {}), 80); await page.click('#b'); eq(await page.evaluate(() => window.hit), 1); });
 t('click refuses a covered element', async ({ page, ok }) => { await page.setContent('<button id=b style="position:absolute;left:0;top:0">x</button><div style="position:absolute;left:0;top:0;width:200px;height:200px;background:red"></div>'); const e = await page.click('#b', { timeout: 1500 }).catch(e => e); ok(/intercepts pointer events/.test(e.message), e.message); });
 t('click scrolls', async ({ page, base, eq }) => { await page.goto(base + '/tall'); await page.click('#low'); eq(await page.getAttribute('#low', 'data-hit'), '1'); });

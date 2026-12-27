@@ -103,6 +103,10 @@ priv fn key_notify(mut rt: js.Runtime, node: base.NodeId, name: str, k: KeyStrok
 }
 
 priv fn input_key(mut rt: js.Runtime, n: base.NodeId, text: str) -> bool {
+    rt.host.events.input.pointer_focus = false
+    let was_keyboard = rt.host.events.input.keyboard_focus
+    rt.host.events.input.keyboard_focus = true
+    defer { rt.host.events.input.keyboard_focus = was_keyboard }
     if text.is_empty() { return false }
     if n.is_some() {
         if !can_focus(rt.host.doc, n) { return false }

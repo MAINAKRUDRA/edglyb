@@ -36,7 +36,7 @@ priv fn object_owner(h: Host) -> base.NodeId {
 
 /// The final response may differ from the requested address after redirects, so re-check the embedding
 /// document's object-src policy here. The current document is the child; CSP belongs to its parent.
-priv fn object_refused(mut h: Host, head: net.Head) -> bool {
+priv fn object_refused(mut h: Host, head: net.Head, kind: str) -> bool {
     let child = h.at
     let parent = h.view.parent
     let owner = object_owner(h)
@@ -44,7 +44,8 @@ priv fn object_refused(mut h: Host, head: net.Head) -> bool {
     h.enter(parent)
     let allowed = csp_url(mut h, "object-src", head.url, owner, true, false, head.redirected)
     h.enter(child)
-    !allowed || head.status >= 400 || shape_of(document_mime(head).0) is .None
+    // Without a declared type, let the document loader inspect the first bytes.
+    !allowed || head.status >= 400 || (!kind.is_empty() && shape_of(kind) is .None)
 }
 
 /// Snapshot the embedding document’s enforced policies before switching threads.

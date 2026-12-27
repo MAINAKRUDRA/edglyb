@@ -26,7 +26,7 @@ priv fn object_answer(mut p: Page, asked: str, final_url: str, kind: str, body: 
     assert id.raw != 0
     assert p.host.io.withhold(id)
     p.host.on_event(.Head { id, head: net.Head { url: base.own(final_url), status: 200, status_text: "OK", protocol: "h2", redirected: final_url != asked, opaque: false,
-        headers: [net.Header { name: "content-type", value: base.own(kind) }] } })
+        headers: if kind.is_empty() { [] } else { [net.Header { name: "content-type", value: base.own(kind) }] } } })
     p.host.on_event(.Done { id, bytes: std.bytes.of_str(body) })
 }
 
@@ -76,4 +76,22 @@ test "objects: the embedding policy travels to the network before a redirect" {
     assert policy.allows(good) && !policy.allows(other)
     let _ = p.evaluate("o.removeAttribute('data')")?
     assert p.evaluate("o.contentDocument===null")? == "true"
+}
+
+test "objects: sniff missing Content-Type and reject unsupported bytes" {
+    let p = input_page("<script>var L=[]</script><object id=o onload='L.push(1)' onerror='L.push(2)'></object><embed id=e onload='L.push(3)' onerror='L.push(4)'>")?
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.evaluate("o.data='https://events.test/html'")?
+    object_answer(mut p, "https://events.test/html", "https://events.test/html", "", "<title>Hello</title>")
+    let _ = p.wait_for_function("L.length===1", 1000)?
+    assert p.evaluate("L.join()==='1' && o.contentDocument.title==='Hello'")? == "true"
+    let _ = p.evaluate("e.src='https://events.test/svg'")?
+    object_answer(mut p, "https://events.test/svg", "https://events.test/svg", "", "<svg xmlns='http://www.w3.org/2000/svg'/>")
+    let _ = p.wait_for_function("L.length===2", 1000)?
+    assert p.evaluate("L.join()==='1,3' && e.getSVGDocument()!==null")? == "true"
+    let _ = p.evaluate("o.data='https://events.test/pdf'")?
+    object_answer(mut p, "https://events.test/pdf", "https://events.test/pdf", "", "%PDF-1.7")
+    let _ = p.wait_for_function("L.length===3", 1000)?
+    assert p.evaluate("L.join()")? == "\"1,3,2\""
 }

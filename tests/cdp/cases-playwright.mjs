@@ -363,6 +363,9 @@ t('worker response CSP controls imports and their redirects', async ({ page, eq 
     res.writeHead(200, { 'Content-Type': 'text/javascript' }).end('self.value = 9');
   });
   const site = createServer((req, res) => {
+    if (req.url === '/data-policy') return res.writeHead(200, {
+      'Content-Type': 'text/html', 'Content-Security-Policy': "worker-src data:; script-src 'self'"
+    }).end('<title>inherited policy</title>');
     if (req.url === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<title>worker policy</title>');
     if (req.url === '/redirect') {
       hits.push(req.url);
@@ -374,6 +377,11 @@ t('worker response CSP controls imports and their redirects', async ({ page, eq 
       res.setHeader('Content-Security-Policy', name === 'denied'
         ? "script-src 'none'; script-src-elem http:"
         : "script-src 'self'; script-src-elem 'none'");
+      if (name === 'redirect') return res.end(`
+        let failure = '';
+        addEventListener('securitypolicyviolation', e => postMessage([failure, e.effectiveDirective, e.blockedURI]));
+        try { importScripts('/redirect'); postMessage('unexpected success'); } catch (e) { failure = e.name; }
+      `);
       return res.end('try { importScripts("/' + name + '"); postMessage(self.value); } catch (e) { postMessage(e.name); }');
     }
     hits.push(req.url);
@@ -391,8 +399,17 @@ t('worker response CSP controls imports and their redirects', async ({ page, eq 
     }), name);
     eq(await run('allowed'), 7);
     eq(await run('denied'), 'NetworkError');
-    eq(await run('redirect'), 'NetworkError');
-    eq(hits.filter(path => path !== '/favicon.ico'), ['/allowed', '/redirect']);
+    eq(await run('redirect'), ['NetworkError', 'script-src', 'http://127.0.0.1:' + outside.address().port]);
+    await page.goto('http://127.0.0.1:' + site.address().port + '/data-policy');
+    const value = await page.evaluate(() => new Promise(resolve => {
+      const source = 'try { importScripts(' + JSON.stringify(location.origin + '/inherited') +
+        '); postMessage([self.origin, self.value]); } catch (e) { postMessage(e.name); }';
+      const worker = new Worker('data:text/javascript,' + encodeURIComponent(source));
+      worker.onmessage = e => { worker.terminate(); resolve(e.data); };
+      worker.onerror = () => { worker.terminate(); resolve('worker failed'); };
+    }));
+    eq(value, ['null', 7]);
+    eq(hits.filter(path => path !== '/favicon.ico'), ['/allowed', '/redirect', '/inherited']);
   } finally {
     for (const server of [site, outside]) { server.close(); server.closeAllConnections(); }
   }

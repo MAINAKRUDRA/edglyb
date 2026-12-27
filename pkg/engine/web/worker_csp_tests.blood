@@ -66,3 +66,18 @@ test "worker policy violations name the scheme of local scripts" {
     assert p.evaluate("blocked.sort().join()")? == "\"blob,data\""
     assert p.host.worker_targets().is_empty()
 }
+
+test "worker import redirects report a blocked origin to DevTools and the policy event queue" {
+    let p = worker_policy_page("worker-src data:; script-src 'self'")?
+    defer p.close()
+    p.host.tools.on = true
+    let own = net.csp_origin("https://events.test") ?? net.CspOrigin {}
+    assert csp_url_from(mut p.host, "script-src", "https://events.test/ok", own, base.NO_NODE, false, false)
+    assert !csp_url_from(mut p.host, "script-src", "https://other.test/path?value=omitted", own, base.NO_NODE, false, false, true)
+    assert p.host.view.csp_told.len() == 1 && p.host.view.csp_told[0].blocked == "https://other.test"
+    let found = false
+    for e in p.host.tools.events {
+        if e is .Issue { directive, blocked, report, .. } && directive == "script-src" && blocked == "https://other.test" && !report { found = true }
+    }
+    assert found
+}

@@ -278,3 +278,10 @@ t('Enter with a separate char event inserts one newline', async ({ cdp, eq }) =>
   await enter('keyUp');
   eq(await evaluate('box.value'), '\n\n');
 });
+
+t('Security.enable explicitly reports that page security state is unsupported', async ({ cdp, eq }) => {
+  const page = await cdp.page();
+  const error = await page.send('Security.enable').catch(error => error);
+  eq([error.code, error.message], [-32601, "'Security.enable' wasn't found"]);
+  eq(await page.send('Security.disable'), {});
+});

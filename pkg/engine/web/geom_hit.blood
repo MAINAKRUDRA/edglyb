@@ -17,9 +17,18 @@ priv struct HitWalk {
 priv const NO_BOX: u32 = layout.NONE
 
 priv fn box_style(h: Host, b: u32) -> u32 { h.view.tree.boxes[b].style }
+priv fn hit_inert(h: Host, b: u32) -> bool {
+    let n = h.view.tree.boxes[b].node
+    while n.is_some() {
+        if has_html(h.doc, n, "inert") { return true }
+        if h.doc.at(n).flags & dom.F_MODAL != 0 { return false }
+        n = shown_parent(h, n)
+    }
+    false
+}
 priv fn hit_visible(h: Host, b: u32) -> bool {
     let s = box_style(h, b)
-    if s >= h.view.styles.pool.len() { return false }
+    if s >= h.view.styles.pool.len() || hit_inert(h, b) { return false }
     let t: view css.TextStyle = h.view.styles.texts[h.view.styles.pool[s].text]
     t.visibility is .Visible && t.pointer_events
 }

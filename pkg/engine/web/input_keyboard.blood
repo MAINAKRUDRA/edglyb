@@ -330,6 +330,7 @@ priv fn edit_set(mut h: Host, n: base.NodeId, anchor: u32, focus: u32) {
     h.html_api.data[i].start = std.num.min(anchor, focus)
     h.html_api.data[i].end = std.num.max(anchor, focus)
     h.html_api.data[i].direction = if focus < anchor { "backward" } else if focus == anchor { "none" } else { "forward" }
+    h.html_api.data[i].selection_moves += 1
 }
 
 priv fn edit_key(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {

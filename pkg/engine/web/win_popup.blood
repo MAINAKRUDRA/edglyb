@@ -369,6 +369,7 @@ pub fn Page.close_window(mut p: Page, context: u32) {
 pub fn Page.fresh_document(mut p: Page, url: str) {
     let context = p.host.window_of(p.host.at)
     let leaver = p.host.at
+    if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
     farewell(mut p, leaver)
     let others = 0u32
     for t in p.host.tops { if !t.closed && t.context != context { others += 1 } }
@@ -392,6 +393,7 @@ pub fn Page.fresh_document(mut p: Page, url: str) {
 /// Start the window that shows the current document from scratch, for `url`. Any other window goes.
 priv fn restart_window(mut p: Page, url: str) {
     let leaver = p.host.at
+    if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
     farewell(mut p, leaver)
     let window = p.host.window_of(p.host.at)
     let how = p.host.view.arrival

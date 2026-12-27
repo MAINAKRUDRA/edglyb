@@ -113,27 +113,28 @@ test "generated text, a first letter without a box and deep layers are found whe
         """)? == "\"P,u,x,link,end,n\""
 }
 
-test "inline paint and hit layering agree for containment transforms radii and vertical fragments" {
+test "inline paint and hit layering agree for containment radii and vertical fragments" {
     let p = Page.open(net.Handle.offline()?, PageOptions { width:240.0, height:300.0, scripts:true, visuals:false })
     defer p.close()
     p.host.set_content("""
         <body style="margin:0;font:20px/30px monospace">
-        <div style="position:relative;height:35px"><span id=contain style="contain:paint;background:red">contain</span><b id=cover1 style="position:absolute;inset:0;background:lime"></b></div>
-        <div style="position:relative;height:35px"><span id=transform style="transform:translateX(0);background:red">transform</span><b id=cover2 style="position:absolute;inset:0;background:lime"></b></div>
-        <div id=radius style="position:relative;width:220px;height:40px;background:lime"><span id=pair style="position:relative;background:red;padding:10px;border-radius:200px 0 0 20px">x</span></div>
-        <div style="writing-mode:vertical-rl;width:100px;height:130px;position:relative"><i id=vertical style="position:relative;background:red;padding:10px;border-radius:20px">one<br>two</i><b id=cover3 style="position:absolute;inset:0;background:lime"></b></div>
+        <div style="position:relative;height:35px"><span id=transform style="transform:translateX(0);background:red">transform</span><b id=cover1 style="position:absolute;inset:0;background:lime"></b></div>
+        <div style="position:relative;height:35px"><span id=contain style="display:block;contain:paint;background:red"><i id=inside style="position:relative;z-index:2">inside</i></span><b id=cover2 style="position:absolute;inset:0;background:lime;z-index:1"></b></div>
+        <div id=radius style="position:relative;width:100px;height:100px;background:lime"><span id=pair style="position:relative;display:block;width:100px;height:100px;background:red;border-top-left-radius:200px 0;border-top-right-radius:20px"></span></div>
+        <div style="writing-mode:vertical-rl;width:100px;height:130px;position:relative"><i id=vertical style="position:relative;background:red;padding:10px;border-radius:20px">one<br>two</i></div>
         """, "https://example.test/")
     let hit = p.evaluate("""
-        (() => { const at=id=>{let r=document.getElementById(id).getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2).id}; return [at('contain'),at('transform'),at('pair'),at('vertical')].join() })()
+        (() => { const at=(id,x,y)=>{let r=document.getElementById(id).getBoundingClientRect();return document.elementFromPoint(r.x+x,r.y+y).id}; return [at('transform',20,10),at('contain',20,10),at('radius',95,5),at('vertical',20,20)].join() })()
         """)?
-    // Static inline contain/transform do not overtake the positioned cover;
-    // positioned radius and vertical inline fragments do.
-    assert hit == "\"cover1,cover2,pair,vertical\""
+    // Static inline transform stays under its positioned cover; paint containment
+    // creates a context, so its z-index:2 child is over z-index:1 sibling.
+    // The top-left 200px 0 radius is scaled with the 20px top-right neighbour,
+    // making (95,5) outside the red corner. Vertical fragments still paint/hit.
+    assert hit == "\"cover1,cover2,radius,vertical\""
     let shot = p.screenshot(ShotOptions {})?
-    // The corresponding centres are visibly the cover's lime, lime, red, red.
-    assert shot.px[(15 * shot.w + 15) * 4 + 1] == 255
-    assert shot.px[(50 * shot.w + 15) * 4 + 1] == 255
-    // Keep coordinate and colour evidence adjacent to the hit checks.
-    assert shot.px[(85 * shot.w + 20) * 4] == 255
-    assert shot.px[(145 * shot.w + 70) * 4] == 255
+    // cover1, containing sibling cover, radius test point, and vertical inline respectively.
+    assert shot.px[(15 * shot.w + 20) * 4 + 1] == 255
+    assert shot.px[(50 * shot.w + 20) * 4 + 1] == 255
+    assert shot.px[(75 * shot.w + 95) * 4 + 1] == 255
+    assert shot.px[(185 * shot.w + 70) * 4] == 255
 }

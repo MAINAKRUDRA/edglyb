@@ -166,7 +166,6 @@ priv fn in_corners(h: Host, b: u32, w: f32, t: f32, x: f32, y: f32, edge: base.E
     let xs: [f32; 4] = [0.0; 4]
     let ys: [f32; 4] = [0.0; 4]
     for i in 0..4 {
-        if if i == 0 || i == (if down { 1 } else { 3 }) { !first } else { !last } { continue }
         let c = h.view.styles.pool[s].radius[i]
         xs[i] = std.f32.max(h.view.styles.resolve(c.x, w), 0.0)
         ys[i] = std.f32.max(h.view.styles.resolve(c.y, t), 0.0)
@@ -181,6 +180,9 @@ priv fn in_corners(h: Host, b: u32, w: f32, t: f32, x: f32, y: f32, edge: base.E
     if ys[0] + ys[3] > t { fit = std.f32.min(fit, t / (ys[0] + ys[3])) }
     if ys[1] + ys[2] > t { fit = std.f32.min(fit, t / (ys[1] + ys[2])) }
     for i in 0..4 {
+        // Clear missing fragment sides only after the common scale was found:
+        // invisible corners still constrain the radii of visible neighbours.
+        if if i == 0 || i == (if down { 1 } else { 3 }) { !first } else { !last } { continue }
         let rx = xs[i] * fit
         let ry = ys[i] * fit
         // A radius pair is a corner only when both axes survive. This matches

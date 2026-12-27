@@ -74,6 +74,7 @@ priv fn nav_download(mut c: Cdp, mut p: web.Page, id: u64, head: net.Head, url: 
     let guid = c.fresh_id()
     c.begin_download(guid, url, suggested_name(head, url, ""))
     p.host.io.tap.bodies = true
+    p.host.io.capture(net.ReqId { raw: id })
     c.downloads.push(Download { req: id, guid, announced: true, total: std.num.parse_u64(web.header(head, "content-length")) ?? 0, body: std.bytes.Bytes.new() })
 }
 

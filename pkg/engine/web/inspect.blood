@@ -142,7 +142,9 @@ pub linear struct Tools {
     pub wire: Vec<Vec<u8>> = []
     /// The controller waits, not the engine (`Page.pump_ready`), and until when it may.
     priv outside: bool = false
-    priv wake: u64 = 0
+    /// The controller's next wake. Integrations may advance it after completing
+    /// a replay step so the event loop does not sleep on an otherwise quiet page.
+    pub wake: u64 = 0
     /// Out to the front process, from inside a dialog.
     pub out: Option<ToolSink> = .None
 }

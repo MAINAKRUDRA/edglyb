@@ -53,6 +53,12 @@ pub fn Handle.note_start(mut h: Handle, id: ReqId, req: Request) {
     h.tap.notes.push(.Start { id, req: req.clone(), held: false, at: h.now_ms() })
 }
 
+/// Start retaining an already-announced request whose consumer turned bodies
+/// on after its Start note. This deliberately does not mark arbitrary reads.
+pub fn Handle.capture(mut h: Handle, id: ReqId) {
+    if h.tap.bodies { let _ = h.tap.copied.insert(id.raw) }
+}
+
 priv fn tapped_start(mut h: Handle, id: ReqId, move req: Request) {
     let at = clock(h)
     req.inspect = h.tap.bodies

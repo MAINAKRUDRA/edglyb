@@ -39,6 +39,7 @@ Unknown fields are rejected.
 
 | Tool | Purpose | Required | Optional |
 | --- | --- | --- | --- |
+| `branches` | Fork the current tab to try different actions side by side. fork opens count new tabs, each its own browser with the cookies and storage of the last goto or search, and replays every step since then; replayed requests get the recorded responses, so nothing is sent to servers twice. Switch tabs to act differently in each, then keep the current tab's branch and close the others. list shows branches and replay status. | None | `action`, `count` |
 | `check` | Set a checkbox or radio control. Defaults to checked. | None | `ref`, `selector`, `role`, `name`, `text`, `frame`, `checked` |
 | `click` | Click a unique element. May submit a form, download or change remote data. | None | `ref`, `selector`, `role`, `name`, `text`, `frame` |
 | `cookies` | List cookie names and scopes without values, or clear this browser's cookies. | None | `action`, `offset`, `limit` |
@@ -62,18 +63,20 @@ Unknown fields are rejected.
 | `tabs` | List, open, switch or close tabs in this browser. Use tab IDs from list. | None | `action`, `tab`, `offset`, `limit` |
 | `tree` | Inspect the rendered page, frames and shadow roots. Reuse short element refs until navigation. | None | `offset`, `limit`, `frame` |
 | `upload` | Attach supplied base64 bytes and a filename to a file input. Never reads a host path. | `filename`, `data` | `ref`, `selector`, `role`, `name`, `text`, `frame` |
-| `userscripts` | List, add or remove Tampermonkey-style userscripts in this browser. An added script runs on matching open pages at once and on every matching page loaded later. Reads @match, @include, @exclude, @run-at, @grant, @connect, @require, @resource and @noframes; granted scripts get GM_setValue, GM_getValue, GM_xmlhttpRequest, GM_getResourceText and GM_addStyle. GM_xmlhttpRequest does not follow redirects. | None | `action`, `source`, `id` |
+| `userscripts` | List, add or remove Tampermonkey-style userscripts in this browser. An added script runs on matching open pages at once and on every matching page loaded later. Reads @match, @include, @exclude, @run-at, @grant, @connect, @require, @resource and @noframes; granted scripts get GM_setValue, GM_getValue, GM_xmlhttpRequest, GM_getResourceText and GM_addStyle. | None | `action`, `source`, `id` |
 | `wait` | Wait for a selector, role, text or ref, or delay for ms. Use timeoutMs to bound the wait. | None | `ref`, `selector`, `role`, `name`, `text`, `frame`, `ms` |
 
 ## Fields
 
 | Input | Schema |
 | --- | --- |
+| `action` for `branches` | `string`; `"list"`, `"fork"`, `"keep"` |
 | `action` for `cookies` | `string`; `"list"`, `"clear"` |
 | `action` for `tabs` | `string`; `"list"`, `"open"`, `"switch"`, `"close"` |
 | `action` for `userscripts` | `string`; `"list"`, `"add"`, `"remove"` |
 | `browser` | `string`; Modern HTTP only: return the opaque browser handle from a previous call to continue it. |
 | `checked` | `boolean` |
+| `count` | `integer`; minimum 1; maximum 8; For fork: how many branches, default 2. |
 | `data` | `string` |
 | `expression` | `string` |
 | `filename` | `string` |
@@ -105,6 +108,7 @@ Hints describe expected effects. They do not grant or enforce permissions.
 
 | Tool | `destructiveHint` | `idempotentHint` | `openWorldHint` | `readOnlyHint` |
 | --- | --- | --- | --- | --- |
+| `branches` | `true` | `false` | `true` | `false` |
 | `check` | `true` | `false` | `true` | `false` |
 | `click` | `true` | `false` | `true` | `false` |
 | `cookies` | `true` | `false` | `false` | `false` |

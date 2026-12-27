@@ -633,6 +633,7 @@ priv fn userscript_xhr(mut c: Cdp, mut p: web.Page, doc: u32, world: str, v: std
         timeout_ms: if timeout == 0 || timeout > 60000 { 60000 } else { timeout }
     }
     let started = p.host.io.start(move req)
+    p.host.io.capture(started)
     c.userscript_requests.push(UserscriptRequest { raw: started.raw, doc, n, binary: j_bool(v, "binary", false), url: base.own(url), world: world.clone(), connects: c.userscripts[i].connects.clone(), page_host: page.host.clone() })
     net_modes(mut c, mut p)
 }
@@ -740,6 +741,7 @@ priv fn userscript_install_step(mut c: Cdp, mut p: web.Page) -> Option<ToolResul
         let files: Vec<Option<UserscriptFile>> = []
         for i in 0..urls.len() {
             let started = p.host.io.start(userscript_request(urls[i], ""))
+            p.host.io.capture(started)
             c.userscript_requests.push(UserscriptRequest { raw: started.raw, n: i, install: true, url: userscript_fetch_url(urls[i]) })
             files.push(.None)
         }

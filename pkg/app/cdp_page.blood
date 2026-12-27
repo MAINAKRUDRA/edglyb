@@ -492,6 +492,7 @@ priv fn other_requests(mut tabs: Vec<Cdp>) {
     for i in 1..tabs.len() {
         if tabs[i].nav is .Some(n) { theirs.push(n.req) }
         for raw in tabs[i].net.reqs.keys_view() { theirs.push(raw) }
+        for request in tabs[i].userscript_requests { theirs.push(request.raw) }
     }
     tabs[0].theirs = move theirs
 }

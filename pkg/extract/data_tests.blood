@@ -37,6 +37,21 @@ test "data grids, spans and CSV quoting" {
     assert tables(d, .None, .Csv) == "A,B\r\none,\"a,b\"\r\none,\"\"\"ok\"\"\"\r\n"
 }
 
+test "microdata properties follow tree order across itemref and descendants" {
+    let d = page("<p id=a itemprop=recipeIngredient>salt</p><article itemscope itemref='b a c'><p id=c itemprop=recipeIngredient>peas</p></article><p id=b itemprop=recipeIngredient>water</p>")
+    let m = std.json.Value.parse(metadata(d))?
+    let props = m.get("microdata")?.at(0)?.get("properties")?
+    assert props.get("recipeIngredient")?.encode() == r#"["salt","peas","water"]"#
+
+    // Moving an existing node changes tree order without changing its ID.
+    let body = d.at(d.at(d.root).last).last
+    let first = d.at(body).first
+    d.append(body, first)
+    let moved = std.json.Value.parse(metadata(d))?
+    let after = moved.get("microdata")?.at(0)?.get("properties")?
+    assert after.get("recipeIngredient")?.encode() == r#"["peas","water","salt"]"#
+}
+
 test "metadata, alternate links, JSON-LD and nested microdata" {
     let d = page("<html lang=fr><title> Hello   there </title><link rel=canonical href=../b><meta property=og:description content=Hi><link rel=alternate type=application/rss+xml href=feed><script type=application/ld+json>{\"ok\":true}</script><article itemscope itemtype=Post itemref=date><a itemprop=url href=x>X</a><div itemscope itemprop=author><b itemprop=name>Sam</b></div></article><time id=date itemprop=datePublished datetime=2026></time>")
     let m = std.json.Value.parse(metadata(d))?

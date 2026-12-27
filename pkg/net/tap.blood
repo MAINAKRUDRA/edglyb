@@ -35,9 +35,10 @@ pub struct Tap {
     pub patient: bool = false
     /// Keep the bytes of answers in the notes, not only that they came.
     pub bodies: bool = false
-    /// Requests started while `bodies` was on. Only their bytes are copied: font files and other
-    /// reads the page makes without a request can be hundreds of megabytes, and nobody reads them.
-    pub copied: Set<u64> = Set.new()
+    /// Track Start notes independently of the current capture mode. Downloads
+    /// and userscripts can request bodies after Start. Unannounced internal
+    /// reads (for example font files) must never have their payload copied.
+    pub announced: Set<u64> = Set.new()
 }
 
 /// The id of messages that come through the event channel without being network traffic: what a
@@ -49,20 +50,14 @@ priv fn clock(h: Handle) -> f64 { h.epoch_ms + (std.perf.now_ns() - h.epoch_ns).
 /// Show watchers a request the page answers itself, without the network.
 pub fn Handle.note_start(mut h: Handle, id: ReqId, req: Request) {
     if h.tap.mode is .Off { return }
-    if h.tap.bodies { let _ = h.tap.copied.insert(id.raw) }
+    let _ = h.tap.announced.insert(id.raw)
     h.tap.notes.push(.Start { id, req: req.clone(), held: false, at: h.now_ms() })
-}
-
-/// Start retaining an already-announced request whose consumer turned bodies
-/// on after its Start note. This deliberately does not mark arbitrary reads.
-pub fn Handle.capture(mut h: Handle, id: ReqId) {
-    if h.tap.bodies { let _ = h.tap.copied.insert(id.raw) }
 }
 
 priv fn tapped_start(mut h: Handle, id: ReqId, move req: Request) {
     let at = clock(h)
     req.inspect = h.tap.bodies
-    if h.tap.bodies { let _ = h.tap.copied.insert(id.raw) }
+    let _ = h.tap.announced.insert(id.raw)
     let held = h.tap.mode is .Hold && !req.url.starts_with("data:")
     h.tap.notes.push(.Start { id, req: req.clone(), held, at })
     if held { h.tap.held.push((id, move req)) } else { shaped_send(mut h, id, move req) }
@@ -114,13 +109,13 @@ priv fn tapped_event(mut h: Handle, ev: Event) {
     let at = clock(h)
     match ev {
         .Head { id, head } => h.tap.notes.push(.Head { id, head: head.clone(), at })
-        .Data { id, bytes } => h.tap.notes.push(.Data { id, bytes: if h.tap.bodies && h.tap.copied.contains(id.raw) { bytes.clone() } else { [] }, at })
+        .Data { id, bytes } => h.tap.notes.push(.Data { id, bytes: if h.tap.bodies && h.tap.announced.contains(id.raw) { bytes.clone() } else { [] }, at })
         .Done { id, bytes } => {
-            let copy = h.tap.copied.remove(id.raw) && h.tap.bodies
+            let copy = h.tap.announced.remove(id.raw) && h.tap.bodies
             h.tap.notes.push(.Done { id, bytes: if copy { bytes.clone() } else { [] }, at })
         }
         .Failed { id, kind, message, sent, cookies } => {
-            let _ = h.tap.copied.remove(id.raw)
+            let _ = h.tap.announced.remove(id.raw)
             h.tap.notes.push(.Failed { id, kind, message: message.clone(), sent: sent.clone(), cookies, at })
         }
         .EncodedSize { id, bytes } => h.tap.notes.push(.EncodedSize { id, bytes })

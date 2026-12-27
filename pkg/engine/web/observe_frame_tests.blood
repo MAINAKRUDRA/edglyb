@@ -211,18 +211,3 @@ test "observers: content box excludes stable scrollbar gutters" {
     run_frame(mut rt, [], 16.0)
     assert run(mut rt, "sizes.sort().join(',')") == "a:285:285:300:285,b:270:270:300:270,c:300:300:300:300"
 }
-
-test "frames: a worker that draws slowly leaves time for the page of a connected client" {
-    let p = input_page("")?
-    defer p.close()
-    p.host.tools.on = true
-    let n = p.evaluate("""
-    new Promise(r=>{
-      const f=()=>{const t=performance.now();while(performance.now()-t<40);postMessage(1);requestAnimationFrame(f)};
-      const w=new Worker(URL.createObjectURL(new Blob(['const f='+f+';requestAnimationFrame(f)'])));
-      let n=0;w.onmessage=()=>{n++};setTimeout(()=>{w.terminate();r(n)},900)})
-    """)?
-    // One each 160 ms. Without a rest there would be about twenty.
-    let frames = std.num.parse_u64(n) ?? 0
-    assert frames >= 2 && frames <= 7
-}

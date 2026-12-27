@@ -115,6 +115,7 @@ pub fn Host.schedule(mut h: Host, kind: Callback, handle: u32, delay_ms: u32, re
         .Idle => if delay_ms == 0 { std.u64.MAX } else { t + delay_ms.to_u64() * 1000000 }
         _ => t + delay_ms.to_u64() * 1_000_000
     }
+    if kind is .Animation { at = worker_frame_after(h, at) }
     let interval: u64 = if repeat && kind is .Timer { std.num.max(delay_ms, 1).to_u64() * 1_000_000 } else { 0 }
     let rank = if turn != 0 && kind is .Timer {
         turn + delay_ms.to_u64() * 1_000_000
@@ -374,7 +375,8 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         p.host.scheduler.frame_due = next_refresh
         let began = now()
         let _ = dispatch(mut p, .Frame { handles, stamp_ms })
-        rest_worker(mut p.host, a_doc, now().saturating_sub(began))
+        let ended = now()
+        rest_worker(mut p.host, a_doc, ended, ended.saturating_sub(began))
         p.host.scheduler.frame_doc = saved_doc
         p.host.scheduler.frame_due = saved_due
         p.host.enter(back)
@@ -385,14 +387,31 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
     0
 }
 
+/// Requests from a message or timer must not pass callbacks already waiting for this worker.
+priv fn worker_frame_after(h: Host, at: u64) -> u64 {
+    if !h.tools.on { return at }
+    for w in h.platform.workers {
+        if w.doc == h.at && !w.stopped { return std.num.max(at, w.frame_after) }
+    }
+    at
+}
+
 /// A worker draws on the page's thread here, not beside it as in other browsers. When a frame of its own took `spent`, the
 /// next one waits three times as long, up to two seconds, so that most of the time is for the page and the client that is
 /// connected to it.
-priv fn rest_worker(mut h: Host, doc: u32, spent: u64) {
-    if !h.tools.on || spent <= FRAME_NS || !h.platform.workers.any({ w => w.doc == doc && !w.stopped }) { return }
-    let next = now() + std.num.min(spent * 3, 2_000_000_000)
-    for a in mut h.scheduler.alarms {
-        if a.doc == doc && a.kind is .Animation && a.at < next { a.at = next; a.rank = 0 }
+priv fn rest_worker(mut h: Host, doc: u32, ended: u64, spent: u64) {
+    if !h.tools.on || spent <= FRAME_NS { return }
+    let next = ended + std.num.min(spent * 3, 2_000_000_000)
+    for w in mut h.platform.workers {
+        if w.doc != doc || w.stopped { continue }
+        w.frame_after = std.num.max(w.frame_after, next)
+        for a in mut h.scheduler.alarms {
+            if a.doc == doc && a.kind is .Animation && a.at < w.frame_after {
+                a.at = w.frame_after
+                a.rank = 0
+            }
+        }
+        return
     }
 }
 

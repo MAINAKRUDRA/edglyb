@@ -139,7 +139,7 @@ priv fn spawn_page(program: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32) ne
         let our_raw = std.os.into_raw(move ours)
         let their_raw = std.os.into_raw(move theirs)
         // macOS may block a large Unix-socket send despite MSG_DONTWAIT.
-        let nonblock = if std.os.target() is .MacOs { std.os.fcntl_nonblocking(our_raw, true).is_ok() } else { true }
+        let nonblock = if std.os.target() is .MacOs { (try std.os.fcntl_nonblocking(our_raw, true)).is_ok() } else { true }
         if !nonblock { let _ = Sys.close(our_raw); let _ = Sys.close(their_raw); fail std.os.Errno { code: std.os.EIO } }
         let actions = std.sys.SpawnActions { words: [0; 12] }
         let pid = std.sys.SpawnPid { value: 0 }

@@ -50,6 +50,8 @@ def pytest_processes(a, root, env, label, log, journal, watch):
     cmd = python(a, root, env, label)
     previous = None
     while True:
+        # Restarts append to the same log. Only this process can explain its exit.
+        offset = log.stat().st_size if log.exists() else 0
         rc = watch(cmd, root, env, log, journal, max(90, a.timeout * 4))
         tests = read_journal(journal, 'running')
         missing = [k for k, v in tests.items() if v['status'] == 'missing']
@@ -59,7 +61,7 @@ def pytest_processes(a, root, env, label, log, journal, watch):
         if not active and not (rc and missing and len(missing) < len(tests)):
             return rc or int(previous is not None)
         with log.open('rb') as f:
-            f.seek(max(0, log.stat().st_size - 32768))
+            f.seek(max(offset, log.stat().st_size - 32768))
             tail = f.read().lower()
         timed = rc == 124 or b'timeout' in tail or b'timed out' in tail
         with journal.open('a') as f:

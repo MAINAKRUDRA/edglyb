@@ -176,6 +176,29 @@ if not os.fork():
         self.assertEqual(listing.suffix, '.started')
         self.assertEqual(listing.read_text(), 'a › first\n')
 
+    def test_pytest_restart_does_not_inherit_timeout_output(self):
+        from types import SimpleNamespace
+        journal, log = self.root / 'tests', self.root / 'log'
+        log.touch()
+
+        def fake(cmd, root, env, log, journal, timeout):
+            with journal.open('a') as f, log.open('a') as out:
+                if 'RESUME_IDS' not in env:
+                    print('{"id":"a","status":"running"}', file=f)
+                    print('{"id":"b","status":"missing"}', file=f)
+                    print('Timeout in a', file=out)
+                else:
+                    print('{"id":"b","status":"running"}', file=f)
+                    print('Unexpected process exit', file=out)
+            return 1
+
+        with patch.object(clients, 'python', return_value=[]):
+            clients.pytest_run(SimpleNamespace(timeout=2), self.root, {}, 'chrome',
+                               log, journal, fake)
+        results = read_journal(journal, 'running')
+        self.assertEqual(results['a']['status'], 'timedOut')
+        self.assertEqual(results['b']['status'], 'interrupted')
+
     def test_teardown_timeout_does_not_skip_tail(self):
         journal = self.root / 'tests'
         log = self.root / 'log'

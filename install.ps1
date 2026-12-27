@@ -45,7 +45,9 @@ try {
     Remove-Item -Recurse -Force -LiteralPath $stage
 }
 if ($AddToPath) {
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    # Read the stored value unexpanded so entries such as %USERPROFILE%\bin
+    # stay as written instead of being replaced by their current values.
+    $userPath = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
     if (($userPath -split ';') -notcontains $InstallDir) {
         $entries = @($userPath, $InstallDir) | Where-Object { $_ }
         [Environment]::SetEnvironmentVariable('Path', ($entries -join ';'), 'User')

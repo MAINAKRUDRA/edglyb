@@ -20,6 +20,11 @@ All notable changes to Blood Browser are documented in this file.
 - Made depth-tested WebGL draws faster: large triangles are shaded in parallel and
   hidden samples are not shaded, so more of a scene fits the unchanged draw limits.
 
+### Fixed
+
+- `install.ps1 -AddToPath` no longer replaces variables such as
+  `%USERPROFILE%` in other user PATH entries with their current values.
+
 ### Added
 
 - GitHub community files: issue forms for bugs, features, and site

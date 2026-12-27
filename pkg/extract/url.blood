@@ -226,12 +226,22 @@ priv fn push_rest(mut out: std.bytes.Bytes, s: [u8], scheme: [u8]) {
     let h = find_any(s, 0, b"/\\?#")
     let host = s[0..h]
     let cut = host.len()
-    if (scheme == b"http" && host.ends_with(b":80")) || (scheme == b"ws" && host.ends_with(b":80")) { cut -= 3 }
-    if (scheme == b"https" && host.ends_with(b":443")) || (scheme == b"wss" && host.ends_with(b":443")) { cut -= 4 }
+    // Only a trailing run of digits after a colon is a port. Leave userinfo
+    // and the colons inside a bracketed IPv6 address alone.
+    let digits = host.len()
+    while digits > 0 && host[digits - 1] >= '0' && host[digits - 1] <= '9' { digits -= 1 }
+    let first = digits
+    if digits > 0 && digits < cut && host[digits - 1] == ':' {
+        while first + 1 < cut && host[first] == '0' { first += 1 }
+        let port = host[first..cut]
+        if ((scheme == b"http" || scheme == b"ws") && port == b"80") ||
+            ((scheme == b"https" || scheme == b"wss") && port == b"443") { cut = digits - 1 }
+    }
     // Only the host is case-insensitive, not a name and password before it.
     let at: u64 = 0
     for k in 0..cut { if host[k] == '@' { at = k } }
     for k in 0..cut {
+        if k >= digits && k < first { continue }
         let c = host[k]
         if c > ' ' && c != '<' && c != '>' && c != '"' { out.push_byte(if k >= at { lower(c) } else { c }) }
     }

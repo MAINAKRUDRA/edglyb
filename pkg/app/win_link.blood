@@ -44,7 +44,7 @@ pub fn win_kill(pid: i32) needs { std.sys.Process } {
 /// Starts `exe` with `argv` (including argv[0]) and an environment that carries the link token,
 /// waits for the child to connect and authenticate, and returns its pid and socket.
 pub fn win_link_start(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Env, Sys } fails { std.os.Errno } {
-    let _ = Sys.job_init()
+    if Sys.job_init() == 0 { fail std.os.Errno { code: std.os.EIO } }
     let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? fail std.os.Errno { code: std.os.EINVAL }
     let lf: std.os.Fd = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 1 }) catch { std.sys.IoError { .. } => fail std.os.Errno { code: std.os.EIO } }
     let listener = std.os.into_raw(move lf)
@@ -60,19 +60,8 @@ pub fn win_link_start(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32) nee
     let token = hex_id()
     let tb: [u8] = token
     if tb.len() != 32 { fail std.os.Errno { code: std.os.EIO } }
-    let env2: Vec<str> = if env.is_empty() {
-        let inherited: Vec<str> = []
-        for kv in std.sys.Env.vars() {
-            let (k, v) = kv
-            let entry = "$k=$v"
-            let hide = false
-            for h in ["BLOOD_BROWSER_TOKEN=", "CREDENTIALS_DIRECTORY=", "NOTIFY_SOCKET=", "INVOCATION_ID="] {
-                if entry.starts_with(h) { hide = true }
-            }
-            if !hide { inherited.push(entry) }
-        }
-        inherited
-    } else { env.clone() }
+    // `env` was filtered by the caller; an empty vector is an explicit empty environment.
+    let env2: Vec<str> = env.clone()
     env2.push("${LINK_ENV}=${port}:$token")
 
     let cmd = std.sys.command(exe)
@@ -93,7 +82,7 @@ pub fn win_link_start(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32) nee
         .Ok { value } => value.to_i32(),
         .Err { error: std.sys.IoDetachError { child } } => { std.sys.IoChild.abort(move child); fail std.os.Errno { code: std.os.EIO } }
     }
-    let _ = Sys.job_add(pid.to_u32())
+    if Sys.job_add(pid.to_u32()) == 0 { win_kill(pid); fail std.os.Errno { code: std.os.EIO } }
 
     let events: Vec<std.sys.PollEvent> = []
     let ready = std.sys.Poll.wait(mut poller, mut events, .Some(5_000_000_000)) catch { std.sys.IoError { .. } => 0u64 }

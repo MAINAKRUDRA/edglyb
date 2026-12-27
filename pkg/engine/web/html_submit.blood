@@ -252,7 +252,8 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
 }
 /// `action="javascript:…"` runs in the window the form is for, and takes no form data.
 priv fn submit_script(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, action: str) {
-    if !csp_url(mut rt.host, "form-action", action, form, false, false) { return }
+    // A frame without scripts of its own can't have them run elsewhere.
+    if rt.host.view.sandbox_scripts || !csp_url(mut rt.host, "form-action", action, form, false, false) { return }
     let target = if button.is_some() && has_html(rt.host.doc, button, "formtarget") { base.own(ha(rt.host.doc, button, "formtarget")) } else { base.own(ha(rt.host.doc, form, "target")) }
     let doc = if target.is_empty() { rt.host.at } else { find_window(rt.host, target) }
     if doc != NO_SLOT { send_script_url(mut rt.host, doc, action) }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { invoke, probe, extractText } from './engine.mjs';
+import { invoke, probe, extractText, Service } from './engine.mjs';
 import { encode } from './png.mjs';
 
 test('adapter reads CLI envelopes and distinguishes timeout, crash and usage failures',async t=>{
@@ -37,4 +37,12 @@ test('missing binary is a configuration error, not a suite of failing cases',asy
   const a={bin:'sh'};
   checkBinary(a);
   assert.ok(path.isAbsolute(a.bin));
+});
+
+test('service startup failures release the parent exit handler', { skip: process.platform !== 'linux' }, async () => {
+  const before = process.listenerCount('exit');
+  await assert.rejects(Service.start('/no-such-directory/browser', 4), { code: 'ENOENT' });
+  assert.equal(process.listenerCount('exit'), before);
+  await assert.rejects(Service.start('/bin/false', 4), /service stopped/);
+  assert.equal(process.listenerCount('exit'), before);
 });

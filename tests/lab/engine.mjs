@@ -48,17 +48,23 @@ export class Service {
     s.child=spawn(bin,['serve','--port',String(await freePort()),'--workers',String(workers),'--memory-mb','700','--connections',String(workers*2+16),'--queue',String(workers*4),'--timeout','120000','--allow-private-networks'],{detached:true,stdio:['ignore','ignore','pipe']});
     s.stop=()=>{try {process.kill(-s.child.pid,'SIGKILL');} catch {}};
     process.once('exit',s.stop);
+    const release=()=>process.off('exit',s.stop);
+    s.child.once('exit',release);
+    let timer;
     s.base=await new Promise((ok,no)=>{
       let text='';
-      setTimeout(()=>no(Error('the service said nothing for 20 s: '+text)),20000).unref();
-      s.child.once('error',no);
+      timer=setTimeout(()=>{
+        s.stop();
+        no(Error('the service said nothing for 20 s: '+text));
+      },20000).unref();
+      s.child.once('error',error=>{release(); no(error);});
       s.child.once('exit',c=>no(Error('the service stopped: '+c+' '+text)));
       s.child.stderr.on('data',d=>{
         if(text===null) return;                // the request log that follows is only drained
         const port=/"event":"listening","port":(\d+)/.exec(text+=d)?.[1];
         if(port) {text=null; ok('http://127.0.0.1:'+port);}
       });
-    });
+    }).finally(()=>clearTimeout(timer));
     return s;
   }
   async post(path,body) {

@@ -803,7 +803,7 @@ priv fn paint_inline_box(mut p: Painter, mut db: fonts.FontDb, v: View, f: u32, 
     let ts = text_style(v, fr.box)
     if !visible(ts) { return }
     let bx: view layout.LBox = v.tree.boxes[fr.box]
-    let rtl = ts.direction is .Rtl
+    let rtl = (ts.direction is .Rtl) != (ts.writing_mode is .SidewaysLr)
     let starts = if rtl { fr.ends } else { fr.starts }
     let ends = if rtl { fr.starts } else { fr.ends }
     let vertical = !(ts.writing_mode is .HorizontalTb)

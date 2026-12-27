@@ -127,14 +127,14 @@ test "inline paint and hit layering agree for containment radii and vertical fra
         (() => { const at=(id,x,y)=>{let r=document.getElementById(id).getBoundingClientRect();return document.elementFromPoint(r.x+x,r.y+y).id}; return [at('transform',20,10),at('contain',20,10),at('radius',95,5),at('vertical',20,20)].join() })()
         """)?
     // Static inline transform stays under its positioned cover; paint containment
-    // creates a context, so its z-index:2 child is over z-index:1 sibling.
-    // The top-left 200px 0 radius is scaled with the 20px top-right neighbour,
+    // creates a context, so the z-index:1 sibling covers even the z-index:2 child.
+    // The top-left 200px 0 radius is square and leaves the top-right at 20px,
     // making (95,5) outside the red corner. Vertical fragments still paint/hit.
     assert hit == "\"cover1,cover2,radius,vertical\""
     let shot = p.screenshot(ShotOptions {})?
     // cover1, containing sibling cover, radius test point, and vertical inline respectively.
-    assert shot.px[(15 * shot.w + 20) * 4 + 1] == 255
-    assert shot.px[(50 * shot.w + 20) * 4 + 1] == 255
-    assert shot.px[(75 * shot.w + 95) * 4 + 1] == 255
-    assert shot.px[(185 * shot.w + 70) * 4] == 255
+    assert shot.px[(15 * shot.w + 20) * 4 + 1] == 255 && shot.px[(15 * shot.w + 20) * 4] == 0
+    assert shot.px[(50 * shot.w + 20) * 4 + 1] == 255 && shot.px[(50 * shot.w + 20) * 4] == 0
+    assert shot.px[(75 * shot.w + 95) * 4 + 1] == 255 && shot.px[(75 * shot.w + 95) * 4] == 0
+    assert shot.px[(185 * shot.w + 70) * 4] == 255 && shot.px[(185 * shot.w + 70) * 4 + 1] == 0
 }

@@ -77,6 +77,13 @@ jobs:
           node "$GITHUB_WORKSPACE/tests/smoke/smoke.mjs" "$browser" --js
           node "$GITHUB_WORKSPACE/packaging/font-smoke.mjs" "$browser"
 
+      - name: Custom certificate authorities
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix tests/cdp --ignore-scripts --no-audit --no-fund
+          node tests/cdp/ca-file.mjs "$HOME/.local/bin/blood-browser"
+
       - name: Native WebDriver integration
         shell: bash
         run: |

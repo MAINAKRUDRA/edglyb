@@ -2,6 +2,9 @@
 // ends TLS itself. Everything else that is wrong with a certificate is still refused.
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -43,11 +46,19 @@ try {
   assert.equal(read.status,0,read.err);
   assert.match(read.out,/<html/i);
   assert.equal((await run('html',at('good'))).status,4);
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'ca-file-'));
+  try {
+    const file=path.join(tmp,'page.pdf');
+    const pdf=await run('--headless','--ca-file',caFile,'--print-to-pdf='+file,at('good'));
+    assert.equal(pdf.status,0,pdf.err);
+    assert.equal(fs.readFileSync(file).subarray(0,5).toString(),'%PDF-');
+    assert.equal((await run('--print-to-pdf='+file,'--ca-file='+caFile+'.missing',at('good'))).status,2);
+  } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
   const tlsProxyUrl=`https://127.0.0.1:${tlsProxy.address().port}`;
   assert.equal((await run('html',at('good'),'--proxy',tlsProxyUrl)).status,4);
   const proxied=await run('html',at('good'),'--proxy',tlsProxyUrl,'--ca-file',caFile);
   assert.equal(proxied.status,0,proxied.err);
   assert.match(proxied.out,/<html/i);
   for(const wrong of [caFile+'.none',exe]) assert.equal((await run('serve','--cdp','--port=0','--ca-file',wrong)).status,2);
-  console.log('certificate authority from a file: pages, fetch, proxy and command line passed');
+  console.log('certificate authority from a file: pages, fetch, proxy, PDF and command line passed');
 } finally { proxy.close(); tlsProxy.close(); await site.close(); }

@@ -267,6 +267,7 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
     let header = true
     let flag = "--print-to-pdf="
     let urls: Vec<str> = []
+    let files: Vec<str> = []
     let options = true
     let i: u64 = 0
     while i < args.len() {
@@ -275,6 +276,13 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
         if !a.starts_with("-") { urls.push(a); continue }
         if !options { continue }
         if a == "--" { options = false; continue }
+        // Preserve both spellings and all occurrences for the one-shot page.
+        if a.starts_with("--ca-file=") { files.push(a); continue }
+        if a == "--ca-file" {
+            if i < args.len() { files.push("--ca-file=${args[i]}"); i += 1 }
+            else { files.push("--ca-file=") }
+            continue
+        }
         // Do not treat a launcher's next argument as either a URL or a switch.
         if launch_takes_value(a) {
             if i < args.len() { i += 1 }
@@ -289,6 +297,7 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
     }
     let .Some(path) = output else { return .None }
     let out: Vec<str> = ["pdf", "-o", path]
+    for file in files { out.push(file.clone()) }
     for url in urls { out.push(url.clone()) }
     if header { out.push("--header-footer") }
     out.push("--print-background")

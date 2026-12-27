@@ -1,5 +1,6 @@
 // Scripts as a Playwright user writes them: see cases-puppeteer.mjs.
 import fs from 'node:fs';
+import { serve } from './server.mjs';
 export const cases = [];
 const t = (name, fn, opts = {}) => cases.push({ name, fn, ...opts });
 const size = b => [b.readUInt32BE(16), b.readUInt32BE(20)];
@@ -239,6 +240,67 @@ t('cookies from fetch and XMLHttpRequest reach the context', async ({ context, p
 });
 t('several contexts and pages', async ({ browser, context, page, base, eq }) => { const c = await browser.newContext(); const p = await c.newPage(); await Promise.all([page.goto(base + '/'), p.goto(base + '/second')]); eq([await page.title(), await p.title()], ['Home', 'Second']); const q = await context.newPage(); eq(context.pages().length, 2); await q.close(); eq(context.pages().length, 1); await c.close(); });
 t('localStorage is shared in a context', async ({ page, context, base, eq }) => { await page.goto(base + '/'); await page.evaluate(() => localStorage.setItem('s', '1')); const p = await context.newPage(); await p.goto(base + '/second'); eq(await p.evaluate(() => localStorage.getItem('s')), '1'); });
+t('localStorage changes notify other same-context tabs without echo or cross-context leakage', async ({ browser, page, context, base, eq }) => {
+  await page.goto(base + '/');
+  const peer = await context.newPage();
+  await peer.goto(base + '/second');
+  const isolated = await browser.newContext();
+  const outsider = await isolated.newPage();
+  try {
+    await outsider.goto(base + '/');
+    for (const p of [page, peer, outsider]) {
+      await p.evaluate(() => { window.storageLog = []; addEventListener('storage', e => storageLog.push([e.key, e.oldValue, e.newValue, e.url, e.storageArea === localStorage])); });
+    }
+    const sourceURL = peer.url();
+    await peer.evaluate(() => localStorage.setItem('issue-290', 'one'));
+    await page.waitForFunction(() => storageLog.length === 1);
+    eq(await page.evaluate(() => [storageLog, localStorage.getItem('issue-290')]), [[['issue-290', null, 'one', sourceURL, true]], 'one']);
+    await peer.evaluate(() => { localStorage.removeItem('issue-290'); localStorage.setItem('clear-me', 'yes'); localStorage.clear(); localStorage.setItem('same', 'v'); localStorage.setItem('same', 'v'); });
+    await page.waitForFunction(() => storageLog.length === 5);
+    eq(await page.evaluate(() => storageLog), [
+      ['issue-290', null, 'one', sourceURL, true],
+      ['issue-290', 'one', null, sourceURL, true],
+      ['clear-me', null, 'yes', sourceURL, true],
+      [null, null, null, sourceURL, true],
+      ['same', null, 'v', sourceURL, true],
+    ]);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    eq(await page.evaluate(() => storageLog.length), 5);
+    eq(await peer.evaluate(() => storageLog), []);
+    eq(await outsider.evaluate(() => [localStorage.getItem('issue-290'), storageLog]), [null, []]);
+  } finally { await isolated.close(); }
+});
+t('localStorage changes reach same-origin frames and popups only once', async ({ page, context, base, eq }) => {
+  // Stay on one site while changing the port, so the child and the source
+  // use the same storage partition even with third-party partitioning.
+  const second = await serve();
+  try {
+    const other = second.base;
+    await page.goto(base + '/');
+    await page.setContent(`<iframe src="${other}/frame-a"></iframe>`);
+    const child = page.frame({ url: other + '/frame-a' });
+    const source = await context.newPage();
+    await source.goto(other + '/second');
+    const opener = await context.newPage();
+    await opener.goto(other + '/');
+    const [popup] = await Promise.all([opener.waitForEvent('popup'), opener.evaluate(() => { window.open('/second'); })]);
+    await popup.waitForLoadState();
+    for (const p of [page, child, source, opener, popup]) {
+      await p.evaluate(() => {
+        window.storageLog = [];
+        addEventListener('storage', e => storageLog.push([e.key, e.newValue, e.url, e.storageArea === localStorage]));
+      });
+    }
+    await source.evaluate(() => { localStorage.setItem('shared', 'hello'); sessionStorage.setItem('private', 'hidden'); });
+    for (const p of [child, opener, popup]) {
+      await p.waitForFunction(() => storageLog.length > 0);
+      eq(await p.evaluate(() => [storageLog, localStorage.shared, sessionStorage.getItem('private')]),
+         [[['shared', 'hello', source.url(), true]], 'hello', null]);
+    }
+    eq(await page.evaluate(() => [storageLog, localStorage.getItem('shared')]), [[], null]);
+    eq(await source.evaluate(() => storageLog), []);
+  } finally { second.close(); }
+});
 t('a request through the context', async ({ context, page, base, eq }) => { await page.goto(base + '/set-cookie'); const r = await context.request.get(base + '/api/echo'); eq((await r.json()).headers.cookie.includes('a=1'), true); });
 
 // Events

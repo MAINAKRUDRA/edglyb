@@ -971,6 +971,13 @@ priv fn serve_profile(move cfg: CdpConfig, profile:str) -> u8 needs { std.sys.Ho
     prime_pool(mut f)
     if f.cfg.pipe {
         let win_mcp = std.os.target() is .Windows && f.cfg.tool_policy.enabled
+        // Windows only has the stdio bridge for MCP. The Chromium-style
+        // inherited CRT fd 3/4 debugging pipe is not portable through the
+        // native spawn runtime, so reject it rather than write to an invalid handle.
+        if std.os.target() is .Windows && !f.cfg.tool_policy.enabled {
+            std.sys.Stdio.eprintln("blood-browser: --remote-debugging-pipe is unsupported on Windows; use --remote-debugging-port")
+            fail std.os.Errno { code: std.os.ENOSYS }
+        }
         let fd: i32 = if f.cfg.tool_policy.enabled { 0 } else { 3 }
         let p = new_peer(fd, 16)
         if win_mcp { p.pipe_input = false }

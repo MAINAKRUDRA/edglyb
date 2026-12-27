@@ -329,3 +329,36 @@ t('Content Security Policy: scripts, eval, styles, requests, sockets, and the ev
   eq([...new Set(await page.evaluate(() => told))].sort(), ['connect-src url', 'script-src eval', 'script-src-elem inline', 'style-src-attr inline']);
 });
 t('bypassCSP', async ({ browser, base, eq }) => { const c = await browser.newContext({ bypassCSP: true }); const p = await c.newPage(); await p.goto(base + '/csp'); eq(await p.evaluate(() => [window.a, getComputedStyle(document.querySelector('p')).color]), [1, 'rgb(255, 0, 0)']); await c.close(); });
+t('click preserves a focus handler text selection', async ({ page, eq }) => {
+  await page.setContent('<input id=i value=12 onfocus="this.select()">');
+  await page.click('#i');
+  eq(await page.evaluate(() => [i.selectionStart, i.selectionEnd]), [0, 2]);
+  await page.keyboard.type('7');
+  eq(await page.inputValue('#i'), '7');
+});
+t('focus selection is a drag anchor and explicit identical ranges count', async ({ page, eq }) => {
+  await page.setContent('<input id=i value=abcdef onfocus="this.setSelectionRange(0, 2)">');
+  const box = await page.locator('#i').boundingBox();
+  await page.mouse.move(box.x + 5, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width - 5, box.y + box.height / 2);
+  await page.mouse.up();
+  eq(await page.evaluate(() => [i.selectionStart, i.selectionEnd]), [0, 6]);
+  await page.setContent('<input id=i value=abcdef onfocus="this.setSelectionRange(2, 5)">');
+  const left = await page.locator('#i').boundingBox();
+  await page.mouse.move(left.x + left.width * 0.58, left.y + left.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(left.x + left.width * 0.08, left.y + left.height / 2);
+  await page.mouse.up();
+  eq(await page.evaluate(() => [i.selectionStart, i.selectionEnd]), [1, 5]);
+  await page.setContent('<button id=b>blur</button><input id=i value=12 onfocus="this.select()">');
+  await page.click('#i'); await page.click('#b'); await page.click('#i');
+  eq(await page.evaluate(() => [i.selectionStart, i.selectionEnd]), [0, 2]);
+});
+t('focus select preserves email and number input actions', async ({ page, eq }) => {
+  await page.setContent('<input id=e type=email value=a@b.c onfocus="this.select()"><input id=n type=number value=12 onfocus="this.select()">');
+  await page.click('#e'); await page.keyboard.type('z');
+  eq(await page.inputValue('#e'), 'z');
+  await page.click('#n'); await page.keyboard.type('7');
+  eq(await page.inputValue('#n'), '7');
+});

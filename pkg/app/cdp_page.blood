@@ -404,6 +404,10 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
             if !tabs[k].driver.held.is_empty() { held_calls(mut tabs[k], mut page) }
             if tabs[k].branch.playing && tabs[k].tools.seq == 0 { branch_next(mut tabs[k],mut page) }
             if tabs[k].tools.seq != 0 { tool_turn(mut tabs[k],mut page) }
+            // tool_send clears seq. It can therefore finish the final replay
+            // step after the earlier branch_next check. Advance it before
+            // this pass computes an idle wait, including quiet pages.
+            if tabs[k].branch.playing && tabs[k].tools.seq == 0 { branch_next(mut tabs[k],mut page) }
             if tabs[k].closing {
                 tabs[k].closing = false
                 if tabs[k].leaving(mut page, page.top) { tabs[k].tell_front("{\"op\":\"close\"}") }

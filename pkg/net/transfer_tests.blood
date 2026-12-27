@@ -25,3 +25,34 @@ test "tap copies no bytes of reads that were never a request" {
     h.observe_local(.Done {id:font,bytes:[1,2,3]})
     assert h.tap.notes[0] is .Done {bytes,..} && bytes.is_empty()
 }
+
+test "tap starts capturing an announced request after bodies turn on" {
+    let h = Handle.offline()?
+    defer h.close()
+    h.tap.mode = .Watch
+    let req = h.start(Request {url:"https://a.test/late"})
+    h.tap.notes = []
+    h.tap.bodies = true
+    h.capture(req)
+    h.observe_local(.Data {id:req,bytes:[1,2]})
+    h.observe_local(.Done {id:req,bytes:[3]})
+    assert h.tap.notes.len() == 2
+    assert h.tap.notes[0] is .Data {bytes,..} && bytes == [1,2]
+    assert h.tap.notes[1] is .Done {bytes,..} && bytes == [3]
+}
+
+test "tap capture does not retain an unannounced internal read" {
+    let h = Handle.offline()?
+    defer h.close()
+    h.tap.mode = .Watch
+    h.tap.bodies = true
+    let announced = h.start(Request {url:"https://a.test/announced"})
+    let internal = h.fresh_id()
+    h.tap.notes = []
+    h.capture(announced)
+    h.observe_local(.Done {id:internal,bytes:[9,9]})
+    h.observe_local(.Done {id:announced,bytes:[1]})
+    assert h.tap.notes.len() == 2
+    assert h.tap.notes[0] is .Done {bytes,..} && bytes.is_empty()
+    assert h.tap.notes[1] is .Done {bytes,..} && bytes == [1]
+}

@@ -47,7 +47,7 @@ priv fn tool_enter(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
     if c.tools.name is "goto" | "search" { branch_begin(mut c,mut p) }
 }
 
-priv fn tool_send(mut c:Cdp,mut p:web.Page,result:ToolResult) {
+priv fn tool_send(mut c:Cdp,result:ToolResult) {
     if c.branch.playing { branch_stepped(mut c,result) }
     else {
         branch_record(mut c,result)
@@ -55,14 +55,11 @@ priv fn tool_send(mut c:Cdp,mut p:web.Page,result:ToolResult) {
     }
     c.tools.seq = 0
     c.tools.message = .Null
-    // Replay advances between tool turns. Keep the outer controller from
-    // sleeping on a quiet page after a completed step (including the last).
-    if c.branch.playing { p.host.tools.wake = std.perf.now_ns() }
 }
 
 priv fn tool_turn(mut c:Cdp,mut p:web.Page) needs { std.tasks.Tasks } {
     let now = std.perf.now_ns()
-    if now >= c.tools.deadline { tool_release(mut c,mut p); tool_send(mut c,mut p,tool_bad("Timed out. Check tree, frame and selector, or increase timeoutMs.")); return }
+    if now >= c.tools.deadline { tool_release(mut c,mut p); tool_send(mut c,tool_bad("Timed out. Check tree, frame and selector, or increase timeoutMs.")); return }
     if now < c.tools.ready { return }
     let old = p.host.deadline
     p.host.deadline = c.tools.deadline
@@ -84,9 +81,9 @@ priv fn tool_turn(mut c:Cdp,mut p:web.Page) needs { std.tasks.Tasks } {
             let help = if e.code is "no such element" | "stale element reference" | "no such frame" | "element not interactable" | "element click intercepted" | "invalid selector" {
                 ". Inspect tree for a fresh visible ref or use wait."
             } else { "" }
-            tool_send(mut c,mut p,tool_bad("${e.message}$help"))
+            tool_send(mut c,tool_bad("${e.message}$help"))
         }
-        .Ok(.Some(r)) => tool_send(mut c,mut p,r)
+        .Ok(.Some(r)) => tool_send(mut c,r)
         .Ok(.None) => {}
     }
 }

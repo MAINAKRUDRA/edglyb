@@ -11,6 +11,23 @@ test "page options and parallel URLs" {
     }
 }
 
+test "certificate files are read before the page is" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-ca")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let good = tmp.join("ca.pem")?
+        let empty = tmp.join("empty.pem")?
+        std.sys.Fs.write(good, b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")?
+        std.sys.Fs.write(empty, b"nothing")?
+        let b = batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", good.clone(), "--ca-file=$good"])?)?
+        assert b.job.ca_files == [good.clone(), good.clone()] && net_config(b.job)?.ca_files.len() == 2
+        let without: Option<Batch> = try batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", empty.clone()])?)
+        assert without is .None
+        let missing: Option<Batch> = try batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", "$good.none"])?)
+        assert missing is .None
+    }
+}
+
 test "cookie files" {
     let r = ApiRequest { job: Job {} }
     cookies_from(mut r, "a=b\n#HttpOnly_example.com\tTRUE\t/\tTRUE\t0\tx\ty")?

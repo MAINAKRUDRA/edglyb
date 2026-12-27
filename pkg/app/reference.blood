@@ -46,6 +46,7 @@ Browser control server, separate from the rendering API.
   --lang=TEXT  Language
   --proxy-server=URL  Proxy for page requests
   --proxy-bypass-list=HOSTS  Hosts that skip the proxy
+  --ca-file=FILE  Also trust the certificates in this PEM file (repeatable)
   --ignore-certificate-errors  Skip certificate verification
 """
 

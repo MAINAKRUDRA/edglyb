@@ -115,6 +115,8 @@ pub struct Job {
     pub no_proxy: Vec<str> = []
     pub host_rules: str = ""
     pub insecure: bool = false
+    /// PEM files whose certificates are trusted like the system's. Not a field of the HTTP API: they are read here.
+    pub ca_files: Vec<str> = []
     pub allow_private: bool = true
     pub allow_file: bool = true
     pub http2: bool = true

@@ -170,6 +170,9 @@ priv fn in_corners(h: Host, b: u32, w: f32, t: f32, x: f32, y: f32, edge: base.E
         let c = h.view.styles.pool[s].radius[i]
         xs[i] = std.f32.max(h.view.styles.resolve(c.x, w), 0.0)
         ys[i] = std.f32.max(h.view.styles.resolve(c.y, t), 0.0)
+        // CSS corners are pairs: one zero axis makes the whole corner square
+        // before the common overflow scale is calculated.
+        if xs[i] <= 0.0 || ys[i] <= 0.0 { xs[i] = 0.0; ys[i] = 0.0 }
     }
     // Those that exceed a side together all shrink by the same factor.
     let fit: f32 = 1.0
@@ -180,6 +183,8 @@ priv fn in_corners(h: Host, b: u32, w: f32, t: f32, x: f32, y: f32, edge: base.E
     for i in 0..4 {
         let rx = xs[i] * fit
         let ry = ys[i] * fit
+        // A radius pair is a corner only when both axes survive. This matches
+        // paint's `radii`, which clears the pair before fitting all corners.
         if rx <= 0.0 || ry <= 0.0 { continue }
         let dx = if i == 0 || i == 3 { rx - x } else { x - (w - rx) }
         let dy = if i < 2 { ry - y } else { y - (t - ry) }

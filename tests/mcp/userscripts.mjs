@@ -97,6 +97,32 @@ function browser(args = []) {
 }
 
 const script = (meta, body) => `// ==UserScript==\n${meta.map(m => `// ${m}`).join('\n')}\n// ==/UserScript==\n${body}`;
+// Check the refusal before any environment lookup. No secret is configured.
+for (const dependencies of [[], [`@require ${site}/lib.js`]]) {
+  const guard = browser();
+  try {
+    await guard.start;
+    await guard.ok('goto', {url: `${site}/c`});
+    const fill = () => guard.call('fill', {selector: '#field', secret: 'UNCONFIGURED_TEST_NAME'});
+    assert.match((await fill()).text, /Grant that environment name/);
+    const installed = await guard.ok('userscripts', {action: 'add',
+      source: script(['@name Guard', '@match http://127.0.0.1/*', ...dependencies], 'void 0;')});
+    const id = installed.match(/^Installed (u[0-9a-f]{8}) /)?.[1];
+    assert.ok(id, installed);
+    const refused = async () => {
+      const reply = await fill();
+      assert.equal(reply.failed, true);
+      assert.match(reply.text, /Secret entry is disabled after adding a userscript/);
+    };
+    await refused();
+    await guard.ok('userscripts', {action: 'remove', id});
+    await refused();
+    await guard.ok('tabs', {action: 'open'});
+    await guard.ok('goto', {url: `${site}/a`});
+    await refused();
+  } finally { guard.child.kill(); }
+}
+console.log('secret entry refused across script removal and new tabs, with and without @require');
 const b = browser();
 try {
   await b.start;

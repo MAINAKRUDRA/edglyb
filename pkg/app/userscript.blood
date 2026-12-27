@@ -408,6 +408,8 @@ priv fn userscript_tool(mut f: Front, c: u64, action: str, args: std.json.Value,
         if f.contexts[c].userscripts.len() >= USERSCRIPT_LIMIT { return .Some(tool_bad("At most 32 userscripts per browser. Remove one first.")) }
         let (u, why) = read_userscript(j_str(args, "source"), "u${lower_ascii(hex_id()[..8])}")
         if why != "" { return .Some(tool_bad(why)) }
+        // Reserve before fetching dependencies so a pending installation is covered too.
+        f.contexts[c].agent_script_used = true
         if u.source == "" { draft = std.json.encode<Userscript>(u); return .None }
         let line = userscript_line(u)
         f.contexts[c].userscripts.push(move u)

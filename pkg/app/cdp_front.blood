@@ -50,6 +50,8 @@ priv struct Context {
     databases: Vec<web.DatabaseImage> = []
     /// `localStorage`, by origin, as the pages last told it.
     storage: Map<str, str>
+    /// Removing an agent script cannot undo code already running in a tab.
+    agent_script_used: bool = false
     /// Added through the MCP userscripts tool, and the values each stored, as a JSON object, by id.
     userscripts: Vec<Userscript> = []
     userscript_values: Map<str, str> = Map.new()

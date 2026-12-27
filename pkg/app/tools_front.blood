@@ -197,6 +197,10 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
     }
     let credential = ""
     if name == "fill" && j_has(args,"secret") {
+        let c = find_context(f,ctx) ?? return .Some(tool_bad("Browser closed. Open a new one."))
+        if f.contexts[c].agent_script_used {
+            return .Some(tool_bad("Secret entry is disabled after adding a userscript. Start a clean session."))
+        }
         let secret = j_str(args,"secret")
         let current = origin_of(f.targets[t].url)
         // Names are always public identifiers, never a source selector.

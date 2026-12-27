@@ -75,7 +75,9 @@ the same rules, with Tampermonkey's `#sha256=` check. Popups get the
 scripts of their opener's browser. `remove` stops a script on pages loaded
 later and drops its values. `--userscript FILE` adds one to every browser
 for the life of the server; `serve --cdp` takes it too. Once a secret is
-used, `add` is refused like `evaluate`.
+used, `add` is refused like `evaluate`. Once the browser accepts a script
+through `add`, secret entry is disabled across its tabs, including while
+dependencies load and after removal. Start a clean session to use a secret.
 `search` navigates to DuckDuckGo by default. Choose a search URL prefix
 ending in the query assignment with `--search-url`. Queries go to that
 provider. The tests use a local search endpoint, not a live provider.

@@ -390,16 +390,24 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
     let script = io.jobs[ji].req.dest == .Fetch || io.jobs[ji].req.dest == .Xhr
     let exposed = if io.jobs[ji].cors { header_all(headers, "access-control-expose-headers") } else { "" }
     let every = header_has(exposed,"*") && io.jobs[ji].req.credentials != .Include
+    let hidden: Vec<net.Header> = []
     for h in headers {
-        // Scripts never see cookies, and under CORS only what the server exposes.
-        if script && (h.name == "set-cookie" || h.name == "set-cookie2") { continue }
-        if io.jobs[ji].cors && !every && !cors_safe_response(h.name) && !header_has(exposed, h.name) { continue }
+        // The observer needs the effective fields even on a cache hit, where there is no wire head.
+        if (script && (h.name == "set-cookie" || h.name == "set-cookie2")) ||
+            (io.jobs[ji].cors && !every && !cors_safe_response(h.name) && !header_has(exposed, h.name)) {
+            if io.jobs[ji].req.inspect { hidden.push(h.clone()) }
+            continue
+        }
         list.push(net.Header { name: h.name.clone(), value: h.value.clone() })
     }
     let wire: Option<WireHeaders> = .None
     if io.jobs[ji].req.inspect && protocol != "cache" {
         let sent = io.sent_headers(ji, protocol)
         let revalidated = !io.jobs[ji].validation_protocol.is_empty()
+        // The cache merges a 304 into the effective head without retaining its cookies.
+        if revalidated {
+            for h in io.jobs[ji].validation_headers { if h.name == "set-cookie" { hidden.push(h.clone()) } }
+        }
         let peer: Vec<PeerInfo> = []
         let ci = io.jobs[ji].conn
         if ci < io.conns.len() && !io.conns[ci].inner.is_empty() {
@@ -422,7 +430,7 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
         })
     }
     io.emit(.Head { id: io.jobs[ji].id, head: net.Head {
-        timing: move timing, wire: move wire, status, status_text: net.own(reason), url: io.jobs[ji].url.text.clone(), redirected: io.jobs[ji].hops > 0
+        timing: move timing, wire: move wire, hidden_headers: move hidden, status, status_text: net.own(reason), url: io.jobs[ji].url.text.clone(), redirected: io.jobs[ji].hops > 0
         headers: move list, protocol: net.own(protocol), opaque: io.job_opaque(ji), cors:io.jobs[ji].cors, cookies: io.jobs[ji].cookies
         corp_blocked: io.job_opaque(ji) && corp_blocks(headers, io.jobs[ji].url, io.jobs[ji].rel)
     } })

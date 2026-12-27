@@ -52,10 +52,11 @@ test "the wire observer sees raw fields while fetch only receives allowed fields
     let tx = h.rx.sink()
     let id = h.fresh_id()
     let head = gate_head("http://x/")
+    head.hidden_headers = [Header { name: "set-cookie", value: "a=b" }]
     head.wire = .Some(WireHeaders { sent: [], received: [Header { name: "set-cookie", value: "a=b" }] })
     let _ = tx.send(.Head { id, head: move head })
-    assert h.next(0) is .Some(.Head { head: visible, .. }) && visible.wire.is_none() && visible.headers.is_empty()
-    assert h.tap.notes[0] is .Head { head: logged, .. } && logged.wire.is_some()
+    assert h.next(0) is .Some(.Head { head: visible, .. }) && visible.wire.is_none() && visible.headers.is_empty() && visible.hidden_headers.is_empty()
+    assert h.tap.notes[0] is .Head { head: logged, .. } && logged.wire.is_some() && logged.hidden_headers.len() == 1
     tx.release()
     h.close()
 }

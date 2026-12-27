@@ -126,6 +126,9 @@ priv fn download_data(mut c: Cdp, mut p: web.Page, id: u64, bytes: [u8], last: b
     // (TLS or connection error). Publish the start before canceling, or
     // the front sees an unknown id and silently loses the terminal event.
     if !d.announced { c.begin_download(d.guid, d.url, safe_name(d.name)) }
+    // Downloads consume Data and Done before the ordinary response recorder.
+    // Record the assembled body once, including empty attachment responses.
+    if !failed { tape_put_bytes(mut c, mut p, id, .None, d.body.view_of()) }
     if failed { c.tell_front("{\"op\":\"downloaded\",\"guid\":\"${d.guid}\",\"failed\":true}") } else { c.end_download(d.guid, d.body) }
     if c.downloads.is_empty() { net_modes(mut c, mut p) }
     true

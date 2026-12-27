@@ -155,6 +155,8 @@ pub struct Head {
     /// never the page. A vector keeps the ordinary response small.
     pub hop: Vec<Request> = []
     pub wire: Option<WireHeaders> = .None
+    /// Effective response fields withheld from scripts. Only the observer receives them.
+    pub hidden_headers: Vec<Header> = []
     pub status: u16
     pub status_text: str
     /// After redirects.
@@ -422,6 +424,7 @@ pub fn Handle.next(mut h: Handle, timeout_ns: u64) -> Option<Event> {
             .Head { id, head } => {
                 let clean = head.clone()
                 clean.wire = .None
+                clean.hidden_headers = []
                 return .Some(.Head { id, head: move clean })
             }
             other => return .Some(move other)

@@ -8,6 +8,8 @@ import {createInterface} from 'node:readline';
 const bin = resolve(process.argv[2]);
 const hits = {};
 let cart = 0;
+let attachmentPosts = 0;
+let apiHits = 0;
 const shop = `<!doctype html><title>Shop</title>
 <button id=add>Add</button><p id=out>0</p>
 <script>
@@ -32,6 +34,20 @@ const server = createServer((req, res) => {
     cart += 1;
     res.writeHead(200, {'Content-Type': 'application/json'});
     res.end(JSON.stringify({count: cart}));
+  } else if (key === 'GET /login') {
+    res.writeHead(200, {'Content-Type': 'text/html'});
+    res.end(`<!doctype html><title>Login</title><button id=login>Login</button><script>login.onclick=()=>fetch('/session',{method:'POST'}).then(()=>{document.body.dataset.logged=document.cookie})</script>`);
+  } else if (key === 'POST /session') {
+    res.writeHead(200, {'Content-Type': 'text/plain', 'Set-Cookie': 'login=ok; Path=/'});
+    res.end('logged');
+  } else if (key === 'GET /attachment') {
+    res.writeHead(200, {'Content-Type': 'text/html'});
+    res.end(`<!doctype html><title>Attachment</title><form method=post action=/attachment><button id=send name=once value=1>Send</button></form>`);
+  } else if (key === 'POST /attachment') {
+    attachmentPosts += 1;
+    res.writeHead(200, {'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename=proof.bin'});
+    res.write('chunk-one-');
+    res.end(`chunk-two-${attachmentPosts}`);
   } else {
     res.writeHead(404);
     res.end('missing');
@@ -39,6 +55,15 @@ const server = createServer((req, res) => {
 });
 await new Promise(ok => server.listen(0, '127.0.0.1', ok));
 const site = `http://127.0.0.1:${server.address().port}`;
+const api = createServer((req, res) => {
+  apiHits++;
+  res.writeHead(200, {'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': site,
+    'Access-Control-Allow-Credentials': 'true', 'Access-Control-Expose-Headers': 'x-visible',
+    'X-Visible': 'yes', 'X-Secret': 'hidden', 'Set-Cookie': 'api=hidden; Path=/'});
+  res.end('cors-body');
+});
+await new Promise(ok => api.listen(0, '127.0.0.1', ok));
+const apiSite = `http://127.0.0.1:${api.address().port}`;
 
 const child = spawn(bin, ['mcp', '--allow-private-networks'], {stdio: ['pipe', 'pipe', 'inherit']});
 const waiting = new Map();
@@ -177,6 +202,46 @@ GM_xmlhttpRequest({method: 'POST', url: '${site}/gm', data: 'update',
   assert.match(removed.text, /goto or search/);
   console.log('branches: script changes invalidate checkpoints and GM POST replays once passed');
 
+  // Tape keeps internal Set-Cookie for the fork jar while answer_with applies
+  // the normal CORS/header filter before replayed page code can observe it.
+  await ok('goto', {url: `${site}/login`});
+  await ok('click', {selector: '#login'});
+  const logged = "(document.body.dataset.logged ?? '').split('; ').includes('login=ok')";
+  assert.equal(await until(logged, true), true, 'the login POST finished');
+  assert.equal(hits['POST /session'], 1);
+  const loginFork = await ok('branches', {action: 'fork', count: 1});
+  const loginForkId = loginFork.match(/^- ([0-9A-F]{32})$/m)[1];
+  await switchTo(loginForkId);
+  assert.equal(await until("document.cookie.split('; ').includes('login=ok')", true), true, 'replay applies recorded login cookie');
+  assert.equal(hits['POST /session'], 1, 'login POST is not repeated');
+  await ok('branches', {action: 'keep'});
+
+  await ok('goto', {url: `${site}/login`});
+  await ok('evaluate', {expression: `fetch(${JSON.stringify(apiSite + '/cors')}, {credentials:'include'}).then(async r => { document.body.dataset.cors = r.status + ':' + r.headers.get('x-visible') + ':' + r.headers.get('x-secret') + ':' + r.headers.get('set-cookie') + ':' + await r.text() })`});
+  assert.equal(await until('document.body.dataset.cors ?? null', '200:yes:null:null:cors-body'), '200:yes:null:null:cors-body');
+  assert.equal(apiHits, 1);
+  const corsFork = await ok('branches', {action: 'fork', count: 1});
+  const corsForkId = corsFork.match(/^- ([0-9A-F]{32})$/m)[1];
+  await switchTo(corsForkId);
+  assert.equal(await until('document.body.dataset.cors ?? null', '200:yes:null:null:cors-body'), '200:yes:null:null:cors-body', 'CORS replay filters protected headers');
+  assert.equal(apiHits, 1, 'CORS replay must use tape');
+  await ok('branches', {action: 'keep'});
+  console.log('branches: login cookies and CORS-filtered replay passed');
+
+  // An attachment response is consumed by download handling, but every streamed
+  // chunk must still be retained for replay so a form POST is sent exactly once.
+  await ok('goto', {url: `${site}/attachment`});
+  await ok('click', {selector: '#send'});
+  assert.equal(await value('document.title'), 'Attachment');
+  assert.equal(attachmentPosts, 1);
+  const attachmentFork = await ok('branches', {action: 'fork', count: 1});
+  const attachmentForkId = attachmentFork.match(/^- ([0-9A-F]{32})$/m)[1];
+  await switchTo(attachmentForkId);
+  assert.equal(await value('document.title'), 'Attachment');
+  assert.equal(attachmentPosts, 1, 'attachment POST must not be submitted during fork replay');
+  await ok('branches', {action: 'keep'});
+  console.log('branches: streamed attachment POST replays once passed');
+
   // A cookie clear cannot be silently omitted by a fork replay.
   await ok('goto', {url: `${site}/shop`});
   await ok('cookies', {action: 'clear'});
@@ -204,4 +269,5 @@ GM_xmlhttpRequest({method: 'POST', url: '${site}/gm', data: 'update',
 } finally {
   child.kill();
   server.close();
+  api.close();
 }

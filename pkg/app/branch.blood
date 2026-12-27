@@ -65,6 +65,7 @@ priv fn tape_pick(tape: [TapeEntry], key: str, path: str) -> Option<u64> {
 
 priv fn tape_add(mut b: BranchPage, move e: TapeEntry) {
     let size = e.body.len() + 512
+    for h in e.headers { size += h.name.len() + h.value.len() }
     if b.full || b.tape.len() >= TAPE_ENTRIES || b.tape_bytes + size > TAPE_BYTES { b.full = true; return }
     b.tape_bytes += size
     b.tape.push(move e)
@@ -79,6 +80,10 @@ priv fn tape_record(mut c: Cdp, mut p: web.Page, move e: TapeEntry) {
 
 /// Keep what request `raw` got: the redirect `hop`, or its whole response.
 priv fn tape_put(mut c: Cdp, mut p: web.Page, raw: u64, hop: Option<net.Head>) {
+    tape_put_bytes(mut c, mut p, raw, hop, [])
+}
+
+priv fn tape_put_bytes(mut c: Cdp, mut p: web.Page, raw: u64, hop: Option<net.Head>, download: [u8]) {
     if !c.branch.recording || c.branch.full || c.branch.served.contains(raw) { return }
     let entry: Option<TapeEntry> = .None
     if c.net.reqs.get_view(raw) is .Some(rec) {
@@ -87,7 +92,9 @@ priv fn tape_put(mut c: Cdp, mut p: web.Page, raw: u64, hop: Option<net.Head>) {
         if head is .Some(h) && web_url && !(rec.req.dest is .WebSocket) {
             let headers: Vec<net.Header> = []
             for x in h.headers { if !(x.name is "content-encoding" | "content-length" | "transfer-encoding") { headers.push(x.clone()) } }
-            let body: Vec<u8> = if hop.is_some() { [] } else { std.slice.to_vec(rec.body.view_of()) }
+            // Replay sets cookies and rechecks access before filtering the head for the page.
+            for x in h.hidden_headers { if !(x.name is "content-encoding" | "content-length" | "transfer-encoding") { headers.push(x.clone()) } }
+            let body: Vec<u8> = if hop.is_some() { [] } else if !download.is_empty() { std.slice.to_vec(download) } else { std.slice.to_vec(rec.body.view_of()) }
             entry = .Some(TapeEntry { key: tape_key(rec.req.method, rec.req.url, rec.req.body), path: tape_path(rec.req.method, rec.req.url),
                 status: h.status, text: h.status_text.clone(), headers, body })
         }

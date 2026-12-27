@@ -157,3 +157,22 @@ test "gesture notification reaches ancestors and same-origin descendants, consum
     assert !source_user_active(p.host, 0) && !source_user_active(p.host, 1) && !source_user_active(p.host, 2)
     assert frame_view(p.host, 1).ever_active && frame_view(p.host, 2).ever_active
 }
+
+test "a click reaches same-origin siblings but not opaque siblings or a separate window" {
+    let p = sandbox_page("<iframe srcdoc='<p>a'></iframe><iframe srcdoc='<p>b'></iframe><iframe sandbox='allow-scripts' srcdoc='<p>c'></iframe>")?
+    defer p.close()
+    assert p.host.documents() == 4
+    let size = p.host.view.size
+    let popup = open_top(mut p.host, true, "", size)
+    p.host.enter(1)
+    p.user_gesture()
+    assert source_user_active(p.host, 0) && source_user_active(p.host, 2)
+    assert !source_user_active(p.host, 3) && !source_user_active(p.host, popup)
+    p.host.enter(2)
+    assert take_activation(mut p.host)
+    assert !source_user_active(p.host, 1)
+    p.host.enter(3)
+    p.user_gesture()
+    assert source_user_active(p.host, 0) && source_user_active(p.host, 3)
+    assert !source_user_active(p.host, 1) && !source_user_active(p.host, 2)
+}

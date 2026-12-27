@@ -409,11 +409,15 @@ pub fn user_text(mut rt: js.Runtime, text: str) {
 priv fn activate(mut h: Host) {
     let at = h.at
     let stamp = now()
-    // Notify this document, its ancestors, and its same-origin descendants.
-    // An opaque child does not gain activation from a click above it.
+    // Notify ancestors and same-origin documents in this window, including
+    // sibling frames. Distinct opaque origins never match via the string "null".
+    let top = frame_top(h, at)
+    let principal = frame_principal(h, at)
+    let origin = frame_origin(h, at)
     for doc in 0..h.documents() {
-        if frame_view(h, doc).retired { continue }
-        if doc == at || nested_within(h, at, doc) || (nested_within(h, doc, at) && frame_access(h, at, doc)) {
+        if frame_view(h, doc).retired || frame_top(h, doc) != top { continue }
+        if doc == at || nested_within(h, at, doc) || frame_principal(h, doc) == principal ||
+            (origin != "null" && frame_origin(h, doc) == origin) {
             h.view_at(doc) { v => { v.activated = stamp; v.ever_active = true } }
         }
     }

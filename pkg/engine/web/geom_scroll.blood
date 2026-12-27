@@ -70,6 +70,7 @@ pub fn scroll_offset(h: Host, s: Scroller) -> base.Point {
 }
 /// Scroll to an offset, kept inside the content. A `scroll` event follows in the next frame.
 pub fn scroll_to(mut h: Host, s: Scroller, to: base.Point) -> bool {
+    if s is .Viewport { h.view.scroll_pending = .None }
     let p = within_range(h, s, base.Point { x: if to.x.is_finite() { to.x } else { 0.0 }, y: if to.y.is_finite() { to.y } else { 0.0 } })
     let x = p.x
     let y = p.y
@@ -98,6 +99,7 @@ pub fn scroll_to(mut h: Host, s: Scroller, to: base.Point) -> bool {
 pub fn restore_scroll(mut h: Host) {
     put_back(mut h)
     snap_again(mut h)
+    if h.view.scroll_pending is .Some(to) { apply_reload_scroll(mut h, to) }
 }
 priv fn put_back(mut h: Host) {
     h.cssom.moves += 1
@@ -120,7 +122,7 @@ priv fn put_back(mut h: Host) {
             h.cssom.scrolls.remove((doc, m.0))
             continue
         }
-        let _ = input_line(mut h, n, .None)
+        measure_control_scroll(mut h, n)
         let p = within_range(h, .Box(n), m.1)
         h.cssom.scrolls.insert((doc, m.0), p)
         let b = h.view.tree.of_node[n.ix]
@@ -137,15 +139,15 @@ priv fn scroller_of(mut h: Host, n: base.NodeId) -> Option<Scroller> {
     let quirks = h.doc.quirks is .Yes
     if n == root_element(h.doc) { return if quirks { .None } else { .Some(.Viewport) } }
     if quirks && h.doc.is_element(n, base.atom.BODY) && !scrolls(h, n) { return .Some(.Viewport) }
-    let _ = input_line(mut h, n, .None)
+    measure_control_scroll(mut h, n)
     if scrolls(h, n) { .Some(.Box(n)) } else { .None }
 }
 
 /// Layout may clamp or forget an existing offset but cannot create an
-/// offset from zero, except by snapping. Avoid flushing the entire document for every element
+/// offset from zero, except by snapping or a pending reload. Avoid flushing the entire document for every element
 /// during a DOM snapshot, even if the script dirties styles between reads.
 priv fn at_scroll_origin(h: Host) -> bool {
-    h.view.scroll.x == 0.0 && h.view.scroll.y == 0.0 && h.cssom.scrolls.is_empty() && h.view.snaps.ports.is_empty()
+    h.view.scroll_pending.is_none() && h.view.scroll.x == 0.0 && h.view.scroll.y == 0.0 && h.cssom.scrolls.is_empty() && h.view.snaps.ports.is_empty()
 }
 
 pub fn Element_scroll_top(mut rt: js.Runtime, this: base.NodeId) -> f64 {

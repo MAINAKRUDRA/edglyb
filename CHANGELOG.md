@@ -27,6 +27,10 @@ All notable changes to Blood Browser are documented in this file.
   Dependabot configuration; and CI checks for repository metadata and the web
   app.
 
+### Fixed
+
+- Clicks go through the parts of an element that `clip-path` cuts away.
+
 The repository's earlier history does not provide a maintained changelog. See
 [GitHub releases](https://github.com/context-dot-dev/blood-browser/releases)
 and the commit history for published changes.

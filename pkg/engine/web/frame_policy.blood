@@ -86,7 +86,11 @@ pub fn Page.frame_may_go(mut p: Page, doc: u32, url: str) -> bool {
     let up = p.host.view.parent
     let owner = p.host.view.owner
     let ok = true
-    if up != NO_SLOT { p.host.enter(up); ok = csp_url(mut p.host, "frame-src", url, owner, true, false) }
+    if up != NO_SLOT {
+        let object = holds_document(frame_tree(p.host, up), owner)
+        p.host.enter(up)
+        ok = csp_url(mut p.host, if object { "object-src" } else { "frame-src" }, url, owner, true, false)
+    }
     p.host.enter(back)
     ok
 }

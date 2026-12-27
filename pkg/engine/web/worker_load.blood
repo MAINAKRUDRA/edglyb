@@ -23,9 +23,9 @@ priv fn worker_mime(kind:WorkerLoad, mime:str) -> bool {
 
 /// Carry the worker's enforced script policies across both ordinary and
 /// inspected redirects. The initial URL has already passed the full check.
-priv fn worker_redirect_policy(h: Host, policy_origin: str) -> Option<net.WorkerRedirectPolicy> {
+priv fn worker_redirect_policy(h: Host, policy_origin: str) -> Option<net.CspRedirectPolicy> {
     if h.view.csp.is_empty() { return .None }
-    let policy = net.WorkerRedirectPolicy { own: net.csp_origin(policy_origin) ?? net.CspOrigin {} }
+    let policy = net.CspRedirectPolicy { own: net.csp_origin(policy_origin) ?? net.CspOrigin {} }
     for p in h.view.csp {
         if p.report { continue }
         let k = csp_rule(p, "script-src") ?? continue
@@ -87,7 +87,7 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook:Option<S
     let mode: net.Mode = match kind { .Entry => .SameOrigin, .Classic => .NoCors, _ => .Cors }
     let dest: net.Dest = if kind is .Entry { .Worker } else { .Script }
     let referrer = if h.doc.url.starts_with("blob:") { "$origin/" } else { h.doc.url.clone() }
-    let policy: Option<net.WorkerRedirectPolicy> = if kind is .Entry { .None } else { worker_redirect_policy(h, policy_origin) }
+    let policy: Option<net.CspRedirectPolicy> = if kind is .Entry { .None } else { worker_redirect_policy(h, policy_origin) }
     let id = h.io.start(net.Request { url: move url, dest, mode, credentials, referrer: move referrer, worker_policy: move policy,
         referer_policy: "no-referrer", timeout_ms: 5000 })
     let stop = std.num.min(h.deadline, now() + 5000000000)

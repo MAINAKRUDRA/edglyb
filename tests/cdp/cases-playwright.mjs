@@ -71,6 +71,39 @@ t('getAttribute, innerHTML, inputValue', async ({ page, base, eq }) => { await p
 t('click', async ({ page, base, eq }) => { await page.goto(base + '/button'); await page.click('#b'); await page.getByRole('button').click(); eq(await page.textContent('#b'), 'clicked 2'); });
 t('double click', async ({ page, base, ok }) => { await page.goto(base + '/mouse'); await page.dblclick('#pad', { position: { x: 10, y: 20 } }); const l = await page.evaluate(() => log); ok(l.includes('dblclick@10,20/0') && l.filter(x => x.startsWith('click')).length === 2, l.join()); });
 t('right click and modifiers', async ({ page, base, ok, eq }) => { await page.goto(base + '/mouse'); await page.evaluate(() => pad.addEventListener('click', e => { window.shift = e.shiftKey; })); await page.click('#pad', { modifiers: ['Shift'] }); eq(await page.evaluate(() => window.shift), true); await page.click('#pad', { button: 'right', position: { x: 5, y: 5 } }); ok((await page.evaluate(() => log)).includes('contextmenu@5,5/2')); });
+t('popover light dismissal respects primary presses and disabled form controls', async ({ page, eq }) => {
+  await page.setContent(`<button id=open popovertarget=pop>open</button><button id=outside>outside</button><button id=disabled disabled>disabled</button><fieldset disabled><button id=fieldset>fieldset</button></fieldset><input id=late type=checkbox onmouseup="this.disabled=true"><div id=pop popover>popover</div><script>window.disabledEvents=[]; for (const id of ['disabled','fieldset']) for (const type of ['pointerdown','mousedown','pointerup','mouseup','click']) document.getElementById(id).addEventListener(type,()=>disabledEvents.push(id+':'+type));</script>`);
+  await page.click('#open'); await page.click('#disabled', { force: true });
+  eq(await page.evaluate(() => [pop.matches(':popover-open'), disabledEvents]), [false, ['disabled:pointerdown','disabled:pointerup']]);
+  await page.click('#open'); await page.click('#fieldset', { force: true });
+  eq(await page.evaluate(() => [pop.matches(':popover-open'), disabledEvents]), [false, ['disabled:pointerdown','disabled:pointerup','fieldset:pointerdown','fieldset:pointerup']]);
+  await page.click('#late'); eq(await page.evaluate(() => [late.disabled, late.checked]), [true, false]);
+  await page.setContent(`<button id=cap disabled>cap</button><script>window.captureEvents=[]; for (const type of ['pointerdown','gotpointercapture','pointerup','lostpointercapture','mousedown','mouseup','click']) cap.addEventListener(type, e => { captureEvents.push(type); if (type === 'pointerdown') cap.setPointerCapture(e.pointerId); });</script>`);
+  await page.click('#cap', { force: true }); eq(await page.evaluate(() => captureEvents), ['pointerdown','gotpointercapture','pointerup','lostpointercapture']);
+  await page.setContent(`<button id=a>one</button><button id=b>two</button><button id=d disabled>disabled</button><script>window.release=[]; a.onpointerdown=()=>a.disabled=true; for (const x of [a,b,d]) x.onmouseup=()=>release.push(x.id);</script>`);
+  await page.mouse.move(10, 10); await page.mouse.down(); await page.mouse.move(70, 10); await page.mouse.up(); eq(await page.evaluate(() => release), ['b']);
+  await page.setContent(`<button id=a>one</button><button id=d disabled>disabled</button><script>window.release=[]; a.onpointerdown=e=>e.preventDefault(); a.onmouseup=()=>release.push('canceled'); d.onmouseup=()=>release.push('disabled');</script>`);
+  await page.click('#a'); eq(await page.evaluate(() => release), []); await page.click('#d', { force: true }); eq(await page.evaluate(() => release), []);
+  await page.setContent(`<button id=open popovertarget=pop>open</button><button id=outside>outside</button><div id=pop popover>popover</div>`);
+  await page.click('#open'); await page.click('#outside', { button: 'right' }); eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+  await page.click('#outside', { button: 'middle' }); eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+  await page.click('#outside'); eq(await page.evaluate(() => pop.matches(':popover-open')), false);
+  await page.setContent('<button id=up onpointerup="pop.showPopover()">up</button><div id=pop popover>p</div>'); await page.click('#up'); eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+});
+
+t('commandfor light-dismiss invokers require an enabled button and a popover command', async ({ page, eq }) => {
+  await page.setContent('<style>button,div{display:block;margin:10px;width:120px;height:30px}#pop{position:absolute;left:300px;top:300px}</style><button id=open popovertarget=pop>open</button><button id=custom commandfor=pop command=--custom>custom</button><div id=unrelated commandfor=pop command=show-popover>unrelated</div><button id=disabled commandfor=pop command=show-popover disabled>disabled</button><button id=command commandfor=pop command=show-popover>command</button><div id=pop popover>p</div>');
+  for (const id of ['custom', 'unrelated', 'disabled']) {
+    await page.click('#open', { force: true });
+    eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+    await page.click('#' + id, { force: true });
+    eq(await page.evaluate(() => pop.matches(':popover-open')), false);
+  }
+  await page.click('#open', { force: true });
+  eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+  await page.click('#command', { force: true });
+  eq(await page.evaluate(() => pop.matches(':popover-open')), true);
+});
 t('click waits until enabled', async ({ page, eq }) => { await page.setContent('<button id=b disabled onclick="window.hit=1">x</button>'); setTimeout(() => page.evaluate(() => { document.getElementById('b').disabled = false; }).catch(() => {}), 80); await page.click('#b'); eq(await page.evaluate(() => window.hit), 1); });
 t('click refuses a covered element', async ({ page, ok }) => { await page.setContent('<button id=b style="position:absolute;left:0;top:0">x</button><div style="position:absolute;left:0;top:0;width:200px;height:200px;background:red"></div>'); const e = await page.click('#b', { timeout: 1500 }).catch(e => e); ok(/intercepts pointer events/.test(e.message), e.message); });
 t('click scrolls', async ({ page, base, eq }) => { await page.goto(base + '/tall'); await page.click('#low'); eq(await page.getAttribute('#low', 'data-hit'), '1'); });
@@ -237,6 +270,25 @@ t('download by attribute and saveAs', async ({ page, base, eq }) => { await page
 t('download a blob', async ({ page, base, eq }) => { await page.goto(base + '/downloads'); const [d] = await Promise.all([page.waitForEvent('download'), page.click('#blob')]); eq(d.suggestedFilename(), 'made.txt'); eq(fs.readFileSync(await d.path(), 'utf8'), 'made here'); });
 t('a POST form', async ({ page, base, eq }) => { await page.goto(base + '/post'); await page.click('#go'); await page.waitForURL('**/api/echo'); eq(JSON.parse(await page.textContent('body')).body, 'field=a+b%26c&t=x'); });
 t('fill and type in contenteditable', async ({ page, base, eq }) => { await page.goto(base + '/edit'); await page.fill('#e', 'filled'); eq(await page.textContent('#e'), 'filled'); await page.locator('#e').press('End'); await page.locator('#e').pressSequentially('!'); eq(await page.textContent('#e'), 'filled!'); });
+t('triple-click a flex item inside an editable link', async ({ page, eq }) => {
+  await page.setContent('<!doctype html><div contenteditable id="editor"><span id="left">Start </span><a id="link" href="#" style="display:inline-flex"><span id="label">Red door</span></a><span id="right"> end</span></div>');
+  await page.evaluate(() => {
+    document.onclick = e => e.preventDefault();
+    document.onbeforeinput = e => {
+      e.preventDefault();
+      const [r] = e.getTargetRanges();
+      window.result = [document.activeElement.id, r.startContainer.parentNode.id, r.startOffset, r.endContainer.nodeName, r.endContainer.id || r.endContainer.parentNode.id, r.endOffset];
+    };
+  });
+  await page.locator('#label').click({ clickCount: 3 });
+  await page.keyboard.press('x');
+  eq(await page.evaluate(() => window.result), ['editor', 'label', 0, 'SPAN', 'right', 0]);
+  // Bare text is still part of the surrounding paragraph.
+  await page.locator('#link').evaluate(el => { el.textContent = 'Red door'; window.result = null; });
+  await page.locator('#link').click({ clickCount: 3 });
+  await page.keyboard.press('y');
+  eq(await page.evaluate(() => window.result), ['editor', 'left', 0, '#text', 'right', 4]);
+});
 t('file chooser', async ({ page, base, eq }) => { fs.writeFileSync('/tmp/cdp-choose2.txt', 'chosen'); await page.goto(base + '/form'); const [c] = await Promise.all([page.waitForEvent('filechooser'), page.click('#file')]); await c.setFiles('/tmp/cdp-choose2.txt'); eq(await page.$eval('#file', e => e.files[0].name), 'cdp-choose2.txt'); });
 t('dragTo', async ({ page, base, eq }) => { await page.goto(base + '/drag'); await page.locator('#src').dragTo(page.locator('#dst')); eq(await page.textContent('#dst'), 'cargo'); });
 t('a cross-origin frame', async ({ page, base, eq }) => { await page.goto(base + '/cross'); const f = page.frameLocator('#far'); await f.locator('button').click(); eq(await f.locator('body').getAttribute('data-hit'), '1'); });

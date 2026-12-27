@@ -63,6 +63,8 @@ With Node, there's nothing to install at all:
 npx -y @context-dot-dev/blood-browser html example.com
 ```
 
+Btw, since you're here already, mind dropping a star? [![Star on GitHub](https://img.shields.io/github/stars/context-dot-dev/blood-browser?style=social)](https://github.com/context-dot-dev/blood-browser)
+
 ## What it's for
 
 - **Scraping.** Runs the page's JavaScript and hands you the finished HTML, text, links or JSON.

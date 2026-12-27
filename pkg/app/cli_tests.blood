@@ -78,3 +78,11 @@ test "CLI and API agree on the explicit grayscale and LCD policies" {
         assert refusal(.Screenshot,"","url=example.test&text_aa=auto").contains("grayscale or lcd")
     }
 }
+
+
+test "CLI passes timezone to the job" {
+    provide { std.sys.Host } {
+        let b = batch(.Evaluate, cli.matches(page_spec(), ["--html","<p>x","--script","1","--timezone","Asia/Tokyo"])?)?
+        assert b.job.timezone == "Asia/Tokyo"
+    }
+}

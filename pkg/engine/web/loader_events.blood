@@ -411,6 +411,7 @@ priv fn maybe_complete(mut h: Host) {
     if !(h.view.phase is .Interactive) || !h.view.scripts.dom_ready || h.view.pending > 0 { return }
     h.view.phase = .Complete
     h.platform.realm.timing.complete = elapsed_ms(h)
+    if !h.o.scripts { reload_scroll(mut h) }
     // With scripts the child window and frame element receive load before
     // the parent may transition to complete.
     if h.view.parent != NO_SLOT && !h.o.scripts { left_frame(mut h) }

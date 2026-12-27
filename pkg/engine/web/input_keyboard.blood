@@ -103,6 +103,10 @@ priv fn key_notify(mut rt: js.Runtime, node: base.NodeId, name: str, k: KeyStrok
 }
 
 priv fn input_key(mut rt: js.Runtime, n: base.NodeId, text: str) -> bool {
+    rt.host.events.input.pointer_focus = false
+    let was_keyboard = rt.host.events.input.keyboard_focus
+    rt.host.events.input.keyboard_focus = true
+    defer { rt.host.events.input.keyboard_focus = was_keyboard }
     if text.is_empty() { return false }
     if n.is_some() {
         if !can_focus(rt.host.doc, n) { return false }
@@ -320,9 +324,14 @@ priv fn edit_value(rt: js.Runtime, n: base.NodeId) -> str {
 priv fn edit_notify(mut rt: js.Runtime, n: base.NodeId, kind: str, data: Option<str>, before: bool) -> bool {
     let flags = EventInit { bubbles: true, composed: true, cancelable: before }
     let init = InputEventInit { base: UIEventInit { base: move flags, r#view: WINDOW }, input_type: base.own(kind), data: data.clone() }
+    if before { init.target_ranges = edit_target_ranges(mut rt, n, kind) }
+    let has_ranges = !init.target_ranges.is_empty()
     let h = InputEvent_new(mut rt, if before { "beforeinput" } else { "input" }, init)
     let target = node_target(rt.host.doc, n)
-    dispatch_event(mut rt, target, h, true)
+    let accepted = dispatch_event(mut rt, target, h, true)
+    // The snapshots can be retained, but the event exposes them only during dispatch.
+    if has_ranges { event_field(mut rt, h, "targetRanges", js.NULL) }
+    accepted
 }
 
 priv fn edit_set(mut h: Host, n: base.NodeId, anchor: u32, focus: u32) {

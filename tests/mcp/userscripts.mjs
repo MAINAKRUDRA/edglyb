@@ -229,6 +229,21 @@ try {
 const dir = mkdtempSync(join(tmpdir(), 'userscripts-'));
 const file = join(dir, 'title.user.js');
 writeFileSync(file, script(['@name Title', '@match http://127.0.0.1/*'], "document.title += ' (userscript)'"));
+const limited = browser(Array.from({length: 31}, () => ['--userscript', file]).flat());
+try {
+  await limited.start;
+  const source = script(['@name Last', '@match http://127.0.0.1/*', '@grant GM_log'], 'void 0;');
+  const installed = await limited.ok('userscripts', {action: 'add', source});
+  const id = installed.match(/^Installed (u[0-9a-f]{8}) /)?.[1];
+  assert.ok(id, installed);
+  const extra = await limited.call('userscripts', {action: 'add', source});
+  assert.equal(extra.failed, true);
+  assert.match(extra.text, /At most 32 userscripts/);
+  await limited.ok('userscripts', {action: 'remove', id});
+  await limited.ok('userscripts', {action: 'add', source});
+  console.log('combined startup and dynamic script limit passed');
+} finally { limited.child.kill(); }
+
 const libFile = join(dir, 'lib.user.js');
 writeFileSync(libFile, script(['@name FileLib', '@match http://127.0.0.1/*', '@grant GM_xmlhttpRequest', '@connect *', `@require ${site}/lib.js`, '@noframes'],
   `document.documentElement.dataset.lib = helper(); GM_xmlhttpRequest({url: '${apiSite}/', onload: r => { document.documentElement.dataset.api = String(r.status); }, onerror: e => { document.documentElement.dataset.api = e.error; }});`));

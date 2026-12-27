@@ -105,3 +105,18 @@ test "userscript authoritative mutations preserve keys, types, delete and quota"
     assert !j_has(after,"a") && j_at(after,"b").encode() == "{\"nested\":true}"
     assert userscript_mutate_values("{}", "k", std.json.Value.parse(q("x".repeat(USERSCRIPT_VALUES)))?, false).is_none()
 }
+
+test "userscript metadata permits tabs before values and resource URLs" {
+    let text = "// ==UserScript==\n// @name\tMy Script\n// @match\thttps://a.test/*\n// @resource notes\thttps://a.test/notes.txt\n// ==/UserScript==\n"
+    let (u, why) = read_userscript(text, "tabs")
+    assert why == "" && u.name == "My Script"
+    assert userscript_urls(u) == ["https://a.test/notes.txt"]
+    assert finish_userscript(mut u, [UserscriptFile { bytes: std.bytes.of_str("ok"), mime: "text/plain" }]) == ""
+    assert u.source.contains("\"notes\":")
+}
+
+test "userscript dependencies use browser proxy rules and configured origins" {
+    let c = userscript_network(CdpPageConfig { proxy: "http://127.0.0.1:8080", no_proxy: "a.test,b.test;c.test", allow_origins: ["https://a.test"], private_networks: false })?
+    assert c.browser_proxy && c.proxy.is_some() && !c.allow_private && !c.allow_file
+    assert c.no_proxy == ["a.test", "b.test", "c.test"] && c.allow_origins == ["https://a.test"]
+}

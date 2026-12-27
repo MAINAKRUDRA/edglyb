@@ -203,7 +203,7 @@ priv fn read_userscript(text: str, id: str) -> (Userscript, str) {
         let entry = line[2..].trim()
         if entry == "==/UserScript==" { break true }
         if !entry.starts_with("@") { continue }
-        let cut = entry.find(" ") ?? entry.find("\t") ?? entry.len()
+        let cut = for word in entry.split_whitespace() { break word.len() } else { entry.len() }
         let key = entry[1..cut]
         let value = base.own(entry[cut..].trim())
         match key {
@@ -217,7 +217,11 @@ priv fn read_userscript(text: str, id: str) -> (Userscript, str) {
             "grant" => grants.push(value)
             "connect" => connects.push(lower_ascii(value))
             "require" => required.push(value)
-            "resource" => resources.push(value)
+            "resource" => {
+                let fields: Vec<str> = []
+                for word in value.split_whitespace() { fields.push(base.own(word)) }
+                resources.push(std.text.join(fields, " "))
+            }
             "noframes" => noframes = true
             _ => {}
         }
@@ -230,7 +234,7 @@ priv fn read_userscript(text: str, id: str) -> (Userscript, str) {
     for r in required { if !userscript_url(r) { return (refused, "@require needs an absolute HTTP(S) URL: $r") } }
     let names: Vec<str> = []
     for r in resources {
-        let parts = r.split(" ").filter { x => x != "" }
+        let parts = r.split(" ")
         if parts.len() != 2 || !userscript_url(parts[1]) || names.contains(parts[0]) { return (refused, "Write @resource as a unique name and an absolute HTTP(S) URL: $r") }
         names.push(parts[0].clone())
     }
@@ -249,7 +253,7 @@ priv fn read_userscript(text: str, id: str) -> (Userscript, str) {
 /// What installing needs fetched, in order: each @require, then each @resource.
 priv fn userscript_urls(u: Userscript) -> Vec<str> {
     let urls = u.required.clone()
-    for r in u.resources { urls.push(r.split(" ").filter({ x => x != "" })[1].clone()) }
+    for r in u.resources { urls.push(r.split(" ")[1].clone()) }
     urls
 }
 
@@ -289,7 +293,7 @@ priv fn finish_userscript(mut u: Userscript, files: Vec<UserscriptFile>) -> str 
     let named: Vec<str> = []
     for i in 0..u.resources.len() {
         let f: view UserscriptFile = files[u.required.len() + i]
-        let name = u.resources[i].split(" ").filter({ x => x != "" })[0].clone()
+        let name = u.resources[i].split(" ")[0].clone()
         let mime = if f.mime == "" { "application/octet-stream" } else { f.mime.clone() }
         named.push("${q(name)}:{\"type\":${q(mime)},\"data\":${q(std.enc.base64_str(f.bytes, .Standard))}}")
     }
@@ -334,8 +338,20 @@ priv fn resolve_userscript(mut io: net.Handle, mut u: Userscript) -> str {
     finish_userscript(mut u, files)
 }
 
+/// Apply the same browser proxy rules to dependencies fetched before the first page opens.
+priv fn userscript_network(page: CdpPageConfig) -> net.Config fails { web.LoadError } {
+    let job = Job { allow_private: page.private_networks, allow_file: false, user_agent: page.user_agent.clone()
+        proxy: page.proxy.clone(), insecure: page.insecure, host_rules: page.host_rules.clone() }
+    if page.no_proxy != "" { job.no_proxy = page.no_proxy.replace(",", ";").split(";") }
+    let settings = net_config(job)?
+    settings.browser_proxy = true
+    settings.allow_origins = page.allow_origins.clone()
+    move settings
+}
+
 /// `--userscript` files for `serve` and `mcp`, fetched once before serving.
 priv fn load_userscripts(mut cfg: CdpConfig) -> str needs { std.sys.Host, std.tasks.Tasks } {
+    if cfg.userscripts.len() + cfg.userscript_files.len() > USERSCRIPT_LIMIT { return "At most 32 userscripts per browser." }
     for i in 0..cfg.userscript_files.len() {
         let path = cfg.userscript_files[i].clone()
         let text = std.sys.Fs.read_text(path) ?? return "cannot read userscript $path"
@@ -344,9 +360,7 @@ priv fn load_userscripts(mut cfg: CdpConfig) -> str needs { std.sys.Host, std.ta
         cfg.userscripts.push(move u)
     }
     if !cfg.userscripts.any({ u => u.source == "" }) { return "" }
-    let job = Job { allow_private: cfg.page.private_networks, allow_file: false, user_agent: cfg.page.user_agent.clone(), proxy: cfg.page.proxy.clone(), insecure: cfg.page.insecure, host_rules: cfg.page.host_rules.clone() }
-    let settings = net_config(job) ?? return "invalid proxy for userscripts"
-    settings.allow_origins = cfg.page.allow_origins.clone()
+    let settings = userscript_network(cfg.page) ?? return "invalid proxy for userscripts"
     net.with_io(settings, { move io =>
         let why = ""
         for i in 0..cfg.userscripts.len() {
@@ -405,7 +419,7 @@ priv fn userscript_tool(mut f: Front, c: u64, action: str, args: std.json.Value,
     if action == "add" {
         if masked { return .Some(tool_bad("Userscripts are disabled in a browser that used a secret. Start a clean session.")) }
         if !j_has(args, "source") { return .Some(tool_bad("Missing required argument: source.")) }
-        if f.contexts[c].userscripts.len() >= USERSCRIPT_LIMIT { return .Some(tool_bad("At most 32 userscripts per browser. Remove one first.")) }
+        if f.cfg.userscripts.len() + f.contexts[c].userscripts.len() >= USERSCRIPT_LIMIT { return .Some(tool_bad("At most 32 userscripts per browser, including --userscript files.")) }
         let (u, why) = read_userscript(j_str(args, "source"), "u${lower_ascii(hex_id()[..8])}")
         if why != "" { return .Some(tool_bad(why)) }
         // Reserve before fetching dependencies so a pending installation is covered too.
@@ -446,7 +460,7 @@ priv fn userscript_fetched(mut f: Front, t: u64, v: std.json.Value) needs { std.
     if u.id == "" || f.targets[t].userscript_pending != u.id || u.source == "" { return }
     f.targets[t].userscript_pending = ""
     let c = find_context(f, f.targets[t].ctx) ?? return
-    if f.contexts[c].userscripts.len() >= USERSCRIPT_LIMIT { return }
+    if f.cfg.userscripts.len() + f.contexts[c].userscripts.len() >= USERSCRIPT_LIMIT { return }
     f.contexts[c].userscripts.push(move u)
     userscript_send(mut f, c)
 }

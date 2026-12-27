@@ -74,7 +74,8 @@ script to an unapproved host. `@require` and `@resource` are fetched once when t
 the same rules, with Tampermonkey's `#sha256=` check. Popups get the
 scripts of their opener's browser. `remove` stops a script on pages loaded
 later and drops its values. `--userscript FILE` adds one to every browser
-for the life of the server; `serve --cdp` takes it too. Once a secret is
+for the life of the server. `serve --cdp` takes it too. Each browser can have
+up to 32 scripts in total, including startup files. Once a secret is
 used, `add` is refused like `evaluate`. Once the browser accepts a script
 through `add`, secret entry is disabled across its tabs, including while
 dependencies load and after removal. Start a clean session to use a secret.

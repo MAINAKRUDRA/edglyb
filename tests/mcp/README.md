@@ -23,6 +23,8 @@ required; the fixtures listen on ephemeral loopback ports.
   separate credentials and cookie/heap contexts, session teardown.
 - `rpc.py`: malformed requests, allowlist enforcement, wait and promise
   deadlines, cancellation, retained state, clean stdout and exit on EOF.
+- `profile.py`: `--user-data-dir` over stdio. A login outlives the process,
+  a granted password isn't saved, and private and local addresses stay closed.
 - `flows.py`: sends all 24 tools through the Python SDK on both protocol
   generations. It exercises local sign-in using a fresh random test
   password, deliberate password reflection, hostile page text, search,

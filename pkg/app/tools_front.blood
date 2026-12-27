@@ -41,12 +41,15 @@ priv struct ToolBrowser {
 }
 
 priv fn tool_browser(mut f:Front) -> Option<ToolBrowser> needs { std.sys.Random } {
-    let ctx = hex_id()
+    // The first context is the one a profile is read into and saved from.
+    let kept = f.cfg.tool_policy.enabled && keeps_profile(f.cfg)
+    let ctx = if kept { f.contexts[0].id.clone() } else { hex_id() }
     if ctx.len() != 32 { return .None }
     let dir = f.cfg.tool_policy.downloads.clone()
     if !f.cfg.pipe && dir != "" { dir = std.path.join(dir,ctx) }
     let downloads = if dir == "" { "{}" } else { "{\"behavior\":\"allow\",\"downloadPath\":${q(dir)}}" }
-    f.contexts.push(Context { id:ctx.clone(), storage:Map.new(), names:Map.new(), downloads })
+    if kept { f.contexts[0].downloads = downloads }
+    else { f.contexts.push(Context { id:ctx.clone(), storage:Map.new(), names:Map.new(), downloads }) }
     .Some(ToolBrowser { context:ctx })
 }
 
@@ -86,6 +89,7 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
         let c = find_context(f,ctx) ?? return .Some(tool_bad("Browser closed. Open a new one."))
         if action == "clear" {
             f.contexts[c].cookies = "[]"
+            if c == 0 { f.unsaved = true }
             share_cookies(mut f,c,.None)
             return .Some(ToolResult { text:"Cookies cleared." })
         } else {

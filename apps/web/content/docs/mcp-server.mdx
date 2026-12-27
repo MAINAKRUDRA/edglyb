@@ -110,6 +110,16 @@ doesn't undo a submitted form. Check the result before retrying.
 Tools default to a 30-second timeout. Set `timeoutMs` up to 60,000.
 A hard timeout can close the tab. List tabs before continuing.
 
+## Stay signed in
+
+A browser forgets its cookies when its process ends. Over standard I/O,
+add `--user-data-dir DIR` to keep cookies and local storage for the next
+start. Private networks and local files stay blocked.
+
+Use a private directory for each server, one process at a time. The file
+isn't encrypted, so anyone who can read it can use your sessions. Delete
+the directory to forget them. Cookies without an expiry aren't kept.
+
 ## Forms and files
 
 Use `elements` to find the control, then pass its `ref` to `fill`. The

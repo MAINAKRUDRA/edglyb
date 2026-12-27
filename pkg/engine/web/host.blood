@@ -78,6 +78,8 @@ pub struct PageOptions {
     pub trace_turns: bool = false
     /// How long a page that shows something is given for answers, and again each time it gained in it, in ms.
     pub data_cap_ms: u64 = 150
+    /// Process resident-memory ceiling for this page. Defaults to the 768 MiB engine guard.
+    pub memory_limit: u64 = js.PAGE_LIMIT
 }
 
 /// How far a document has got: `document.readyState`, with the time before its first byte split off.

@@ -16,10 +16,6 @@ pub shareable extern service Sys {
     @target(os: "windows")
     fn job_add(pid: u32) -> i32 = "blood_windows_job_add";
     @target(os: "windows")
-    fn stdio_socket() -> i32 = "blood_windows_stdio_socket";
-    @target(os: "windows")
-    fn start_stdio_reader(fd: u64) -> i32 = "blood_windows_start_stdio_reader";
-    @target(os: "windows")
     fn win_write(fd: i32, bytes: [u8]) -> i64 = "blood_windows_fd_write";
     @target(os: "windows")
     fn win_stdin_read(mut into: [u8]) -> i64 = "blood_windows_stdin_read";

@@ -172,22 +172,3 @@ pub fn chan_send_slice(fd: i32, bytes: [u8]) -> i64 needs { std.sys.Net, Sys } {
         std.os.Errno { code } => if code == std.os.EINTR { 0 } else if code == std.os.EAGAIN { -1 } else { -2 }
     }
 }
-
-/// Loopback socket pair whose client end is fed from Windows stdin by a helper thread.
-pub fn stdio_link_socket() -> i32 needs { std.sys.Net, Sys } {
-    if !(std.os.target() is .Windows) { return 0 }
-    let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? return 0
-    let lf = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 1 }) catch { std.sys.IoError { .. } => return 0 }
-    let lraw = std.os.into_raw(move lf)
-    defer chan_close(lraw)
-    let lf2: std.os.Fd = std.os.from_raw(lraw)
-    defer { let _ = std.os.into_raw(move lf2) }
-    let port: u16 = try { std.sys.Net.local_port(lf2)? } catch { std.sys.IoError { .. } => return 0 }
-    let peer = std.sys.SocketAddr.parse_ip("127.0.0.1", port) ?? return 0
-    let cf = std.sys.Net.connect(peer, .None) catch { std.sys.IoError { .. } => return 0 }
-    let craw = std.os.into_raw(move cf)
-    let af = std.sys.Net.accept_nonblocking(lf2) catch { std.sys.IoError { .. } => { let _ = Sys.close(craw); return 0 } }
-    let araw = std.os.into_raw(move af)
-    if Sys.start_stdio_reader(craw.to_u64()) != 1 { let _ = Sys.close(craw); chan_close(araw); return 0 }
-    araw
-}

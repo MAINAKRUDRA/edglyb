@@ -91,6 +91,22 @@ test "one that is paused says that it started, and what a listener asks for is h
     assert run(mut rt, "log.join()") == "finish,cancel,animationcancel"
 }
 
+test "a zero-duration CSS animation finishes before its CSS events" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><style>@keyframes k { from { opacity:0 } }</style><div id=a></div>")
+    run_frame(mut rt, [], 100.0)
+    let _ = run(mut rt, """
+        var log=[], m;
+        a.onanimationstart=()=>log.push('start'); a.onanimationend=()=>log.push('end');
+        requestAnimationFrame(()=>{ a.style.animation='k 0s both'; m=a.getAnimations()[0]; m.onfinish=()=>log.push('finish'); m.finished.then(()=>log.push('promise')) }); 1
+        """)
+    let due = frame_handles(mut rt.host, rt.host.at, 0x7fff_ffff_ffff_ffff, FRAME_ONLY)
+    run_frame(mut rt, due, 200.0)
+    run_frame(mut rt, [], 300.0)
+    assert run(mut rt, "log.join()") == "promise,finish,start,end"
+}
+
 test "an animation that is replaced says so before the one in its place starts" {
     let rt = js.Runtime.new()?
     defer rt.close()

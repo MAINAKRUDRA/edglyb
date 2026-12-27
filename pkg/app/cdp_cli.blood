@@ -24,6 +24,11 @@ priv fn normalize_proxy_server(value: str) -> str {
     text
 }
 
+/// Only these launch switches also consume a value in the next argument.
+priv fn launch_takes_value(name: str) -> bool {
+    name is "--port" | "--remote-debugging-port" | "--host" | "--token" | "--max-clients" | "--window-size" | "--user-agent" | "--proxy-server" | "--page-memory-mb" | "--ca-file"
+}
+
 /// Chrome's flags that mean something here. The many others it takes are accepted and ignored: launchers
 /// pass dozens.
 priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
@@ -55,7 +60,7 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
         let at = a.find("=") ?? a.len()
         let name = base.own(a[..at])
         let value = if at < a.len() { base.own(a[at + 1..]) } else { "" }
-        if at == a.len() && name is "--port" | "--remote-debugging-port" | "--host" | "--token" | "--max-clients" | "--window-size" | "--user-agent" | "--proxy-server" | "--page-memory-mb" | "--ca-file" && i < args.len() { value = args[i].clone(); i += 1 }
+        if at == a.len() && launch_takes_value(name) && i < args.len() { value = args[i].clone(); i += 1 }
         match name {
             "--port" | "--remote-debugging-port" => { c.port = number_in(name, value, 65_535)?.to_u16(); c.port_given = true }
             "--remote-debugging-pipe" => c.pipe = true

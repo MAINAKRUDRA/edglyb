@@ -118,6 +118,7 @@ priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, 
     html_flag(mut rt.host.doc, node, dom.F_ACTIVE, true)
     let compat = mouse_notify(mut rt, node, "pointerdown", 0, base.NO_NODE)
     let go = compat && mouse_notify(mut rt, node, "mousedown", count, base.NO_NODE)
+    let allow_selection = go
     let preserve_selection = if go {
         let field = if is_field(rt.host.doc, node) { field_ix(mut rt.host, node) } else { 0 }
         let selection = if is_field(rt.host.doc, node) { rt.host.html_api.data[field].selection_moves } else { 0 }
@@ -128,9 +129,8 @@ priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, 
         if input_focused(rt.host) == node && unchanged {
             let r = node_target(rt.host.doc, node)
             if !(html_tag(rt.host.doc, node) is "button" | "select" | "img") && !fire_event(mut rt, r, "selectstart", true, true, false) {
-                return (compat, false, false)
-            }
-            mouse_caret(mut rt, node, count)
+                allow_selection = false
+            } else { mouse_caret(mut rt, node, count) }
         }
         !unchanged
     } else { false }
@@ -139,7 +139,7 @@ priv fn input_down(mut rt: js.Runtime, node: base.NodeId, count: i32) -> (bool, 
     if go && rt.host.events.input.captured.is_none() && rt.host.doc.is_element(node, base.atom.INPUT) && input_type(rt.host.doc, node) == "range" { rt.host.events.input.captured = node }
     let cap = rt.host.events.input.captured
     if cap.is_some() { let _ = mouse_notify(mut rt, cap, "gotpointercapture", 0, base.NO_NODE) }
-    (compat, go, preserve_selection)
+    (compat, allow_selection, preserve_selection)
 }
 
 priv fn input_up(mut rt: js.Runtime, pressed: base.NodeId, node: base.NodeId, count: i32, compat: bool) {
@@ -155,7 +155,12 @@ priv fn input_up(mut rt: js.Runtime, pressed: base.NodeId, node: base.NodeId, co
 
 priv fn input_click(mut rt: js.Runtime, node: base.NodeId, count: i32) {
     if rt.host.doc.has_attr(node, base.atom.DISABLED) { return }
-    let (compat, _, _) = input_down(mut rt, node, count)
+    let (compat, go, preserve) = input_down(mut rt, node, count)
+    if go && !preserve && count == 2 && is_field(rt.host.doc, node) && !is_slider(rt.host.doc, node) {
+        let pt = rt.host.events.input.point
+        press_select(mut rt, node, Pointer { at: pt, count })
+        rt.host.events.input.press = .None
+    }
     input_up(mut rt, node, node, count, compat)
     if !connected(rt.host.doc, node) { return }
     let _ = mouse_notify(mut rt, node, "click", count, base.NO_NODE)

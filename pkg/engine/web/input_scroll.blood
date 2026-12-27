@@ -62,8 +62,4 @@ priv fn mouse_caret(mut rt: js.Runtime, node: base.NodeId, detail: i32) {
     while left > 0 && !is_space(value.byte(left-1)) { left -= 1 }
     while right < value.len() && !is_space(value.byte(right)) { right += 1 }
     edit_set(mut rt.host, node, html_units(value[..left]), html_units(value[..right]))
-    if right > left {
-        let r = node_target(rt.host.doc, node)
-        let _ = fire_event(mut rt, r, "select", true, false, false)
-    }
 }

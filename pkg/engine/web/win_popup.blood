@@ -9,6 +9,8 @@ pub struct Top {
     pub doc: u32
     /// The context of the window that opened it, or `NO_SLOT`.
     pub opener: u32 = NO_SLOT
+    /// The exact document allowed by its sandbox to navigate this auxiliary window.
+    pub sandbox_opener: u32 = NO_SLOT
     pub name: str = ""
     /// Closed, or about to be: scripts already see `closed`.
     pub closed: bool = false
@@ -68,7 +70,7 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     let base_url = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
     let ix = h.add_document(move v)
     h.parked[ix].view.context = ix
-    h.tops.push(Top { context: ix, doc: ix, opener: by, name: base.own(name) })
+    h.tops.push(Top { context: ix, doc: ix, opener: by, sandbox_opener: if opener && h.view.boxed { from } else { NO_SLOT }, name: base.own(name) })
     if opener {
         for i in 0..h.tools.preload.len() {
             let script = h.tools.preload[i].clone()
@@ -202,11 +204,23 @@ priv fn read_features(text: str) -> Features {
 priv fn open_apart(mut h: Host, url: str, quiet: bool, name: str, alone: bool = false) {
     if is_script_url(url) { return }
     let referrer = if quiet { "" } else { h.doc.url.clone() }
-    if h.tools.on { h.tools.popups.push(Detached { window: h.window_of(h.at), url: base.own(url), referrer, alone }); return }
+    // A connected client normally receives noopener popups as detached windows.
+    // Restricted sandbox popups stay here, preserving inherited restrictions.
+    if h.tools.on && !(h.view.boxed && !h.view.free_popups) { h.tools.popups.push(Detached { window: h.window_of(h.at), url: base.own(url), referrer, alone }); return }
     if h.tops.len() >= MAX_WINDOWS { return }
     let size = h.view.size
     let c = open_top(mut h, false, name, size)
     if url != "about:blank" { send_to(mut h, c, url, false) }
+}
+
+/// A sandboxed document may reuse precisely the auxiliary context it opened.
+/// The identity is a document, not its containing top-level window, and remains
+/// valid after that auxiliary has replaced its initial document.
+pub fn Host.may_navigate_auxiliary(h: Host, source: u32, target: u32) -> bool {
+    if source >= h.documents() || frame_view(h, source).retired { return false }
+    let context = h.window_of(target)
+    let .Some(i) = top_index(h, context) else { return false }
+    !h.tops[i].closed && h.tops[i].doc == target && h.tops[i].sandbox_opener == source
 }
 
 pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> js.Value fails { js.Throw } {

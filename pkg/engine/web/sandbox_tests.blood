@@ -176,3 +176,38 @@ test "a click reaches same-origin siblings but not opaque siblings or a separate
     assert source_user_active(p.host, 0) && source_user_active(p.host, 3)
     assert !source_user_active(p.host, 1) && !source_user_active(p.host, 2)
 }
+
+test "restricted noopener popups stay sandboxed and named auxiliaries remember their document opener" {
+    let p = sandbox_page("<iframe id=a sandbox='allow-scripts allow-popups' srcdoc='<p>a'></iframe><iframe id=b sandbox='allow-scripts allow-popups' srcdoc='<p>b'></iframe><iframe id=escape sandbox='allow-scripts allow-popups allow-popups-to-escape-sandbox' srcdoc='<p>escape'></iframe>")?
+    defer p.close()
+    let a = p.host.view.frames.get(html_by_id(p.host.doc, p.host.doc.root, "a").ix)?
+    let b = p.host.view.frames.get(html_by_id(p.host.doc, p.host.doc.root, "b").ix)?
+    let escape = p.host.view.frames.get(html_by_id(p.host.doc, p.host.doc.root, "escape").ix)?
+    p.host.tools.on = true
+    p.host.enter(a)
+    // Connected restricted noopener does not use Detached IPC and inherits restrictions.
+    open_apart(mut p.host, "https://events.test/noopener", false, "")
+    assert p.host.tools.popups.is_empty() && p.host.tops.len() == 2
+    let no = p.host.tops[1].doc
+    assert frame_view(p.host, no).boxed && frame_view(p.host, no).no_forms && frame_view(p.host, no).no_modals
+    // The frame with explicit escape keeps the client-visible detached path.
+    p.host.enter(escape)
+    open_apart(mut p.host, "https://events.test/escape", false, "")
+    assert p.host.tools.popups.len() == 1
+    p.host.tools.popups.clear()
+    // A linked auxiliary records the exact opening document, not a sibling's top window.
+    p.host.enter(a)
+    let size = p.host.view.size
+    let owned = open_top(mut p.host, true, "owned", size)
+    assert find_window(p.host, "owned") == owned
+    send_to(mut p.host, owned, "https://events.test/next")
+    assert frame_view(p.host, owned).refresh == .Some((0.0, "https://events.test/next"))
+    assert may_navigate_target(mut p.host, a, owned)
+    p.host.enter(owned)
+    p.fresh_document("https://events.test/replaced")
+    let replaced = p.host.at
+    assert may_navigate_target(mut p.host, a, replaced)
+    p.host.enter(b)
+    assert !may_navigate_target(mut p.host, b, replaced)
+    p.host.enter(0)
+}

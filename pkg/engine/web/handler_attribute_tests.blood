@@ -66,3 +66,18 @@ test "handler attributes: allowed print remains observable" {
     defer p.close()
     assert p.evaluate("print();L.join(' ')")? == "\"before after\""
 }
+
+test "handler attributes: popup print follows every enforced response sandbox" {
+    let permit = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox"
+    let restrict = "sandbox allow-scripts allow-popups"
+    for policy in [permit.clone(), restrict.clone(), "$permit, $restrict", "$restrict, $permit"] {
+        let p = input_page("<p>opener</p>")?
+        defer p.close()
+        let head = net.Head { status: 200, status_text: "OK", url: "https://events.test/", redirected: false, protocol: "h2",
+            headers: [net.Header { name: "content-security-policy", value: policy.clone() }] }
+        csp_document(mut p.host, head)
+        assert p.host.view.no_modals
+        let popup = open_top(mut p.host, true, "", base.Size { w: 300.0, h: 200.0 })
+        assert p.host.parked[popup].view.no_modals == (policy != permit)
+    }
+}

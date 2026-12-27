@@ -511,8 +511,7 @@ priv fn frame_sandbox(mut v: View, parent: View, doc: dom.Document, owner: base.
     v.opaque_origin = parent.opaque_origin || (boxed && !has_word(flags, "allow-same-origin"))
     v.no_popups = parent.no_popups || (boxed && !has_word(flags, "allow-popups"))
     v.no_modals = parent.no_modals || (boxed && !has_word(flags, "allow-modals"))
-    v.free_popups = (parent.free_popups || (!parent.opaque_origin && !parent.sandbox_scripts && !parent.no_popups))
-        && (if boxed { has_word(flags, "allow-popups-to-escape-sandbox") } else { parent.free_popups })
+    v.free_popups = if boxed { (!parent.boxed || parent.free_popups) && has_word(flags, "allow-popups-to-escape-sandbox") } else { parent.free_popups }
 }
 
 priv fn add_frame(mut h: Host, n: base.NodeId) {

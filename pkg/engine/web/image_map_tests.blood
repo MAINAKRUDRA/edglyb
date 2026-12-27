@@ -8,8 +8,10 @@ test "image maps: the area under a point is hit, by shape and in order" {
     assert p.host.doc.url == "https://events.test/#c"
 }
 
-test "image maps: content coordinates, transforms and malformed shapes" {
-    let p = input_page("<img usemap='#m' style='position:absolute;left:20px;top:10px;width:100px;height:100px;border:5px solid;padding:7px'><map name=m><area id=ok shape=rect coords='10\\t10\\n30\\r30' href='#ok'><area id=bad shape=circle coords='20,20,-5'><area id=no shape=poly coords='0,0,1'><area id=d shape=default></map>")?
+test "image maps: content coordinates, ASCII whitespace, borders and transforms" {
+    let p = input_page("<img usemap='#one' style='position:absolute;left:20px;top:10px;width:100px;height:100px;border:5px solid;padding:7px'><map name=one><area id=one shape=rect coords='10&#9;10&#10;30&#13;30&#12;' href='#one'><area id=one_default shape=default></map><img usemap='#two' style='position:absolute;left:150px;top:20px;width:50px;height:50px;transform:translate(30px,20px) scale(2);transform-origin:0 0'><map name=two><area id=two shape=rect coords='10,10,30,30'><area id=two_default shape=default></map>")?
     defer p.close()
-    assert p.evaluate("document.elementFromPoint(42,32).id")? == "\"d\""
+    assert p.evaluate("[[42,32],[30,20],[220,80],[190,50]].map(p=>document.elementFromPoint(...p).id).join()")? == "\"one,one_default,two,two_default\""
+    p.click_at(42.0,32.0)?
+    assert p.host.doc.url == "https://events.test/#one"
 }

@@ -272,8 +272,13 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
         let a = args[i].clone()
         i += 1
         if !a.starts_with("-") {
-            let path = a.replace("%", "%25").replace("#", "%23").replace("?", "%3F")
-            urls.push(if a.starts_with("/") && !a.starts_with("//") { "file://$path" } else { a })
+            if a.starts_with("/") && !a.starts_with("//") {
+                // Escape the filename before URL trimming or parsing. Only path separators stay literal.
+                let path: str = ""
+                std.url.encode_component(mut path, a)
+                let escaped = path.replace("%2F", "/")
+                urls.push("file://$escaped")
+            } else { urls.push(a) }
             continue
         }
         if !options { continue }

@@ -17,12 +17,17 @@ test "certificate files are read before the page is" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let good = tmp.join("ca.pem")?
         let empty = tmp.join("empty.pem")?
-        std.sys.Fs.write(good, b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")?
+        let invalid = tmp.join("invalid.pem")?
+        let good_pem: [u8] = b"-----BEGIN CERTIFICATE-----\nMIIBojCCAUigAwIBAgIUdm33QwekxaXCs/PdfF+YfMPNxuMwCgYIKoZIzj0EAwIwLzETMBEGA1UECgwKQmxvb2QgVGVzdDEYMBYGA1UEAwwPQmxvb2QgVGVzdCBSb290MB4XDTI0MDEwMTAwMDAwMFoXDTQwMDEwMTAwMDAwMFowLzETMBEGA1UECgwKQmxvb2QgVGVzdDEYMBYGA1UEAwwPQmxvb2QgVGVzdCBSb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4mqAxXkVxuspP1AkvduzB9Dkib9KJskCYH+6u/kPS+ibwIdIt+XPkthlUidTDq66A5BFLL6nfzT3BjRan4oH46NCMEAwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwHQYDVR0OBBYEFPc+hROtaWgUfLWpnwTwXDfy0sQ5MAoGCCqGSM49BAMCA0gAMEUCIQCs28GIYwC5jGXOfZ7btD41thQTdBgQ/nxmMgNPWdSLBwIgFSTVZ1zW71VJ3h3cwczA+a42iauPR/A47oqABAj2jGE=\n-----END CERTIFICATE-----\n"
+        std.sys.Fs.write(good, std.slice.to_vec(good_pem))?
         std.sys.Fs.write(empty, b"nothing")?
+        std.sys.Fs.write(invalid, b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")?
         let b = batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", good.clone(), "--ca-file=$good"])?)?
         assert b.job.ca_files == [good.clone(), good.clone()] && net_config(b.job)?.ca_files.len() == 2
         let without: Option<Batch> = try batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", empty.clone()])?)
         assert without is .None
+        let bad_pem: Option<Batch> = try batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", invalid.clone()])?)
+        assert bad_pem is .None
         let missing: Option<Batch> = try batch(.Html, cli.matches(page_spec(), ["localhost", "--ca-file", "$good.none"])?)
         assert missing is .None
     }

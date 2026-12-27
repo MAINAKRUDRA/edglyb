@@ -33,6 +33,7 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
         if ev is .Head { head, .. } && !head.timing.is_empty() { transport_turn(mut h, id, head) }
     }
     let last = ev is .Done | .Failed | .WsClosed | .Fonts | .Cookies | .CookieList
+    let cause = Cause {}
     let bound: Option<(u32, u32, u32)> = .None
     let doc: u32 = 0
     if h.loads.get_view(id) is .Some(p) {
@@ -44,7 +45,7 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
             h.scheduler.data_activity = now()
             h.scheduler.stir_wall = h.scheduler.data_activity
         }
-        if p.what is .Bound { api, token } { bound = .Some((p.doc, api, token)) }
+        if p.what is .Bound { api, token } { cause = p.cause; bound = .Some((p.doc, api, token)) }
     } else {
         return
     }
@@ -54,7 +55,7 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
             if h.loads.index_of_opt(id) is .Some(i) { h.loads.with_value_mut(i, { mut r => r.data_start = 0 }) }
         }
         if last { finish_load(mut h, id) }
-        h.bound.push(BoundEvent { doc: b.0, api: b.1, token: b.2, event: move ev })
+        h.bound.push(BoundEvent { cause, doc: b.0, api: b.1, token: b.2, event: move ev })
         return
     }
     let back = h.at
@@ -299,7 +300,7 @@ priv fn on_done(mut h: Host, move p: Pending, move bytes: Vec<u8>) {
             image_arrived(mut h, ix, .Some(move bytes), kind)
         }
         .Font(ix) => h.font_arrived(ix, if status >= 400 { .None } else { .Some(move bytes) })
-        .FontFile(ix) => h.font_file_arrived(ix, .Some(move bytes))
+        .FontFile(read) => h.font_file_arrived(read, .Some(move bytes))
         .FontIndex => h.font.saved = move bytes
         .Preload(i) => {
             let owner = h.view.spec.entries[i].owner
@@ -313,6 +314,10 @@ priv fn on_done(mut h: Host, move p: Pending, move bytes: Vec<u8>) {
             }
         }
         .Script(ix) => script_response(mut h, ix, status, kind, bytes, p.head)
+        .Media { ix, generation } => {
+            let wav = status >= 200 && status < 300 && (essence(kind) is "audio/wav" | "audio/x-wav" | "audio/wave")
+            media_arrived(mut h, ix, generation, if wav { .Some(move bytes) } else { .None })
+        }
         .Bound { .. } => {}
     }
 }
@@ -357,7 +362,7 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
             image_arrived(mut h, ix, .None, "")
         }
         .Font(ix) => h.font_arrived(ix, .None)
-        .FontFile(ix) => h.font_file_arrived(ix, .None)
+        .FontFile(read) => h.font_file_arrived(read, .None)
         .FontIndex => {}
         .Preload(i) => {
             let owner = h.view.spec.entries[i].owner
@@ -366,6 +371,7 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
             h.view.spec.entries[i].failed = true
         }
         .Script(ix) => h.view.scripts.items[ix].state = .Failed
+        .Media { ix, generation } => media_arrived(mut h, ix, generation, .None)
         .Bound { .. } => {}
     }
 }

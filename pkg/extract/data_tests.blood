@@ -52,6 +52,24 @@ test "microdata properties follow tree order across itemref and descendants" {
     assert after.get("recipeIngredient")?.encode() == r#"["peas","water","salt"]"#
 }
 
+test "microdata preserves foreign itemref behavior with HTML references" {
+    // Only the foreign nested item has itemref. Its two HTML references are
+    // deliberately reverse tree order, so this exercises the order index that
+    // `micro` reads after the HTML-only metadata scan.
+    let d = page("<p id=first itemprop=ingredient>first</p><article itemscope><svg><g itemprop=ingredient itemscope itemref='last first'><title>foreign</title></g></svg><p itemprop=ingredient>middle</p></article><p id=last itemprop=ingredient>last</p>")
+    let m = std.json.Value.parse(metadata(d))?
+    let props = m.get("microdata")?.at(0)?.get("properties")?
+    assert props.get("ingredient")?.encode() == r#"[{"types":[],"id":"","properties":{"ingredient":["first","last"]}},"middle"]"#
+}
+
+test "microdata itemref orders local multiple properties with references" {
+    let d = page("<p id=ref itemprop='a b'>first</p><article itemscope itemref=ref><p itemprop='a b'>second</p></article>")
+    let m = std.json.Value.parse(metadata(d))?
+    let props = m.get("microdata")?.at(0)?.get("properties")?
+    assert props.get("a")?.encode() == r#"["first","second"]"#
+    assert props.get("b")?.encode() == r#"["first","second"]"#
+}
+
 test "metadata, alternate links, JSON-LD and nested microdata" {
     let d = page("<html lang=fr><title> Hello   there </title><link rel=canonical href=../b><meta property=og:description content=Hi><link rel=alternate type=application/rss+xml href=feed><script type=application/ld+json>{\"ok\":true}</script><article itemscope itemtype=Post itemref=date><a itemprop=url href=x>X</a><div itemscope itemprop=author><b itemprop=name>Sam</b></div></article><time id=date itemprop=datePublished datetime=2026></time>")
     let m = std.json.Value.parse(metadata(d))?

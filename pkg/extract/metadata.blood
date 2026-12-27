@@ -137,9 +137,11 @@ pub fn metadata_at(d: dom.Document, root: base.NodeId) -> str {
         let n = at
         at = d.next_in(n, root)
         let x: view dom.Node = d.nodes[n.ix]
-        if !(x.kind is .Element && x.ns is .Html) { continue }
-        if x.id != base.NO_ATOM && !index.ids.contains(x.id.ix) { index.ids.insert(x.id.ix, n) }
+        if !(x.kind is .Element) { continue }
+        // Nested items in foreign content also use the order index.
         if d.has_attr(n, base.atom.ITEMREF) { has_refs = true }
+        if x.ns != .Html { continue }
+        if x.id != base.NO_ATOM && !index.ids.contains(x.id.ix) { index.ids.insert(x.id.ix, n) }
         if d.has_attr(n, base.atom.ITEMSCOPE) && !d.has_attr(n, base.atom.ITEMPROP) { items.push(n) }
         let a = x.name
         if a == base.atom.HTML { m.language = base.own(attr_or(d, n, base.atom.LANG)) }

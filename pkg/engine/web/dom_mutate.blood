@@ -320,6 +320,9 @@ pub fn replace_node(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId, 
             }
         }
     }
+    // A blur handler may insert an otherwise detached incoming node. Remove
+    // it through the normal path before insertion so observers see both records.
+    if rt.host.doc.at(node).parent.is_some() { remove_node(mut rt, node) }
     let added: Vec<base.NodeId> = []
     if rt.host.doc.nodes[node.ix].kind is .Fragment {
         added = took_children(mut rt, node)

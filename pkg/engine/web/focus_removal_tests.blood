@@ -144,3 +144,33 @@ test "replaceChild records the removal when blur removes the insertion point" {
             records[0].removedNodes[0] === next && records[1].removedNodes[0] === button
         """)? == "true"
 }
+
+test "replaceChild removes an incoming node redirected by blur" {
+    let p = input_page("<div id=panel><button id=outgoing></button></div><div id=other></div>")?
+    defer p.close()
+    assert p.evaluate("""
+        const incoming = document.createElement('i');
+        const observer = new MutationObserver(() => {});
+        observer.observe(other, {childList:true});
+        outgoing.focus();
+        outgoing.onblur = () => other.append(incoming);
+        panel.replaceChild(incoming, outgoing);
+        const records = observer.takeRecords();
+        records.length === 2 && records[0].addedNodes[0] === incoming &&
+            records[1].removedNodes[0] === incoming && incoming.parentNode === panel
+        """)? == "true"
+}
+
+test "replaceChildren preserves focus redirected by blur" {
+    let p = input_page("<div id=panel><button id=a></button><button id=b></button></div>")?
+    defer p.close()
+    assert p.evaluate("""
+        const first = document.getElementById('a'), second = document.getElementById('b');
+        const events = [];
+        for (const [node, names] of [[first, ['blur','focusout']], [second, ['focus','focusin']]])
+            for (const name of names) node.addEventListener(name, () => events.push(node.id + '-' + name));
+        first.focus(); first.onblur = () => second.focus();
+        panel.replaceChildren(); panel.append(second);
+        document.activeElement === second && events.join() === 'a-blur,b-focus,b-focusin,a-focusout'
+        """)? == "true"
+}

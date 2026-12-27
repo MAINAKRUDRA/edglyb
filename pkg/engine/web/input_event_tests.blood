@@ -81,3 +81,20 @@ test "input: insecure document receives pointermove without raw updates" {
     p.hover_at(20.0,20.0)?
     assert p.evaluate("events.join()")? == "\"pointermove\""
 }
+
+test "input: middle and right slider presses leave pointer delivery at the hit target" {
+    let p = input_page("<input id=x type=range><div id=y>outside</div>")?
+    defer p.close()
+    let _ = p.evaluate("var log=[];for(const k of ['gotpointercapture','lostpointercapture','pointerup'])document.addEventListener(k,e=>log.push(e.target.id+':'+e.type))")?
+    let x = p.find("#x")?
+    let y = p.find("#y")?
+    let .Some(heap) = p.open_heap(0) else { assert false; return }
+    let start = base.Point { x: 60.0, y: 30.0 }
+    let end = base.Point { x: 60.0, y: 80.0 }
+    user_down(mut p.runtimes[heap.ix], x, Pointer { at: start, button: 1, buttons: 4 })
+    user_up(mut p.runtimes[heap.ix], y, Pointer { at: end, button: 1 })
+    user_down(mut p.runtimes[heap.ix], x, Pointer { at: start, button: 2, buttons: 2 })
+    user_up(mut p.runtimes[heap.ix], y, Pointer { at: end, button: 2 })
+    p.close_heap(heap)
+    assert p.evaluate("log.join()")? == "\"y:pointerup,y:pointerup\""
+}

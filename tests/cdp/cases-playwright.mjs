@@ -1,5 +1,7 @@
 // Scripts as a Playwright user writes them: see cases-puppeteer.mjs.
 import fs from 'node:fs';
+import http from 'node:http';
+import { once } from 'node:events';
 import { serve } from './server.mjs';
 export const cases = [];
 const t = (name, fn, opts = {}) => cases.push({ name, fn, ...opts });
@@ -25,6 +27,66 @@ t('initial script URL attaches a frame without a blank navigation', async ({ con
   eq(navigations, ['about:srcdoc']);
 });
 t('goto follows redirects', async ({ page, base, eq }) => { const r = await page.goto(base + '/redirect2'); eq(r.url(), base + '/second'); eq(r.request().redirectedFrom().url(), base + '/redirect'); });
+t('navigation preserves the response streamed during pagehide', async ({ context, page, eq }) => {
+  const before = `<title>Before</title><script>
+    addEventListener('pagehide', () => {
+      const request = new XMLHttpRequest();
+      request.open('GET', '/release', false);
+      request.send();
+    });
+  </script>`;
+  const prefix = '<!doctype html><title>Next</title><p id="first">first</p>';
+  const suffix = '<p id="last">last</p>';
+  let next, fallback, finishLater, split, releasedDuringPagehide;
+  const finish = () => {
+    next.write(prefix);
+    next.end(suffix);
+  };
+  const fixture = http.createServer((req, res) => {
+    if (req.url === '/before') {
+      res.writeHead(200, { 'Content-Type': 'text/html' }).end(before);
+    } else if (req.url === '/next') {
+      next = res;
+      next.writeHead(200, { 'Content-Type': 'text/html' });
+      next.flushHeaders();
+      // Other browsers can refuse synchronous XHR during page dismissal.
+      fallback = setTimeout(finish, 1000);
+    } else if (req.url === '/release' && next && !next.writableEnded) {
+      clearTimeout(fallback);
+      releasedDuringPagehide = true;
+      if (split) next.write(prefix);
+      else finish();
+      // Give the new document's bytes a turn before pagehide can finish.
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
+        if (split) finishLater = setTimeout(() => next.end(suffix), 150);
+      }, 80);
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  fixture.listen(0, '127.0.0.1');
+  await once(fixture, 'listening');
+  const origin = 'http://127.0.0.1:' + fixture.address().port;
+  try {
+    const cdp = await context.newCDPSession(page);
+    const { revision } = await cdp.send('Browser.getVersion');
+    for (const sendPrefixOnly of [true, false]) {
+      split = sendPrefixOnly;
+      releasedDuringPagehide = false;
+      await page.goto(origin + '/before');
+      await page.goto(origin + '/next', { timeout: 3000 });
+      if (revision.startsWith('blood-browser')) eq(releasedDuringPagehide, true);
+      eq(await page.title(), 'Next');
+      eq(await page.locator('p').allTextContents(), ['first', 'last']);
+    }
+  } finally {
+    clearTimeout(fallback);
+    clearTimeout(finishLater);
+    fixture.closeAllConnections();
+    await new Promise(resolve => fixture.close(resolve));
+  }
+});
 t('goto fails when nobody listens', async ({ page, ok }) => { const e = await page.goto('http://127.0.0.1:1/').catch(e => e); ok(/ERR_CONNECTION_REFUSED|ERR_UNSAFE_PORT/.test(e.message), e.message); });
 t('goto times out', async ({ page, base, ok }) => { const e = await page.goto(base + '/hang', { timeout: 300 }).catch(e => e); ok(/Timeout 300ms exceeded/.test(e.message), e.message); });
 t('goto until commit and networkidle', async ({ page, base, eq }) => { await page.goto(base + '/slow?ms=50', { waitUntil: 'commit' }); await page.goto(base + '/fetcher', { waitUntil: 'networkidle' }); eq(await page.textContent('#out'), 'x,y,z'); });

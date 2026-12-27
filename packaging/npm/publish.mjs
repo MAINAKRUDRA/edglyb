@@ -31,6 +31,7 @@ export function publish(file, { to = registry, extra = [] } = {}) {
     '--ignore-scripts', '--provenance', ...extra], { encoding: 'utf8' });
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
+  if (result.signal) throw new Error('npm publish terminated by ' + result.signal);
   if (result.error || result.status) {
     const error = result.error || new Error('npm publish failed with exit status ' + result.status);
     error.message += ': ' + (result.stdout || '') + (result.stderr || '');

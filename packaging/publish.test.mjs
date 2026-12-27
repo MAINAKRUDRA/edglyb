@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { plan, stamp } from './version.mjs';
-import { metadata, publishAll } from './npm/publish.mjs';
+import { metadata, publish, publishAll } from './npm/publish.mjs';
 
 function sandbox(t) {
   const cwd = process.cwd();
@@ -196,4 +196,16 @@ test('waits up to fifteen minutes with injected time, tolerates transient reads,
     resumed.add(name);
     throw new Error('cannot publish over previously published version');
   }, { now: () => clock, wait });
+});
+
+test('a signal interrupting npm publish is reported immediately', { skip: process.platform === 'win32' }, t => {
+  const dir = sandbox(t);
+  writeFileSync(join(dir, 'npm'), '#!/bin/sh\nkill -TERM $$\n', { mode: 0o755 });
+  const previous = process.env.PATH;
+  process.env.PATH = dir;
+  try {
+    assert.throws(() => publish('test.tgz', { extra: ['--dry-run'] }), /SIGTERM/);
+  } finally {
+    process.env.PATH = previous;
+  }
 });

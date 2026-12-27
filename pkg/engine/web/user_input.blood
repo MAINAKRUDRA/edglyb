@@ -479,6 +479,8 @@ priv fn activate(mut h: Host) {
     }
 }
 pub fn Page.user_gesture(mut p: Page) { activate(mut p.host) }
+/// While a script heap is open, the active document lives on the runtime host.
+pub fn Host.user_gesture(mut h: Host) { activate(mut h) }
 priv fn user_active(h: Host) -> bool { source_user_active(h, h.at) }
 /// Use the activation up, if there is one.
 priv fn take_activation(mut h: Host) -> bool {

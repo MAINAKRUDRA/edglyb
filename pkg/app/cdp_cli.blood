@@ -26,7 +26,7 @@ priv fn normalize_proxy_server(value: str) -> str {
 
 /// Only these launch switches also consume a value in the next argument.
 priv fn launch_takes_value(name: str) -> bool {
-    name is "--port" | "--remote-debugging-port" | "--host" | "--token" | "--max-clients" | "--window-size" | "--user-agent" | "--proxy-server" | "--page-memory-mb"
+    name is "--port" | "--remote-debugging-port" | "--host" | "--token" | "--max-clients" | "--window-size" | "--user-agent" | "--proxy-server" | "--page-memory-mb" | "--allow-origin"
 }
 
 /// Chrome's flags that mean something here. The many others it takes are accepted and ignored: launchers
@@ -75,6 +75,14 @@ priv fn cdp_config(args: [str], secret: str) -> CdpConfig fails { ApiError } {
                 let bytes = number_in(name, value, js.MAX_PAGE_LIMIT / 1_048_576)? * 1_048_576
                 if bytes < js.PAGE_LIMIT { fail bad("--page-memory-mb must be at least 768") }
                 c.page.memory_limit = bytes
+            }
+            "--allow-origin" => {
+                let site = std.url.parse(value) ?? fail bad("Expected an exact origin, such as https://shop.example")
+                if !(site.scheme is "http" | "https" | "ws" | "wss") || !site.userinfo.is_empty() || site.path != "/" || site.query.is_some() || site.fragment.is_some() {
+                    fail bad("Use an exact origin without credentials, path, query or fragment.")
+                }
+                if c.page.allow_origins.len() >= 128 { fail bad("At most 128 allowed origins") }
+                c.page.allow_origins.push(site.origin())
             }
             "--allow-local-files" => files = true
             "--shared" => c.private_clients = false

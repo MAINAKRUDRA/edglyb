@@ -11,6 +11,19 @@ await chromium.launch({ executablePath: '/path/to/blood-browser' })
 
 It connects by the bare `ws://` address, by HTTP discovery, by the full browser address, and by launch over a port or a pipe (`node tests/cdp/connect.mjs PATH` checks each). It listens on 127.0.0.1 unless `--host` says otherwise, and then it wants `--token` or `BLOOD_BROWSER_TOKEN`. It refuses browsers (`Origin`) and rebound host names. With `--remote-debugging-pipe` it opens no port, except when `--remote-debugging-port` is given too. Chrome's flags are accepted; the ones that mean something here are `--remote-debugging-port`, `--remote-debugging-pipe`, `--window-size`, `--user-agent`, `--lang`, `--proxy-server`, `--proxy-bypass-list`, `--ignore-certificate-errors`, `--user-data-dir` (`DevToolsActivePort`, and the default context's persistent cookies and `localStorage`) and `--no-startup-window`.
 
+### Restrict network origins
+
+Pass `--allow-origin=https://shop.example` at launch or with `serve --cdp`.
+Repeat the flag for each HTTP, HTTPS, WS or WSS origin the pages may contact
+(up to 128). The scheme, host and port must match, including on redirects.
+For example, a page that opens a WebSocket also needs
+`--allow-origin=wss://shop.example`. Omit the flag to leave origins unrestricted.
+
+The same [origin rules as MCP](MCP.md#trust-boundaries-and-limits) apply.
+They do not change access to private networks or local files. An allowed
+origin can receive any HTTP method. The rules apply to page traffic, not
+to clients connecting to the DevTools listener.
+
 ## How it works
 
 ```

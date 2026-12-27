@@ -71,3 +71,14 @@ test('a color mismatch in the overlapping area of different sizes counts with th
   assert.equal(visual(black,white).changed,2);
   assert.equal(visual(white,black).visual,0);
 });
+
+test('PNG transparency keys match the original sample before conversion to RGBA8',()=>{
+  // Two pixels per image. Only the first matches the tRNS key.
+  const pixels=s=>[...decode(Buffer.from(s,'base64')).data];
+  const gray2='iVBORw0KGgoAAAANSUhEUgAAAAIAAAABAgAAAACb+Tj3AAAAAnRSTlMAAQGU/a4AAAAKSURBVHicY0gAAABiAGGxmHnyAAAAAElFTkSuQmCC';
+  const rgb8='iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAABnRSTlMADAAiADi4ncCAAAAAD0lEQVR4nGPgUbLgUbIEAAJ6AM7w4ikuAAAAAElFTkSuQmCC';
+  const gray16='iVBORw0KGgoAAAANSUhEUgAAAAIAAAABEAAAAACB2fwVAAAAAnRSTlMqAW7/MYYAAAANSURBVHicY9Bi1GICAAEGAFglUL7sAAAAAElFTkSuQmCC';
+  assert.deepEqual(pixels(gray2),[85,85,85,0,170,170,170,255]);
+  assert.deepEqual(pixels(rgb8),[12,34,56,0,12,34,57,255]);
+  assert.deepEqual(pixels(gray16),[42,42,42,0,42,42,42,255]);
+});

@@ -304,7 +304,7 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
 }
 
 /// Only the network flags of a Chrome launch. One for a server must not stop a one-shot PDF,
-/// and Chrome itself sends no `--lang` in Accept-Language.
+/// and Chrome on Linux and macOS leaves `--lang` out of Accept-Language.
 priv fn chrome_network(args: Vec<str>) -> CdpPageConfig fails { ApiError } {
     let kept: Vec<str> = []
     let i: u64 = 0

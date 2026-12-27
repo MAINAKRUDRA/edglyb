@@ -27,6 +27,11 @@ All notable changes to Blood Browser are documented in this file.
   Dependabot configuration; and CI checks for repository metadata and the web
   app.
 
+### Fixed
+
+- MCP and agent tools find controls by role and name on a freshly opened page,
+  before anything else has laid it out.
+
 The repository's earlier history does not provide a maintained changelog. See
 [GitHub releases](https://github.com/context-dot-dev/blood-browser/releases)
 and the commit history for published changes.

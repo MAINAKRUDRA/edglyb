@@ -14,3 +14,10 @@ test "fragment: a page opened with one focuses and scrolls to what it names" {
     p.wait_for_function("L.length===1", 1500)?
     assert p.evaluate("[document.activeElement.id,scrollY>1000].join()")? == "\"x,true\""
 }
+
+test "target: encoded fragments restyle their decoded IDs" {
+    let p = input_page("<style>:target{color:rgb(1,2,3)}</style><b id='a b'>x</b><b id=y>y</b>")?
+    defer p.close()
+    assert p.evaluate("location.hash='a%20b';getComputedStyle(document.getElementById('a b')).color")? == "\"rgb(1, 2, 3)\""
+    assert p.evaluate("location.hash='y';[getComputedStyle(document.getElementById('a b')).color,getComputedStyle(y).color].join('|')")? == "\"rgb(0, 0, 0)|rgb(1, 2, 3)\""
+}

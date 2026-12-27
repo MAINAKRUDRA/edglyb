@@ -829,9 +829,11 @@ priv fn fragment_scroll(mut rt: js.Runtime) -> bool {
         name = move plain
     }
     if on.is_some() {
+        // Restyle before checking focusability: :target may hide the target.
+        rt.host.ensure_style()
         let _ = try Element_scroll_into_view(mut rt, on, js.UNDEFINED)
-        // What can have the focus gets it.
-        if focus_target(mut rt.host, on) == on { input_focus(mut rt, on) }
+        // Navigation only supplies focus when nothing else chose it.
+        if input_focused(rt.host).is_none() && focus_target(mut rt.host, on) == on { input_focus(mut rt, on) }
         return true
     }
     if !name.is_empty() && lower(name) != "top" { return false }

@@ -189,12 +189,12 @@ try {
 
   await b.ok('userscripts', {action: 'add', source: script(['@name Popup', '@match http://127.0.0.1/c', '@grant none'], "document.documentElement.dataset.pop = String(window.opener !== null);")});
   await b.ok('userscripts', {action: 'add', source: script(['@name PopupRequest', '@match http://127.0.0.1/c', '@grant GM_xmlhttpRequest', '@connect 127.0.0.1'],
-    `if (window.opener) GM_xmlhttpRequest({url: '${apiSite}/popup', onload: r => { document.documentElement.dataset.popupRequest = r.status + ':' + r.response.got; }, onerror: e => { document.documentElement.dataset.popupRequest = 'error:' + e.error; }});`)});
+    `if (window.opener) GM_xmlhttpRequest({url: '${apiSite}/popup', headers: {'X-Test': 'popup-ok'}, responseType: 'json', onload: r => { document.documentElement.dataset.popupRequest = r.status + ':' + r.response.got; }, onerror: e => { document.documentElement.dataset.popupRequest = 'error:' + e.error; }});`)});
   await b.ok('goto', {url: `${site}/pop`});
   assert.equal(await b.value("window.w = window.open('/c', 'w'); String(!!window.w)"), 'true');
   assert.equal(await b.until('window.w.document.documentElement.dataset.pop ?? null'), 'true', 'a popup with an opener runs userscripts');
   assert.equal(await b.until("window.w.document.documentElement.dataset.n ?? null") !== null, true, 'and its GM_* scripts');
-  assert.equal(await b.until("window.w.document.documentElement.dataset.popupRequest ?? null"), '200:undefined', 'the first popup GM_xmlhttpRequest reply stays with the popup');
+  assert.equal(await b.until("window.w.document.documentElement.dataset.popupRequest ?? null"), '200:popup-ok', 'the first popup GM_xmlhttpRequest reply stays with the popup');
   console.log('userscripts tool: GM values, GM_xmlhttpRequest, @connect, @require, @resource and popups passed');
 } finally {
   b.child.kill();

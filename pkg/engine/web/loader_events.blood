@@ -76,9 +76,9 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
                 preload_heard(mut h, id, false)
             }
         }
-        .Fonts { files, watch, hit, .. } => {
+        .Fonts { files, watch, hit, index, .. } => {
             let _ = finish_load(mut h, id)
-            h.fonts_listed(move files, move watch, hit)
+            h.fonts_listed(move files, move watch, hit, move index)
         }
         _ => {}
     }
@@ -301,7 +301,7 @@ priv fn on_done(mut h: Host, move p: Pending, move bytes: Vec<u8>) {
         }
         .Font(ix) => h.font_arrived(ix, if status >= 400 { .None } else { .Some(move bytes) })
         .FontFile(read) => h.font_file_arrived(read, .Some(move bytes))
-        .FontIndex => h.font.saved = move bytes
+        .FontIndex => {}
         .Preload(i) => {
             let owner = h.view.spec.entries[i].owner
             if owner.is_some() && h.o.scripts { h.view.scripts.resources.push((owner, status < 400)) }
@@ -400,6 +400,7 @@ priv fn load_ended(mut h: Host) {
 
 /// The tree is whole: `DOMContentLoaded` time.
 priv fn document_parsed(mut h: Host) {
+    restore_history_form_state(mut h)
     h.view.phase = .Interactive
     h.platform.realm.timing.interactive = elapsed_ms(h)
     h.view.scripts.dom_ready = !h.o.scripts
@@ -410,6 +411,7 @@ priv fn maybe_complete(mut h: Host) {
     if !(h.view.phase is .Interactive) || !h.view.scripts.dom_ready || h.view.pending > 0 { return }
     h.view.phase = .Complete
     h.platform.realm.timing.complete = elapsed_ms(h)
+    if !h.o.scripts { reload_scroll(mut h) }
     // With scripts the child window and frame element receive load before
     // the parent may transition to complete.
     if h.view.parent != NO_SLOT && !h.o.scripts { left_frame(mut h) }

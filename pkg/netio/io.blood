@@ -114,6 +114,8 @@ pub linear struct Io {
     lookups: Vec<DnsWait>
     roots: Vec<tls12.Client>
     root_checks: Vec<RootCheck>
+    /// From the browser process, when it has them.
+    root_bytes: Vec<u8> = []
     jar: Jar
     cache: Cache
     permissions: Vec<PreflightPermission> = []
@@ -534,6 +536,7 @@ priv fn Io.command(mut io: Io, move c: net.Cmd)
             io.cache = Cache.new(io.config.cache_bytes, "")
             io.config.insecure = ignore
         }
+        .Roots(bytes) => { io.root_bytes = move bytes }
         .SetHeaders(h) => { io.config.headers = move h }
         .Quit => { io.quit = true }
     }

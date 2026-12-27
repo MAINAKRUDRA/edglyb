@@ -88,6 +88,7 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
     }
     let stores: Vec<str> = []
     f.contexts[c].storage.for_each { origin, items => stores.push("[${q(origin)},$items]") }
+    if !f.targets[t].dormant && shared_roots(f) is .Some(b) { to_page(mut f, t, FRAME_ROOTS, 0, b) }
     control(mut f, t, "{\"op\":\"open\"$extra,\"id\":\"$id\",\"context\":\"${f.contexts[c].id}\",\"url\":${q(url)},\"config\":${std.json.encode<CdpPageConfig>(page)},\"cookies\":${f.contexts[c].cookies},\"storage\":[${std.text.join(stores, ",")}],\"downloads\":${f.contexts[c].downloads},\"grants\":${f.contexts[c].grants}}")
     if inspected == "" && !addon.background && !sole {
         f.tab_serial = f.tab_serial.wrapping_add(1)
@@ -204,6 +205,7 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
         "info" => {
             f.targets[t].url = j_str(v, "url")
             f.targets[t].title = j_str(v, "title")
+            want_roots(mut f, j_str(v, "url"))
             inspector_update(mut f,t.to_u32())
             changed(mut f, t.to_u32(), .Tab)
             changed(mut f, t.to_u32(), .Page)

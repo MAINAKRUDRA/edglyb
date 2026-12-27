@@ -1,8 +1,11 @@
 // Exercise the Windows launcher and the exact binary in the locally packed tarballs.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const exe = path.resolve(process.argv[2]);
 const modules = path.resolve(process.argv[3], 'node_modules/@context-dot-dev');
@@ -29,7 +32,40 @@ for (const [value, status] of [['!', 2], [Buffer.from('not DER').toString('base6
   const probe = spawnSync(installed, ['__windows_root', value], { timeout: 5000 });
   assert.equal(probe.status, status);
 }
-const unsupported = spawnSync(process.execPath, [launcher, 'serve'], { encoding: 'utf8', timeout: 5000 });
-assert.equal(unsupported.status, 2);
-assert.match(unsupported.stderr, /not available/);
+// serve is supported on Windows. Verify both the launcher and a real worker
+// round trip, with a process handle we can terminate even on assertion failure.
+assert.match(run('serve', '--help'), /--workers/);
+const slot = createServer();
+slot.listen(0, '127.0.0.1');
+await once(slot, 'listening');
+const { port } = slot.address();
+await new Promise(resolve => slot.close(resolve));
+const server = spawn(installed, ['serve', '--host', '127.0.0.1', '--port', String(port), '--workers', '2'],
+  { stdio: ['ignore', 'ignore', 'pipe'] });
+let log = '';
+server.stderr.setEncoding('utf8').on('data', line => { log += line; });
+const closed = once(server, 'close');
+const base = 'http://127.0.0.1:' + port;
+try {
+  const until = Date.now() + 15000;
+  let ready = false;
+  while (Date.now() < until && server.exitCode === null) {
+    if (log.includes('"event":"listening"')) {
+      const probe = await fetch(base + '/ready', { signal: AbortSignal.timeout(2000) });
+      if ((await probe.json()).ready) { ready = true; break; }
+    }
+    await delay(50);
+  }
+  assert.ok(ready, 'Windows workers did not become ready: ' + log);
+  const result = await fetch(base + '/v1/text', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ html: '<h1>Windows worker</h1>' }), signal: AbortSignal.timeout(5000),
+  });
+  const text = await result.text();
+  assert.equal(result.status, 200, text + log);
+  assert.equal(text.trim(), 'Windows worker');
+} finally {
+  server.kill();
+  await closed;
+}
 console.log('Windows npm launcher verified at ' + version);

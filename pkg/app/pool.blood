@@ -30,6 +30,11 @@ pub struct Worker {
     pub state: WorkerState = .Empty
     pub pid: i32 = 0
     pub fd: i32 = -1
+    /// Windows starts with a listener; after accepting, `fd` is the authenticated wire.
+    startup_token: str = ""
+    startup_connected: bool = false
+    startup_got: u64 = 0
+    startup_bytes: [u8; 32] = [0; 32]
     /// Changes each time the slot gets a new process, so a late event for the old one is recognised.
     pub gen: u64 = 0
     pub pages: u64 = 0
@@ -121,8 +126,16 @@ pub fn count(p: Pool, s: WorkerState) -> u64 {
 }
 
 /// Starts one process on a fresh socket pair and returns its pid and our end.
-priv fn start_process(p: Pool) -> (i32, i32) needs { std.os.Libc, std.sys.ProcSys, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Env, std.sys.Host, Sys } fails { std.os.Errno } {
-    spawn_page(p.config.exe, ["blood-browser", WORKER_ARG, "${p.config.max_output}", "${p.config.memory * 4 + 2_147_483_648}", if p.config.warm { "warm" } else { "fresh" }], p.env)?
+priv fn start_process(p: Pool) -> (i32, i32, str) needs { std.os.Libc, std.sys.ProcSys, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Env, std.sys.Host, Sys } fails { std.os.Errno } {
+    let args = ["blood-browser", WORKER_ARG, "${p.config.max_output}", "${p.config.memory * 4 + 2_147_483_648}", if p.config.warm { "warm" } else { "fresh" }]
+    if std.os.target() is .Windows {
+        let exe: str = if p.config.exe != "" { p.config.exe.clone() } else { std.sys.Process.self_path() ?? "" }
+        if exe.is_empty() { fail std.os.Errno { code: std.os.EIO } }
+        win_link_begin(exe, args.to_vec(), p.env)?
+    } else {
+        let (pid, fd) = spawn_page(p.config.exe, args.to_vec(), p.env)?
+        (pid, fd, "")
+    }
 }
 
 /// Starts `program` ("" is this executable) with its end of a socket pair as descriptor 0.
@@ -170,9 +183,9 @@ pub fn Pool.fill(mut p: Pool, mut poller: std.sys.Poller) needs { std.sys.Host, 
     for i in 0..p.config.size {
         if !(p.workers[i].state is .Empty) { continue }
         try {
-            let (pid, fd) = start_process(p)?
+            let (pid, fd, token) = start_process(p)?
             let gen = p.workers[i].gen + 1
-            p.workers[i] = Worker { state: .Starting, pid, fd, gen, started: now, tx: std.bytes.Bytes.new(), rx: std.bytes.Bytes.new() }
+            p.workers[i] = Worker { state: .Starting, pid, fd, gen, started: now, startup_token: token, tx: std.bytes.Bytes.new(), rx: std.bytes.Bytes.new() }
             p.stats.started += 1
             std.sys.Poll.register(mut poller, fd, token_of(i, gen), std.sys.Interest.of(.Readable))?
         } catch {
@@ -272,10 +285,45 @@ priv fn Pool.finish(mut p: Pool, mut poller: std.sys.Poller, slot: u64, move end
     p.finished.push(Finished { ticket, end: move end, pid })
 }
 
+/// Poll-driven Windows link authentication. Until the exact token is received,
+/// the listener/connection is never considered a worker wire and no job can be sent.
+priv fn Pool.startup_event(mut p: Pool, mut poller: std.sys.Poller, slot: u64) needs { std.sys.Host, std.sys.ProcSys, Sys } {
+    if !p.workers[slot].startup_connected {
+        let conn = win_link_accept(p.workers[slot].fd)
+        if conn == -1 { return }
+        if conn < 0 { spawn_flop(mut p, std.perf.now_ns(), "worker link failed"); p.end_worker(mut poller, slot); return }
+        std.sys.Poll.deregister(mut poller, p.workers[slot].fd) ?? ()
+        chan_close(p.workers[slot].fd)
+        p.workers[slot].fd = conn
+        p.workers[slot].startup_connected = true
+        if (try std.sys.Poll.register(mut poller, conn, token_of(slot, p.workers[slot].gen), std.sys.Interest.of(.Readable))).is_err() {
+            spawn_flop(mut p, std.perf.now_ns(), "worker link failed"); p.end_worker(mut poller, slot)
+            return
+        }
+    }
+    let got = p.workers[slot].startup_got
+    let n = chan_recv_some(p.workers[slot].fd, mut p.workers[slot].startup_bytes[got..32], 32 - got)
+    if n == -1 { return }
+    if n <= 0 { spawn_flop(mut p, std.perf.now_ns(), "worker link failed"); p.end_worker(mut poller, slot); return }
+    p.workers[slot].startup_got += n.to_u64()
+    if p.workers[slot].startup_got != 32 { return }
+    let wanted: [u8] = p.workers[slot].startup_token
+    let good: bool = wanted.len() == 32
+    if good { for i in 0..32u64 { if p.workers[slot].startup_bytes[i] != wanted[i] { good = false } } }
+    if !good { spawn_flop(mut p, std.perf.now_ns(), "worker link failed"); p.end_worker(mut poller, slot); return }
+    p.workers[slot].startup_token = ""
+    p.workers[slot].startup_connected = false
+    p.workers[slot].startup_bytes = [0; 32]
+}
+
 /// Handles an event whose token has `WORKER_TOKEN`. What finished is in `p.finished` afterwards.
 pub fn Pool.on_event(mut p: Pool, mut poller: std.sys.Poller, ev: std.sys.PollEvent) needs { std.sys.Host, std.sys.ProcSys, WinProcInfo, Sys } {
     let slot = ev.token.raw & 0xFF_FFFF
     if slot >= p.workers.len() || token_of(slot, p.workers[slot].gen) != ev.token || p.workers[slot].fd < 0 { return }
+    if p.workers[slot].state is .Starting && std.os.target() is .Windows && !p.workers[slot].startup_token.is_empty() {
+        p.startup_event(mut poller, slot)
+        return
+    }
     if ev.writable { p.push_out(mut poller, slot) }
     if !(ev.readable || ev.hangup || ev.error) { return }
     let fd = p.workers[slot].fd

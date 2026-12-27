@@ -512,6 +512,7 @@ priv fn peer_event(mut f: Front, i: u64, ev: std.sys.PollEvent) needs { std.sys.
             let n: i64 = if pipe && f.peers[i].pipe_input {
                 try { Sys.read(fd, mut f.scratch.slice_mut(0, 262_144))? } catch { std.os.Errno { code } => if code == std.os.EINTR { -1 } else { 0 } }
             } else { chan_recv_some(fd, mut f.scratch.slice_mut(0, 262_144), 262_144) }
+            if n == -2 { drop_peer(mut f, i); return }
             if n < 0 { break }
             if n == 0 { drop_peer(mut f, i); return }
             if f.peers[i].pending { drop_peer(mut f, i); return }
@@ -976,7 +977,7 @@ priv fn serve_profile(move cfg: CdpConfig, profile:str) -> u8 needs { std.sys.Ho
         // native spawn runtime, so reject it rather than write to an invalid handle.
         if std.os.target() is .Windows && !f.cfg.tool_policy.enabled {
             std.sys.Stdio.eprintln("blood-browser: --remote-debugging-pipe is unsupported on Windows; use --remote-debugging-port")
-            fail std.os.Errno { code: std.os.ENOSYS }
+            return 2
         }
         let fd: i32 = if f.cfg.tool_policy.enabled { 0 } else { 3 }
         let p = new_peer(fd, 16)

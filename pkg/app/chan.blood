@@ -129,8 +129,9 @@ pub fn chan_send_some(fd: i32, tx: std.bytes.Bytes, from: u64) -> i64 needs { st
     if std.os.target() is .Windows {
         let f: std.os.Fd = std.os.from_raw(fd)
         defer { let _ = std.os.into_raw(move f) }
-        // Keep the TCP socket nonblocking for its entire lifetime. Toggling it
-        // around reads races the supervisor writer and can make this send block.
+        // The first operation can be a write, so explicitly establish nonblocking
+        // mode here too. We never restore blocking mode: writer and reader share it.
+        try { std.sys.Net.set_nonblocking(f, true)? } catch { std.sys.IoError { .. } => return -2 }
         let got = try { std.sys.Net.send_from(f, tx, from)? } catch {
             std.sys.IoError { kind, .. } => match kind { .WouldBlock => return -1, _ => return -2 }
         }

@@ -21,3 +21,22 @@ test "target: encoded fragments restyle their decoded IDs" {
     assert p.evaluate("location.hash='a%20b';getComputedStyle(document.getElementById('a b')).color")? == "\"rgb(1, 2, 3)\""
     assert p.evaluate("location.hash='y';[getComputedStyle(document.getElementById('a b')).color,getComputedStyle(y).color].join('|')")? == "\"rgb(0, 0, 0)|rgb(1, 2, 3)\""
 }
+
+
+test "target: literal ID wins over its decoded spelling" {
+    let p = input_page("<style>:target{color:rgb(1,2,3)}</style><b id='a%20b'>raw</b><b id='a b'>plain</b>")?
+    defer p.close()
+    assert p.evaluate("location.hash='a%20b';[getComputedStyle(document.getElementById('a%20b')).color,getComputedStyle(document.getElementById('a b')).color].join('|')")? == "\"rgb(1, 2, 3)|rgb(0, 0, 0)\""
+}
+
+test "fragment: target style is applied before focusability is checked" {
+    let p = input_page("<style>:target{display:none}</style><b id=x tabindex=1>x</b>")?
+    defer p.close()
+    assert p.evaluate("location.hash='x';document.activeElement===x")? == "false"
+}
+
+test "fragment: normal hash navigation focuses its target" {
+    let p = input_page("<b id=x tabindex=1>x</b>")?
+    defer p.close()
+    assert p.evaluate("location.hash='x';document.activeElement===x")? == "true"
+}

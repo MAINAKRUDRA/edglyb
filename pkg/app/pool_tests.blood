@@ -1,7 +1,7 @@
 namespace app
 
 test "bytes from an idle worker end it without a second result for its last job" {
-    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, WinProcInfo, Sys } {
         let p = Pool.new(PoolConfig { size: 1 })
         let poller = std.sys.Poll.open()?
         defer { p.stop(mut poller); std.sys.Poll.close(mut poller) ?? () }

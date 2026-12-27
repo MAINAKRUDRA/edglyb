@@ -91,14 +91,29 @@ static DWORD WINAPI blood_stdio_reader(LPVOID arg) {
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     char buf[8192];
     DWORD got = 0;
+    blood_job_log("reader: start\n");
+    u_long blocking = 0;
+    ioctlsocket(s, FIONBIO, &blocking);
     while (ReadFile(in, buf, (DWORD)sizeof(buf), &got, NULL) && got > 0) {
         DWORD sent = 0;
         while (sent < got) {
             int r = send(s, buf + sent, (int)(got - sent), 0);
-            if (r <= 0) { shutdown(s, SD_SEND); return 0; }
+            if (r <= 0) {
+                int e = WSAGetLastError();
+                if (e == WSAEWOULDBLOCK) { Sleep(5); continue; }
+                if (e == WSAENOTCONN) blood_job_log("reader: not connected\n");
+                else if (e == WSAENOTSOCK) blood_job_log("reader: not a socket\n");
+                else if (e == WSAEINVAL) blood_job_log("reader: invalid socket\n");
+                else if (e == WSAECONNRESET) blood_job_log("reader: reset\n");
+                else blood_job_log("reader: send error other\n");
+                shutdown(s, SD_SEND);
+                return 0;
+            }
             sent += (DWORD)r;
         }
+        blood_job_log("reader: forwarded bytes\n");
     }
+    blood_job_log("reader: eof\n");
     shutdown(s, SD_SEND);
     return 0;
 }
@@ -151,4 +166,22 @@ long long blood_windows_fd_write(int fd, const unsigned char *data, size_t len) 
         done += w;
     }
     return (long long)done;
+}
+
+int blood_windows_start_stdio_reader(unsigned long long fd) {
+    HANDLE t = CreateThread(NULL, 0, blood_stdio_reader, (LPVOID)(UINT_PTR)fd, 0, NULL);
+    if (t == NULL) return 0;
+    CloseHandle(t);
+    return 1;
+}
+
+long long blood_windows_stdin_read(unsigned char *buf, size_t len) {
+    HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD avail = 0;
+    if (!PeekNamedPipe(h, NULL, 0, NULL, &avail, NULL)) return -1LL;
+    if (avail == 0) return 0;
+    if (avail > (DWORD)len) avail = (DWORD)len;
+    DWORD got = 0;
+    if (!ReadFile(h, buf, avail, &got, NULL)) return -1LL;
+    return (long long)got;
 }

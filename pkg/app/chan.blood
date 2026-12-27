@@ -34,7 +34,7 @@ pub fn chan_read_full(fd: i32, mut into: [u8]) -> bool needs { std.sys.Net, Sys 
             let want = into.len() - got
             let n = try { std.sys.Net.recv_upto(f, mut tmp, want)? } catch { std.sys.IoError { .. } => return false }
             if n == 0 { return false }
-            let view = tmp.view_range(0, n)
+            let view = if n == tmp.len() { tmp.view_of() } else { tmp.view_range(0, n) }
             for i in 0..n { into[got + i] = view[i] }
             got += n
         }
@@ -80,7 +80,8 @@ pub fn chan_recv_some(fd: i32, mut out: [u8], want: u64) -> i64 needs { std.sys.
             std.sys.IoError { kind, .. } => match kind { .WouldBlock => return -1, _ => return -2 }
         }
         let n = std.num.min(got, want)
-        let view = tmp.view_range(0, n)
+        if n == 0 { return 0 }
+        let view = if n == tmp.len() { tmp.view_of() } else { tmp.view_range(0, n) }
         for i in 0..n { out[i] = view[i] }
         return n.to_i64()
     }
@@ -97,7 +98,7 @@ pub fn chan_recv_block(fd: i32, mut out: [u8]) -> i64 needs { std.sys.Net, Sys }
         let tmp = std.bytes.Bytes.new()
         let len = out.len()
         let n = try { std.sys.Net.recv_upto(f, mut tmp, len)? } catch { std.sys.IoError { .. } => return -1 }
-        let view = tmp.view_range(0, n)
+        let view = if n == tmp.len() { tmp.view_of() } else { tmp.view_range(0, n) }
         for i in 0..n { out[i] = view[i] }
         return n.to_i64()
     }
@@ -170,4 +171,23 @@ pub fn chan_send_slice(fd: i32, bytes: [u8]) -> i64 needs { std.sys.Net, Sys } {
     try { Sys.send(fd, bytes, CHAN_NOSIGNAL | CHAN_DONTWAIT)? } catch {
         std.os.Errno { code } => if code == std.os.EINTR { 0 } else if code == std.os.EAGAIN { -1 } else { -2 }
     }
+}
+
+/// Loopback socket pair whose client end is fed from Windows stdin by a helper thread.
+pub fn stdio_link_socket() -> i32 needs { std.sys.Net, Sys } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let addr = std.sys.SocketAddr.parse_ip("127.0.0.1", 0) ?? return 0
+    let lf = std.sys.Net.listen(addr, std.sys.ListenOptions { backlog: 1 }) catch { std.sys.IoError { .. } => return 0 }
+    let lraw = std.os.into_raw(move lf)
+    defer chan_close(lraw)
+    let lf2: std.os.Fd = std.os.from_raw(lraw)
+    defer { let _ = std.os.into_raw(move lf2) }
+    let port: u16 = try { std.sys.Net.local_port(lf2)? } catch { std.sys.IoError { .. } => return 0 }
+    let peer = std.sys.SocketAddr.parse_ip("127.0.0.1", port) ?? return 0
+    let cf = std.sys.Net.connect(peer, .None) catch { std.sys.IoError { .. } => return 0 }
+    let craw = std.os.into_raw(move cf)
+    let af = std.sys.Net.accept_nonblocking(lf2) catch { std.sys.IoError { .. } => { let _ = Sys.close(craw); return 0 } }
+    let araw = std.os.into_raw(move af)
+    if Sys.start_stdio_reader(craw.to_u64()) != 1 { let _ = Sys.close(craw); chan_close(araw); return 0 }
+    araw
 }

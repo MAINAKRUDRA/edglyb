@@ -281,7 +281,8 @@ priv fn parse_client(mut s: Server, i: u64) needs { std.sys.Host, std.sys.ProcSy
     } else {
         let n = h.length ?? 0
         if s.clients[i].rx.len() < n { return }
-        s.clients[i].body.push_bytes(s.clients[i].rx.view_range(0, n))
+        let view = if n == s.clients[i].rx.len() { s.clients[i].rx.view_of() } else { s.clients[i].rx.view_range(0, n) }
+        s.clients[i].body.push_bytes(view)
         s.clients[i].rx.consume(n)
     }
     if s.clients[i].rx.len() == 0 { s.clients[i].rx = std.bytes.Bytes.new() }
@@ -301,7 +302,9 @@ priv fn client_event(mut s: Server, i: u64, e: std.sys.PollEvent) needs { std.sy
                 s.clients[i].started = std.perf.now_ns()
             }
             if buffered(s,i) + n.to_u64() > BUFFER_LIMIT { drop_client(mut s, i); return }
-            s.clients[i].rx.push_bytes(s.scratch.view_range(0, n.to_u64()))
+            let k = n.to_u64()
+            let view = if k == s.scratch.len() { s.scratch.view_of() } else { s.scratch.view_range(0, k) }
+            s.clients[i].rx.push_bytes(view)
             if s.clients[i].phase is .Reading { parse_client(mut s, i) }
             else if s.clients[i].rx.len() > s.cfg.body_limit + MAX_HEAD { drop_client(mut s, i); return }
         }

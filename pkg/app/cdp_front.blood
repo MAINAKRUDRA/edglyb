@@ -329,8 +329,10 @@ priv fn drop_peer(mut f: Front, i: u64) needs { std.sys.Host, std.os.Libc, std.s
     if fd < 0 { return }
     let pipe = f.peers[i].pipe
     driver_disconnect(mut f, i)
-    std.sys.Poll.deregister(mut f.poller, fd) ?? ()
-    chan_close(fd)
+    if !(std.os.target() is .Windows && pipe && !f.peers[i].pipe_input) {
+        std.sys.Poll.deregister(mut f.poller, fd) ?? ()
+        chan_close(fd)
+    }
     f.peers[i] = new_peer(-1, 0)
     for s in 1..f.sessions.len() {
         if f.sessions[s].live && f.sessions[s].peer == i { end_session(mut f, s.to_u32(), false) }
@@ -513,7 +515,9 @@ priv fn peer_event(mut f: Front, i: u64, ev: std.sys.PollEvent) needs { std.sys.
             if n < 0 { break }
             if n == 0 { drop_peer(mut f, i); return }
             if f.peers[i].pending { drop_peer(mut f, i); return }
-            f.peers[i].rx.push_bytes(f.scratch.view_range(0, n.to_u64()))
+            let k = n.to_u64()
+            let view = if k == f.scratch.len() { f.scratch.view_of() } else { f.scratch.view_range(0, k) }
+            f.peers[i].rx.push_bytes(view)
             if f.cfg.tool_policy.enabled && f.peers[i].rx.len() > MCP_SIZE + 262144 { drop_peer(mut f,i); return }
             if pipe || n < 262_144 { break }
         }
@@ -547,7 +551,7 @@ priv fn read_peer(mut f: Front, i: u64) needs { std.sys.Host, std.os.Libc, std.s
 priv fn read_pipe(mut f: Front, i: u64) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     while f.peers[i].fd >= 0 {
         let n = f.peers[i].rx.len()
-        let end = std.bytes.find_byte(f.peers[i].rx.view_range(0, n), 0, n, 0)
+        let end = std.bytes.find_byte(f.peers[i].rx.view_of(), 0, n, 0)
         if end == n { return }
         let body = std.slice.to_vec(f.peers[i].rx.view_range(0, end))
         f.peers[i].rx.consume(end + 1)
@@ -672,7 +676,9 @@ priv fn page_event(mut f: Front, t: u64, ev: std.sys.PollEvent) needs { std.sys.
         let n = chan_recv_some(f.targets[t].fd, mut f.scratch.slice_mut(0, 262_144), 262_144)
         if n < 0 { break }
         if n == 0 { gone = true; break }
-        f.targets[t].rx.push_bytes(f.scratch.view_range(0, n.to_u64()))
+        let k = n.to_u64()
+        let view = if k == f.scratch.len() { f.scratch.view_of() } else { f.scratch.view_range(0, k) }
+        f.targets[t].rx.push_bytes(view)
         if n < 262_144 { break }
     }
     // A search result can reveal many parents together. Borrow each
@@ -821,6 +827,23 @@ priv fn front_wait(f: Front) -> Option<u64> {
     if wait == std.u64.MAX { .None } else { .Some(wait) }
 }
 
+/// Reads available bytes of a Windows MCP stdin pipe without blocking.
+priv fn pump_stdin(mut f: Front) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+    for i in 0..f.peers.len() {
+        if !f.peers[i].pipe || f.peers[i].fd < 0 || f.peers[i].pipe_input { continue }
+        let n = Sys.win_stdin_read(mut f.scratch.slice_mut(0, 65536))
+        if n < 0 { f.quit = true; return }
+        if n > 0 {
+            let k = n.to_u64()
+            let view = if k == f.scratch.len() { f.scratch.view_of() } else { f.scratch.view_range(0, k) }
+            f.peers[i].rx.push_bytes(view)
+            if f.cfg.tool_policy.enabled && f.peers[i].rx.len() > MCP_SIZE + 262144 { drop_peer(mut f, i); return }
+            read_peer(mut f, i)
+        }
+        return
+    }
+}
+
 /// `listeners` is empty when the client is at the other end of a pipe.
 priv fn front_loop(mut f: Front, profile:str, listeners: Vec<std.os.Fd>, signals: std.sys.SignalWatcher)
     needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
@@ -833,6 +856,10 @@ priv fn front_loop(mut f: Front, profile:str, listeners: Vec<std.os.Fd>, signals
         if f.cfg.tool_policy.enabled && !f.browsers.is_empty() { mcp_tick(mut f) }
         flush_owed(mut f)
         let wait = front_wait(f)
+        if std.os.target() is .Windows && f.cfg.pipe && f.cfg.tool_policy.enabled {
+            pump_stdin(mut f)
+            if (wait ?? std.u64.MAX) > 5_000_000 { wait = .Some(5_000_000) }
+        }
         if f.unsaved && profile != "" {
             if std.perf.now_ns() >= f.saved_at + 1_000_000_000 {
                 f.unsaved = false
@@ -943,15 +970,16 @@ priv fn serve_profile(move cfg: CdpConfig, profile:str) -> u8 needs { std.sys.Ho
     f.starting = false
     prime_pool(mut f)
     if f.cfg.pipe {
-        let fd: i32 = if f.cfg.tool_policy.enabled {
-            if std.os.target() is .Windows { Sys.stdio_socket() } else { 0 }
-        } else { 3 }
+        let win_mcp = std.os.target() is .Windows && f.cfg.tool_policy.enabled
+        let fd: i32 = if f.cfg.tool_policy.enabled { 0 } else { 3 }
         let p = new_peer(fd, 16)
-        if f.cfg.tool_policy.enabled && std.os.target() is .Windows { p.pipe_input = false }
+        if win_mcp { p.pipe_input = false }
         p.out = if f.cfg.tool_policy.enabled { 1 } else { 4 }
         p.pipe = true
         let i = add_peer(mut f, move p)
-        std.sys.Poll.register(mut f.poller, fd, std.sys.Token { raw: 16 + i }, std.sys.Interest.of(.Readable))?
+        if !win_mcp {
+            std.sys.Poll.register(mut f.poller, fd, std.sys.Token { raw: 16 + i }, std.sys.Interest.of(.Readable))?
+        }
         f.peers[i].tag = 16 + i
         f.peers[i].home = f.contexts[0].id.clone()
         f.peers[i].root = new_session(mut f, "", .Browser, i, 0, 0)

@@ -65,11 +65,13 @@ priv fn line_read(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut wire: Vec
         if got == 0 { wire.push([]); return }
         let n = got.to_u64()
         if begun.is_empty() {
-            let used = wire_commands(line.buf.view_range(0, n), mut wire) ?? { wire.push([]); return }
+            let view = if n == line.buf.len() { line.buf.view_of() } else { line.buf.view_range(0, n) }
+            let used = wire_commands(view, mut wire) ?? { wire.push([]); return }
             if used == n { return }
             begun.push_bytes(line.buf.view_range(used, n))
         } else {
-            begun.push_bytes(line.buf.view_range(0, n))
+            let view = if n == line.buf.len() { line.buf.view_of() } else { line.buf.view_range(0, n) }
+            begun.push_bytes(view)
             let used = wire_commands(begun, mut wire) ?? { wire.push([]); return }
             if used == begun.len() { return }
             begun.consume(used)

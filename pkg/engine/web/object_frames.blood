@@ -28,7 +28,41 @@ priv fn object_failed(mut h: Host, n: base.NodeId) {
     if h.doc.is_element(n, base.atom.OBJECT) { h.view.scripts.resources.push((n, false)) }
 }
 
-/// An `<object>` whose address gives an error shows its own children instead.
-priv fn object_refused(h: Host, head: net.Head) -> bool {
-    h.view.parent != NO_SLOT && head.status >= 400 && h.view.owner.is_some() && holds_document(frame_tree(h, h.view.parent), h.view.owner)
+/// The frame owner, only for documents embedded through object or embed.
+priv fn object_owner(h: Host) -> base.NodeId {
+    if h.view.parent == NO_SLOT || h.view.owner.is_none() || !holds_document(frame_tree(h, h.view.parent), h.view.owner) { return base.NO_NODE }
+    h.view.owner
+}
+
+/// The final response may differ from the requested address after redirects, so re-check the embedding
+/// document's object-src policy here. The current document is the child; CSP belongs to its parent.
+priv fn object_refused(mut h: Host, head: net.Head) -> bool {
+    let child = h.at
+    let parent = h.view.parent
+    let owner = object_owner(h)
+    if owner.is_none() { return false }
+    h.enter(parent)
+    let allowed = csp_url(mut h, "object-src", head.url, owner, true, false, head.redirected)
+    h.enter(child)
+    !allowed || head.status >= 400 || shape_of(document_mime(head).0) is .None
+}
+
+/// Snapshot the embedding document’s enforced policies before switching threads.
+priv fn object_redirect_policy(h: Host) -> Option<net.ObjectRedirectPolicy> {
+    if h.view.csp.is_empty() { return .None }
+    let origin = if h.view.opaque_origin { fetch_origin(h.doc.url) } else { frame_origin(h, h.at) }
+    let policy = net.ObjectRedirectPolicy { own: net.csp_origin(origin) ?? net.CspOrigin {} }
+    for p in h.view.csp {
+        if p.report { continue }
+        let k = csp_rule(p, "object-src") ?? continue
+        let rule: view CspRule = p.rules[k]
+        let sources: Vec<str> = []
+        for s in rule.sources {
+            let from = if (try s.find("://")) is .Ok(i) { i + 3 } else { 0 }
+            let end = s.find_from("/", from) ?? s.len()
+            sources.push(base.own(s[..end]))
+        }
+        policy.sources.push(move sources)
+    }
+    if policy.sources.is_empty() { .None } else { .Some(move policy) }
 }

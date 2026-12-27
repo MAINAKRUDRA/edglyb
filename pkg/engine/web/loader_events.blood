@@ -150,7 +150,7 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
         refuse_frame(mut h, id, head.url, why)
         return
     }
-    if object_refused(h, head) {
+    if object_refused(mut h, head) {
         refuse_frame(mut h, id, head.url, "Failed to load '${head.url}' as a plugin: the server answered ${head.status.to_u32()}.")
         return
     }
@@ -356,7 +356,9 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
     match p.what {
         .Document => {
             if h.view.parent != NO_SLOT && !(kind is .Aborted) && !h.view.retired { h.note("frame: $message") }
+            let object = object_owner(h).is_some()
             fail_document(mut h, .Net(kind), message)
+            if object { h.view.barred = true }
         }
         .Sheet(ix) => { for k in sheet_and_twins(h, ix) { sheet_lost(mut h, k, message) } }
         .Image(ix) => {

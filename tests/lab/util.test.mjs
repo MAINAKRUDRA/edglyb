@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 
-import {filterRegex, jsLiteral, pairedSelection, run} from './util.mjs';
+import {collect, filterRegex, jsLiteral, pairedSelection, run} from './util.mjs';
 import {inertMarkup} from './markup.mjs';
 import {shell} from './sh.mjs';
 for (const [pattern, value, expected] of [['.*','x',true],['foo.*bar','fooZZbar',false],['foo|bar','bar',true],['^foo','foobar',true],['bar$','foobar',true]]) assert.equal(filterRegex(pattern).test(value), expected);
@@ -23,6 +24,36 @@ const capped = await run(process.execPath, ['-e', 'process.stdout.write("abcdef"
 assert.equal(capped.code,0);
 assert.deepEqual(capped.stdout,Buffer.from('abc'));
 assert.equal(capped.stderr,'123');
+// Deterministic split chunks retain only each stream's remaining budget, then keep draining.
+const fakeChild = () => {
+  const child = new EventEmitter();
+  child.pid = undefined;
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  return child;
+};
+const split = fakeChild();
+const splitResult = collect(split, {cap:5, timeout:1000});
+split.stdout.emit('data', Buffer.from('abc'));
+split.stderr.emit('data', Buffer.from('12'));
+split.stdout.emit('data', Buffer.from('defg'));
+split.stderr.emit('data', Buffer.from('34567'));
+split.stdout.emit('data', Buffer.from('after-cap'));
+split.stderr.emit('data', Buffer.from('after-cap'));
+split.emit('close', 0, null);
+const splitCapped = await splitResult;
+assert.equal(splitCapped.code, 0);
+assert.deepEqual(splitCapped.stdout, Buffer.from('abcde'));
+assert.equal(splitCapped.stderr, '12345');
+const zero = fakeChild();
+const zeroResult = collect(zero, {cap:0, timeout:1000});
+zero.stdout.emit('data', Buffer.from('output'));
+zero.stderr.emit('data', Buffer.from('errors'));
+zero.emit('close', 0, null);
+const zeroCapped = await zeroResult;
+assert.equal(zeroCapped.code, 0);
+assert.deepEqual(zeroCapped.stdout, Buffer.alloc(0));
+assert.equal(zeroCapped.stderr, '');
 const timed = await run('node',['-e','setTimeout(()=>{},10000)'],{timeout:20,children});
 assert(timed.timedOut); assert.equal(children.size,0);
 const failed = await shell('false; echo never',{env:{PATH:process.env.PATH}});

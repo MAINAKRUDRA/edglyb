@@ -25,6 +25,9 @@ const names = { blood: 'Blood Browser', shell: 'Headless Chromium', chrome: 'Chr
 type Engine = keyof typeof names;
 /** The most processor time the machine may have lost to others: the bench's own limit. */
 const STEAL = 0.01;
+function validSteal(value: unknown): boolean {
+  return typeof value === 'number' && value >= 0 && value <= STEAL;
+}
 
 const median = (v: number[]) => { const a = [...v].sort((x, y) => x - y), i = (a.length - 1) / 2; return (a[Math.floor(i)] + a[Math.ceil(i)]) / 2; };
 const read = <T,>(file: string) => JSON.parse(readFileSync(file, 'utf8')) as T;
@@ -99,7 +102,7 @@ function pages(dir: string): Group {
   const meta = read<PagesMeta>(path.join(dir, 'meta.json')), out: Measure[] = [];
   const add = (file: 'scripts' | 'noscripts' | 'html', which: [string, string, string, (r: PagesRow) => number][]) => {
     const rows = lines<PagesRow>(path.join(dir, `${file}.jsonl`)), steal = meta.steal[file];
-    if (steal === undefined || !(steal <= STEAL) || rows.some((r) => r.wait !== 'load' || (file === 'html') !== (r.what === 'html') || r.pages % meta.pages)) throw new Error(`${dir}/${file} isn't a finished run on an idle machine`);
+    if (!validSteal(steal) || rows.some((r) => r.wait !== 'load' || (file === 'html') !== (r.what === 'html') || r.pages % meta.pages)) throw new Error(`${dir}/${file} isn't a finished run on an idle machine`);
     for (const [title, note, unit, pick] of which) out.push(measure(title, note, unit, (['blood', 'shell'] as const).map((e) => {
       const mine = rows.filter((r) => r.browser === (e === 'blood' ? 'blood-browser' : 'chromium-images-off')), failed = Math.max(...mine.map((r) => r.failed));
       if (mine.length !== 3) throw new Error(`${dir}/${file} is incomplete for ${names[e]}`);
@@ -151,7 +154,7 @@ interface FullRow { i?: number; cell?: string; name?: Engine; ms?: number; perPa
 function full(dir: string): Group {
   const [first, ...rows] = lines<FullMeta & FullRow>(path.join(dir, 'raw.jsonl')), meta: FullMeta = first, end = rows.at(-1);
   const gates = read<{ id: string; pass: boolean }[]>(path.join(dir, 'gates.json')).filter((g) => g.id.includes('/'));
-  if (meta.quick || meta.dirty || !end?.end || end.steal === undefined || end.steal > STEAL) throw new Error(`${dir} isn't a finished full run on an idle machine`);
+  if (meta.quick || meta.dirty || !end?.end || !validSteal(end.steal)) throw new Error(`${dir} isn't a finished full run on an idle machine`);
   if (!meta.wait) throw new Error(`${dir}: what did the browsers wait for?`);
   const task = (title: string, note: string, unit: string, cells: string[], pick: (r: FullRow) => number | undefined): Measure[] => {
     if (!cells.length) return [];

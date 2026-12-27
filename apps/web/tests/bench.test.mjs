@@ -31,6 +31,12 @@ test('test pages: medians per engine, then over pages', () => {
   assert.ok(g.measures.every((m) => m.values.every((v) => v.wait === 'Waits for the load event')));
 });
 test('quick, contended and incomplete runs are refused', () => {
+  for (const build of [pages, full]) {
+    for (const steal of [null, -0.01, '0', 'unknown']) {
+      assert.throws(() => bench(build(dir(), { steal })), /idle machine/);
+    }
+    for (const steal of [0, 0.01]) assert.ok(bench(build(dir(), { steal })));
+  }
   assert.throws(() => bench(full(dir(), { quick: true })), /finished full run/);
   assert.throws(() => bench(full(dir(), { steal: 0.02 })), /finished full run/);
   assert.throws(() => bench(full(dir(), { drop: 'shell' })), /incomplete for shell/);

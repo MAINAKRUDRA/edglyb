@@ -107,7 +107,7 @@ pub fn Window_screen_top(rt: js.Runtime) -> i32 { rt.host.tools.window_y }
 pub fn Window_device_pixel_ratio(rt: js.Runtime) -> f64 { rt.host.o.scale.to_f64() }
 /// A layout can move or cut an offset, but not make one.
 priv fn page_offset(mut h: Host) -> base.Point {
-    if h.view.scroll.x != 0.0 || h.view.scroll.y != 0.0 { h.layout_for("scroll") }
+    if h.view.scroll_pending.is_some() || h.view.scroll.x != 0.0 || h.view.scroll.y != 0.0 { h.layout_for("scroll") }
     h.view.scroll
 }
 pub fn Window_scroll_x(mut rt: js.Runtime) -> f64 { page_offset(mut rt.host).x.to_f64() }
@@ -118,6 +118,19 @@ pub fn Window_page_y_offset(mut rt: js.Runtime) -> f64 { Window_scroll_y(mut rt)
 pub fn WindowOrWorkerGlobalScope_performance(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_PERFORMANCE) }
 priv fn performance_epoch(h: Host) -> u64 {
     if h.platform.realm.epoch != 0 { h.platform.realm.epoch } else { h.scheduler.epoch }
+}
+/// Convert the scheduler timeline used internally to the current document's
+/// performance timeline. Both are monotonic nanosecond clocks, so the fixed
+/// epoch offset preserves exact round trips without sampling time again.
+pub fn document_clock(h: Host, scheduler_ms: f64) -> f64 {
+    let scheduler = h.scheduler.epoch.to_f64() / 1000000.0
+    let document = performance_epoch(h).to_f64() / 1000000.0
+    scheduler_ms + scheduler - document
+}
+pub fn scheduler_clock(h: Host, document_ms: f64) -> f64 {
+    let scheduler = h.scheduler.epoch.to_f64() / 1000000.0
+    let document = performance_epoch(h).to_f64() / 1000000.0
+    document_ms + document - scheduler
 }
 pub fn Performance_now(rt: js.Runtime) -> f64 { ((now() - performance_epoch(rt.host)) / 100_000).to_f64() / 10.0 }
 pub fn Performance_time_origin(rt: js.Runtime) -> f64 {

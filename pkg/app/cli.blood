@@ -92,6 +92,7 @@ priv fn page_spec() -> cli.Spec {
     option(mut s, "cookie-jar", "", "Read and update a JSON cookie jar (one URL)")
     option(mut s, "clock-ms", "", "The date pages see, in Unix milliseconds, for repeatable runs")
     option(mut s, "seed", "", "Text that fixes Math.random, for repeatable runs")
+    option(mut s, "timezone", "", "Time zone for Date and Intl: UTC or numeric offsets always work; named IANA zones need host zoneinfo")
     flag(mut s, "json", "JSON envelope with data, content or base64")
     flag(mut s, "timings", "Include stage timings in JSON")
     cli.with_after_help(move s, EXIT_HELP)
@@ -142,7 +143,7 @@ priv struct Batch {
 
 priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs } fails { ApiError, std.sys.IoError } {
     let r = ApiRequest { job: Job { what, native_depth: NATIVE_DEPTH } }
-    for name in ["paper","margin","page-ranges","html","width","height","scale","selector","format","text-aa","fixed-font","quality","animations","wait-until","wait-for","wait-function","delay-ms","advance-ms","settle-ms","timeout","header","cookie","user-agent","language","proxy","no-proxy","script","spec","clock-ms","seed"] {
+    for name in ["paper","margin","page-ranges","html","width","height","scale","selector","format","text-aa","fixed-font","quality","animations","wait-until","wait-for","wait-function","delay-ms","advance-ms","settle-ms","timeout","header","cookie","user-agent","language","proxy","no-proxy","script","spec","clock-ms","seed","timezone"] {
         let key = if name == "timeout" { "timeout_ms" } else { name.replace("-", "_") }
         for v in values(m, name) { set_field(mut r, key, .Str(v.clone()), true)? }
     }
@@ -203,7 +204,13 @@ priv fn page_exit(kind: FailKind) -> u8 {
 
 priv fn emit(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError } {
     let code = page_exit(o.fail)
-    if !b.json && o.notes.contains("page did not settle") { std.sys.Stdio.eprintln("blood-browser: page did not settle") }
+    if !b.json {
+        for note in o.notes {
+            if note == "page did not settle" { std.sys.Stdio.eprintln("blood-browser: $note") }
+        }
+        let pending = pending_request_note(o.pending_requests)
+        if pending != "" { std.sys.Stdio.eprintln("blood-browser: $pending") }
+    }
     if code != 0 {
         std.sys.Stdio.eprintln("blood-browser: page $n: ${fail_code(o.fail)}: ${o.message}")
         if !b.json { return code }

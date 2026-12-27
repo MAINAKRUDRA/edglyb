@@ -63,6 +63,12 @@ test "SVG animations: a stopped clock, an edited time and a move in a load liste
     assert svg_heard("<svg><animate id=a $log attributeName=x dur=.02s /></svg><svg id=z></svg><script>onload=()=>z.append(a)</script>", 2)? == "\"b e\""
 }
 
+test "SVG animations: repeats survive listeners installed after begin and overdue callbacks" {
+    assert svg_heard("<svg><animate id=a attributeName=x dur=.02s repeatCount=3 /></svg><script>setTimeout(function(){a.addEventListener('repeatEvent',function(e){L.push(e.type)})},5);setTimeout(function(){a.addEventListener('endEvent',function(e){L.push(e.type)})},5)</script>", 3)? == "\"repeatEvent repeatEvent endEvent\""
+    assert svg_heard("<svg><animate id=a attributeName=x begin=-.01s dur=.04s repeatCount=3 /></svg><script>onload=function(){a.addEventListener('repeatEvent',function(e){L.push(e.type)})}</script>", 2)? == "\"repeatEvent repeatEvent\""
+    assert svg_heard("<svg><animate attributeName=x dur=.01s repeatCount=4 onrepeat='L.push(event.type)' onend='L.push(event.type)' /></svg><script>onload=function(){let e=Date.now()+80;while(Date.now()<e){}}</script>", 4)? == "\"repeatEvent repeatEvent repeatEvent endEvent\""
+}
+
 test "SVG animations: handlers hear their own events only" {
     assert svg_heard("<svg><animate id=a attributeName=x begin=indefinite onend=L.push(event.type) /></svg><script>a.dispatchEvent(new Event('end'));a.dispatchEvent(new Event('endEvent'))</script>", 1)? == "\"endEvent\""
 }

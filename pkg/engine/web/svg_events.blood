@@ -34,7 +34,8 @@ priv fn start_timers(mut h: Host) {
     for n in std.mem.take(mut h.view.scripts.timed) {
         // What began before the document did is under way already, and nobody hears of its begin.
         if next_interval(h.doc, n, 0.0, Timing {}) is .Some(x) && x.0 < 0.0 {
-            h.view.scripts.timing.insert(n.ix, Timing { on: true, begin: x.0, end: x.1 })
+            let turn = if positive(ha(h.doc, n, "dur")) is .Some(d) { std.num.max(1.0, std.f64.floor(-x.0 / d) + 1.0).to_u32() } else { 1 }
+            h.view.scripts.timing.insert(n.ix, Timing { on: true, begin: x.0, end: x.1, turn })
         } else { h.view.scripts.timing.insert(n.ix, Timing {}) }
         retime(mut h, n, false)
     }
@@ -51,8 +52,15 @@ priv fn clock_changed(mut h: Host, svg: base.NodeId, set: bool) {
     for ix in h.view.scripts.timing.keys() {
         let n = base.NodeId { ix }
         if ix >= h.doc.nodes.len() || timed_viewport(h.doc, n) != svg { continue }
-        if set && h.view.scripts.timing.lookup(ix) is .Some(t) && !t.on { h.view.scripts.timing.insert(ix, Timing {}) }
-        retime(mut h, n, set)
+        // Pause/resume merely changes wall-clock scheduling; keep the pending interval
+        // and any overdue boundary. A seek deliberately recomputes it.
+        if !set {
+            let t = h.view.scripts.timing.lookup(ix) ?? continue
+            plan_timed(mut h, ix, svg, t)
+        } else {
+            if h.view.scripts.timing.lookup(ix) is .Some(t) && !t.on { h.view.scripts.timing.insert(ix, Timing {}) }
+            retime(mut h, n, true)
+        }
     }
 }
 
@@ -115,16 +123,19 @@ priv fn timed_due(mut rt: js.Runtime, ix: u32) {
         if t.begin <= now {
             t.on = true
             name = "beginEvent"
-            t.turn = if has_html(rt.host.doc, n, "onrepeat") || rt.host.events.hears("repeatEvent") || rt.host.events.hears("repeat") { 1 } else { 0 }
+            // Track every repeat boundary even if no listener existed at begin:
+            // one may be installed by onbegin or while a negative-start interval is active.
+            t.turn = 1
         }
+    } else if next_turn(rt.host.doc, n, t) <= now {
+        // One overdue boundary per task preserves event order (all repeats before end).
+        name = "repeatEvent"
+        t.turn += 1
     } else if t.end <= now {
         name = "endEvent"
         // Set back to before it began, it begins again.
         t = if now < t.begin { Timing { since: t.since } } else { Timing { last: t.begin, last_end: t.end, since: t.since } }
         if next_interval(rt.host.doc, n, t.since, t) is .Some(x) { t.begin = x.0; t.end = x.1 }
-    } else if next_turn(rt.host.doc, n, t) <= now {
-        name = "repeatEvent"
-        t.turn += 1
     }
     rt.host.view.scripts.timing.insert(ix, t)
     plan_timed(mut rt.host, ix, svg, t)

@@ -24,3 +24,30 @@ test "input: a body's onselectionchange belongs to the document" {
     let _ = p.evaluate("getSelection().selectAllChildren(b)")?
     p.wait_for_function("document.title==='#document'", 1500)?
 }
+
+test "input: cancelled selectstart suppresses default press but explicit capture remains" {
+    let p = input_page("<input id=x value=word><input id=r type=range>")?
+    defer p.close()
+    let _ = p.evaluate("x.addEventListener('selectstart',e=>e.preventDefault());r.onpointerdown=()=>r.setPointerCapture(1);var L=[];r.addEventListener('gotpointercapture',e=>L.push(e.type))")?
+    p.click_at(60.0, 30.0)?
+    assert p.evaluate("x.selectionStart===x.selectionEnd")? == "true"
+    p.click_at(60.0, 30.0)?
+    assert p.evaluate("L.join()")? == "\"gotpointercapture\""
+}
+
+test "input: raw updates are noncancelable and carry movement" {
+    let p = input_page("<div id=x style='width:100px;height:40px'></div>")?
+    defer p.close()
+    let _ = p.evaluate("var raw; x.addEventListener('pointerrawupdate',e=>{e.preventDefault();raw=[e.cancelable,e.defaultPrevented,e.movementX,e.movementY].join(':')})")?
+    p.move_at(20.0, 20.0)?
+    p.move_at(30.0, 25.0)?
+    assert p.evaluate("raw")? == "\"false:false:10:5\""
+}
+
+test "input: double click select follows final textarea selection" {
+    let p = input_page("<textarea id=x>one two</textarea>")?
+    defer p.close()
+    let _ = p.evaluate("var seen='';x.onselect=()=>seen=[x.selectionStart,x.selectionEnd].join(':')")?
+    p.double_click("#x")?
+    assert p.evaluate("seen!==''&&x.selectionStart<x.selectionEnd")? == "true"
+}

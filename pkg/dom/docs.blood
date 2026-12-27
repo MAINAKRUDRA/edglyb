@@ -363,6 +363,7 @@ pub fn Document.take_children(mut d: Document, n: base.NodeId) -> Vec<base.NodeI
         d.nodes[at.ix].parent = base.NO_NODE
         d.nodes[at.ix].prev = base.NO_NODE
         d.nodes[at.ix].next = base.NO_NODE
+        if d.nodes[at.ix].kind is .Element { d.elements += 1 }
         out.push(at)
         at = next
     }

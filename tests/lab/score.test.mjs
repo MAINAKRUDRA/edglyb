@@ -24,6 +24,15 @@ test('text and geometry count omissions, extra nodes and reordering',()=>{
   assert.equal(agreement([['b',0,1,2,3]],[['b',1,1,2,3],['a',1,1,1,1]]),.5);
   assert.equal(agreement([],[]),1);
 });
+test('ignore ephemeral ports only on lab hosts', () => {
+  for (const host of ['localhost', 'example.org.localhost', '127.0.0.1', '[::1]']) {
+    assert.equal(textSimilarity('http://'+host+':8080/a', 'http://'+host+':9123/a'), 1);
+  }
+  for (const host of ['notlocalhost', '1127.0.0.1', 'example.org']) {
+    assert.ok(textSimilarity(host+':8080', host+':9123') < 1);
+  }
+});
+
 test('shards are an exact partition and invalid shards fail',()=>{
   const xs=Array.from({length:50},(_,i)=>({id:String(i)}));
   assert.deepEqual([1,2,3].flatMap(i=>shard(xs,i+'/3')).sort((a,b)=>a.id-b.id),xs);

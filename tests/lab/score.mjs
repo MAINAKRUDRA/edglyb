@@ -77,7 +77,7 @@ export function difference(ref, got) {
 // including those with no word breaks. Preserve repetitions and case.
 export function textSimilarity(x,y) {
   // The lab's own port shows where a page prints its address, and changes from run to run.
-  const norm=s=>s.replace(/(\.localhost|127\.0\.0\.1):\d+/g,'$1').normalize('NFC').trim().replace(/\s+/gu,' ');
+  const norm=s=>s.replace(/(?<![\w-])(localhost|127\.0\.0\.1|\[::1\]):\d+\b/g,'$1').normalize('NFC').trim().replace(/\s+/gu,' ');
   const a=norm(x), b=norm(y);
   if(a===b) return 1;
   if(!a || !b) return 0;

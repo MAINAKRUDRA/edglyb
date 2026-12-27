@@ -303,7 +303,8 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
     .Some(out)
 }
 
-/// Only the network flags of a Chrome launch. One for a server must not stop a one-shot PDF.
+/// Only the network flags of a Chrome launch. One for a server must not stop a one-shot PDF,
+/// and Chrome itself sends no `--lang` in Accept-Language.
 priv fn chrome_network(args: Vec<str>) -> CdpPageConfig fails { ApiError } {
     let kept: Vec<str> = []
     let i: u64 = 0
@@ -311,7 +312,7 @@ priv fn chrome_network(args: Vec<str>) -> CdpPageConfig fails { ApiError } {
         let a = args[i].clone()
         i += 1
         let name = base.own(a[..a.find("=") ?? a.len()])
-        let network = name is "--user-agent" | "--lang" | "--proxy-server" | "--no-proxy-server" | "--proxy-bypass-list" | "--host-resolver-rules" | "--ignore-certificate-errors"
+        let network = name is "--user-agent" | "--proxy-server" | "--no-proxy-server" | "--proxy-bypass-list" | "--host-resolver-rules" | "--ignore-certificate-errors"
         if network { kept.push(a.clone()) }
         if launch_takes_value(a) && i < args.len() {
             if network { kept.push(args[i].clone()) }

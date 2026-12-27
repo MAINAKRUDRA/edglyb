@@ -108,7 +108,7 @@ test "Chrome PDF launches keep the network flags" {
     let job = Job {}
     set_network(mut job, chrome_network(["--headless", "--proxy-server=http://p.test:80", "--proxy-bypass-list=a.test;b.test", "--user-agent", "X/1", "--lang=id", "--host-resolver-rules=MAP a.test 127.0.0.1", "--ignore-certificate-errors", "--print-to-pdf", "about:blank"])?)
     assert job.proxy == "http://p.test:80" && job.no_proxy == ["a.test", "b.test"] && job.user_agent == "X/1"
-    assert job.accept_language == "id" && job.host_rules == "MAP a.test 127.0.0.1" && job.insecure
+    assert job.accept_language == "" && job.host_rules == "MAP a.test 127.0.0.1" && job.insecure
     assert net_config(job)?.browser_proxy && !net_config(Job {})?.browser_proxy
     assert (try chrome_network(["--proxy-server=bogus://x", "--print-to-pdf"])).is_err()
     assert chrome_network(["--no-proxy-server", "--proxy-server=bogus://x", "--print-to-pdf"])?.proxy == ""

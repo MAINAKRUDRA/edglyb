@@ -74,7 +74,6 @@ pub fn chan_recv_some(fd: i32, mut out: [u8], want: u64) -> i64 needs { std.sys.
         let f: std.os.Fd = std.os.from_raw(fd)
         defer { let _ = std.os.into_raw(move f) }
         try { std.sys.Net.set_nonblocking(f, true)? } catch { std.sys.IoError { .. } => return -2 }
-        defer { std.sys.Net.set_nonblocking(f, false) ?? () }
         let tmp = std.bytes.Bytes.new()
         let got: u64 = try { std.sys.Net.recv_upto(f, mut tmp, want)? } catch {
             std.sys.IoError { kind, .. } => match kind { .WouldBlock => return -1, _ => return -2 }
@@ -113,7 +112,6 @@ pub fn chan_recv_append(fd: i32, mut dst: std.bytes.Bytes, mut scratch: std.byte
         let f: std.os.Fd = std.os.from_raw(fd)
         defer { let _ = std.os.into_raw(move f) }
         try { std.sys.Net.set_nonblocking(f, true)? } catch { std.sys.IoError { .. } => return -2 }
-        defer { std.sys.Net.set_nonblocking(f, false) ?? () }
         let got = try { std.sys.Net.recv_upto(f, mut dst, want)? } catch {
             std.sys.IoError { kind, .. } => match kind { .WouldBlock => return -1, _ => return -2 }
         }
@@ -131,6 +129,8 @@ pub fn chan_send_some(fd: i32, tx: std.bytes.Bytes, from: u64) -> i64 needs { st
     if std.os.target() is .Windows {
         let f: std.os.Fd = std.os.from_raw(fd)
         defer { let _ = std.os.into_raw(move f) }
+        // Keep the TCP socket nonblocking for its entire lifetime. Toggling it
+        // around reads races the supervisor writer and can make this send block.
         let got = try { std.sys.Net.send_from(f, tx, from)? } catch {
             std.sys.IoError { kind, .. } => match kind { .WouldBlock => return -1, _ => return -2 }
         }

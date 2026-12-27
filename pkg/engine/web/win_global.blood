@@ -59,6 +59,9 @@ pub fn print_events(mut rt: js.Runtime) {
     let docs: Vec<u32> = []
     for d in 0u32..rt.host.documents() {
         if print_descendant(rt.host, d, root) && !frame_view(rt.host, d).retired && !frame_view(rt.host, d).gone {
+            // A child already printing can call its parent. Reject that
+            // overlapping request before changing any participant's guard.
+            if frame_view(rt.host, d).printing { return }
             docs.push(d)
         }
     }

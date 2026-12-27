@@ -931,9 +931,7 @@ priv fn serve_profile(move cfg: CdpConfig, profile:str) -> u8 needs { std.sys.Ho
     defer { std.sys.Signals.close(move signals) ?? () }
     let env: Vec<str> = []
     for e in std.sys.inherited_env() {
-        let hide = false
-        for h in HIDDEN_ENV { if e.starts_with(h) { hide = true } }
-        if !hide && !cfg.tool_policy.enabled { env.push(e.clone()) }
+        if !env_hidden(e) && !cfg.tool_policy.enabled { env.push(e.clone()) }
     }
     let f = Front {
         cfg: move cfg, poller: std.sys.Poll.open()?, port, browser_id: uuid(), by_sid: Map.new(), env

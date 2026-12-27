@@ -33,6 +33,7 @@ pub struct Worker {
     /// Windows starts with a listener; after accepting, `fd` is the authenticated wire.
     startup_token: str = ""
     startup_connected: bool = false
+    startup_conn: i32 = -1
     startup_got: u64 = 0
     startup_bytes: [u8; 32] = [0; 32]
     /// Changes each time the slot gets a new process, so a late event for the old one is recognised.
@@ -90,7 +91,16 @@ pub struct Pool {
 pub const WORKER_TOKEN: u64 = 0x8000_0000_0000_0000
 
 /// Variables a page process has no business seeing.
-priv const HIDDEN_ENV: [str; 4] = ["BLOOD_BROWSER_TOKEN=", "CREDENTIALS_DIRECTORY=", "NOTIFY_SOCKET=", "INVOCATION_ID="]
+priv const HIDDEN_ENV: [str; 4] = ["blood_browser_token=", "credentials_directory=", "notify_socket=", "invocation_id="]
+
+/// Windows environment names are case-insensitive; treat hidden names that way everywhere.
+priv fn env_hidden(e: str) -> bool {
+    let at = e.find("=") ?? e.len()
+    let name = lower_ascii(e[..at])
+    let pref = "${name}="
+    for h in HIDDEN_ENV { if pref.starts_with(h) { return true } }
+    false
+}
 
 pub fn Pool.new(move config: PoolConfig) -> Pool needs { std.sys.ProcSys, std.sys.Env, Sys } {
     let env: Vec<str> = []
@@ -98,15 +108,11 @@ pub fn Pool.new(move config: PoolConfig) -> Pool needs { std.sys.ProcSys, std.sy
         for kv in std.sys.Env.vars() {
             let (k, v) = kv
             let e = "$k=$v"
-            let hide = false
-            for h in HIDDEN_ENV { if e.starts_with(h) { hide = true } }
-            if !hide { env.push(e) }
+            if !env_hidden(e) { env.push(e) }
         }
     } else {
         for e in std.sys.inherited_env() {
-            let hide = false
-            for h in HIDDEN_ENV { if e.starts_with(h) { hide = true } }
-            if !hide { env.push(e.clone()) }
+            if !env_hidden(e) { env.push(e.clone()) }
         }
     }
     let workers: Vec<Worker> = []
@@ -212,6 +218,11 @@ pub fn Pool.end_worker(mut p: Pool, mut poller: std.sys.Poller, slot: u64) needs
         std.sys.Poll.deregister(mut poller, fd) ?? ()
         chan_close(fd)
     }
+    let conn = p.workers[slot].startup_conn
+    if conn >= 0 {
+        std.sys.Poll.deregister(mut poller, conn) ?? ()
+        chan_close(conn)
+    }
     if pid > 0 {
         if std.os.target() is .Windows {
             win_kill(pid)
@@ -285,32 +296,57 @@ priv fn Pool.finish(mut p: Pool, mut poller: std.sys.Poller, slot: u64, move end
     p.finished.push(Finished { ticket, end: move end, pid })
 }
 
+/// Drops one unauthenticated local connection and keeps listening for the real worker.
+priv fn Pool.startup_drop(mut p: Pool, mut poller: std.sys.Poller, slot: u64) needs { std.sys.Poll, std.sys.Host, std.sys.ProcSys, Sys } {
+    let conn = p.workers[slot].startup_conn
+    if conn >= 0 {
+        std.sys.Poll.deregister(mut poller, conn) ?? ()
+        chan_close(conn)
+    }
+    p.workers[slot].startup_conn = -1
+    p.workers[slot].startup_connected = false
+    p.workers[slot].startup_got = 0
+    p.workers[slot].startup_bytes = [0; 32]
+    if (try std.sys.Poll.register(mut poller, p.workers[slot].fd, token_of(slot, p.workers[slot].gen), std.sys.Interest.of(.Readable))).is_err() {
+        spawn_flop(mut p, std.perf.now_ns(), "worker link failed")
+        p.end_worker(mut poller, slot)
+    }
+}
+
 /// Poll-driven Windows link authentication. Until the exact token is received,
 /// the listener/connection is never considered a worker wire and no job can be sent.
+/// A rejected local connection is closed without killing the child or closing the listener.
 priv fn Pool.startup_event(mut p: Pool, mut poller: std.sys.Poller, slot: u64) needs { std.sys.Host, std.sys.ProcSys, Sys } {
     if !p.workers[slot].startup_connected {
         let conn = win_link_accept(p.workers[slot].fd)
         if conn == -1 { return }
         if conn < 0 { spawn_flop(mut p, std.perf.now_ns(), "worker link failed"); p.end_worker(mut poller, slot); return }
         std.sys.Poll.deregister(mut poller, p.workers[slot].fd) ?? ()
-        chan_close(p.workers[slot].fd)
-        p.workers[slot].fd = conn
+        p.workers[slot].startup_conn = conn
         p.workers[slot].startup_connected = true
         if (try std.sys.Poll.register(mut poller, conn, token_of(slot, p.workers[slot].gen), std.sys.Interest.of(.Readable))).is_err() {
-            spawn_flop(mut p, std.perf.now_ns(), "worker link failed"); p.end_worker(mut poller, slot)
+            p.workers[slot].startup_conn = -1
+            chan_close(conn)
+            spawn_flop(mut p, std.perf.now_ns(), "worker link failed")
+            p.end_worker(mut poller, slot)
             return
         }
     }
     let got = p.workers[slot].startup_got
-    let n = chan_recv_some(p.workers[slot].fd, mut p.workers[slot].startup_bytes[got..32], 32 - got)
+    let conn = p.workers[slot].startup_conn
+    let n = chan_recv_some(conn, mut p.workers[slot].startup_bytes[got..32], 32 - got)
     if n == -1 { return }
-    if n <= 0 { spawn_flop(mut p, std.perf.now_ns(), "worker link failed"); p.end_worker(mut poller, slot); return }
+    if n <= 0 { p.startup_drop(mut poller, slot); return }
     p.workers[slot].startup_got += n.to_u64()
     if p.workers[slot].startup_got != 32 { return }
     let wanted: [u8] = p.workers[slot].startup_token
     let good: bool = wanted.len() == 32
     if good { for i in 0..32u64 { if p.workers[slot].startup_bytes[i] != wanted[i] { good = false } } }
-    if !good { spawn_flop(mut p, std.perf.now_ns(), "worker link failed"); p.end_worker(mut poller, slot); return }
+    if !good { p.startup_drop(mut poller, slot); return }
+    let listener = p.workers[slot].fd
+    chan_close(listener)
+    p.workers[slot].fd = conn
+    p.workers[slot].startup_conn = -1
     p.workers[slot].startup_token = ""
     p.workers[slot].startup_connected = false
     p.workers[slot].startup_bytes = [0; 32]

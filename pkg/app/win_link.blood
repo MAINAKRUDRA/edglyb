@@ -95,6 +95,7 @@ pub fn win_link_accept(listener: i32) -> i32 needs { std.sys.Net, Sys } {
 }
 
 /// The CDP front end needs an authenticated socket before it sends its open frame.
+/// Rejected local connections are dropped while the listener stays open for the real child.
 pub fn win_link_start(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Env, Sys } fails { std.os.Errno } {
     let (pid, listener, token) = win_link_begin(exe, argv, env)?
     defer chan_close(listener)
@@ -105,32 +106,40 @@ pub fn win_link_start(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32) nee
     defer { std.sys.Poll.close(mut poller) ?? () }
     std.sys.Poll.register(mut poller, listener, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { std.sys.IoError { .. } => { win_kill(pid); fail std.os.Errno { code: std.os.EIO } } }
 
-    let events: Vec<std.sys.PollEvent> = []
-    let ready = std.sys.Poll.wait(mut poller, mut events, .Some(5_000_000_000)) catch { std.sys.IoError { .. } => 0u64 }
-    if ready == 0 { win_kill(pid); fail std.os.Errno { code: std.os.EIO } }
-    let cf: std.os.Fd = std.sys.Net.accept_nonblocking(lf2) catch { std.sys.IoError { .. } => { win_kill(pid); fail std.os.Errno { code: std.os.EIO } } }
-    let conn = std.os.into_raw(move cf)
-    std.sys.Poll.deregister(mut poller, listener) ?? ()
-    std.sys.Poll.register(mut poller, conn, std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable)) catch { std.sys.IoError { .. } => { chan_close(conn); win_kill(pid); fail std.os.Errno { code: std.os.EIO } } }
-
-    let nb: [u8; 32] = [0u8; 32]
-    let deadline = std.perf.now_ns() + 2_000_000_000
-    let got: u64 = 0
-    while got < 32 {
+    let deadline = std.perf.now_ns() + 7_000_000_000
+    while std.perf.now_ns() < deadline {
         let now = std.perf.now_ns()
-        if now >= deadline { break }
-        let ev2: Vec<std.sys.PollEvent> = []
-        let r = std.sys.Poll.wait(mut poller, mut ev2, .Some(deadline - now)) catch { std.sys.IoError { .. } => 0u64 }
-        if r == 0 { break }
-        let n = chan_recv_some(conn, mut nb[got..32], 32 - got)
-        if n > 0 { got += n.to_u64() } else if n == 0 || n == -2 { break }
+        let events: Vec<std.sys.PollEvent> = []
+        let ready = std.sys.Poll.wait(mut poller, mut events, .Some(deadline - now)) catch { std.sys.IoError { .. } => 0u64 }
+        if ready == 0 { break }
+        let conn = win_link_accept(listener)
+        if conn == -1 { continue }
+        if conn < 0 { break }
+        std.sys.Poll.deregister(mut poller, listener) ?? ()
+        std.sys.Poll.register(mut poller, conn, std.sys.Token { raw: 2 }, std.sys.Interest.of(.Readable)) catch { std.sys.IoError { .. } => { chan_close(conn); win_kill(pid); fail std.os.Errno { code: std.os.EIO } } }
+
+        let nb: [u8; 32] = [0u8; 32]
+        let got: u64 = 0
+        let closed: bool = false
+        let conn_deadline = std.num.min(deadline, std.perf.now_ns() + 2_000_000_000)
+        while got < 32 && !closed {
+            let now2 = std.perf.now_ns()
+            if now2 >= conn_deadline { break }
+            let ev2: Vec<std.sys.PollEvent> = []
+            let r = std.sys.Poll.wait(mut poller, mut ev2, .Some(conn_deadline - now2)) catch { std.sys.IoError { .. } => 0u64 }
+            if r == 0 { break }
+            let n = chan_recv_some(conn, mut nb[got..32], 32 - got)
+            if n > 0 { got += n.to_u64() } else if n == -1 { continue } else { closed = true }
+        }
+        let good: bool = got == 32
+        if good {
+            for i in 0..32u64 { if nb[i] != tb[i] { good = false } }
+        }
+        if good { return (pid, conn) }
+        std.sys.Poll.deregister(mut poller, conn) ?? ()
+        chan_close(conn)
+        std.sys.Poll.register(mut poller, listener, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { std.sys.IoError { .. } => break }
     }
-    let good: bool = got == 32
-    if good {
-        for i in 0..32u64 { if nb[i] != tb[i] { good = false } }
-    }
-    if !good {
-        chan_close(conn); win_kill(pid); fail std.os.Errno { code: std.os.EIO }
-    }
-    (pid, conn)
+    win_kill(pid)
+    fail std.os.Errno { code: std.os.EIO }
 }

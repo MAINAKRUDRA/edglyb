@@ -18,6 +18,7 @@ pub enum Task {
     Predicate(str)
     Network(BoundEvent)
     HtmlResources
+    Print
     /// Another entry of the same document's history.
     Traverse { url: str, state: Option<WireGraph> }
     /// Before that: whether the page wants to stay. `slot` is the place of the entry in its journal.

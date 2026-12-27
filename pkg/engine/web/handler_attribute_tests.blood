@@ -18,5 +18,14 @@ test "handler attributes: a body hears storage in a document without scripts" {
 }
 
 test "handler attributes: print() is announced before and after" {
-    assert handler_page("<script>onbeforeprint=()=>L.push('before');onafterprint=()=>L.push('after');print();L.push('done')</script>", 3)? == "\"before after done\""
+    assert handler_page("<script>onbeforeprint=()=>L.push('before');onafterprint=()=>L.push('after');print();L.push('done')</script>", 3)? == "\"done before after\""
+}
+
+
+test "handler attributes: print during parse waits for load, then preserves event order" {
+    assert handler_page("<script>print();L.push('script')</script><script>onbeforeprint=()=>L.push('before');onafterprint=()=>L.push('after')</script>", 3)? == "\"script before after\""
+}
+
+test "handler attributes: printing a page reaches embedded documents" {
+    assert handler_page("<iframe srcdoc=\"<script>onbeforeprint=()=>parent.L.push('child-before');onafterprint=()=>parent.L.push('child-after')</script>\"></iframe><script>onbeforeprint=()=>L.push('parent-before');onafterprint=()=>L.push('parent-after');setTimeout(print,0)</script>", 4)? == "\"parent-before child-before parent-after child-after\""
 }

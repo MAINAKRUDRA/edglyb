@@ -23,10 +23,42 @@ pub fn Window_status(rt: js.Runtime) -> str { rt.host.platform.realm.status.clon
 pub fn Window_set_status(mut rt: js.Runtime, move value: str) { rt.host.platform.realm.status = move value }
 pub fn Window_focus() {}
 pub fn Window_blur() {}
+/// `print()` waits for the caller's document to finish loading.  The browser has
+/// no print UI, but its observable lifecycle matches a print request.
 pub fn Window_print(mut rt: js.Runtime) {
     rt.host.note("window.print ignored")
-    let _ = fire_event(mut rt, WINDOW, "beforeprint", false, false, false)
-    let _ = fire_event(mut rt, WINDOW, "afterprint", false, false, false)
+    if !rt.host.view.load_over {
+        rt.host.view.print_pending = true
+        return
+    }
+    print_events(mut rt)
+}
+
+/// Printing a browsing context notifies it and its live descendant documents,
+/// depth first. Sandboxed documents may still print; `allow-modals` constrains
+/// modal UI, not print lifecycle events.
+pub fn print_events(mut rt: js.Runtime) {
+    let root = rt.host.at
+    let docs: Vec<u32> = []
+    for d in 0u32..rt.host.documents() {
+        if d == root || frame_top(rt.host, d) == root { docs.push(d) }
+    }
+    for d in docs {
+        if d >= rt.host.documents() || frame_view(rt.host, d).retired || frame_view(rt.host, d).gone { continue }
+        if d != root {
+            let back = peer_enter(mut rt, d) catch { js.Throw { .. } => continue }
+            let _ = fire_event(mut rt, WINDOW, "beforeprint", false, false, false)
+            peer_leave(mut rt, back)
+        } else { let _ = fire_event(mut rt, WINDOW, "beforeprint", false, false, false) }
+    }
+    for d in docs {
+        if d >= rt.host.documents() || frame_view(rt.host, d).retired || frame_view(rt.host, d).gone { continue }
+        if d != root {
+            let back = peer_enter(mut rt, d) catch { js.Throw { .. } => continue }
+            let _ = fire_event(mut rt, WINDOW, "afterprint", false, false, false)
+            peer_leave(mut rt, back)
+        } else { let _ = fire_event(mut rt, WINDOW, "afterprint", false, false, false) }
+    }
 }
 
 pub fn Window_alert(mut rt: js.Runtime) { rt.host.note("alert") }

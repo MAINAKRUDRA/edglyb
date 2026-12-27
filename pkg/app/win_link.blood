@@ -62,6 +62,12 @@ pub fn win_link_start(exe: str, argv: Vec<str>, env: Vec<str>) -> (i32, i32) nee
     if tb.len() != 32 { fail std.os.Errno { code: std.os.EIO } }
     // `env` was filtered by the caller; an empty vector is an explicit empty environment.
     let env2: Vec<str> = env.clone()
+    // Winsock needs the Windows system directory even for isolated page processes.
+    // Do not inherit unrelated variables from the supervisor.
+    if env.is_empty() {
+        let root = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+        env2.push("SystemRoot=$root")
+    }
     env2.push("${LINK_ENV}=${port}:$token")
 
     let cmd = std.sys.command(exe)

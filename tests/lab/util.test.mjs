@@ -18,6 +18,11 @@ const children = new Set();
 const spaced = await run('node',['-e','console.log(process.argv[1])','two words'],{children});
 assert.equal(spaced.stdout.toString().trim(),'two words');
 assert.equal(children.size,0);
+// Each pipe has its own byte budget, even if one write is larger than the limit.
+const capped = await run(process.execPath, ['-e', 'process.stdout.write("abcdef");process.stderr.write("123456")'], {cap:3});
+assert.equal(capped.code,0);
+assert.deepEqual(capped.stdout,Buffer.from('abc'));
+assert.equal(capped.stderr,'123');
 const timed = await run('node',['-e','setTimeout(()=>{},10000)'],{timeout:20,children});
 assert(timed.timedOut); assert.equal(children.size,0);
 const failed = await shell('false; echo never',{env:{PATH:process.env.PATH}});

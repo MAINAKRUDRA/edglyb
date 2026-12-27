@@ -54,12 +54,16 @@ priv fn print_descendant(h: Host, doc: u32, root: u32) -> bool {
 pub fn print_events(mut rt: js.Runtime) {
     let root = rt.host.at
     if rt.host.view.no_modals || rt.host.view.printing { return }
-    rt.host.view.printing = true
-    defer { rt.host.view.printing = false }
+    // Snapshot and guard every participant before any handler runs. A child
+    // handler can call print(), so guarding only the caller is insufficient.
     let docs: Vec<u32> = []
     for d in 0u32..rt.host.documents() {
-        if print_descendant(rt.host, d, root) { docs.push(d) }
+        if print_descendant(rt.host, d, root) && !frame_view(rt.host, d).retired && !frame_view(rt.host, d).gone {
+            docs.push(d)
+        }
     }
+    for d in docs { rt.host.view_at(d) { v => v.printing = true } }
+    defer { for d in docs { if d < rt.host.documents() { rt.host.view_at(d) { v => v.printing = false } } } }
     for d in docs {
         if d >= rt.host.documents() || frame_view(rt.host, d).retired || frame_view(rt.host, d).gone { continue }
         if d != root {

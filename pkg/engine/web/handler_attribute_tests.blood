@@ -35,7 +35,15 @@ test "handler attributes: a nested frame prints itself and its descendants" {
 }
 
 test "handler attributes: sandboxed caller without allow-modals does not print" {
-    assert handler_page("<iframe sandbox=allow-scripts srcdoc=\"<script>onbeforeprint=()=>parent.L.push('before');onafterprint=()=>parent.L.push('after');setTimeout(print,0)</script>\"></iframe>", 0)? == "\"\""
+    assert handler_page("<script>onmessage=e=>L.push(e.data)</script><iframe sandbox=allow-scripts srcdoc=\"<script>onbeforeprint=()=>parent.postMessage('before','*');onafterprint=()=>parent.postMessage('after','*');setTimeout(print,0)</script>\"></iframe>", 0)? == "\"\""
+}
+
+test "handler attributes: sandboxed caller with allow-modals prints" {
+    assert handler_page("<script>onmessage=e=>L.push(e.data)</script><iframe sandbox=\"allow-scripts allow-modals\" srcdoc=\"<script>onbeforeprint=()=>parent.postMessage('before','*');onafterprint=()=>parent.postMessage('after','*');setTimeout(print,0)</script>\"></iframe>", 2)? == "\"before after\""
+}
+
+test "handler attributes: nested child cannot reenter an active print" {
+    assert handler_page("<iframe srcdoc=\"<iframe srcdoc=&quot;&lt;script&gt;onbeforeprint=()=>{parent.parent.L.push('grand-before');print()};onafterprint=()=>parent.parent.L.push('grand-after')&lt;/script&gt;&quot;></iframe><script>onbeforeprint=()=>parent.L.push('child-before');onafterprint=()=>parent.L.push('child-after');setTimeout(print,0)</script>\"></iframe>", 4)? == "\"child-before grand-before child-after grand-after\""
 }
 
 test "handler attributes: reentrant print is ignored" {

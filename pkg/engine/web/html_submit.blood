@@ -207,16 +207,12 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
     }
     let .Ok(url) = try std.url.parse(action) else { return }
     if !(url.scheme is "http" | "https") && !(url.scheme == "file" && rt.host.doc.url.starts_with("file:")) { return }
-    // `form-action` is checked after the submit event and applies to every submitter, target and method.
-    if !csp_url(mut rt.host, "form-action", action, base.NO_NODE, false, false) { return }
-    let form_actions = csp_form_actions(rt.host)
-    let form_origin = csp_form_origin(rt.host)
     let enc = if method == "post" { submit_setting(rt.host.doc, form, button, "enctype") } else { "" }
     let .Ok(entries) = try html_form_data(mut rt, form, button) else { return }
     if !connected(rt.host.doc, form) { return }
     let encoding = form_encoding(mut rt.host,form)
     let .Ok(body) = try submission_body(mut rt, entries, enc, encoding) else { return }
-    let req = net.Request { url: base.own(action), dest: .Document, mode: .Navigate, stream: true, referrer: rt.host.doc.url.clone(), form_action: move form_actions, form_origin: move form_origin }
+    let req = net.Request { url: base.own(action), dest: .Document, mode: .Navigate, stream: true, referrer: rt.host.doc.url.clone() }
     if method == "post" {
         req.method = "POST"
         req.body = body.0.clone()
@@ -228,7 +224,19 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
         let query = std.text.from_utf8(body.0) ?? ""
         req.url = "${action[..stop]}?$query${action[end..]}"
     }
-    if rt.host.tools.out.is_some() && submit_setting(rt.host.doc, form, button, "target") == "_blank" {
+    let popup = rt.host.tools.out.is_some() && submit_setting(rt.host.doc, form, button, "target") == "_blank"
+    let frame = form_frame(rt.host,form,button)
+    if !popup && frame == NO_SLOT && nav_object(rt).is_some() {
+        let form_data = if method == "post" { let h = FormData_new(mut rt, form, button) catch { js.Throw { .. } => return }; wrap_form_data(mut rt, h) } else { js.NULL }
+        let ask = NavAsk { kind: if req.url == rt.host.doc.url || !rt.host.view.load_over { .Replace } else { .Push }, url: req.url.clone(), user: validate, source: if button.is_some() { button } else { form }, form: form_data, submission: true }
+        if !(navigate_turn(mut rt, ask) ?? false) { return }
+    }
+    // Both formdata and navigate handlers can add policies during submission.
+    if !connected(rt.host.doc, form) || !csp_url(mut rt.host, "form-action", action, base.NO_NODE, false, false) { return }
+    if rt.host.view.form_page == 0 { rt.host.view.form_page = now() }
+    req.form_action = csp_form_actions(rt.host)
+    req.form_origin = csp_form_origin(rt.host)
+    if popup {
         if rt.host.view.no_popups || !rt.host.o.scripts || rt.host.tops.len() >= MAX_WINDOWS { return }
         let rel = lower(ha(rt.host.doc, form, "rel"))
         let quiet = has_word(rel, "noreferrer")
@@ -239,15 +247,14 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
         if top_index(rt.host, context) is .Some(k) { rt.host.tops[k].submission = .Some(move req) }
         return
     }
-    let frame = form_frame(rt.host,form,button)
     if frame != NO_SLOT {
-        if req.method != "POST" && decides_itself(rt.host, frame) { let to = req.url.clone(); send_to(mut rt.host, frame, to) } else { form_to_frame(mut rt.host,frame,move req) }
+        if req.method != "POST" && decides_itself(rt.host, frame) {
+            if is_unloading(rt.host, frame) { return }
+            let to = req.url.clone()
+            send_to(mut rt.host, frame, to)
+            rt.host.parked[frame].view.sent_form = .Some(move req)
+        } else { form_to_frame(mut rt.host,frame,move req) }
         return
-    }
-    if nav_object(rt).is_some() {
-        let form_data = if method == "post" { let h = FormData_new(mut rt, form, button) catch { js.Throw { .. } => return }; wrap_form_data(mut rt, h) } else { js.NULL }
-        let ask = NavAsk { kind: if req.url == rt.host.doc.url || !rt.host.view.load_over { .Replace } else { .Push }, url: req.url.clone(), user: validate, source: if button.is_some() { button } else { form }, form: form_data }
-        if !(navigate_turn(mut rt, ask) ?? false) { return }
     }
     rt.host.html_api.nav_doc = rt.host.at
     rt.host.html_api.navigation = .Some(move req)

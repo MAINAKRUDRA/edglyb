@@ -37,3 +37,19 @@ test "form-action matching: every policy must allow, and an empty one refuses" {
     let none: Vec<Vec<str>> = []
     assert allows(none, "https://a.test", "https://any.test/")?
 }
+
+test "form-action matching: redirect keeps origin restrictions but not source path" {
+    let scoped: Vec<Vec<str>> = [["https://a.test/submit/"]]
+    assert allows(scoped, "https://page.test", "https://a.test/submit/one")?
+    assert !allows(scoped, "https://page.test", "https://a.test/else")?
+    let ps: Vec<FormActionPolicy> = [FormActionPolicy { sources: ["https://a.test/submit/"] }]
+    assert form_action_allows(std.url.parse("https://a.test/else")?, "https://page.test", ps, false)
+    let ports: Vec<Vec<str>> = [["http://a.test"]]
+    assert allows(ports, "https://page.test", "https://a.test/")?
+    assert !allows(ports, "https://page.test", "https://a.test:80/")?
+}
+
+test "form-action: report-only redirects do not cancel the request" {
+    let p = FormActionPolicy { sources: ["'none'"], report: true }
+    assert form_action_allows(std.url.parse("https://a.test/next")?, "https://page.test", [p], false)
+}

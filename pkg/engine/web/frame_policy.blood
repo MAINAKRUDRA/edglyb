@@ -34,9 +34,9 @@ priv fn scheme_fits(asked: str, actual: str) -> bool {
     asked == actual || (asked == "http" && actual == "https") || (asked == "ws" && actual is "wss" | "http" | "https") || (asked == "wss" && actual == "https")
 }
 
-priv fn port_fits(asked: str, scheme: str, a: OriginParts) -> bool {
+priv fn port_fits(asked: str, a: OriginParts) -> bool {
     if asked == "*" || asked == a.port { return true }
-    if asked == "" { return a.port == default_port(a.scheme) || a.port == default_port(scheme) }
+    if asked == "" { return a.port == default_port(a.scheme) }
     asked == "80" && a.port == "443" && a.scheme is "https" | "wss"
 }
 
@@ -64,7 +64,7 @@ priv fn source_covers(expression: str, a: OriginParts, own: OriginParts) -> bool
     }
     if !scheme_fits(if scheme == "" { own.scheme } else { scheme }, a.scheme) { return false }
     let host = if rest == "*" { true } else if rest.starts_with("*.") { a.host.len() > rest.len() - 1 && a.host.ends_with(rest[1..]) } else { rest == a.host }
-    host && port_fits(port, if scheme == "" { own.scheme } else { scheme }, a)
+    host && port_fits(port, a)
 }
 
 /// The origins around the current document's frame, nearest first.

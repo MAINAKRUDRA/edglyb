@@ -224,15 +224,14 @@ priv fn csp_inline(mut h: Host, name: str, node: base.NodeId, text: str) -> bool
     ok
 }
 
-/// The enforced `form-action` source lists of the current document, one per policy that has one.
+/// The enforced and report-only `form-action` source lists of the current document, one per policy that has one.
 /// Empty when no policy restricts form destinations. The net thread checks the same lists after
 /// every redirect, with the same matching rules.
 pub fn csp_form_actions(h: Host) -> Vec<net.FormActionPolicy> {
     let out: Vec<net.FormActionPolicy> = []
     for p in h.view.csp {
-        if p.report { continue }
         let k = csp_rule(p, "form-action") ?? continue
-        out.push(net.FormActionPolicy { sources: p.rules[k].sources.clone() })
+        out.push(net.FormActionPolicy { sources: p.rules[k].sources.clone(), report: p.report, doc: h.at, page: h.view.form_page })
     }
     out
 }

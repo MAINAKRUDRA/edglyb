@@ -23,9 +23,9 @@ priv fn scheme_fits(asked: str, actual: str) -> bool {
     asked == actual || (asked == "http" && actual == "https") || (asked == "ws" && actual is "wss" | "http" | "https") || (asked == "wss" && actual == "https")
 }
 
-priv fn port_fits(asked: str, scheme: str, a: OriginParts) -> bool {
+priv fn port_fits(asked: str, a: OriginParts) -> bool {
     if asked == "*" || asked == a.port { return true }
-    if asked == "" { return a.port == default_port(a.scheme) || a.port == default_port(scheme) }
+    if asked == "" { return a.port == default_port(a.scheme) }
     asked == "80" && a.port == "443" && a.scheme is "https" | "wss"
 }
 
@@ -51,7 +51,7 @@ priv fn source_covers(expression: str, a: OriginParts, own: OriginParts) -> bool
     }
     if !scheme_fits(if scheme == "" { own.scheme } else { scheme }, a.scheme) { return false }
     let host = if rest == "*" { true } else if rest.starts_with("*.") { a.host.len() > rest.len() - 1 && a.host.ends_with(rest[1..]) } else { rest == a.host }
-    host && port_fits(port, if scheme == "" { own.scheme } else { scheme }, a)
+    host && port_fits(port, a)
 }
 
 priv fn shorn(text: str, last: u8) -> str {
@@ -61,7 +61,7 @@ priv fn shorn(text: str, last: u8) -> str {
 }
 
 /// Whether one source expression covers a URL under the page's origin, as the CSP matcher does.
-priv fn covers(expression: str, url: std.url.Url, own: OriginParts) -> bool {
+priv fn covers(expression: str, url: std.url.Url, own: OriginParts, first: bool) -> bool {
     let e = expression.ascii_lower_str()
     if e.starts_with("'") && e != "'self'" { return false }
     if e.ends_with(":") && !e.contains("/") { return scheme_fits(e[..e.len() - 1], url.scheme) }
@@ -75,15 +75,32 @@ priv fn covers(expression: str, url: std.url.Url, own: OriginParts) -> bool {
     if !source_covers(whole[..slash], a, own) { return false }
     let given = expression.find_from("/", from) ?? expression.len()
     let path = expression[given..]
-    if path == "" || path == "/" { return true }
+    if !first || path == "" || path == "/" { return true }
     if path.ends_with("/") { url.path.starts_with(path) } else { url.path == path }
 }
 
 /// Every enforced policy must allow `url`; an empty source list allows nothing.
-pub fn form_action_allows(url: std.url.Url, own_text: str, policies: Vec<FormActionPolicy>) -> bool {
+pub fn form_action_allows(url: std.url.Url, own_text: str, policies: Vec<FormActionPolicy>, first: bool = true) -> bool {
     let own = origin_parts(own_text) ?? OriginParts {}
     for p in policies {
-        if !p.sources.any({ s => covers(s, url, own) }) { return false }
+        if !p.report && !p.sources.any({ s => covers(s, url, own, first) }) { return false }
     }
     true
+}
+
+/// Notify the initiating document, including for a report-only violation.
+/// Initial violations were already reported on the page before the handoff.
+pub fn Io.form_allowed(io: Io, ji: u64) -> bool {
+    let job: view Job = io.jobs[ji]
+    if job.req.form_action.is_empty() { return true }
+    if job.hops == 0 { return form_action_allows(job.url, job.req.form_origin, job.req.form_action) }
+    let own = origin_parts(job.req.form_origin) ?? OriginParts {}
+    let allowed = true
+    for p in job.req.form_action {
+        if p.sources.any({ s => covers(s, job.url, own, false) }) { continue }
+        if !p.report { allowed = false }
+        let policy = "form-action ${std.text.join(p.sources, " ")}"
+        io.emit(.FormViolation { id: job.id, doc: p.doc, page: p.page, policy, url: job.url.text.clone(), report: p.report })
+    }
+    allowed
 }

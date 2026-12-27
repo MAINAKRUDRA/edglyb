@@ -112,6 +112,7 @@ priv fn send_to(mut h: Host, doc: u32, url: str) {
     let itself = decides_itself(h, doc)
     h.view_at(doc) { v =>
         v.script_urls.clear()
+        v.sent_form = .None
         v.initiator = from
         if itself { v.script_urls.push(base.own(url)) } else { v.refresh = .Some((0.0, base.own(url))); v.arrival = .Auto }
     }

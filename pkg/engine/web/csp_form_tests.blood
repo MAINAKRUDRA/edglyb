@@ -1,11 +1,11 @@
 /// Content Security Policy `form-action`: where forms may send what they collect.
 namespace web
 
-priv fn form_action_page(policy: str, markup: str) -> Page fails { std.sys.IoError } {
+priv fn form_action_page(policy: str, markup: str) -> Page fails { std.sys.IoError, web.ScriptError } {
     let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
     let _ = p.set_content("<!doctype html><head><meta http-equiv=Content-Security-Policy content=\"$policy\"></head><body>$markup</body>", "https://events.test/dir/page")
     let _ = try p.wait(.Load, 1000)
-    let _ = try p.evaluate("var log=[], put=x=>log.push(String(x)); addEventListener('securitypolicyviolation', e=>put([e.effectiveDirective, e.blockedURI, e.disposition].join(':'))); 1")
+    if (try p.evaluate("var log=[], put=x=>log.push(String(x)); addEventListener('securitypolicyviolation', e=>put([e.effectiveDirective, e.blockedURI, e.disposition].join(':'))); 1")) is .Err(e) { p.close(); fail e }
     move p
 }
 
@@ -52,4 +52,31 @@ test "form-action: a method=dialog form closes its dialog instead of navigating"
     let p = form_action_page("form-action 'none'", "<dialog id=d open><form id=f method=dialog><button id=b value=closed>go</button></form></dialog>")?
     defer p.close()
     assert goes(mut p, "b.click(); put(d.open); 1", "false")?
+}
+
+
+test "form-action: formdata and intercepted navigate may add a new policy" {
+    for hook in ["f.onformdata", "navigation.onnavigate"] {
+        let p = form_action_page("form-action 'self'", "<form id=f action='/submit'><input name=a value=b></form>")?
+        defer p.close()
+        let _ = p.evaluate("$hook=e=>{let m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"form-action 'none'\";document.head.append(m);if(e.intercept)e.intercept({handler:()=>{}})}; f.submit(); 1")?
+        assert p.host.html_api.navigation.is_none()
+        assert !p.host.view.csp_told.is_empty()
+    }
+}
+
+test "form-action: named frame carries the policy and redirect report returns to source" {
+    let p = form_action_page("form-action 'self'", "<iframe name=dest srcdoc='<script>var a=1</script>'></iframe><form id=f action='/submit' target=dest></form>")?
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.evaluate("f.submit(); 1")?
+    for _i in 0..6 { if !p.host.io.tap.held.is_empty() { break }; let _ = p.pump(now() + 5_000_000) }
+    assert p.host.io.tap.held.len() == 1
+    let id = p.host.io.tap.held[0].0
+    assert p.host.io.tap.held[0].1.form_action.len() == 1
+    let page = p.host.io.tap.held[0].1.form_action[0].page
+    assert page != 0 && page == p.host.view.form_page
+    p.host.on_event(.FormViolation { id, doc: 0, page, policy: "form-action 'self'", url: "https://other.test/done#part", report: true })
+    assert p.host.view.csp_told.len() == 1
+    assert p.host.view.csp_told[0].report && p.host.view.csp_told[0].blocked == "https://other.test/done"
 }

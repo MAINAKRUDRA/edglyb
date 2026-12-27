@@ -83,6 +83,8 @@ priv struct NavAsk {
     user: bool = false
     source: base.NodeId = base.NO_NODE
     form: js.Value = js.NULL
+    /// This navigation originated from a form submission, including GET forms.
+    submission: bool = false
     /// The name `<a download>` gives.
     download: Option<str> = .None
     committed: js.Value = js.UNDEFINED
@@ -481,7 +483,14 @@ priv fn navigate_turn(mut rt: js.Runtime, ask: NavAsk) -> bool fails { js.Throw 
         end_navigation(mut rt, n, e.v)
         return false
     }
+    // A navigate handler may have installed a meta CSP before taking the navigation.
+    // Check form-action only now, immediately before an intercepted commit.
     let taken = field_or(mut rt, h, "taken", js.FALSE) == js.TRUE
+    if taken && ask.submission && !csp_url(mut rt.host, "form-action", ask.url, base.NO_NODE, false, false) {
+        let e = win_error(mut rt, "AbortError", "Navigation was blocked by the Content Security Policy directive form-action")
+        end_navigation(mut rt, n, e.v)
+        return false
+    }
     // It stays under way until the document goes, or `stop()`.
     if !taken && !ask.same { return true }
     if taken {

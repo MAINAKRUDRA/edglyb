@@ -205,6 +205,10 @@ pub struct View {
     /// It hears `beforeunload` or `unload` now, and has heard that it goes: win_unload.blood.
     /// `javascript:` addresses it was sent to.
     script_urls: Vec<str> = []
+    /// The form request associated with a navigation sent to this frame.
+    sent_form: Option<net.Request> = .None
+    /// Identify this document when reporting a redirect from another frame.
+    form_page: u64 = 0
     /// The frame has been laid out by its parent; until then its size is a guess.
     sized: bool = false
     /// What scripts have written so far to documents without a window, by the document.

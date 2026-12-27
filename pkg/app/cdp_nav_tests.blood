@@ -18,3 +18,18 @@ test "redirect only replays the upload on a preserving hop" {
     }
     assert !redirect_status(304)
 }
+
+test "form-action survives DevTools navigation and redirect method changes" {
+    let form = net.Request { url: "https://a.test/submit", method: "POST", body: [1], form_origin: "https://a.test",
+        form_action: [net.FormActionPolicy { sources: ["https://a.test/submit"], page: 123 }] }
+    let first = net.Request { url: form.url.clone(), method: "POST" }
+    take_body(mut first, form)
+    assert first.form_action.len() == 1 && first.form_origin == form.form_origin
+    for status in [302u16,303u16,307u16,308u16] {
+        let next = net.Request { url: "https://a.test/done" }
+        redirect_upload(mut next, first, status)
+        assert next.chain.hops == 1 && next.form_action.len() == 1 && next.form_action[0].page == 123
+        assert net.form_action_allows(std.url.parse(next.url)?, next.form_origin, next.form_action, next.chain.hops == 0)
+        assert !net.form_action_allows(std.url.parse("https://other.test/done")?, next.form_origin, next.form_action, false)
+    }
+}

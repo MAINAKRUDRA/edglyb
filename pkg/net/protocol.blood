@@ -54,7 +54,12 @@ pub struct Chain {
 
 /// One enforced Content Security Policy `form-action` source list. A submission must be
 /// allowed by every policy, on its first URL and on every redirect.
-pub struct FormActionPolicy { pub sources: Vec<str> = [] }
+pub struct FormActionPolicy {
+    pub sources: Vec<str> = []
+    pub report: bool = false
+    pub doc: u32 = 0
+    pub page: u64 = 0
+}
 
 pub struct Request {
     pub chain: Chain = Chain {}
@@ -229,6 +234,8 @@ pub struct UploadFile {
 }
 
 pub enum Event {
+    /// A redirect that violated the submitting document's form-action policy.
+    FormViolation { id: ReqId, doc: u32, page: u64, policy: str, url: str, report: bool }
     Uploads { id: ReqId, files: Vec<UploadFile> }
     UploadReady(ReqId)
     /// Consumed by the active traffic tap; never by script bindings.

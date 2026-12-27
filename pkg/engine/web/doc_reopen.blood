@@ -47,6 +47,8 @@ priv fn reopen(mut h: Host) {
     h.view.refresh = .None
     // A queued javascript: navigation belongs to the document being replaced.
     h.view.script_urls.clear()
+    h.view.sent_form = .None
+    h.view.form_page = 0
     h.view.pending = 0
     h.view.seen = h.doc.nodes.len().to_u32()
     h.view.scroll = base.Point { x: 0.0, y: 0.0 }

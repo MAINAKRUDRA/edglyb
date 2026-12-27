@@ -372,7 +372,9 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         let saved_due = p.host.scheduler.frame_due
         p.host.scheduler.frame_doc = a_doc
         p.host.scheduler.frame_due = next_refresh
+        let began = now()
         let _ = dispatch(mut p, .Frame { handles, stamp_ms })
+        rest_worker(mut p.host, a_doc, now().saturating_sub(began))
         p.host.scheduler.frame_doc = saved_doc
         p.host.scheduler.frame_due = saved_due
         p.host.enter(back)
@@ -381,6 +383,17 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
     let _ = dispatch(mut p, .Callback { kind, handle, stamp_ms })
     p.host.enter(back)
     0
+}
+
+/// A worker draws on the page's thread here, not beside it as in other browsers. When a frame of its own took `spent`, the
+/// next one waits three times as long, up to two seconds, so that most of the time is for the page and the client that is
+/// connected to it.
+priv fn rest_worker(mut h: Host, doc: u32, spent: u64) {
+    if !h.tools.on || spent <= FRAME_NS || !h.platform.workers.any({ w => w.doc == doc && !w.stopped }) { return }
+    let next = now() + std.num.min(spent * 3, 2_000_000_000)
+    for a in mut h.scheduler.alarms {
+        if a.doc == doc && a.kind is .Animation && a.at < next { a.at = next; a.rank = 0 }
+    }
 }
 
 pub struct ScriptError { pub message: str }

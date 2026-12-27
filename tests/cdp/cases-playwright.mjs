@@ -363,6 +363,9 @@ t('worker response CSP controls imports and their redirects', async ({ page, eq 
     res.writeHead(200, { 'Content-Type': 'text/javascript' }).end('self.value = 9');
   });
   const site = createServer((req, res) => {
+    if (req.url === '/service.js') return res.writeHead(200, {
+      'Content-Type': 'text/javascript', 'Content-Security-Policy': "script-src 'self'"
+    }).end("importScripts('/service-import.js'); if (self.value !== 7) throw Error('missing service import')");
     if (req.url === '/data-policy') return res.writeHead(200, {
       'Content-Type': 'text/html', 'Content-Security-Policy': "worker-src data:; script-src 'self'"
     }).end('<title>inherited policy</title>');
@@ -409,7 +412,13 @@ t('worker response CSP controls imports and their redirects', async ({ page, eq 
       worker.onerror = () => { worker.terminate(); resolve('worker failed'); };
     }));
     eq(value, ['null', 7]);
-    eq(hits.filter(path => path !== '/favicon.ico'), ['/allowed', '/redirect', '/inherited']);
+    await page.goto('http://127.0.0.1:' + site.address().port + '/');
+    eq(await page.evaluate(async () => {
+      const registration = await navigator.serviceWorker.register('/service.js');
+      await navigator.serviceWorker.ready;
+      return registration.unregister();
+    }), true);
+    eq(hits.filter(path => path !== '/favicon.ico'), ['/allowed', '/redirect', '/inherited', '/service-import.js']);
   } finally {
     for (const server of [site, outside]) { server.close(); server.closeAllConnections(); }
   }

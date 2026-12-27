@@ -73,6 +73,8 @@ test "worker import redirects report a blocked origin to DevTools and the policy
     p.host.tools.on = true
     let own = net.csp_origin("https://events.test") ?? net.CspOrigin {}
     assert csp_url_from(mut p.host, "script-src", "https://events.test/ok", own, base.NO_NODE, false, false)
+    // The second policy accepts the redirect host. Its path applies to the initial request only.
+    csp_parse(["script-src 'self' https://other.test/initial/"], false, mut p.host.view.csp)
     assert !csp_url_from(mut p.host, "script-src", "https://other.test/path?value=omitted", own, base.NO_NODE, false, false, true)
     assert p.host.view.csp_told.len() == 1 && p.host.view.csp_told[0].blocked == "https://other.test"
     let found = false

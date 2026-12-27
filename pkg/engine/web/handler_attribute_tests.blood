@@ -29,3 +29,15 @@ test "handler attributes: print during parse waits for load, then preserves even
 test "handler attributes: printing a page reaches embedded documents" {
     assert handler_page("<iframe srcdoc=\"<script>onbeforeprint=()=>parent.L.push('child-before');onafterprint=()=>parent.L.push('child-after')</script>\"></iframe><script>onbeforeprint=()=>L.push('parent-before');onafterprint=()=>L.push('parent-after');setTimeout(print,0)</script>", 4)? == "\"parent-before child-before parent-after child-after\""
 }
+
+test "handler attributes: a nested frame prints itself and its descendants" {
+    assert handler_page("<iframe srcdoc=\"<iframe srcdoc=&quot;&lt;script&gt;onbeforeprint=()=>parent.parent.L.push('grand-before');onafterprint=()=>parent.parent.L.push('grand-after')&lt;/script&gt;&quot;></iframe><script>onbeforeprint=()=>parent.L.push('child-before');onafterprint=()=>parent.L.push('child-after');setTimeout(print,0)</script>\"></iframe>", 4)? == "\"child-before grand-before child-after grand-after\""
+}
+
+test "handler attributes: sandboxed caller without allow-modals does not print" {
+    assert handler_page("<iframe sandbox=allow-scripts srcdoc=\"<script>onbeforeprint=()=>parent.L.push('before');onafterprint=()=>parent.L.push('after');setTimeout(print,0)</script>\"></iframe>", 0)? == "\"\""
+}
+
+test "handler attributes: reentrant print is ignored" {
+    assert handler_page("<script>onbeforeprint=()=>{L.push('before');print()};onafterprint=()=>L.push('after');print()</script>", 2)? == "\"before after\""
+}

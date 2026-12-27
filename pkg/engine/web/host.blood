@@ -201,6 +201,10 @@ pub struct View {
     pub load_over: bool = false
     /// A print request made while this document was loading.
     pub print_pending: bool = false
+    /// A print lifecycle is in progress for this document.
+    pub printing: bool = false
+    /// Sandboxed without `allow-modals`.
+    pub no_modals: bool = false
     /// `history.state` as it came from the history, until a script asks; `scrollRestoration`.
     priv restore: Option<WireGraph> = .None
     pub manual_scroll: bool = false

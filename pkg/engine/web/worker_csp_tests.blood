@@ -2,12 +2,12 @@
 /// the worker's own `script-src` to what it imports.
 namespace web
 
-priv fn worker_policy_page(policy: str) -> Page fails { std.sys.IoError } {
+priv fn worker_policy_page(policy: str) -> Page fails { std.sys.IoError, ScriptError } {
     let p = input_page("<div id=d></div>")?
     let _ = p.set_content("<!doctype html><head><meta http-equiv=Content-Security-Policy content=\"$policy\"></head><body></body>", "https://events.test/page")
     let _ = try p.wait(.Load, 1000)
-    let _ = try p.evaluate("var errors = 0; 1")
-    p
+    if (try p.evaluate("var errors = 0; 1")) is .Err(e) { p.close(); fail e }
+    move p
 }
 
 test "worker-src blocks a dedicated worker before it is created" {
@@ -47,7 +47,7 @@ test "worker-src schemes cover blob and data URLs but 'self' covers neither" {
     assert p.host.worker_targets().len() == 1 && p.evaluate("errors")? == "1"
 }
 
-test "a worker's own script-src blocks importScripts" {
+test "a data worker inherits script-src when importing a script" {
     let p = worker_policy_page("worker-src data:; script-src 'none'")?
     defer p.close()
     let _ = p.evaluate("var result, w = new Worker('data:text/javascript,try%7BimportScripts(%22https%3A%2F%2Fevents.test%2Fdep.js%22)%3BpostMessage(%22ran%22)%7Dcatch(e)%7BpostMessage(e.name)%7D'); w.onmessage = e => result = e.data; 1")?
@@ -55,4 +55,14 @@ test "a worker's own script-src blocks importScripts" {
         LoadError { .. } => { for note in p.host.notes { let _ = dbg(note.clone()) } }
     }
     assert p.evaluate("result")? == "\"NetworkError\""
+}
+
+
+test "worker policy violations name the scheme of local scripts" {
+    let p = worker_policy_page("child-src 'none'")?
+    defer p.close()
+    let _ = p.evaluate("var blocked=[]; addEventListener('securitypolicyviolation', e=>blocked.push(e.blockedURI)); new Worker('data:text/javascript,postMessage(1)'); new Worker(URL.createObjectURL(new Blob(['postMessage(1)']))); 1")?
+    p.wait_for_function("blocked.length===2", 1500)?
+    assert p.evaluate("blocked.sort().join()")? == "\"blob,data\""
+    assert p.host.worker_targets().is_empty()
 }

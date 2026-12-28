@@ -205,6 +205,11 @@ priv fn set_online(mut c: Cdp, mut p: web.Page, on: bool) {
     }
 }
 
+/// Begin in the default zone. One this machine doesn't know leaves the page in UTC: a browser has to start all the same.
+priv fn start_timezone(mut c: Cdp, mut p: web.Page) {
+    if c.config.timezone != "" && !p.set_zone(c.config.timezone) { c.config.timezone = "" }
+}
+
 /// Without `id` the override ends, and the page is back in the zone it began with.
 priv fn set_timezone(c: Cdp, mut p: web.Page, id: str) -> bool { p.set_zone(if id == "" { c.config.timezone.clone() } else { base.own(id) }) }
 

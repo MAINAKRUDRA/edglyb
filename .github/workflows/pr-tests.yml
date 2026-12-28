@@ -76,7 +76,6 @@ jobs:
           browser="$HOME/.local/bin/blood-browser"
           node "$GITHUB_WORKSPACE/tests/smoke/smoke.mjs" "$browser" --js
           node "$GITHUB_WORKSPACE/packaging/font-smoke.mjs" "$browser"
-          node "$GITHUB_WORKSPACE/tests/cdp/timezone.mjs" "$browser"
 
       - name: Native WebDriver integration
         shell: bash

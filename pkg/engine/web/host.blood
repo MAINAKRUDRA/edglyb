@@ -359,6 +359,7 @@ pub enum Shape { Html, Xml, Svg, Image, Text }
 /// What a request is for.
 pub enum Load {
     Document
+    PreNav
     Sheet(u32)
     Image(u32)
     /// `FontWant` index.

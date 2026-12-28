@@ -30,7 +30,7 @@ pub fn Page.finish_document(mut p: Page) {
     p.host.closing = true
     for _ in 0..4096 { if move p.host.io.next(0) is .Some(ev) { p.host.backlog.push(move ev) } else { break } }
     let events = std.mem.take(mut p.host.backlog)
-    for ev in move events { p.host.on_event(move ev) }
+    for ev in move events { deliver_event(mut p, move ev) }
     p.host.enter(p.top)
     p.host.view.scripts.due = base.NO_NODE
     for last in [false, true] {

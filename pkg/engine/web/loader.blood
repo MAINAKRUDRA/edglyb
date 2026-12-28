@@ -127,18 +127,19 @@ priv fn frames_between(h: Host, doc: u32) -> Vec<str> {
 pub fn Host.request(mut h: Host, move req: net.Request, move what: Load, frame_blob: bool = false) -> net.ReqId {
     // Document URLs may already have been replaced by navigate(); only the
     // captured inherited state describes the initiating client.
-    if (what is .Document && h.view.secure_context) || (!(what is .Document) && mixed_client(h).starts_with("https:")) { req.chain.secure_context = true }
-    if req.referer_policy.is_empty() && !(what is .Document) && !h.view.referer_policy.is_empty() {
+    let nav_doc = what is .Document | .PreNav
+    if (nav_doc && h.view.secure_context) || (!nav_doc && mixed_client(h).starts_with("https:")) { req.chain.secure_context = true }
+    if req.referer_policy.is_empty() && !nav_doc && !h.view.referer_policy.is_empty() {
         req.referer_policy = h.view.referer_policy.clone()
     }
     // netio derives CORS and same-origin credentials from the client
     // URL, not from the document base used to resolve the target. An
     // inline document's principal is its creator unless sandboxed.
-    if (h.view.parent != NO_SLOT || h.view.creator != NO_SLOT) && !(what is .Document) && req.referrer == h.doc.url {
+    if (h.view.parent != NO_SLOT || h.view.creator != NO_SLOT) && !nav_doc && req.referrer == h.doc.url {
         req.referrer = request_client(h, h.at)
         if req.top.is_empty() { req.top = request_client(h, frame_top(h, h.at)); req.above = frames_between(h, h.at) }
     }
-    if what is .Document && object_owner(h).is_some() {
+    if nav_doc && object_owner(h).is_some() {
         let child = h.at
         h.enter(h.view.parent)
         req.object_policy = object_redirect_policy(h)

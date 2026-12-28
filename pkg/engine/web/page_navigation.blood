@@ -2,6 +2,92 @@
 /// Harvest them when returning to the pump, and keep the original deadline.
 namespace web
 
+priv struct PreNav {
+    req: u64
+    doc: u32
+    url: str
+    from: str
+    frame: bool
+    sent: bool
+    hops: u32
+}
+
+priv fn cancel_pre_nav(mut p: Page) {
+    if std.mem.take(mut p.pre_nav) is .Some(old) {
+        p.host.io.send(.Cancel(net.ReqId { raw: old.req }))
+        let _ = finish_load(mut p.host, old.req)
+    }
+}
+
+priv fn navigation_aborts_to_download(head: net.Head) -> bool {
+    if head.status == 204 || head.status == 205 { return true }
+    let disp = std.text.trim_view(header(head, "content-disposition"))
+    if std.text.eq_ignore_ascii_case(disp[..disp.find(";") ?? disp.len()].trim(), "attachment") { return true }
+    let (kind, _) = document_mime(head)
+    !kind.is_empty() && shape_of(kind).is_none()
+}
+
+priv fn commit_pre_nav(mut p: Page, pn: PreNav) {
+    let _ = finish_load(mut p.host, pn.req)
+    let backlog = std.mem.take(mut p.host.backlog)
+    let kept: Vec<net.Event> = []
+    for ev in move backlog {
+        let same = event_id(ev) == pn.req
+        if same && !(ev is .Head { .. }) { kept.push(move ev) }
+        else if !same && (pn.frame || p.host.window_of(pn.doc) != 0) { kept.push(move ev) }
+    }
+    p.host.enter(pn.doc)
+    if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
+    let _ = p.may_leave(pn.doc)
+    if pn.frame {
+        replace_frame(mut p, if pn.sent { 0 } else { pn.hops + 1 }, pn.url)
+    } else if p.host.window_of(p.host.at) != 0 {
+        p.fresh_document(pn.url)
+        p.host.view.redirects = pn.hops + 1
+    } else {
+        p.hops += 1
+        restart_window(mut p, pn.url)
+    }
+    p.host.view.phase = .Requested
+    p.host.doc.url = pn.url.clone()
+    p.host.view.referrer = pn.from.clone()
+    p.host.loads.insert(pn.req, Pending { doc: p.host.at, what: .Document })
+    p.host.active += 1
+    for ev in move kept { p.host.backlog.push(move ev) }
+}
+
+/// Deliver a network event to the page, intercepting pre-commit navigations so
+/// downloads, unrenderable types, and 204/205 responses abort without replacing
+/// the active document.
+priv fn deliver_event(mut p: Page, move ev: net.Event) {
+    let is_pre = p.pre_nav is .Some(pn) && event_id(ev) == pn.req
+    if !is_pre {
+        p.host.on_event(move ev)
+        return
+    }
+    match move ev {
+        .Head { id, head } => {
+            if navigation_aborts_to_download(head) {
+                p.host.io.send(.Cancel(id))
+                let _ = finish_load(mut p.host, id.raw)
+                p.pre_nav = .None
+                return
+            }
+            if std.mem.take(mut p.pre_nav) is .Some(pn) {
+                commit_pre_nav(mut p, pn)
+                p.host.on_event(.Head { id, head: move head })
+            }
+        }
+        .Failed { id, kind, message } => {
+            if std.mem.take(mut p.pre_nav) is .Some(pn) {
+                commit_pre_nav(mut p, pn)
+                p.host.on_event(.Failed { id, kind, message })
+            }
+        }
+        other => p.host.on_event(move other)
+    }
+}
+
 priv fn pending_navigation(mut p: Page) -> bool {
     // Only a connected DevTools client can take over navigation via
     // Page.take_navigation. Preload scripts and passive exception collection
@@ -30,34 +116,39 @@ priv fn pending_navigation(mut p: Page) -> bool {
         p.host.note("navigation limit reached")
         return false
     }
-    // Nobody is there to ask, so an objection changes nothing.
+    p.host.view.refresh = .None
+    cancel_pre_nav(mut p)
     let here = p.host.at
-    if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
-    let _ = p.may_leave(here)
     let from = p.host.doc.url.clone()
-    if frame {
-        replace_frame(mut p, if sent { 0 } else { hops + 1 }, nav.0)
-    } else if p.host.window_of(p.host.at) != 0 {
-        p.fresh_document(nav.0)
-        p.host.view.redirects = hops + 1
-    } else {
-        p.hops += 1
-        restart_window(mut p, nav.0)
+    let synthetic = form.is_none() && nav.1.is_none() && (nav.0 == "about:blank" || nav.0.is_empty() || (nav.0 == "about:srcdoc" && !frame))
+    if synthetic {
+        // Nobody is there to ask, so an objection changes nothing.
+        if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
+        let _ = p.may_leave(here)
+        if frame {
+            replace_frame(mut p, if sent { 0 } else { hops + 1 }, nav.0)
+        } else if p.host.window_of(p.host.at) != 0 {
+            p.fresh_document(nav.0)
+            p.host.view.redirects = hops + 1
+        } else {
+            p.hops += 1
+            restart_window(mut p, nav.0)
+        }
+        p.host.navigate(nav.0, from)
+        return true
     }
-    if move form is .Some(req) {
-        p.host.view.phase = .Requested
-        p.host.doc.url = req.url.clone()
-        p.host.view.referrer = from.clone()
-        req.dest = if frame { .Frame } else { .Document }
-        let _ = p.host.request(move req, .Document)
+    let dest: net.Dest = if frame { .Frame } else { .Document }
+    let req_id = if move form is .Some(req) {
+        req.dest = dest
+        p.host.request(move req, .PreNav)
     } else if nav.1 is .Some(body) {
-        p.host.view.phase = .Requested
-        p.host.doc.url = nav.0.clone()
-        p.host.view.referrer = from.clone()
         let header = net.Header { name: "Content-Type", value: "application/x-www-form-urlencoded" }
-        let _ = p.host.request(net.Request { url: nav.0.clone(), dest: if frame { .Frame } else { .Document }, mode: .Navigate, method: "POST",
-            headers: [header], body: std.bytes.of_str(body), stream: true, referrer: from }, .Document)
-    } else { p.host.navigate(nav.0, from) }
+        p.host.request(net.Request { url: nav.0.clone(), dest, mode: .Navigate, method: "POST",
+            headers: [header], body: std.bytes.of_str(body), stream: true, referrer: from.clone() }, .PreNav)
+    } else {
+        p.host.request(net.Request { url: nav.0.clone(), dest, mode: .Navigate, stream: true, referrer: from.clone() }, .PreNav)
+    }
+    p.pre_nav = .Some(PreNav { req: req_id.raw, doc: here, url: nav.0, from, frame, sent, hops })
     true
 }
 

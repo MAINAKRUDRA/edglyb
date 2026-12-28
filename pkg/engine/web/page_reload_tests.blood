@@ -38,7 +38,7 @@ test "the limit is for a frame that keeps leaving by itself, not for the forms s
         for _i in 0..4 { let _ = p.pump(now() + 5_000_000) }
         let limited = call == "f.go()"
         assert p.host.notes.contains("navigation limit reached") == limited
-        assert (p.host.view.frames.get(owner.ix)? == id) == limited
+        assert p.pre_nav.is_none() == limited
     }
 }
 
@@ -46,12 +46,12 @@ test "the limit is for a frame that keeps leaving by itself, not for the forms s
 /// with the same document events the network thread would send.
 priv fn answer_reload(mut p: Page, html: str) {
     let _ = pending_navigation(mut p)
-    assert p.host.view.phase is .Requested
+    assert p.pre_nav.is_some()
     let id = net.ReqId { raw: p.host.io.next_id }
-    p.host.on_event(.Head { id, head: net.Head { url: "https://events.test/reload", status: 200, status_text: "OK", protocol: "h2", redirected: false,
+    deliver_event(mut p, .Head { id, head: net.Head { url: "https://events.test/reload", status: 200, status_text: "OK", protocol: "h2", redirected: false,
         headers: [net.Header { name: "content-type", value: "text/html" }] } })
-    p.host.on_event(.Data { id, bytes: std.bytes.of_str(html) })
-    p.host.on_event(.Done { id, bytes: [] })
+    deliver_event(mut p, .Data { id, bytes: std.bytes.of_str(html) })
+    deliver_event(mut p, .Done { id, bytes: [] })
 }
 
 test "a page that is loaded again goes back to where it was scrolled before it hears load" {

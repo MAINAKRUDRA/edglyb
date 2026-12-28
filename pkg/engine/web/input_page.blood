@@ -106,7 +106,7 @@ priv fn send_input(mut p: Page, move a: InputAction) fails { LoadError } {
         fail LoadError { kind: .Unsupported, message: "Input could not be delivered" }
     }
     if pending_navigation(mut p) {
-        while p.host.view.phase is .Requested {
+        while p.pre_nav.is_some() || p.host.view.phase is .Requested {
             let until = p.host.deadline
             if !p.pump(until) { fail late("navigation") }
         }

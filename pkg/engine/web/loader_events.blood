@@ -324,7 +324,7 @@ priv fn on_done(mut h: Host, move p: Pending, move bytes: Vec<u8>) {
             let wav = status >= 200 && status < 300 && (essence(kind) is "audio/wav" | "audio/x-wav" | "audio/wave")
             media_arrived(mut h, ix, generation, if wav { .Some(move bytes) } else { .None })
         }
-        .Bound { .. } => {}
+        .Bound { .. } | .PreNav => {}
     }
 }
 
@@ -378,7 +378,7 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
         }
         .Script(ix) => h.view.scripts.items[ix].state = .Failed
         .Media { ix, generation } => media_arrived(mut h, ix, generation, .None)
-        .Bound { .. } => {}
+        .Bound { .. } | .PreNav => {}
     }
 }
 

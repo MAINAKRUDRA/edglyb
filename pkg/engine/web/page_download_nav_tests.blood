@@ -1,0 +1,71 @@
+namespace web
+
+priv fn answer_head(mut p: Page, url: str, status: u16, headers: Vec<net.Header>) {
+    assert pending_navigation(mut p)
+    assert p.pre_nav.is_some()
+    let id = net.ReqId { raw: p.host.io.next_id }
+    deliver_event(mut p, .Head { id, head: net.Head { url: url.clone(), status, status_text: "OK", protocol: "h2", redirected: false, headers: headers.clone() } })
+    deliver_event(mut p, .Done { id, bytes: [] })
+}
+
+test "in-page navigation to a download attachment keeps the active document" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<h1>Thank you</h1>", "https://dl.test/auto")
+    p.wait(.Load, 2000)?
+    let _ = p.evaluate("location.href = '/file'; 1")?
+    answer_head(mut p, "https://dl.test/file", 200, [
+        net.Header { name: "content-type", value: "application/zip" }
+        net.Header { name: "content-disposition", value: "attachment; filename=tool.zip" }
+    ])
+    assert p.pre_nav.is_none()
+    assert p.host.view.error.is_none()
+    assert p.host.doc.url == "https://dl.test/auto"
+    assert p.html().contains("Thank you")
+}
+
+test "in-page navigation to an unsupported media type keeps the active document" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<h1>Thank you</h1>", "https://dl.test/zip")
+    p.wait(.Load, 2000)?
+    let _ = p.evaluate("location.href = '/raw.zip'; 1")?
+    answer_head(mut p, "https://dl.test/raw.zip", 200, [
+        net.Header { name: "content-type", value: "application/zip" }
+    ])
+    assert p.pre_nav.is_none()
+    assert p.host.view.error.is_none()
+    assert p.host.doc.url == "https://dl.test/zip"
+    assert p.html().contains("Thank you")
+}
+
+test "in-page navigation to 204 or 205 keeps the active document" {
+    for status in [204u16, 205u16] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+        defer p.close()
+        let _ = p.set_content("<h1>Thank you</h1>", "https://dl.test/page")
+        p.wait(.Load, 2000)?
+        let _ = p.evaluate("location.href = '/empty'; 1")?
+        answer_head(mut p, "https://dl.test/empty", status, [])
+        assert p.pre_nav.is_none()
+        assert p.host.view.error.is_none()
+        assert p.host.doc.url == "https://dl.test/page"
+        assert p.html().contains("Thank you")
+    }
+}
+
+test "meta refresh to a download keeps the active document and does not re-trigger" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<h1>Thank you</h1><meta http-equiv=refresh content='0;url=/file'>", "https://dl.test/refresh")
+    // Complete initial parse without following the refresh yet.
+    assert p.host.view.phase is .Complete
+    answer_head(mut p, "https://dl.test/file", 200, [
+        net.Header { name: "content-type", value: "application/zip" }
+        net.Header { name: "content-disposition", value: "attachment; filename=tool.zip" }
+    ])
+    assert p.pre_nav.is_none()
+    assert !pending_navigation(mut p)
+    assert p.host.view.error.is_none()
+    assert p.html().contains("Thank you")
+}

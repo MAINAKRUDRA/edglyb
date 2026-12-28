@@ -161,6 +161,11 @@ priv const DRAW_ALLOWANCE: u64 = 2400000000
 /// Samples times instructions from which a triangle is worth handing out: 128 by 64 of the shortest shader that
 /// `execute_with_pool` queues.
 priv const PARALLEL_WORK: u64 = 786432
+priv fn worth_splitting(p: Program, tri: Triangle) -> bool {
+    let w = (tri.right-tri.left).to_u64()
+    let h = (tri.top-tri.bottom).to_u64()
+    w >= 32 && h >= 32 && w*h*p.fragment.code.len() >= PARALLEL_WORK
+}
 priv struct DrawArgs { indexed: bool, instanced: bool, u: [u32;12] }
 
 priv fn draw_call(mut g: Context, name: str, a: Args, schedule: (mut Context, move DrawArgs) -> Reply) -> Reply {
@@ -173,12 +178,28 @@ priv fn serial_draw(mut g: Context, move args: DrawArgs) -> Reply {
     })
 }
 
+/// Draws up to the first triangle worth splitting. `target.handed` tells whether there was one.
+priv fn draw_until_large(mut g: Context, args: DrawArgs) -> Reply {
+    g.target.shaded = 0
+    draw_using(mut g,args,{ mut t,s,p,mut m,tri,tex,mut fuel =>
+        if worth_splitting(p,tri) {
+            t.handed = true
+            return .Deadline
+        }
+        t.shaded += 1
+        rows(mut t,s,p,mut m,tri,tex,mut fuel,0)
+    })
+}
+
+/// Draws what `draw_until_large` left: runs the vertices again and skips the triangles it shaded.
 priv fn draw_with_tasks(mut g: Context, args: DrawArgs) -> Reply needs { std.tasks.Tasks } {
     draw_using(mut g,args,{ mut t,s,p,mut m,tri,tex,mut fuel =>
+        if t.shaded != 0 {
+            t.shaded -= 1
+            return .Done
+        }
         // Each strip gets its rows of the byte color attachment and of the depth.
-        let w = (tri.right-tri.left).to_u64()
-        let h = (tri.top-tri.bottom).to_u64()
-        if w >= 32 && h >= 32 && w*h*p.fragment.code.len() >= PARALLEL_WORK {
+        if worth_splitting(p,tri) {
             strips(mut t,s,p,m,tri,tex,mut fuel)
         } else { rows(mut t,s,p,mut m,tri,tex,mut fuel,0) }
     })
@@ -216,14 +237,16 @@ priv fn draw_using(mut g: Context, args: DrawArgs,
         if n > 4000000 || n*g.programs[g.program].out_words.to_u64() > 4194304 { return error(mut g,1285) }
     }
     let before = g.target.samples
+    g.target.handed = false
     let err = draw(mut g.target,g.state,g.programs[g.program],src,g.buffers,g.tex,mut output,mut g.fuel,shade)
     let ended = std.perf.now_ns()
     g.spent += ended-began
     // OUT_OF_MEMORY also reports genuine allocation and object-count limits.
     // Warn only when the wall-clock cap, not the instruction budget, ended a draw.
-    if err == 1286 && g.state.until == stop { g.draw_cut_off = true }
-    if err != 0 { return error(mut g,if err == 1286 { 1285 } else { err }) }
-    if output.on && !finish_feedback(mut g,output,count*instances) { return error(mut g,1282) }
+    let handed = g.target.handed
+    if err == 1286 && !handed && g.state.until == stop { g.draw_cut_off = true }
+    if err != 0 && !handed { return error(mut g,if err == 1286 { 1285 } else { err }) }
+    if output.on && !handed && !finish_feedback(mut g,output,count*instances) { return error(mut g,1282) }
     if g.counters.occlusion != 0 && g.target.samples != before {
         g.counters.queries[g.counters.occlusion].count = 1
     }
@@ -305,11 +328,14 @@ pub fn execute(mut g: Context, name: str, a: Args) -> Reply {
 }
 
 pub fn execute_with_pool(mut g: Context, name: str, a: Args, pool: Pool) -> Reply {
+    // The worker sleeps between draws, and its core may slow down meanwhile. It is worth waking only for a triangle
+    // that it can split.
     execute_using(mut g,name,a,{ mut context,move args =>
         if !context.state.stencil && !context.target.color.is_empty() &&
             context.target.w >= 128 && context.target.w <= 4096 && context.target.h >= 64 &&
             context.programs[context.program].fragment.code.len() >= 96 {
-            submit(mut context,pool,move args)
+            let reply = draw_until_large(mut context,args)
+            if context.target.handed { submit(mut context,pool,move args) } else { move reply }
         } else { serial_draw(mut context,move args) }
     })
 }

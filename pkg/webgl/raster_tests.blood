@@ -364,3 +364,53 @@ test "a queued draw returns the context with its pixels and GL state" {
     assert g.target.samples == 144*144
     assert g.target.color[1] == 255 && g.target.color[144*144*4-3] == 255
 }
+
+test "a draw moves to the worker at its first large triangle, without drawing the ones before again" {
+    let head = "#version 300 es\nprecision highp float; out vec4 o; void main(){float x=gl_FragCoord.x*.01;"
+    for _ in 0..64 { head.push("x=sin(x)+1.;") }
+    let fragment = compile("${head}o=vec4(x*.2,gl_FragCoord.y/600.,.1,.5);}",false)?
+    // Triangles 0, 1 and 3 are small, 2 and 4 cover the target. All overlap.
+    let vertex = compile("""
+        #version 300 es
+        void main() {
+            int k = gl_VertexID / 3, i = gl_VertexID % 3;
+            float size = k == 2 || k == 4 ? 2. : .1;
+            gl_Position = vec4(vec2(i == 1 ? 1. : -1., i == 2 ? 1. : -1.) * size, 0., 1.);
+        }
+        """,true)?
+    let program = Program { linked:true,vertex:move vertex,fragment:move fragment }
+    let g = Context.new(Attributes { two:true },144,144)
+    let plain = Context.new(Attributes { two:true },144,144)
+    g.programs.push(program.clone())
+    plain.programs.push(move program)
+    g.program = 1
+    plain.program = 1
+    // Added up, so that a triangle drawn twice shows.
+    g.state.blend = true
+    g.state.dst = 1
+    plain.state = g.state
+    // Vertices drawn, and whether the worker takes over.
+    let steps: [(u32,bool);4] = [(6,false),(9,true),(15,true),(3,false)]
+    let good = 0u32
+    provide { std.tasks.PoolTasks } {
+        good = with_pool({ move pool =>
+            let n = 0u32
+            for (count,handed) in steps {
+                let draw = Args { u:[4,0,count,0,0,0,0,0,0,0,0,0] }
+                let _ = draw_until_large(mut g,DrawArgs { indexed:false,instanced:false,u:draw.u })
+                let moved = g.target.handed
+                clear(mut g.target,g.state,16384)
+                clear(mut plain.target,plain.state,16384)
+                g.target.samples = 0
+                plain.target.samples = 0
+                let _ = execute_with_pool(mut g,"drawArrays",draw,pool)
+                let _ = execute(mut plain,"drawArrays",draw)
+                let same = g.target.color == plain.target.color && g.target.samples == plain.target.samples
+                if same && moved == handed && plain.target.samples > 0 { n += 1 }
+            }
+            pool.close()
+            n
+        })
+    }
+    assert good == 4 && g.error == 0 && !g.draw_cut_off
+}

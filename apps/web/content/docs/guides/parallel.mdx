@@ -14,6 +14,12 @@ Expect two JSON lines: `North` then `South` under `content`. A slow first
 page can delay later output. Check each line for `error` and check the
 [exit code](/docs/errors).
 
+Every line has a `requested_url`: the address you gave, with `https://` or
+`http://` added if it had none and without any user name and password. Use it to
+match a failed line to its page. When they are known, a failed line also has
+the `url` the page had reached, its `status`, `title` and `notes`, as in
+successful lines. Messages on standard error end with the address too.
+
 ## Write one file per input
 
 ```sh

@@ -1,9 +1,9 @@
 namespace web
 
-/// Workers share the page process. 128 MiB admits substantial application
+/// Workers share the page process. 256 MiB admits substantial application
 /// workers while keeping each realm bounded; the existing worker-count and
 /// process page-memory limits still constrain aggregate use.
-priv const WORKER_HEAP_LIMIT: u64 = 134_217_728
+priv const WORKER_HEAP_LIMIT: u64 = 268_435_456
 
 /// A hidden document gives each worker the page loop's existing realm swap,
 /// timer queue and lifetime. Only the worker interfaces go on its global.

@@ -52,6 +52,24 @@ test "input: raw updates are noncancelable and carry movement" {
     assert p.evaluate("raw")? == "\"false:false:10:5\""
 }
 
+test "input: scripted select events follow the caller and its microtasks" {
+    let p = input_page("<input id=x value=abc><textarea id=t>abc</textarea><input id=mail type=email value=a@b.com><input id=num type=number value=12>")?
+    defer p.close()
+    let _ = p.evaluate("""
+    var log=[];
+    document.addEventListener('select', e=>log.push(e.target.id));
+    x.setSelectionRange(1,2);
+    x.setSelectionRange(1,2);
+    t.select();
+    mail.select();
+    num.select();
+    log.push(x.selectionStart,x.selectionEnd,t.selectionStart,t.selectionEnd);
+    Promise.resolve().then(()=>log.push('microtask'));
+    """)?
+    p.wait_for_function("log.includes('num')", 1500)?
+    assert p.evaluate("log.join()")? == "\"1,2,0,3,microtask,x,t,mail,num\""
+}
+
 test "input: double click select follows final textarea selection" {
     let p = input_page("<textarea id=x>one two</textarea>")?
     defer p.close()

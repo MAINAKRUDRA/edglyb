@@ -37,3 +37,19 @@ test "layers still count, so endless ones stop" {
     for _ in 0..1000 { masked(mut c, all) }
     assert c.work > c.most
 }
+
+test "a finished layer spends the last available work and the next cannot overwrite it" {
+    let c = Canvas.new(1, 1)
+    let pixel = base.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+    c.most = 5
+    c.push_layer(1.0, .SrcOver, [])
+    c.fill_rect(pixel, base.Color { r: 255, g: 0, b: 0, a: 255 })
+    c.pop_layer()
+    assert c.pixels().px[0] == 255
+
+    c.push_layer(1.0, .SrcOver, [])
+    c.fill_rect(pixel, base.Color { r: 0, g: 0, b: 255, a: 255 })
+    c.pop_layer()
+    assert c.pixels().px[0] == 255
+    assert c.work > c.most
+}

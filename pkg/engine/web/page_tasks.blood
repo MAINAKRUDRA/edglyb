@@ -20,6 +20,7 @@ pub enum Task {
     HtmlResources
     /// To what the fragment of the address names, once the document is whole.
     Fragment
+    Print
     /// Another entry of the same document's history.
     Traverse { url: str, state: Option<WireGraph> }
     /// Before that: whether the page wants to stay. `slot` is the place of the entry in its journal.
@@ -33,6 +34,7 @@ pub enum Task {
 pub enum Callback {
     Microtask, Timer, Animation, Idle
     Abort, Rejection, Handled, Transfer, Details, ScriptFailure
+    Timed
     WebData, Service
     Platform, DatabaseCommit
     FrameMessage
@@ -214,6 +216,7 @@ priv fn dispatch(mut p: Page, move task: Task) -> bool {
     if p.host.o.trace_turns { mark_task(mut p.host, task) }
     p.host.task = move task
     enter_heap(mut p, ix)
+    if p.runtimes[ix].host.tools.zone is .Some(zone) { p.runtimes[ix].date_zone = zone.clone() }
     let success = execute_with_frames(mut p, ix, fresh)
     leave_heap(mut p, ix)
     p.host.scheduler.turn = prior
@@ -280,7 +283,9 @@ priv fn fire(mut p: Page, name: str, target: base.NodeId) {
     // An onload or onerror attribute may itself be the first code on a page.
     if p.host.view.scripts.realm == NO_SLOT {
         let .Some(attr) = p.host.doc.atoms.find("on$name") else { return }
-        let n = if target.is_none() { p.host.doc.find(p.host.doc.root, base.atom.BODY) } else { target }
+        let n = target
+        if n.is_none() { n = p.host.doc.find(p.host.doc.root, base.atom.BODY) }
+        if n.is_none() { n = p.host.doc.find(p.host.doc.root, base.atom.FRAMESET) }
         if n.is_none() || !p.host.doc.has_attr(n, attr) { return }
     }
     let _ = dispatch(mut p, .Event { name: base.own(name), target })
@@ -363,7 +368,9 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         a.rank = 0
         p.host.scheduler.alarms.push(move a)
     }
-    let stamp_ms = (stamp - p.host.scheduler.epoch).to_f64() / 1_000_000.0
+    // Internal frame work remains on the scheduler clock. JavaScript-facing
+    // conversions use `document_clock` at their individual API boundaries.
+    let stamp_ms = stamp.saturating_sub(p.host.scheduler.epoch).to_f64() / 1_000_000.0
     if kind is .Animation {
         let handles = frame_handles(mut p.host, a_doc, stamp, handle)
         let saved_doc = p.host.scheduler.frame_doc

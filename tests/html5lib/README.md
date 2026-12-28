@@ -20,7 +20,7 @@ tests/html5lib/run.py --bench /path/to/*.html
 
 Shards are one-based and partition the expanded cases before filename filtering.
 The runner exits nonzero for **any** mismatch. No expected-failure list.
-It builds a disposable Blood workspace from base/dom/html. Only the conformance
+It builds a disposable Blood workspace from base/dom/html5. Only the conformance
 binary adds a tokenizer sink at the tree-builder callbacks. The benchmark and
 mutation binaries do not instrument the parser. The Python side reads fixtures,
 compares results and translates the limited scripted fixture operations (literal

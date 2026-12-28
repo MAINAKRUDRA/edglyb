@@ -180,6 +180,15 @@ test "computed hidden MathJax containers do not write formulas" {
     assert markdown(d, .Some(s), Options {}) == "AB\n"
 }
 
+test "author display can reveal a hidden element and its children" {
+    let d = page("<div hidden class=shown><span>Open</span></div><p hidden>Draft</p>")
+    let s = styled(mut d, ".shown { display:block }")
+    assert text(d, .Some(s), Options {}) == "Open"
+    assert markdown(d, .Some(s), Options {}) == "Open\n"
+    assert select_styled(d, .Some(s), r#"{"status":"span","draft":"p"}"#) == r#"{"status":"Open","draft":""}"#
+    assert text(d, .None, Options {}) == ""
+}
+
 test "items of a flex box or a grid, and floats, stand apart in text, fields, tables and links" {
     let sheet = ".f{display:flex}.g{display:grid}.if{display:inline-flex}.ig{display:inline-grid}.l{float:left}.a{position:absolute}.c{display:contents}.b{display:inline-block;padding:0 3px}.k{white-space:pre}"
     for (body, want) in [("<div class=f><span>Releases</span><span>21</span></div>", "Releases\n21"), ("<div class=g><span>Releases</span><span>21</span></div>", "Releases\n21"),

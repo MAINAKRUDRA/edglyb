@@ -56,3 +56,10 @@ test "target: has restyles the ancestor on arrival and departure" {
     assert p.evaluate("location.hash='a';getComputedStyle(box).color")? == "\"rgb(1, 2, 3)\""
     assert p.evaluate("location.hash='';getComputedStyle(box).color")? == "\"rgb(0, 0, 0)\""
 }
+
+test "fragment: a non-focusable target blurs the previous control" {
+    let p = input_page("<input id=start><div id=plain>text</div>")?
+    defer p.close()
+    assert p.evaluate("start.focus();location.hash='missing';document.activeElement===start")? == "true"
+    assert p.evaluate("let blurs=0;start.onblur=()=>blurs++;location.hash='plain';document.activeElement===document.body && blurs===1")? == "true"
+}

@@ -64,7 +64,8 @@ try {
   }, profiled);
   const { result } = await cdp.send('Profiler.takePreciseCoverage');
   const units = result.filter(script => script.url === 'eval-functions-profile.js');
-  assert.ok(units.length >= 1);
+  assert.equal(units.length, 2);
+  assert.notEqual(units[0].scriptId, units[1].scriptId);
   for (const script of units) assert.ok(script.functions.some(fn => fn.ranges.some(range => range.count > 0)));
   await cdp.send('Profiler.stopPreciseCoverage');
   console.log('Fresh eval closures, template identity, debugger sources and coverage passed');

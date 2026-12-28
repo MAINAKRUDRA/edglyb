@@ -33,6 +33,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- The `fill` tool sets date, time, month, week, range and color inputs, and fails
+  without touching the field when a control can't hold the value.
 - MCP and agent tools find controls by role and name on a freshly opened page,
   before anything else has laid it out.
 

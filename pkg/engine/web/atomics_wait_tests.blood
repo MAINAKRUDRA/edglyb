@@ -31,3 +31,15 @@ test "Atomics.waitAsync finite timeout leaves other waiters intact" {
     p.wait(.Function("window.b !== 'pending'"), 1000)?
     assert p.evaluate("window.a + ':' + window.b + ':' + window.n")? == "\"timed-out:ok:1\""
 }
+
+test "Atomics.notify cancels pending finite timeout alarm immediately" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<script>const b=new SharedArrayBuffer(4),v=new Int32Array(b);Atomics.waitAsync(v,0,0,86400000);window.n=Atomics.notify(v,0)</script>", "https://a.test/cancel")
+    assert p.evaluate("window.n")? == "1"
+    let pending: u64 = 0
+    for a in p.host.scheduler.alarms {
+        if a.kind is .WebData { pending += 1 }
+    }
+    assert pending == 0
+}

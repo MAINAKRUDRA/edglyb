@@ -38,6 +38,8 @@ priv struct PageSess {
     network: bool = false
     /// It hears `Performance.metrics`, for each `console.timeStamp`.
     metrics: bool = false
+    /// First epoch of this session's current Profiler interval, or 0 if stopped.
+    precise_since: u64 = 0
     log: bool = false
     fetch: bool = false
 }
@@ -414,6 +416,14 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
             send_reply(mut tabs[k], page.host.tools)
             k += 1
         }
+        // Sessions also disappear on frame swaps, detaches and popup closure. Service-worker
+        // sessions can be asleep between events, but retain their intervals across that sleep.
+        if page.host.tools.recording_coverage {
+            page.host.tools.recording_coverage = tabs.any({ t =>
+                t.sess.any({ s => s.precise_since != 0 }) ||
+                t.asleep.any({ a => a.sess.any({ s => s.precise_since != 0 }) })
+            })
+        }
         if new_windows(mut tabs, mut page) { continue }
         if page.host.tools.wire.is_empty() {
             // What came up for a window already looked at can't wait for the next event.
@@ -700,8 +710,13 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value)
             p.load_cookies(cookies_of(j_at(v, "list")))
         }
         "database" => {
+            // Local connections restored from this delivery share a starting
+            // point. It is not a continuation of any earlier local writer.
             p.host.tools.database_revision += 1
-            let _ = web.replace_image(mut p.host.tools.databases, database_image(v))
+            let item = database_image(v)
+            item.chain = p.host.tools.database_revision
+            item.revision = item.chain
+            let _ = web.replace_image(mut p.host.tools.databases, move item)
         }
         "permissions" => load_grants(mut p, v)
         "storage" => load_storage(mut p, j_str(v, "origin"), j_at(v, "items"))

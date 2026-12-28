@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { plan, stamp } from './version.mjs';
 import { metadata, publishAll } from './npm/publish.mjs';
 
@@ -52,8 +53,11 @@ test('stamp the CLI, package and embedded MCP version in a disposable checkout',
   assert.ok(read('package').includes('version: "1.20.34"'));
   const info = read('mcp').match(/^priv const MCP_INFO: str = (.+)$/m)[1];
   assert.deepEqual(JSON.parse(JSON.parse(info)), { name: 'blood-browser', version: '1.20.34' });
+  const main = read('main'), pkg = read('package');
   writeFileSync('pkg/app/mcp.blood', '');
   assert.throws(() => stamp('1.20.35'), /Missing/);
+  assert.equal(read('main'), main);
+  assert.equal(read('package'), pkg);
 });
 
 test('stop on partial failure, resume in platform-first order, and never overwrite a version', async t => {
@@ -196,4 +200,41 @@ test('waits up to fifteen minutes with injected time, tolerates transient reads,
     resumed.add(name);
     throw new Error('cannot publish over previously published version');
   }, { now: () => clock, wait });
+});
+
+test('pack.mjs rejects empty, truncated and unreadable programs with its own message', t => {
+  sandbox(t);
+  const pack = fileURLToPath(new URL('./npm/pack.mjs', import.meta.url));
+  for (const [system, bytes, message] of [
+    ['linux-x64', Buffer.alloc(0), /is not a 64-bit ELF program for linux-x64/],
+    ['linux-x64', Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2]), /is not a 64-bit ELF program for linux-x64/],
+    ['darwin-arm64', Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), /is not an arm64 Mach-O program/],
+    ['linux-x64', Buffer.from([0x1f, 0x8b, 0x08, 0x00]), /is not a readable gzip file/],
+  ]) {
+    writeFileSync('program', bytes);
+    const result = spawnSync(process.execPath, [pack, '--out', 'out', '--allow-missing', '--no-dry-run', '--' + system, 'program'], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+    assert.match(result.stderr, /^pack\.mjs: /);
+    assert.doesNotMatch(result.stderr, /RangeError|ERR_BUFFER|ERR_OUT_OF_RANGE|pack\.mjs:\d+/);
+  }
+});
+
+test('Publish workflow gates on the durable completed-publication ref and supports scheduled and manual callers', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/publish.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /schedule:\n    - cron: '0 2 \* \* \*'/);
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.doesNotMatch(workflow, /\n  push:/);
+  assert.match(workflow, /commits\/\$GITHUB_SHA\/status/);
+  assert.match(workflow, /statuses\/\$GITHUB_SHA/);
+  assert.match(workflow, /needs\.npm\.result == 'success'[\s\S]*needs\.docker\.result == 'success'[\s\S]*needs\.mcp\.result == 'success'/);
+  for (const file of ['docker.yml', 'mcp-registry.yml']) {
+    const child = readFileSync(new URL('../.github/workflows/' + file, import.meta.url), 'utf8');
+    assert.match(child, /github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'/);
+    if (file === 'docker.yml') {
+      assert.match(child, /inputs\.publish/);
+      assert.match(workflow, /publish: true/);
+      assert.match(child, /\(github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'\)/);
+    }
+  }
 });

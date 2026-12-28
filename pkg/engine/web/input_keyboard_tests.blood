@@ -149,6 +149,55 @@ test "input: canceling legacy textInput stops the edit" {
     assert p.evaluate("document.activeElement.value")? == "\"\""
 }
 
+priv fn insert_text(mut p: Page, text: str) {
+    let .Some(heap) = p.open_heap(0) else { assert false; return }
+    user_text(mut p.runtimes[heap.ix], text)
+    p.close_heap(heap)
+}
+
+test "input: inserted text fires textInput before the value changes" {
+    let p = input_page("<input id=x value=old><div id=d contenteditable></div>")?
+    defer p.close()
+    let _ = p.evaluate("""
+    var seen=[];var x=document.querySelector('#x');
+    for(const t of ['beforeinput','textInput','input'])document.addEventListener(t,e=>seen.push([t,e.constructor.name,e.data,e.target.value??e.target.textContent].join(':')));
+    x.focus();x.select();
+    """)?
+    insert_text(mut p, "ab")
+    assert p.evaluate("seen.join(' ')")? == "\"beforeinput:InputEvent:ab:old textInput:TextEvent:ab:old input:InputEvent:ab:ab\""
+    let _ = p.evaluate("seen=[];document.querySelector('#d').focus()")?
+    insert_text(mut p, "cd")
+    assert p.evaluate("seen.join(' ')")? == "\"beforeinput:InputEvent:cd: textInput:TextEvent:cd: input:InputEvent:cd:cd\""
+}
+
+test "input: canceling textInput stops inserted text" {
+    let p = input_page("<input id=x>")?
+    defer p.close()
+    let _ = p.evaluate("document.addEventListener('textInput',e=>e.preventDefault());document.querySelector('#x').focus()")?
+    insert_text(mut p, "ab")
+    assert p.evaluate("document.querySelector('#x').value")? == "\"\""
+}
+
+test "input: a key in an editable element fires a cancelable textInput" {
+    let p = input_page("<div id=x contenteditable></div>")?
+    defer p.close()
+    let _ = p.evaluate("var n=0;document.addEventListener('textInput',e=>{n++;if(e.data==='z')e.preventDefault()})")?
+    p.type_text("#x", "az")?
+    assert p.evaluate("n+document.querySelector('#x').textContent")? == "\"2a\""
+}
+
+test "input: removed rich editor does not receive textInput" {
+    let p = input_page("<div id=x contenteditable></div>")?
+    defer p.close()
+    let _ = p.evaluate("""
+    var seen=[];var x=document.querySelector('#x');
+    x.addEventListener('beforeinput',()=>x.remove());
+    x.addEventListener('textInput',()=>seen.push('textInput'));
+    x.focus()
+    """)?
+    p.type_text("#x", "z")?
+    assert p.evaluate("seen.join()")? == "\"\""
+}
 test "beforeinput exposes a static replacement range and reads the selection again after dispatch" {
     let p = input_page("<div id=x contenteditable><span id=l>Left</span><a id=a href='#' style='display:inline-flex'><span contenteditable=false></span><span>Link</span></a><span id=r>Right</span></div>")?
     defer p.close()
@@ -355,4 +404,27 @@ test "input: deleting a table part retires its dialogs before Escape" {
         p.press("Escape")?
         assert p.evaluate("a.open")? == "false"
     }
+}
+
+test "insertText fits the remaining UTF-16 budget after replacing a selection" {
+    let p = input_page("<input id=x maxlength=3><textarea id=y maxlength=4>abcd</textarea><input id=z type=number maxlength=1>")?
+    defer p.close()
+    let _ = p.evaluate("var seen=[];x.oninput=e=>seen.push(e.data);x.focus()")?
+    insert_text(mut p, "abcdef")
+    assert p.evaluate("[x.value,x.selectionStart,seen]")? == r#"["abc",3,["abc"]]"#
+    insert_text(mut p, "z")
+    assert p.evaluate("seen.length")? == "1"
+    let _ = p.evaluate("x.select()")?
+    insert_text(mut p, "🍎🍎")
+    assert p.evaluate("[x.value,x.selectionStart]")? == r#"["🍎",2]"#
+    insert_text(mut p, "🍎")
+    assert p.evaluate("seen.length")? == "2"
+    let _ = p.evaluate("y.focus();y.setSelectionRange(1,3)")?
+    insert_text(mut p, "XYZ")
+    assert p.evaluate("[y.value,y.selectionStart]")? == r#"["aXYd",3]"#
+    let _ = p.evaluate("z.focus()")?
+    insert_text(mut p, "123")
+    assert p.evaluate("z.value")? == r#""123""#
+    assert p.evaluate("!z.validity.tooLong && z.checkValidity()")? == "true"
+    assert p.evaluate("z.removeAttribute('maxlength');z.setAttribute('minlength','5');!z.validity.tooShort && z.checkValidity()")? == "true"
 }

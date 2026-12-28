@@ -12,7 +12,7 @@ pub const FONT_CACHE: str = "fonts.idx"
 
 /// What the bytes are for. Sets priority, the `Accept` and `Sec-Fetch-Dest` headers, and which
 /// requests a caller may block (`Config.block`).
-@derive(Copy, Eq, Hash, Show)
+@derive(Copy, Eq, Hash, Show, std.Json)
 pub enum Dest { Document, Frame, Style, Script, Image, Font, Media, Fetch, Xhr, Worker, WebSocket, Other }
 
 /// `fetch`'s `mode` and `credentials`.
@@ -44,6 +44,12 @@ pub enum SiteRel { Same, SameSite, Cross }
 /// CORS, cookie, total deadline and redirect-limit policy as one I/O job.
 @derive(Copy)
 pub struct Chain {
+    /// Whether this request was initiated by an HTTPS document. This is separate
+    /// from CORS origin state so opaque/sandboxed and inherited clients retain it.
+    pub secure_context: bool = false
+    /// A navigation created by HTML form submission. Unlike ordinary navigations,
+    /// it remains mixed-content checked across redirects.
+    pub form_submission: bool = false
     /// A redirect rewrote a body-bearing request to GET. Client header
     /// overrides replayed on later hops must not restore the old body type.
     pub dropped_body: bool = false
@@ -66,6 +72,8 @@ pub struct Request {
     pub from_css: bool = false
     /// OPTIONS performed for the given parent, not an author request.
     pub probe: Option<ReqId> = .None
+    /// Match request rules as the parent while reporting the probe as Other.
+    pub probe_dest: Option<Dest> = .None
     pub priority: Priority = .Auto
     pub url: str
     pub method: str = "GET"
@@ -80,7 +88,8 @@ pub struct Request {
     pub mode: Mode = .NoCors
     pub credentials: Credentials = .Include
     pub redirect: Redirect = .Follow
-    pub object_policy: Option<ObjectRedirectPolicy> = .None
+    pub worker_policy: Option<CspRedirectPolicy> = .None
+    pub object_policy: Option<CspRedirectPolicy> = .None
     /// URL of the page asking, for `Referer`, `Origin`, cookies and CORS. "" for a navigation.
     pub referrer: str = ""
     /// Fetch metadata never changes the client URL used to decide CORS or cookies.
@@ -241,7 +250,7 @@ pub enum Event {
     Done { id: ReqId, bytes: Vec<u8> }
     /// `sent` is for inspectors: the headers of a request that got no response.
     /// `cookies`: the jar took cookies from an answer before the request failed.
-    Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [], cookies: bool = false }
+    Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [], cookies: bool = false, blocked_url: str = "" }
     Cookies { id: ReqId, text: str }
     CookieList { id: ReqId, cookies: Vec<Cookie> }
     Fonts { id: ReqId, files: Vec<FontFile>, watch: Vec<FontFile> = [], hit: bool = false, index: Vec<u8> = [] }
@@ -296,6 +305,15 @@ pub struct Proxy {
     pub password: str = ""
 }
 
+/// All three conditions must match. The host is lowercase without its final dot, "*" matches any
+/// method, and an absent destination matches all resource types.
+@derive(std.Json, Eq)
+pub struct RequestBlock {
+    pub host: str
+    pub method: str
+    pub dest: Option<Dest>
+}
+
 pub struct Config {
     pub trace_transport: bool = false
     /// Prefer a Markdown representation for document navigations only.
@@ -336,6 +354,7 @@ pub struct Config {
     pub http2: bool = true
     pub block: Vec<Dest> = []
     pub block_hosts: Vec<str> = []
+    pub block_requests: Vec<RequestBlock> = []
     /// Exact, canonical origin grants. An empty set preserves unrestricted
     /// browser behavior. This never grants access to private addresses.
     pub allow_origins: Vec<str> = []
@@ -407,6 +426,15 @@ pub fn Handle.fresh_id(mut h: Handle) -> ReqId {
     ReqId { raw: h.next_id }
 }
 
+/// Set in the ids of files the engine reads for itself.
+pub const LOCAL_ID: u64 = 0x8000_0000_0000_0000
+
+/// An id for a `ReadFile` or `LoadCache`. They answer with the same events as a request, but aren't
+/// the page's traffic, so the tap neither reports them nor copies their bytes.
+pub fn Handle.local_id(mut h: Handle) -> ReqId {
+    ReqId { raw: h.fresh_id().raw + LOCAL_ID }
+}
+
 pub fn Handle.start(mut h: Handle, move req: Request) -> ReqId {
     let id = h.fresh_id()
     if h.tap.disable_cache { req.cache = .NoStore }
@@ -431,6 +459,18 @@ pub fn Handle.next(mut h: Handle, timeout_ns: u64) -> Option<Event> {
     match move h.rx.recv_timeout(timeout_ns) {
         .Ok(ev) => .Some(move ev)
         .Err(_) => .None
+    }
+}
+
+/// The next event before `until`, for whoever waits for one answer. Under a tap `next` also comes back
+/// with nothing when it kept an event to itself (a preflight, a redirect), long before time is up.
+pub fn Handle.next_until(mut h: Handle, until: u64) -> Option<Event> {
+    loop {
+        let t = std.perf.now_ns()
+        if t >= until { return .None }
+        if move h.next(until - t) is .Some(ev) { return .Some(move ev) }
+        // Without a tap nothing is kept back. A closed channel has nothing more to wait for.
+        if h.tap.mode is .Off || h.rx.is_closed() { return .None }
     }
 }
 

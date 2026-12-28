@@ -118,6 +118,60 @@ t('buttonless release clears a pending drag without clicking', async ({ cdp, eq 
   eq((await send('Runtime.evaluate', { expression: 'log.join()' })).result.value, 'mousedown');
 });
 
+t('CDP touch drags have isolated scroll default actions', async ({ cdp, eq }) => {
+  const { send } = await cdp.page();
+  const evaluate = async expression => (await send('Runtime.evaluate', { expression })).result.value;
+  const swipe = async (from = 180, to = 80, steps = 1) => {
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 80, y: from, id: 1 }] });
+    for (let i = 1; i <= steps; i++)
+      await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 80, y: from + (to - from) * i / steps, id: 1 }] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await evaluate(`document.body.innerHTML = '<div style=\"height:2000px\"></div>'; window.wheels=0; window.cancelMove=e=>e.preventDefault(); window.cancelStart=e=>e.preventDefault(); addEventListener('wheel',()=>wheels++)`);
+  await swipe();
+  eq(await evaluate('JSON.stringify([scrollY > 0, wheels])'), '[true,0]');
+  await evaluate(`scrollTo(0,0); addEventListener('touchmove',cancelMove,{passive:false})`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`removeEventListener('touchmove',cancelMove,{passive:false}); scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY > 0'), true);
+  await evaluate(`document.body.innerHTML='<div style=\"touch-action:none;height:2000px\"></div>';scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`document.body.innerHTML='<div style=\"touch-action:auto;height:2000px\"></div>';scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY > 0'), true);
+  await evaluate(`document.body.innerHTML='<div style=\"touch-action:none\"><div style=\"height:2000px\"></div></div>';scrollTo(0,0)`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`document.body.innerHTML='<div id=box style=\"height:300px;overflow:auto\"><div style=\"height:1000px\"></div></div>';window.box=document.getElementById('box');scrollTo(0,0)`);
+  await swipe(100,20);
+  eq(await evaluate('box.scrollTop > 0'), true);
+  await evaluate(`document.body.innerHTML='<div style=\"height:2000px\"></div>';scrollTo(0,0);addEventListener('touchstart',cancelStart,{passive:false})`);
+  await swipe();
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`removeEventListener('touchstart',cancelStart,{passive:false});scrollTo(0,0)`);
+  await swipe(180,178);
+  eq(await evaluate('scrollY'), 0);
+  await evaluate(`document.body.innerHTML='<button id=button style=\"height:2000px;width:200px\">tap</button>';window.jitterClicks=0;button.onclick=()=>jitterClicks++;scrollTo(0,0)`);
+  await swipe(180,178);
+  eq(await evaluate('JSON.stringify([scrollY,jitterClicks])'), '[0,1]');
+  await evaluate(`document.body.innerHTML=''; window.frame=document.createElement('iframe'); frame.style.cssText='position:absolute;left:0;top:0;border:0;transform:scale(2);transform-origin:0 0'; document.body.append(frame); const d=frame.contentDocument; d.body.innerHTML='<button id=button style=\"height:200px;width:200px\">tap</button>'; d.defaultView.clicks=0; d.getElementById('button').onclick=()=>d.defaultView.clicks++`);
+  eq(await evaluate('frame.contentDocument.getElementById("button").textContent'), 'tap');
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 100, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  eq(await evaluate('frame.contentWindow.clicks'), 1);
+  await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 100, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 75, y: 75, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 50, y: 50, id: 9 }] });
+  await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  eq(await evaluate('frame.contentWindow.clicks'), 1);
+  await evaluate(`document.body.innerHTML='<button id=button style=\"height:2000px;width:200px\">tap</button>';window.clicks=0;button.onclick=()=>clicks++;scrollTo(0,0)`);
+  await swipe(180,160,10);
+  eq(await evaluate('JSON.stringify([scrollY > 0, clicks])'), '[true,0]');
+});
+
 t('buttonless mouse release leaves explicit touches alone', async ({ cdp, eq }) => {
   const { send } = await cdp.page();
   await send('Emulation.setTouchEmulationEnabled', { enabled: true });
@@ -335,4 +389,42 @@ t('Security.enable explicitly reports that page security state is unsupported', 
   const error = await page.send('Security.enable').catch(error => error);
   eq([error.code, error.message], [-32601, "'Security.enable' wasn't found"]);
   eq(await page.send('Security.disable'), {});
+});
+t('an isolated world can navigate a fragment without a page-world navigation object', async ({ cdp, base, eq, ok }) => {
+  const p = await cdp.page();
+  await p.send('Page.enable');
+  const { loaderId } = await p.send('Page.navigate', { url: base + '/' });
+  await p.wait('Page.loadEventFired');
+  const { frameTree } = await p.send('Page.getFrameTree');
+  const { executionContextId } = await p.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'navigation-probe' });
+  const expression = `Promise.race([
+    navigation.navigate('#isolated').finished.then(() => location.hash),
+    new Promise(resolve => setTimeout(() => resolve('timeout'), 1000)),
+  ])`;
+  const result = await p.send('Runtime.evaluate', { expression, contextId: executionContextId, awaitPromise: true, returnByValue: true });
+  eq(result.result.value, '#isolated');
+  await p.send('Runtime.evaluate', { expression: `window.seen = 0; navigation.onnavigate = () => seen++` });
+  await p.send('Runtime.evaluate', { expression: `location.hash = '#page-listener'`, contextId: executionContextId });
+  eq((await p.send('Runtime.evaluate', { expression: 'seen' })).result.value, 1);
+  const race = await cdp.page();
+  await race.send('Page.enable');
+  await race.send('Page.navigate', { url: base + '/history' });
+  await race.wait('Page.loadEventFired');
+  const raceFrame = (await race.send('Page.getFrameTree')).frameTree.frame.id;
+  const { executionContextId: isolated } = await race.send('Page.createIsolatedWorld', { frameId: raceFrame, worldName: 'navigation-race' });
+  await race.send('Runtime.evaluate', { contextId: isolated, expression: `window.started = false; window.release = null; navigation.onnavigate = e => e.intercept({ handler: () => new Promise(resolve => { started = true; release = resolve }) }); window.finished = navigation.navigate('#race').finished.then(() => location.hash)` });
+  for (let i = 0; i < 50 && !(await race.send('Runtime.evaluate', { contextId: isolated, expression: 'started' })).result.value; i++) await sleep(20);
+  eq((await race.send('Runtime.evaluate', { contextId: isolated, expression: 'started' })).result.value, true);
+  await race.send('Runtime.evaluate', { expression: 'navigation' });
+  await race.send('Runtime.evaluate', { contextId: isolated, expression: 'release()' });
+  const raced = await race.send('Runtime.evaluate', { contextId: isolated, expression: `Promise.race([finished, new Promise(resolve => setTimeout(() => resolve('timeout'), 1000))])`, awaitPromise: true, returnByValue: true });
+  eq(raced.result.value, '#race');
+  await p.send('Runtime.evaluate', { expression: `window.pageNavigations = 0; navigation.onnavigate = () => pageNavigations++` });
+  for (const method of ['back', 'forward', 'traverseTo']) {
+    const key = (await p.send('Runtime.evaluate', { expression: 'navigation.entries().find(e => e.url.endsWith("#isolated")).key' })).result.value;
+    const call = method === 'traverseTo' ? `navigation.traverseTo(${JSON.stringify(key)})` : `navigation.${method}()`;
+    const value = await p.send('Runtime.evaluate', { contextId: executionContextId, expression: `Promise.race([${call}.finished.then(() => location.hash), new Promise(resolve => setTimeout(() => resolve('timeout'), 1000))])`, awaitPromise: true, returnByValue: true });
+    ok(value.result.value !== 'timeout');
+    eq((await p.send('Runtime.evaluate', { expression: 'pageNavigations' })).result.value, method === 'back' ? 1 : method === 'forward' ? 2 : 3);
+  }
 });

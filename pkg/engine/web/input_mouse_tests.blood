@@ -181,6 +181,40 @@ test "input: wheel may be canceled, passive listeners cannot cancel" {
     assert p.evaluate("n")? == "50"
     assert p.host.view.scroll.y == 50.0
 }
+test "input: wheel respects root overflow and keeps nested scroll containers usable" {
+    let p = input_page("<style>html{overflow:hidden}body{margin:0;width:2000px;height:2000px}.scroll{position:absolute;left:10px;top:10px;width:100px;height:100px;overflow:auto}.inner{width:500px;height:500px}</style><div class=scroll><div class=inner></div></div>")?
+    defer p.close()
+    p.scroll_at(60.0, 60.0, 50.0, 50.0)?
+    let scroller = p.find(".scroll")?
+    assert p.host.view.scroll == base.Point { x: 0.0, y: 0.0 }
+    assert scroll_offset(p.host, .Box(scroller)) == base.Point { x: 50.0, y: 50.0 }
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 0.0, y: 0.0 }
+    let _ = p.set_content("<style>html{overflow:auto}body{margin:0;width:2000px;height:2000px}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 50.0, y: 50.0 }
+    // A visible root propagates the body's policy to the viewport.
+    let _ = p.set_content("<style>html{overflow:visible}body{margin:0;width:2000px;height:2000px;overflow:hidden}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 0.0, y: 0.0 }
+    // An explicit root auto policy wins over a hidden body policy.
+    let _ = p.set_content("<style>html{overflow:auto}body{margin:0;width:2000px;height:2000px;overflow:hidden}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 50.0, y: 50.0 }
+    // Visible is normalized to auto alongside a non-visible opposite axis.
+    // The root's hidden x axis locks x, while the normalized auto y axis scrolls.
+    let _ = p.set_content("<style>html{overflow-x:hidden;overflow-y:visible}body{margin:0;width:2000px;height:2000px;overflow-x:visible;overflow-y:hidden}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 0.0, y: 50.0 }
+    // A non-visible root axis keeps both viewport axes on the root policy.
+    let _ = p.set_content("<style>html{overflow-x:clip;overflow-y:visible}body{margin:0;width:2000px;height:2000px;overflow:hidden}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 0.0, y: 50.0 }
+    let _ = p.set_content("<style>body{margin:0;width:2000px;height:2000px}</style>", "https://events.test/")
+    p.scroll_at(400.0, 400.0, 50.0, 50.0)?
+    assert p.host.view.scroll == base.Point { x: 50.0, y: 50.0 }
+}
+
 test "input: clipboard and drag items retain file identity" {
     let p = input_page("<input type=file>")?
     defer p.close()

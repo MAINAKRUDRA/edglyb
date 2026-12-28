@@ -44,6 +44,12 @@ pub enum SiteRel { Same, SameSite, Cross }
 /// CORS, cookie, total deadline and redirect-limit policy as one I/O job.
 @derive(Copy)
 pub struct Chain {
+    /// Whether this request was initiated by an HTTPS document. This is separate
+    /// from CORS origin state so opaque/sandboxed and inherited clients retain it.
+    pub secure_context: bool = false
+    /// A navigation created by HTML form submission. Unlike ordinary navigations,
+    /// it remains mixed-content checked across redirects.
+    pub form_submission: bool = false
     /// A redirect rewrote a body-bearing request to GET. Client header
     /// overrides replayed on later hops must not restore the old body type.
     pub dropped_body: bool = false
@@ -80,6 +86,8 @@ pub struct Request {
     pub mode: Mode = .NoCors
     pub credentials: Credentials = .Include
     pub redirect: Redirect = .Follow
+    pub worker_policy: Option<CspRedirectPolicy> = .None
+    pub object_policy: Option<CspRedirectPolicy> = .None
     /// URL of the page asking, for `Referer`, `Origin`, cookies and CORS. "" for a navigation.
     pub referrer: str = ""
     /// Fetch metadata never changes the client URL used to decide CORS or cookies.
@@ -240,7 +248,7 @@ pub enum Event {
     Done { id: ReqId, bytes: Vec<u8> }
     /// `sent` is for inspectors: the headers of a request that got no response.
     /// `cookies`: the jar took cookies from an answer before the request failed.
-    Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [], cookies: bool = false }
+    Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [], cookies: bool = false, blocked_url: str = "" }
     Cookies { id: ReqId, text: str }
     CookieList { id: ReqId, cookies: Vec<Cookie> }
     Fonts { id: ReqId, files: Vec<FontFile>, watch: Vec<FontFile> = [], hit: bool = false, index: Vec<u8> = [] }
@@ -404,6 +412,15 @@ pub fn Handle.send(h: Handle, move c: Cmd) {
 pub fn Handle.fresh_id(mut h: Handle) -> ReqId {
     h.next_id += 1
     ReqId { raw: h.next_id }
+}
+
+/// Set in the ids of files the engine reads for itself.
+pub const LOCAL_ID: u64 = 0x8000_0000_0000_0000
+
+/// An id for a `ReadFile` or `LoadCache`. They answer with the same events as a request, but aren't
+/// the page's traffic, so the tap neither reports them nor copies their bytes.
+pub fn Handle.local_id(mut h: Handle) -> ReqId {
+    ReqId { raw: h.fresh_id().raw + LOCAL_ID }
 }
 
 pub fn Handle.start(mut h: Handle, move req: Request) -> ReqId {

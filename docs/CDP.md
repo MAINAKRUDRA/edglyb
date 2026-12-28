@@ -58,6 +58,30 @@ fuzz seed. This also checks alternating existing contexts on one PID,
 replacement and the opt-out. For split headers, large commands and the
 dialog-to-retirement write barrier run `python3 tests/cdp/page-wire.py BIN` on Linux.
 
+### Long-lived pages
+
+Blood keeps [DOM nodes](../pkg/dom/dom.blood) in an arena for the life of
+the document. Replacing a table with `innerHTML` over and over can hit the
+page memory limit even if the table stays the same size. Removing nodes
+or dropping JavaScript references doesn't free their slots.
+
+If batches are independent, give each one a fresh page. For example, with
+a Playwright browser context called `context`:
+
+```js
+for (const batch of batches) {
+  const page = await context.newPage()
+  try {
+    await processBatch(page, batch)
+  } finally {
+    await page.close()
+  }
+}
+```
+
+Closing the page discards its DOM and in-page JavaScript state. This
+doesn't help a single batch that already exceeds the limit.
+
 ## Files
 
 All in `pkg/app` unless a path is given.
@@ -126,6 +150,32 @@ Rules that keep it whole: a command's function answers `Some(json)`, or `None` w
 - **Refused with an error**: vision deficiencies, automatic dark mode, sensors, idle state, page scales other than 1, pausing in the debugger.
 - **Missing**: targets for cross-site frames (they stay in the page's target), prerendering, DevTools windows, installed web apps, WebMCP, WebRTC, WebTransport.
 - `Browser.getVersion` says `Chrome/151` because both libraries read a version there. The `User-Agent` stays the engine's own.
+
+## Blocking requests at startup
+
+Pass `--block-request=HOST,METHOD,TYPE` to `serve --cdp`, `serve --webdriver`
+or a browser launched over a pipe or port. For example, `--block-request='shop.example,POST,fetch'`
+blocks Fetch POST requests to `shop.example` and its subdomains. Fetch GET
+requests and XMLHttpRequest POST requests still work. To block WebSockets
+as well, add `--block-request='*,*,websocket'`.
+
+Use `=` between the switch and the rule, as with `--host-resolver-rules`.
+All three fields are required. Use `*` for any field. Names are case-insensitive.
+
+- The host is a hostname or IP address without a scheme, port or path.
+- Methods are `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`.
+  The wildcard also matches custom methods.
+- Types are `document`, `frame`, `script`, `style`, `image`, `font`, `media`,
+  `fetch`, `xhr`, `worker`, `websocket` and `other`.
+
+A request is blocked when all three fields of any one rule match. The
+browser checks each redirect with the new host and method, checks CORS
+preflights as `OPTIONS` and treats WebSocket handshakes as `GET`. Up to
+128 rules apply across contexts for the life of the process. By default
+there are no rules. These filters grant no access to private addresses.
+
+Run `node tests/cdp/block-request.mjs PATH` to compare the requests received
+by local servers with and without the rules.
 
 ## Tests
 

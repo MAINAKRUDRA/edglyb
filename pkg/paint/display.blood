@@ -68,7 +68,7 @@ pub fn repeated_boxes(tree: layout.Tree, doc: dom.Document, styles: css.Styles) 
 pub fn print_part(tree: layout.Tree, doc: dom.Document, styles: css.Styles, mut db: fonts.FontDb, images: Images,
                   clip: base.Rect, backgrounds: bool, repeated: [bool], overlay: bool) -> Vec<Draw> {
     if tree.boxes.is_empty() || !valid_links(tree, doc, styles) { return [] }
-    let scene = build(tree, doc, styles)
+    let scene = build_with_fonts(tree, doc, styles, mut db)
     if !repeated.is_empty() {
         let kids: Vec<u32> = []
         for i in scene.items[0].kids {

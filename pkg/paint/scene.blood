@@ -130,6 +130,11 @@ priv fn clips(v: View, b: u32) -> bool {
 }
 
 priv fn build(tree: layout.Tree, doc: dom.Document, st: css.Styles) -> Scene {
+    let db = fonts.FontDb.new()
+    build_with_fonts(tree, doc, st, mut db)
+}
+
+priv fn build_with_fonts(tree: layout.Tree, doc: dom.Document, st: css.Styles, mut db: fonts.FontDb) -> Scene {
     let n = tree.boxes.len()
     let sc = Scene {
         overrides: Map.new(), inherited: Map.new()
@@ -158,7 +163,7 @@ priv fn build(tree: layout.Tree, doc: dom.Document, st: css.Styles) -> Scene {
     stack_items(tree, doc, st, mut sc)
     index_inline_items(tree, mut sc)
     plan_depth(mut sc,tree,st)
-    measure_ink(tree, st, mut sc)
+    measure_ink(tree, doc, st, mut db, mut sc)
     sc
 }
 
@@ -334,7 +339,7 @@ priv fn text_ink(ts: css.TextStyle, r: base.Rect) -> base.Rect {
     out
 }
 
-priv fn measure_ink(tree: layout.Tree, st: css.Styles, mut sc: Scene) {
+priv fn measure_ink(tree: layout.Tree, doc: dom.Document, st: css.Styles, mut db: fonts.FontDb, mut sc: Scene) {
     let i = sc.order.len()
     while i > 0 {
         i -= 1
@@ -365,6 +370,17 @@ priv fn measure_ink(tree: layout.Tree, st: css.Styles, mut sc: Scene) {
         let boxed = !(tree.boxes[b].kind is .Inline | .Text)
         if boxed && b != 0 && b != sc.viewport_overflow && clips_overflow(s) { inner = clip_axes(s, inner, r) }
         if tree.boxes[b].kind is .Marker | .Replaced { inner = inner.union(grow(r, st.texts[s.text].size)) }
+        // Overflowing paths can reach the clip even when the SVG viewport
+        // does not. Include them before ancestor culling and layer sizing.
+        let node = tree.boxes[b].node
+        if tree.boxes[b].kind is .Replaced && !clips_overflow(s) && node.is_some() && node.ix < doc.nodes.len() &&
+            doc.nodes[node.ix].ns is .Svg && doc.nodes[node.ix].name == base.atom.SVG {
+            let area = inset(inset(r,tree.boxes[b].border),tree.boxes[b].padding)
+            for shape in svg_places(doc,st,mut db,node,area) {
+                let extent = path_bounds(shape.path)
+                inner = inner.union(grow(extent,1.0 + shape.stroke * 0.5))
+            }
+        }
         let own = if boxed { own_ink(s, r) } else { EMPTY }
         sc.ink[b] = sc.ink[b].union(own).union(inner)
     }

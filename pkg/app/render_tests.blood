@@ -1,5 +1,43 @@
 namespace app
 
+test "SVG ink outside the viewport survives culling and opacity layers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for opacity in ["1","0.5"] {
+            let o = render(Job { what:.Screenshot, width:80, height:40, html:.Some("""
+                <!doctype html><body style="margin:0;background:white">
+                <svg style="position:absolute;left:-100px;top:0;overflow:visible;opacity:$opacity" width="20" height="20">
+                <rect x="110" width="30" height="20" fill="blue"/></svg>
+                """) })
+            assert o.ok()
+            let png = image.decode(o.body, image.Caps.default())?
+            let i: u64 = (10*80+20)*4
+            assert png.pixels[i+2] == 255
+            if opacity == "1" { assert png.pixels[i] == 0 }
+            else { assert png.pixels[i] >= 120 && png.pixels[i] <= 135 }
+        }
+    }
+}
+
+test "nested SVG viewports honor the default clip and a CSS override" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for rule in ["","svg svg { overflow:visible }"] {
+            let o = render(Job { what:.Screenshot, width:80, height:40, html:.Some("""
+                <!doctype html><style>body{margin:0;background:white} $rule</style>
+                <svg width="80" height="40" style="display:block">
+                  <svg x="10" y="0" width="20" height="20">
+                    <rect width="50" height="20" fill="blue"/>
+                  </svg>
+                </svg>
+                """) })
+            assert o.ok()
+            let png = image.decode(o.body, image.Caps.default())?
+            assert png.pixels[(10*80+15)*4] == 0
+            let red = png.pixels[(10*80+45)*4]
+            if rule == "" { assert red == 255 } else { assert red == 0 }
+        }
+    }
+}
+
 test "render encodes a scaled clip and reports stage timings" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let o = render(Job {

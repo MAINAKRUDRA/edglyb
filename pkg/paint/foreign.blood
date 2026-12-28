@@ -17,7 +17,7 @@ priv fn foreign_object(mut p: Painter, mut db: fonts.FontDb, g: Svg, n: base.Nod
     let scale = scale_of(p.m)
     let tree = layout.run_inside(g.d,n,st,mut db,Map.new(),layout.Options { viewport:base.Size { w:r.w,h:r.h },scale })
     if valid_links(tree,g.d,st) {
-        let scene = build(tree,g.d,st)
+        let scene = build_with_fonts(tree,g.d,st, mut db)
         let v = View { tree,doc:g.d,css:st,images:g.images,scene,scale }
         save(mut p)
         clip_rect(mut p,r)

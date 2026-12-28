@@ -73,7 +73,7 @@ pub fn render_jobs(mut cache:Cache,tree:layout.Tree,doc:dom.Document,styles:css.
         raster.Canvas.over(raster.Bitmap { w, h, px: Vec.filled(w.to_u64() * h.to_u64() * 4, 255) })
     } else { raster.Canvas.new(w, h) }
     canvas.bound_work()
-    let scene = build(tree, doc, styles)
+    let scene = build_with_fonts(tree, doc, styles, mut db)
     let v = View { tree, doc, css: styles, images, scene, scale }
     let p = Painter {
         c: Device { canvas: move canvas }, cache: std.mem.replace(mut cache, Cache.new()), m: base.IDENTITY

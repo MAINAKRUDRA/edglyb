@@ -90,6 +90,8 @@ pub struct Request {
     pub redirect: Redirect = .Follow
     pub worker_policy: Option<CspRedirectPolicy> = .None
     pub object_policy: Option<CspRedirectPolicy> = .None
+    /// The enforced policies that also judge where a redirect lands.
+    pub csp_redirect: Option<CspRedirectPolicy> = .None
     /// URL of the page asking, for `Referer`, `Origin`, cookies and CORS. "" for a navigation.
     pub referrer: str = ""
     /// Fetch metadata never changes the client URL used to decide CORS or cookies.

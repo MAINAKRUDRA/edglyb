@@ -20,6 +20,10 @@ priv fn network_event(mut rt: js.Runtime, move e: BoundEvent) {
     defer { rt.host.cause = previous }
     rt.host.cause = rt.host.live_cause(e.cause)
     let BoundEvent { api,token,event,.. } = move e
+    if event is .Failed { kind: .Blocked, blocked_url, .. } && !blocked_url.is_empty() {
+        let name = if api == API_WORKER { "worker-src" } else { "connect-src" }
+        let _ = csp_url(mut rt.host, name, blocked_url, base.NO_NODE, false, false, true)
+    }
     if rt.host.observe && rt.host.cause.epoch == rt.host.observation && event is .Head | .Data | .Done {
         rt.host.cause.response = event_id(event)
     }

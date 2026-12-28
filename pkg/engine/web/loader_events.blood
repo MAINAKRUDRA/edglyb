@@ -624,6 +624,7 @@ priv fn stop_document(mut h: Host) {
         }
     } else { h.view.phase = .Failed }
     for id in ids {
+        if image_passed_on(mut h, id) { continue }
         h.io.cancel(net.ReqId { raw: id })
         if finish_load(mut h, id) is .Some(p) && p.what is .Image(ix) {
             // Finish existing users, but let a later request for the same picture retry.

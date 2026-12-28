@@ -307,3 +307,23 @@ test "a page that stopped its own load can retry the same image" {
     let _ = p.wait_for_function("result !== ''", 1000)?
     assert p.evaluate("result + ':' + retry.naturalWidth")? == "\"load:12\""
 }
+
+test "an image goes on loading for the page when a frame that wants it too stops" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let url = "https://example.test/shared.svg"
+    let _ = p.set_content("<script>L=[]</script><iframe name=f srcdoc=\"<img src=$url onerror=parent.L.push('frame')>\"></iframe>", "https://example.test/")
+    let until = now() + 300_000_000
+    while now() < until { let _ = p.pump(now() + 5_000_000) }
+    // The frame asked for it first.
+    assert object_held(p.host, url).raw != 0
+    let _ = p.evaluate("document.body.insertAdjacentHTML('beforeend','<img src=/shared.svg onload=L.push(1) onerror=L.push(2)>');1")?
+    let more = now() + 100_000_000
+    while now() < more { let _ = p.pump(now() + 5_000_000) }
+    let _ = p.evaluate("f.stop();1")?
+    assert object_held(p.host, url).raw != 0
+    object_answer(mut p, url, url, "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'/>")
+    let _ = p.wait_for_function("L.length > 1", 1000)?
+    assert p.evaluate("L.sort().join()")? == "\"1,frame\""
+}

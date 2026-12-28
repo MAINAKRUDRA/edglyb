@@ -358,6 +358,25 @@ priv fn image_arrived(mut h: Host, ix: u32, move bytes: Option<Vec<u8>>, content
     h.enter(back)
 }
 
+/// The current document stops loading the image that request `id` is for. True when another document wants it
+/// too: the request goes on for that one, and only the elements here hear that it failed.
+priv fn image_passed_on(mut h: Host, id: u64) -> bool {
+    let .Some(q) = h.loads.get_view(id) else { return false }
+    let ix = if q.what is .Image(i) { i } else { return false }
+    let me = h.at
+    if !h.images[ix].users.any({ u => u != me }) { return false }
+    h.images[ix].users.retain { u => u != me }
+    let heir = h.images[ix].users[0]
+    if h.loads.index_of_opt(id) is .Some(i) { h.loads.with_value_mut(i, { mut r => r.doc = heir }) }
+    let _ = h.view.passive_images.remove(ix)
+    if h.view.scripts.images.remove(ix) is .Some(nodes) {
+        for n in nodes {
+            if h.view.images.lookup(n.ix) is .Some(current) && current.ix == ix { h.view.scripts.resources.push((n, false)) }
+        }
+    }
+    true
+}
+
 /// A picture file may load nothing, but design tools put photos into their SVGs as data URLs.
 priv fn embedded_pictures(mut h: Host, d: dom.Document) {
     let left: u64 = 256

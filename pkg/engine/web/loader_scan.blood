@@ -104,7 +104,10 @@ pub fn Host.attr_changed(mut h: Host, n: base.NodeId, name: base.Atom) {
     if name == base.atom.WIDTH || name == base.atom.HEIGHT { canvas_resized(mut h, n) }
     let attached = connected(h.doc,n)
     let tag = h.doc.nodes[n.ix].name
-    if tag == base.atom.META && attached { h.view.phone_dirty = true }
+    if tag == base.atom.META && attached {
+        h.view.phone_dirty = true
+        if name == base.atom.NAME || name == base.atom.CONTENT { meta_referrer(mut h, n) }
+    }
     if name == base.atom.DISABLED && tag == base.atom.LINK && !h.doc.has_attr(n, name) { let _ = h.view.enabled_links.insert(n.ix) }
     // Attached or not, and also without a visual output: a script can wait for `load` before it inserts.
     if tag == base.atom.IMG && h.doc.nodes[n.ix].ns is .Html {
@@ -240,11 +243,29 @@ priv fn discover(mut h: Host, n: base.NodeId) {
     } else if tag == base.atom.META && h.doc.root_of(n) == h.doc.root {
         h.view.phone_dirty = true
         if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "content-security-policy") { csp_meta(mut h, n) }
+        if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.NAME), "referrer") { meta_referrer(mut h, n) }
         if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "refresh") && h.view.refresh is .None {
             if parse_refresh(attr_or_empty(h.doc, n, base.atom.CONTENT)) is .Some(r) {
                 if h.resolve(r.url) is .Some(u) { h.view.refresh = .Some((r.seconds, u.clone())); h.view.arrival = .Replace }
             }
         }
+    }
+}
+
+/// `<meta name=referrer>` sets the document's referrer policy. Legacy
+/// spellings count, and removing the element leaves the last policy in place.
+priv fn meta_referrer(mut h: Host, n: base.NodeId) {
+    if !h.doc.has_attr(n, base.atom.NAME) || !h.doc.has_attr(n, base.atom.CONTENT) { return }
+    if !std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.NAME), "referrer") { return }
+    let text = attr_or_empty(h.doc, n, base.atom.CONTENT)
+    if text.is_empty() { return }
+    let policy = lower(text)
+    if policy is "never" { h.view.referer_policy = "no-referrer"; return }
+    if policy is "default" { h.view.referer_policy = ""; return }
+    if policy is "always" { h.view.referer_policy = "unsafe-url"; return }
+    if policy is "origin-when-crossorigin" { h.view.referer_policy = "origin-when-cross-origin"; return }
+    if policy is "no-referrer" | "no-referrer-when-downgrade" | "same-origin" | "origin" | "strict-origin" | "origin-when-cross-origin" | "strict-origin-when-cross-origin" | "unsafe-url" {
+        h.view.referer_policy = move policy
     }
 }
 

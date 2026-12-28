@@ -105,8 +105,12 @@ esac
             os.close(fd)
         return output.decode(errors="replace")
 
-    prefix, destination = setup("prefix with spaces")
+    _, destination = setup("prefix enter")
     output = run(destination, root / "cache-enter", b"\n")
+    assert "[y/N]" in output and "Updated to" not in output, output
+
+    prefix, destination = setup("prefix with spaces")
+    output = run(destination, root / "cache-yes", b"y\n")
     assert f"Updated to {tag}" in output, output
     assert subprocess.check_output([destination, "version"], text=True).strip() == "blood-browser 9999.0.0"
 
@@ -121,4 +125,4 @@ esac
     output = run(destination, root / "cache-eof", None)
     assert "Updated to" not in output, output
 
-print("ok: update notice PTY enter/no/eof smoke")
+print("ok: update notice PTY enter/yes/no/eof smoke")

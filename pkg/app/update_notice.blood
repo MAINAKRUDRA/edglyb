@@ -103,7 +103,7 @@ priv fn maybe_offer_update(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.
     if !stable_release(tag) || !newer_release(tag, VERSION) { return }
     if !managed_install(prefix, self_path) { std.sys.Stdio.eprintln("Update available, but this installation is protected. Run the installer manually with a writable prefix."); return }
     if !foreground_terminal() { return }
-    std.sys.Stdio.eprintln("\nUpdate available: v$VERSION → $tag. Update now? [Y/n]")
+    std.sys.Stdio.eprintln("\nUpdate available: v$VERSION → $tag. Update now? [y/N]")
     let input = std.bytes.Bytes.new()
     while (std.sys.Stdio.read_in(mut input) ?? 0) > 0 {
         if (input.to_str() ?? "").ends_with("\n") { break }
@@ -111,7 +111,8 @@ priv fn maybe_offer_update(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.
     let answer = input.to_str() ?? return
     if !answer.ends_with("\n") { return }
     let answer = answer.trim().ascii_lower_str()
-    if answer != "" && answer != "y" && answer != "yes" { return }
+    // Enter means no: installing new code takes a deliberate yes.
+    if answer != "y" && answer != "yes" { return }
     if !managed_install(prefix, self_path) { return }
     let shell = std.sys.command("/bin/sh")
     std.sys.arg(mut shell, "-c")

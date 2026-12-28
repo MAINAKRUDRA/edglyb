@@ -27,6 +27,9 @@ test('text and geometry count omissions, extra nodes and reordering',()=>{
 test('ignore ephemeral ports only on lab hosts', () => {
   for (const host of ['localhost', 'example.org.localhost', '127.0.0.1', '[::1]']) {
     assert.equal(textSimilarity('http://'+host+':8080/a', 'http://'+host+':9123/a'), 1);
+    assert.equal(textSimilarity('http://'+host+':8080.', 'http://'+host+':9123.'), 1);
+    assert.equal(textSimilarity(host+':8080. Next', host+':9123. Next'), 1);
+    assert.ok(textSimilarity(host+':8080.example', host+':9123.example') < 1);
   }
   for (const prefix of ['https://example.org/', 'https://example.org/a/', '/docs/', 'https://example.org/?key=']) {
     assert.ok(textSimilarity(prefix+'localhost:8080/a', prefix+'localhost:9123/a') < 1);

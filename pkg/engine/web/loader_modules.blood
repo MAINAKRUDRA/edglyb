@@ -5,45 +5,107 @@ namespace web
 
 priv fn import_map(mut h: Host, text: str) {
     let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => { h.note("invalid import map"); return } }
-    let .Some(imports) = v.get_view("imports") else { return }
+    for part in ["imports", "scopes", "integrity"] {
+        if v.get_view(part) is .Some(p) && !(p is .Object { .. }) { h.note("invalid import map"); return }
+    }
+    let from = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
+    let read = ImportMap {}
+    if v.get_view("imports") is .Some(imports) { import_entries(mut read, "", imports, from) }
+    if v.get_view("scopes") is .Some(scopes) && scopes is .Object { keys, values } {
+        let spelled: Map<str, u64> = Map.new()
+        let places = last_places(scopes)
+        for name in places.keys_view() {
+            let i = places.get(name) ?? 0
+            if !(values.get(i) is .Object { .. }) { h.note("invalid import map"); return }
+            // The last of two spellings of a scope is the one that counts.
+            if (try std.url.resolve(from, name)) is .Ok(u) { spelled.insert(u.text.clone(), i) }
+        }
+        for scope in spelled.keys_view() { import_entries(mut read, scope, values.get(spelled.get(scope) ?? 0), from) }
+    }
+    for entry in read.entries.keys_view() {
+        if h.view.scripts.imports.entries.contains(entry) || settled(h.view.scripts.asked, entry) { continue }
+        import_entry(mut h.view.scripts.imports, entry.clone(), read.entries.get(entry) ?? "")
+    }
+}
+
+/// Whether a map comes too late for an entry, because a module in its scope has already asked for its name.
+priv fn settled(asked: Set<(str, str)>, entry: (str, str)) -> bool {
+    for (from, name) in asked.items_view() { if map_covers(entry.1, name) && (entry.0.is_empty() || map_covers(entry.0, from)) { return true } }
+    false
+}
+
+/// Whether a name or a scope of an import map is for this one: it's the same, or a folder that this one is in.
+priv fn map_covers(start: str, whole: str) -> bool { whole == start || start.ends_with("/") && whole.starts_with(start) }
+
+/// Where the names of an object have their values. As in JavaScript, one that is there twice keeps its first turn and
+/// gets its last value. Names after the first 4096 don't count.
+priv fn last_places(object: std.json.Value) -> Map<str, u64> {
+    let places: Map<str, u64> = Map.new()
+    if object is .Object { keys, .. } {
+        for i in 0..keys.len() { if places.len() < 4096 || places.contains(keys.get(i)) { places.insert(keys.get(i).clone(), i) } }
+    }
+    places
+}
+
+priv fn import_entry(mut map: ImportMap, move entry: (str, str), move address: str) {
+    map.lengths.insert((entry.0.len(), entry.1.len()))
+    map.entries.insert(move entry, move address)
+}
+
+priv fn import_entries(mut read: ImportMap, scope: str, imports: std.json.Value, from: str) {
     if imports is .Object { keys, values } {
-        for i in 0..keys.len() {
-            if i >= 4096 { break }
-            let name = keys.get(i)
-            if name.is_empty() || h.view.scripts.imports.contains(name) { continue }
-            let raw = values.get(i).as_str() ?? ""
+        let places = last_places(imports)
+        for name in places.keys_view() {
+            if read.entries.len() >= 4096 { break }
+            if name.is_empty() { continue }
+            let i = places.get(name) ?? 0
+            let key = if specifier_url(name, from) is .Some(u) { u.text.clone() } else { name.clone() }
             let address = ""
-            if url_like(raw) && h.resolve(raw) is .Some(u) {
-                if !name.ends_with("/") || u.ends_with("/") { address = u.clone() }
+            if specifier_url(values.get(i).as_str() ?? "", from) is .Some(u) {
+                if !name.ends_with("/") || u.text.ends_with("/") { address = u.text.clone() }
             }
-            h.view.scripts.imports.insert(name.clone(), move address)
+            import_entry(mut read, (base.own(scope), move key), move address)
         }
     }
 }
 
-priv fn url_like(s: str) -> bool {
-    s.starts_with("/") || s.starts_with("./") || s.starts_with("../") || (try std.url.parse(s)).is_ok()
+/// The address a specifier stands for by itself. A bare name has none: only an import map gives it one.
+priv fn specifier_url(name: str, from: str) -> Option<std.url.Url> {
+    let relative = name.starts_with("/") || name.starts_with("./") || name.starts_with("../")
+    let .Ok(u) = try { if relative { std.url.resolve(from, name)? } else { std.url.parse(name)? } } else { return .None }
+    .Some(u)
 }
 
-priv fn mapped_url(entries: Map<str, str>, name: str, from: str) -> Option<str> {
-    let prefix = ""
-    if entries.contains(name) { prefix = base.own(name) }
-    else {
-        for k in entries.keys_view() {
-            if k.ends_with("/") && k.len() > prefix.len() && name.starts_with(k) { prefix = k.clone() }
+/// The entry with a scope and a name of these lengths that is for this import. Each can be a folder of what is asked.
+priv fn entry_for(map: ImportMap, from: str, name: str, lengths: (u64, u64)) -> Option<(str, str)> {
+    let .Some(scope) = from.get_view(0, lengths.0) else { return .None }
+    let .Some(start) = name.get_view(0, lengths.1) else { return .None }
+    if start != name && !start.ends_with("/") || !scope.is_empty() && scope != from && !scope.ends_with("/") { return .None }
+    let entry = (base.own(scope), base.own(start))
+    if map.entries.contains(entry) { .Some(entry) } else { .None }
+}
+
+/// An import map is asked with addresses in full: `./a.js` finds what it says of `/js/a.js`. The closest scope goes
+/// first, then the longest name.
+priv fn mapped_url(mut s: Scripts, name: str, from: str) -> Option<str> {
+    let own = specifier_url(name, from)
+    let key = if own is .Some(u) { u.text.clone() } else { base.own(name) }
+    let url = if own is .None { "" } else { key.clone() }
+    let best: Option<(u64, u64)> = .None
+    for lengths in s.imports.lengths.items_view() {
+        if best is .Some(b) && lengths < b { continue }
+        let .Some(entry) = entry_for(s.imports, from, key, lengths) else { continue }
+        if entry.1 != key && own is .Some(u) && !url_special(u.scheme) { continue }
+        best = .Some(lengths)
+        url = s.imports.entries.get(entry) ?? ""
+        if entry.1 != key && !url.is_empty() {
+            let .Ok(u) = try std.url.resolve(url, key[entry.1.len()..]) else { url = ""; continue }
+            url = if u.text.starts_with(url) { u.text.clone() } else { "" }
         }
     }
-    if !prefix.is_empty() {
-        let .Some(url) = entries.get_view(prefix) else { return .None }
-        if url.is_empty() { return .None }
-        if name == prefix { return .Some(base.own(url)) }
-        let .Ok(u) = try std.url.resolve(url, name[prefix.len()..]) else { return .None }
-        if !u.text.starts_with(url) { return .None }
-        return .Some(u.text.clone())
-    }
-    if !url_like(name) { return .None }
-    let .Ok(u) = try std.url.resolve(from, name) else { return .None }
-    .Some(u.text.clone())
+    if url.is_empty() { return .None }
+    if s.asked.len() < 1024 { let _ = s.asked.insert((base.own(from), move key)) }
+    .Some(move url)
 }
 
 priv fn module_imports(mut h: Host, ix: u32) {
@@ -60,7 +122,7 @@ priv fn module_imports(mut h: Host, ix: u32) {
     let from = h.view.scripts.items[ix].url.clone()
     for r in tree.requests {
         let name = std.text.from_utf8_lossy(tree.str(r.specifier))
-        let .Some(url) = mapped_url(h.view.scripts.imports, name, from) else {
+        let .Some(url) = mapped_url(mut h.view.scripts, name, from) else {
             h.view.scripts.items[ix].state = .Failed
             h.view.scripts.items[ix].fault = .Some((false, "Failed to resolve module specifier \"$name\". Relative references must start with either \"/\", \"./\", or \"../\"."))
             h.note("could not resolve module $name")
@@ -133,11 +195,11 @@ priv fn page_module_loader() -> js.ModuleLoader {
     js.ModuleLoader { load: module_text, resolve: .Some(module_address), request: .Some(import_request) }
 }
 
-priv fn module_address(h: Host, from: str, name: str) -> Option<str> {
+priv fn module_address(mut h: Host, from: str, name: str) -> Option<str> {
     // What a tool evaluates has a name, not an address: its imports are the document's.
-    let asker = if (try std.url.parse(from)) is .Ok(_) { base.own(from) }
+    let asker = if (try std.url.parse(from)) is .Ok(u) { u.text.clone() }
         else if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
-    let .Some(url) = mapped_url(h.view.scripts.imports, name, asker) else { return .None }
+    let .Some(url) = mapped_url(mut h.view.scripts, name, asker) else { return .None }
     if h.view.scripts.modules.lookup(url) is .Some(k) { return .Some(h.view.scripts.items[k].url.clone()) }
     .Some(base.own(url))
 }

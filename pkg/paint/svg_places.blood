@@ -13,19 +13,36 @@ pub struct SvgPlace {
 }
 
 pub fn svg_places(d: dom.Document, styles: css.Styles, mut db: fonts.FontDb, root: base.NodeId, area: base.Rect) -> Vec<SvgPlace> {
-    let out: Vec<SvgPlace> = []
-    if area.is_empty() { return out }
+    let out = Placements { bounds_only: false, places: [], ink: EMPTY }
+    place_svg(d,styles,mut db,root,area,mut out)
+    out.places
+}
+
+priv struct Placements {
+    bounds_only: bool
+    places: Vec<SvgPlace>
+    ink: base.Rect
+}
+
+priv fn svg_ink(d: dom.Document, styles: css.Styles, mut db: fonts.FontDb, root: base.NodeId, area: base.Rect) -> base.Rect {
+    let out = Placements { bounds_only: true, places: [], ink: EMPTY }
+    place_svg(d,styles,mut db,root,area,mut out)
+    out.ink
+}
+
+priv fn place_svg(d: dom.Document, styles: css.Styles, mut db: fonts.FontDb, root: base.NodeId, area: base.Rect, mut out: Placements) {
+    if area.is_empty() { return }
     let images = Images { by_url: Map.new(), items: [] }
     let g = Svg { d, root, css: .Some(styles), images }
     let src = view_box(d,root) ?? rect(0.0,0.0,area.w,area.h)
-    if src.is_empty() { return out }
-    let budget: u32 = 20_000
+    if src.is_empty() { return }
+    // Ink must cover instances beyond the hit testing limit.
+    let budget: u32 = if out.bounds_only { SVG_PAINT_BUDGET } else { 20_000 }
     place_node(g,mut db,root,Pen { size: base.Size { w: src.w, h: src.h } },aspect(src,area,attr(d,root,"preserveAspectRatio")),0,base.NO_NODE,mut budget,mut out)
-    out
 }
 
 /// `as_node` is the `<use>` that what is inside belongs to.
-priv fn place_node(g: Svg, mut db: fonts.FontDb, n: base.NodeId, old: Pen, at: base.Affine, depth: u32, as_node: base.NodeId, mut budget: u32, mut out: Vec<SvgPlace>) {
+priv fn place_node(g: Svg, mut db: fonts.FontDb, n: base.NodeId, old: Pen, at: base.Affine, depth: u32, as_node: base.NodeId, mut budget: u32, mut out: Placements) {
     if depth >= 64 || budget == 0 || !(g.d.nodes[n.ix].kind is .Element) { return }
     budget -= 1
     let d = g.d
@@ -97,7 +114,18 @@ priv fn place_node(g: Svg, mut db: fonts.FontDb, n: base.NodeId, old: Pen, at: b
     }
     if q.pts.is_empty() { return }
     let shown = svg_property(g,n,css.prop.VISIBILITY,"visibility") != "hidden"
-    out.push(SvgPlace { node: own, path: q.transformed(t), filled: shown && (solid || a.fill.a > 0 || a.paint_fill.is_some())
+    if out.bounds_only {
+        // Map a conservative local box without copying or retaining the path.
+        let extent = path_bounds(q)
+        let pad = 1.0
+        if shown && (a.stroke.a > 0 || a.paint_stroke.is_some()) {
+            if fixed_stroke(g,n) { pad += a.width * 0.5 }
+            else { extent = grow(extent,a.width * 0.5) }
+        }
+        out.ink = out.ink.union(grow(map_rect(t,extent),pad))
+        return
+    }
+    out.places.push(SvgPlace { node: own, path: q.transformed(t), filled: shown && (solid || a.fill.a > 0 || a.paint_fill.is_some())
         stroke: if shown && (a.stroke.a > 0 || a.paint_stroke.is_some()) { a.width*scale_of(t) } else { 0.0 }, rule: a.rule })
 }
 

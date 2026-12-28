@@ -376,10 +376,7 @@ priv fn measure_ink(tree: layout.Tree, doc: dom.Document, st: css.Styles, mut db
         if tree.boxes[b].kind is .Replaced && !clips_overflow(s) && node.is_some() && node.ix < doc.nodes.len() &&
             doc.nodes[node.ix].ns is .Svg && doc.nodes[node.ix].name == base.atom.SVG {
             let area = inset(inset(r,tree.boxes[b].border),tree.boxes[b].padding)
-            for shape in svg_places(doc,st,mut db,node,area) {
-                let extent = path_bounds(shape.path)
-                inner = inner.union(grow(extent,1.0 + shape.stroke * 0.5))
-            }
+            inner = inner.union(svg_ink(doc,st,mut db,node,area))
         }
         let own = if boxed { own_ink(s, r) } else { EMPTY }
         sc.ink[b] = sc.ink[b].union(own).union(inner)

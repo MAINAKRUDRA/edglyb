@@ -80,3 +80,23 @@ test "external SVG overflow stays within the replaced image" {
     let bm = shot(mut pg)
     assert pixel(bm,55,10) == base.BLACK && pixel(bm,65,10) == base.WHITE
 }
+
+test "SVG ink includes a late visible use beyond the hit testing budget" {
+    let pg = page(80.0,40.0)
+    let b = add_box(mut pg,1,"svg",rect(-100.0,0.0,20.0,20.0),base.TRANSPARENT)
+    pg.t.boxes[b].kind = .Replaced
+    pg.s.pool[b].opacity = 0.5
+    let root = pg.t.boxes[b].node
+    pg.d.nodes[root.ix].ns = .Svg
+    let defs = element(mut pg.d,root,"defs",[])
+    let _ = element(mut pg.d,defs,"path",[("id","tile"),("d","M0 0H20V20H0Z")])
+    // Each use visits both the instance and its referenced path.
+    for _ in 0..10_000 {
+        let _ = element(mut pg.d,root,"use",[("href","#tile")])
+    }
+    let _ = element(mut pg.d,root,"use",[("href","#tile"),("x","110")])
+    let bm = shot(mut pg)
+    let c = pixel(bm,20,10)
+    assert c.r >= 120 && c.r <= 135
+    assert pixel(bm,40,10) == base.WHITE
+}

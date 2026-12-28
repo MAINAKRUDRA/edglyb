@@ -322,6 +322,8 @@ priv fn svg_viewport_clips(g: Svg, n: base.NodeId) -> bool {
     true
 }
 
+priv const SVG_PAINT_BUDGET: u32 = 100_000
+
 priv fn svg_start(mut p: Painter, mut db: fonts.FontDb, g: Svg, area: base.Rect) {
     let clipped = svg_viewport_clips(g,g.root)
     if area.is_empty() || (clipped && !sees(p,area)) { return }
@@ -331,7 +333,7 @@ priv fn svg_start(mut p: Painter, mut db: fonts.FontDb, g: Svg, area: base.Rect)
     if clipped { clip_rect(mut p,area) }
     let host = p.m
     concat(mut p,aspect(src,area,attr(g.d,g.root,"preserveAspectRatio")))
-    let budget: u32 = 100_000
+    let budget = SVG_PAINT_BUDGET
     svg_node(mut p,mut db,g,g.root,Pen { size: base.Size { w: src.w, h: src.h }, host: .Some(host) },0,mut budget)
     restore(mut p)
 }

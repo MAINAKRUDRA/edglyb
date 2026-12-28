@@ -321,9 +321,11 @@ test "an image goes on loading for the page when a frame that wants it too stops
     let _ = p.evaluate("document.body.insertAdjacentHTML('beforeend','<img src=/shared.svg onload=L.push(1) onerror=L.push(2)>');1")?
     let more = now() + 100_000_000
     while now() < more { let _ = p.pump(now() + 5_000_000) }
-    let _ = p.evaluate("f.stop();1")?
+    let _ = p.evaluate("I=f.document.images[0];f.stop();1")?
     assert object_held(p.host, url).raw != 0
+    assert p.evaluate("I.complete")? == "true"
     object_answer(mut p, url, url, "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'/>")
     let _ = p.wait_for_function("L.length > 1", 1000)?
-    assert p.evaluate("L.sort().join()")? == "\"1,frame\""
+    // The frame's own image stays failed.
+    assert p.evaluate("L.sort().join()+' '+I.complete+I.naturalWidth+' '+document.images[0].naturalWidth")? == "\"1,frame true0 12\""
 }

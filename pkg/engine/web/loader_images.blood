@@ -359,7 +359,7 @@ priv fn image_arrived(mut h: Host, ix: u32, move bytes: Option<Vec<u8>>, content
 }
 
 /// The current document stops loading the image that request `id` is for. True when another document wants it
-/// too: the request goes on for that one, and only the elements here hear that it failed.
+/// too: the request goes on for that one, and the elements here get a failed picture of their own.
 priv fn image_passed_on(mut h: Host, id: u64) -> bool {
     let .Some(q) = h.loads.get_view(id) else { return false }
     let ix = if q.what is .Image(i) { i } else { return false }
@@ -368,12 +368,16 @@ priv fn image_passed_on(mut h: Host, id: u64) -> bool {
     h.images[ix].users.retain { u => u != me }
     let heir = h.images[ix].users[0]
     if h.loads.index_of_opt(id) is .Some(i) { h.loads.with_value_mut(i, { mut r => r.doc = heir }) }
-    let _ = h.view.passive_images.remove(ix)
-    if h.view.scripts.images.remove(ix) is .Some(nodes) {
-        for n in nodes {
-            if h.view.images.lookup(n.ix) is .Some(current) && current.ix == ix { h.view.scripts.resources.push((n, false)) }
-        }
-    }
+    let lost = h.images.len().to_u32()
+    // The name keeps it apart from the picture that may still come.
+    let key = "${h.images[ix].name()} stopped"
+    h.images.push(ImageSlot { url: h.images[ix].url.clone(), key: move key, element_use: true, state: .Loading, w: 0.0, h: 0.0, ratio: 0.0, svg: false, users: [me] })
+    let shown: Vec<(u32, ImageUse)> = []
+    h.view.images.for_each { n, use => if use.ix == ix { shown.push((n, use)) } }
+    for (n, use) in shown { h.view.images.insert(n, ImageUse { ix: lost, density: use.density, repeats: use.repeats, rule: use.rule }) }
+    if h.view.scripts.images.remove(ix) is .Some(nodes) { h.view.scripts.images.insert(lost, nodes) }
+    if h.view.passive_images.remove(ix) { h.view.passive_images.insert(lost) }
+    image_arrived(mut h, lost, .None, "")
     true
 }
 

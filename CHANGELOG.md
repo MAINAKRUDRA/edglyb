@@ -24,6 +24,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Added
 
+- `--disable-frame-rate-limit` for the DevTools server: pages run up to 1000 frames a
+  second instead of 60, so tests that wait for frames wait less.
 - `--urls-file` for page commands reads URLs from a text file, one per line, or
   from standard input with `-`.
 - GitHub community files: issue forms for bugs, features, and site

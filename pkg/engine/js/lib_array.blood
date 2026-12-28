@@ -156,7 +156,16 @@ priv fn lib_array_from(mut rt: Runtime, ctor: Value, src: Value, map: Value, thi
 }
 
 priv fn lib_array_concat(mut rt: Runtime, o: Value, a: Args) -> Value fails { Throw } {
-    let result = lib_species_array(mut rt, o, 0)?
+    let ctor = array_species_ctor(mut rt, o)?
+    // Make room for everything at once. Growing step by step leaves a trail of outgrown lists.
+    let room: u64 = 0
+    if ctor.is_undefined() {
+        for j in 0u32..=a.argc {
+            let src = if j == 0 { o } else { rt.arg(a, j - 1) }
+            room += if rt.is_dense(src) { rt.array_len(src.ix()).to_u64() } else { 1 }
+        }
+    }
+    let result = array_alloc(mut rt, ctor, std.num.min(room, 0x0010_0000))?
     let index: u64 = 0
     for j in 0u32..=a.argc {
         let src = if j == 0 { o } else { rt.arg(a, j - 1) }

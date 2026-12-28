@@ -441,3 +441,38 @@ test "the letter at a position in text that isn't all valid" {
     // Cut short, and past the end.
     assert letter_at(b, 10) == 0xFFFD && letter_at(b, 11) == 0xFFFD && letter_at(b, 12) == 32
 }
+
+test "scene cache key invalidates on viewport, motion, scroll, and awake changes" {
+    let pg = page(80.0, 60.0)
+    let b = add_box(mut pg, 1, "div", rect(4.0, 4.0, 20.0, 20.0), rgb(200, 30, 40))
+    // Synthetic doc.version == 0 never caches.
+    pg.d.version = 0
+    assert scene_cache_key(pg.t, pg.d, pg.s) == 0
+    pg.d.version = 1
+    let k0 = scene_cache_key(pg.t, pg.d, pg.s)
+    assert k0 != 0
+    // Viewport resize invalidates even when doc.version and box count are unchanged.
+    pg.t.viewport = base.Size { w: 100.0, h: 60.0 }
+    let k_vp = scene_cache_key(pg.t, pg.d, pg.s)
+    assert k_vp != 0 && k_vp != k0
+    // Inner scroll offset invalidates.
+    pg.t.boxes[b].scroll_y = 12.0
+    let k_scroll = scene_cache_key(pg.t, pg.d, pg.s)
+    assert k_scroll != 0 && k_scroll != k_vp
+    // content-visibility awake set invalidates.
+    pg.t.all_awake = false
+    let k_awake = scene_cache_key(pg.t, pg.d, pg.s)
+    assert k_awake != 0 && k_awake != k_scroll
+    // Active motion disables scene caching.
+    pg.s.motion = 1
+    assert scene_cache_key(pg.t, pg.d, pg.s) == 0
+    pg.s.motion = 0
+
+    // Reusing cached Scene across two renders produces identical pixels.
+    let cache = Cache.new()
+    let o = Options { clip: rect(0.0, 0.0, 40.0, 40.0), scale: 1.0, backdrop: base.WHITE }
+    let first = render_with(mut cache, pg.t, pg.d, pg.s, mut pg.db, pg.im, o)
+    assert cache.cached_scene.is_some()
+    let second = render_with(mut cache, pg.t, pg.d, pg.s, mut pg.db, pg.im, o)
+    assert second.px == first.px
+}

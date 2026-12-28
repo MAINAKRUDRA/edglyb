@@ -131,7 +131,7 @@ for (const dependencies of [[], [`@require ${site}/lib.js`]]) {
     await guard.start;
     await guard.ok('goto', {url: `${site}/c`});
     const fill = () => guard.call('fill', {selector: '#field', secret: 'UNCONFIGURED_TEST_NAME'});
-    assert.match((await fill()).text, /Grant that environment name/);
+    assert.match((await fill()).text, /Grant that credential name/);
     const installed = await guard.ok('userscripts', {action: 'add',
       source: script(['@name Guard', '@match http://127.0.0.1/*', ...dependencies], 'void 0;')});
     const id = installed.match(/^Installed (u[0-9a-f]{8}) /)?.[1];

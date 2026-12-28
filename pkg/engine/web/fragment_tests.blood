@@ -40,3 +40,19 @@ test "fragment: normal hash navigation focuses its target" {
     defer p.close()
     assert p.evaluate("location.hash='x';document.activeElement===x")? == "true"
 }
+
+test "target: adjacent sibling restyles when the fragment changes" {
+    let p = input_page("<style>:target + b{color:rgb(1,2,3)}</style><i id=a></i><b id=s>s</b><i id=b></i>")?
+    defer p.close()
+    assert p.evaluate("getComputedStyle(s).color")? == "\"rgb(0, 0, 0)\""
+    assert p.evaluate("location.hash='a';getComputedStyle(s).color")? == "\"rgb(1, 2, 3)\""
+    assert p.evaluate("location.hash='b';getComputedStyle(s).color")? == "\"rgb(0, 0, 0)\""
+}
+
+test "target: has restyles the ancestor on arrival and departure" {
+    let p = input_page("<style>section:has(:target){color:rgb(1,2,3)}</style><section id=box><i id=a></i></section>")?
+    defer p.close()
+    assert p.evaluate("getComputedStyle(box).color")? == "\"rgb(0, 0, 0)\""
+    assert p.evaluate("location.hash='a';getComputedStyle(box).color")? == "\"rgb(1, 2, 3)\""
+    assert p.evaluate("location.hash='';getComputedStyle(box).color")? == "\"rgb(0, 0, 0)\""
+}

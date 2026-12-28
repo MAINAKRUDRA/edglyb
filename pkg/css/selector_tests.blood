@@ -169,3 +169,26 @@ test "the end of the text closes an open attribute selector" {
         assert !ok
     }
 }
+
+test "target: unrelated IDs before duplicate targets" {
+    let d = dom.Document.new()
+    let root = d.root
+    d.url = "about:blank#goal"
+    // More than 64 duplicates make by_id walk from the root. Unrelated
+    // elements must not each trigger a walk of this long prefix.
+    for i in 0..20000 {
+        let n = d.create_element("p")
+        d.set_attr(n, base.atom.ID, "other")
+        d.append(root, n)
+    }
+    let first = d.create_element("b")
+    d.set_attr(first, base.atom.ID, "goal")
+    d.append(root, first)
+    for i in 0..64 {
+        let n = d.create_element("b")
+        d.set_attr(n, base.atom.ID, "goal")
+        d.append(root, n)
+    }
+    let targets = query(d, root, parse_selector(":target")?, false)
+    assert targets.len() == 1 && targets[0] == first
+}

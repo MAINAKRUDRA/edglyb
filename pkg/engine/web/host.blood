@@ -471,6 +471,7 @@ pub linear struct Host {
     /// How agent clusters of each origin are keyed in this group: the first document decides.
     pub clusters: Map<str, bool> = Map.new()
     pub loads: Map<u64, Pending>
+    priv pre_navs: Vec<PreNav> = []
     /// Requests still running, and when that number last changed, for network idle.
     pub active: u32
     pub quiet_since: u64

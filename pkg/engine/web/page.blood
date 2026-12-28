@@ -2,7 +2,7 @@
 namespace web
 
 /// `top` is the document of the window a client acts on: 0 but for popups in this process.
-pub linear struct Page { priv saved: Vec<Frozen> = Vec.new_linear<Frozen>(), priv frozen: Vec<Frozen> = Vec.new_linear<Frozen>(), pub sync_hook: Option<SyncHook> = .None, pub top: u32 = 0, pub host: Host, pub runtimes: Vec<js.Runtime>, priv seed: WindowSeed = WindowSeed.empty(), priv active: Vec<js.Runtime> = Vec.new_linear<js.Runtime>(), priv hops: u32 = 0, priv pre_nav: Option<PreNav> = .None, pub action_deadline: u64 = std.u64.MAX }
+pub linear struct Page { priv saved: Vec<Frozen> = Vec.new_linear<Frozen>(), priv frozen: Vec<Frozen> = Vec.new_linear<Frozen>(), pub sync_hook: Option<SyncHook> = .None, pub top: u32 = 0, pub host: Host, pub runtimes: Vec<js.Runtime>, priv seed: WindowSeed = WindowSeed.empty(), priv active: Vec<js.Runtime> = Vec.new_linear<js.Runtime>(), priv hops: u32 = 0, pub action_deadline: u64 = std.u64.MAX }
 
 /// What to wait for after `goto`.
 pub enum Wait {
@@ -340,7 +340,7 @@ priv fn Page.check(p: Page) fails { LoadError } {
 
 priv fn Page.wait_load(mut p: Page, until: u64) fails { LoadError } {
     loop {
-        while p.pre_nav.is_some() || !(p.host.view.phase is .Complete | .Failed) || (p.host.view.phase is .Complete && p.host.o.scripts && !p.host.view.scripts.loaded) {
+        while has_window_pre_nav(p.host, p.host.at) || !(p.host.view.phase is .Complete | .Failed) || (p.host.view.phase is .Complete && p.host.o.scripts && !p.host.view.scripts.loaded) {
             // Start backgrounds and requested fonts while independent images
             // and frames are still in flight, not in a second serial waterfall.
             // Lazy images that show wait for no more than the first frame.
@@ -368,7 +368,7 @@ priv fn Page.wait_load(mut p: Page, until: u64) fails { LoadError } {
         // A page without scripts may never have had a frame.
         if p.host.view.styled { wake_sections(mut p.host) }
         // The page may have gone elsewhere meanwhile: a new document isn't loaded yet.
-        if pending_navigation(mut p) || p.pre_nav.is_some() || !(p.host.view.phase is .Complete | .Failed) { continue }
+        if pending_navigation(mut p) || has_window_pre_nav(p.host, p.host.at) || !(p.host.view.phase is .Complete | .Failed) { continue }
         break
     }
 }
@@ -378,7 +378,7 @@ priv fn loaded_by(mut p: Page, until: u64) fails { LoadError } { p.wait_load(unt
 
 /// Go where a script or a refresh sends the page, and wait for that to load. True when it did: waiting starts anew.
 priv fn moved_on(mut p: Page, end: u64, limit: u64, sprint: bool) -> bool fails { LoadError } {
-    if !pending_navigation(mut p) && p.pre_nav.is_none() && p.host.view.phase is .Complete { return false }
+    if !pending_navigation(mut p) && !has_window_pre_nav(p.host, p.host.at) && p.host.view.phase is .Complete { return false }
     p.host.scheduler.sprint = false
     p.wait_load(end)?
     let t = now()

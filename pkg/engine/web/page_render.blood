@@ -684,6 +684,7 @@ pub fn Host.reset(mut h: Host) {
     h.unsettled = false
     h.closing = false
     h.enter(0)
+    h.pre_navs.clear()
     let ids: Vec<u64> = []
     h.loads.for_each { id, p =>
         if !(p.what is .FontFile(_) | .FontIndex) { ids.push(id) }

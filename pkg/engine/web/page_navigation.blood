@@ -10,13 +10,41 @@ priv struct PreNav {
     frame: bool
     sent: bool
     hops: u32
+    start_ns: u64
 }
 
-priv fn cancel_pre_nav(mut p: Page) {
-    if std.mem.take(mut p.pre_nav) is .Some(old) {
-        p.host.io.send(.Cancel(net.ReqId { raw: old.req }))
-        let _ = finish_load(mut p.host, old.req)
+priv fn has_pre_nav(h: Host, doc: u32) -> bool {
+    for pn in h.pre_navs { if pn.doc == doc { return true } }
+    false
+}
+
+priv fn has_window_pre_nav(h: Host, doc: u32) -> bool {
+    let win = h.window_of(doc)
+    for pn in h.pre_navs {
+        if pn.doc == doc || (pn.frame && pn.doc < h.documents() && h.window_of(pn.doc) == win) { return true }
     }
+    false
+}
+
+priv fn cancel_pre_nav_for(mut h: Host, doc: u32) {
+    let i: u64 = 0
+    while i < h.pre_navs.len() {
+        if h.pre_navs[i].doc == doc {
+            if move (try h.pre_navs.swap_remove(i)) is .Ok(old) {
+                h.io.cancel(net.ReqId { raw: old.req })
+                let _ = finish_load(mut h, old.req)
+            }
+        } else {
+            i += 1
+        }
+    }
+}
+
+priv fn take_pre_nav(mut h: Host, req: u64) -> Option<PreNav> {
+    if h.pre_navs.find_index({ pn => pn.req == req }) is .Some(i) {
+        return (try h.pre_navs.swap_remove(i)).ok()
+    }
+    .None
 }
 
 priv fn navigation_aborts_to_download(head: net.Head) -> bool {
@@ -27,7 +55,9 @@ priv fn navigation_aborts_to_download(head: net.Head) -> bool {
     !kind.is_empty() && shape_of(kind).is_none()
 }
 
-priv fn commit_pre_nav(mut p: Page, pn: PreNav) {
+/// Replace `pn.doc` with the committed navigation's document. Returns true if
+/// the whole page was restarted (`restart_window`), false if other documents survive.
+priv fn commit_pre_nav(mut p: Page, pn: PreNav) -> bool {
     let _ = finish_load(mut p.host, pn.req)
     let backlog = std.mem.take(mut p.host.backlog)
     let kept: Vec<net.Event> = []
@@ -39,49 +69,72 @@ priv fn commit_pre_nav(mut p: Page, pn: PreNav) {
     p.host.enter(pn.doc)
     if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
     let _ = p.may_leave(pn.doc)
+    let restarted = false
     if pn.frame {
         replace_frame(mut p, if pn.sent { 0 } else { pn.hops + 1 }, pn.url)
     } else if p.host.window_of(p.host.at) != 0 {
         p.fresh_document(pn.url)
+        restarted = p.host.at == 0 && p.host.documents() == 1
         p.host.view.redirects = pn.hops + 1
     } else {
         p.hops += 1
         restart_window(mut p, pn.url)
+        restarted = true
     }
     p.host.view.phase = .Requested
     p.host.doc.url = pn.url.clone()
     p.host.view.referrer = pn.from.clone()
+    let dest: net.Dest = if pn.frame { .Frame } else { .Document }
+    p.host.timing_control_navigation(pn.req, net.Request { url: pn.url.clone(), dest, mode: .Navigate }, pn.start_ns)
     p.host.loads.insert(pn.req, Pending { doc: p.host.at, what: .Document })
     p.host.active += 1
     for ev in move kept { p.host.backlog.push(move ev) }
+    restarted
 }
 
 /// Deliver a network event to the page, intercepting pre-commit navigations so
 /// downloads, unrenderable types, and 204/205 responses abort without replacing
 /// the active document.
 priv fn deliver_event(mut p: Page, move ev: net.Event) {
-    let is_pre = p.pre_nav is .Some(pn) && event_id(ev) == pn.req
-    if !is_pre {
+    let req_id = event_id(ev)
+    if !p.host.pre_navs.any({ pn => pn.req == req_id }) {
         p.host.on_event(move ev)
         return
     }
     match move ev {
         .Head { id, head } => {
             if navigation_aborts_to_download(head) {
-                p.host.io.send(.Cancel(id))
+                let _ = take_pre_nav(mut p.host, id.raw)
+                p.host.io.cancel(id)
                 let _ = finish_load(mut p.host, id.raw)
-                p.pre_nav = .None
                 return
             }
-            if std.mem.take(mut p.pre_nav) is .Some(pn) {
-                commit_pre_nav(mut p, pn)
+            if take_pre_nav(mut p.host, id.raw) is .Some(pn) {
+                if pn.doc >= p.host.documents() || frame_view(p.host, pn.doc).retired {
+                    p.host.io.cancel(id)
+                    let _ = finish_load(mut p.host, id.raw)
+                    return
+                }
+                let back = p.host.at
+                let restarted = commit_pre_nav(mut p, pn)
                 p.host.on_event(.Head { id, head: move head })
+                if !restarted && back != pn.doc && back < p.host.documents() && !frame_view(p.host, back).retired {
+                    p.host.enter(back)
+                }
             }
         }
         .Failed { id, kind, message } => {
-            if std.mem.take(mut p.pre_nav) is .Some(pn) {
-                commit_pre_nav(mut p, pn)
+            if take_pre_nav(mut p.host, id.raw) is .Some(pn) {
+                if pn.doc >= p.host.documents() || frame_view(p.host, pn.doc).retired {
+                    let _ = finish_load(mut p.host, id.raw)
+                    return
+                }
+                let back = p.host.at
+                let restarted = commit_pre_nav(mut p, pn)
                 p.host.on_event(.Failed { id, kind, message })
+                if !restarted && back != pn.doc && back < p.host.documents() && !frame_view(p.host, back).retired {
+                    p.host.enter(back)
+                }
             }
         }
         other => p.host.on_event(move other)
@@ -117,8 +170,8 @@ priv fn pending_navigation(mut p: Page) -> bool {
         return false
     }
     p.host.view.refresh = .None
-    cancel_pre_nav(mut p)
     let here = p.host.at
+    cancel_pre_nav_for(mut p.host, here)
     let from = p.host.doc.url.clone()
     let synthetic = form.is_none() && nav.1.is_none() && (nav.0 == "about:blank" || nav.0.is_empty() || (nav.0 == "about:srcdoc" && !frame))
     if synthetic {
@@ -137,6 +190,7 @@ priv fn pending_navigation(mut p: Page) -> bool {
         p.host.navigate(nav.0, from)
         return true
     }
+    let start_ns = now()
     let dest: net.Dest = if frame { .Frame } else { .Document }
     let req_id = if move form is .Some(req) {
         req.dest = dest
@@ -148,7 +202,7 @@ priv fn pending_navigation(mut p: Page) -> bool {
     } else {
         p.host.request(net.Request { url: nav.0.clone(), dest, mode: .Navigate, stream: true, referrer: from.clone() }, .PreNav)
     }
-    p.pre_nav = .Some(PreNav { req: req_id.raw, doc: here, url: nav.0, from, frame, sent, hops })
+    p.host.pre_navs.push(PreNav { req: req_id.raw, doc: here, url: nav.0, from, frame, sent, hops, start_ns })
     true
 }
 

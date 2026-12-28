@@ -581,6 +581,8 @@ priv fn image_document(mut h: Host, move body: Vec<u8>) {
 /// `stop()`: nothing more is loaded for this document and its frames.
 pub fn Window_stop(mut rt: js.Runtime) {
     stop_navigation(mut rt)
+    rt.host.events.navigation = .None
+    if rt.host.html_api.nav_doc == rt.host.at { rt.host.html_api.navigation = .None }
     let at = rt.host.at
     let docs: Vec<u32> = []
     for d in 0..rt.host.documents() {
@@ -597,6 +599,7 @@ pub fn Window_stop(mut rt: js.Runtime) {
 
 priv fn stop_document(mut h: Host) {
     h.view.refresh = .None
+    cancel_pre_nav_for(mut h, h.at)
     if h.view.phase is .Complete | .Failed | .Empty { return }
     let doc = h.at
     let ids: Vec<u64> = []

@@ -2,7 +2,7 @@ namespace web
 
 priv fn answer_head(mut p: Page, url: str, status: u16, headers: Vec<net.Header>) {
     assert pending_navigation(mut p)
-    assert p.pre_nav.is_some()
+    assert has_pre_nav(p.host, p.host.at)
     let id = net.ReqId { raw: p.host.io.next_id }
     deliver_event(mut p, .Head { id, head: net.Head { url: url.clone(), status, status_text: "OK", protocol: "h2", redirected: false, headers: headers.clone() } })
     deliver_event(mut p, .Done { id, bytes: [] })
@@ -18,7 +18,7 @@ test "in-page navigation to a download attachment keeps the active document" {
         net.Header { name: "content-type", value: "application/zip" }
         net.Header { name: "content-disposition", value: "attachment; filename=tool.zip" }
     ])
-    assert p.pre_nav.is_none()
+    assert p.host.pre_navs.is_empty()
     assert p.host.view.error.is_none()
     assert p.host.doc.url == "https://dl.test/auto"
     assert p.html().contains("Thank you")
@@ -33,7 +33,7 @@ test "in-page navigation to an unsupported media type keeps the active document"
     answer_head(mut p, "https://dl.test/raw.zip", 200, [
         net.Header { name: "content-type", value: "application/zip" }
     ])
-    assert p.pre_nav.is_none()
+    assert p.host.pre_navs.is_empty()
     assert p.host.view.error.is_none()
     assert p.host.doc.url == "https://dl.test/zip"
     assert p.html().contains("Thank you")
@@ -47,7 +47,7 @@ test "in-page navigation to 204 or 205 keeps the active document" {
         p.wait(.Load, 2000)?
         let _ = p.evaluate("location.href = '/empty'; 1")?
         answer_head(mut p, "https://dl.test/empty", status, [])
-        assert p.pre_nav.is_none()
+        assert p.host.pre_navs.is_empty()
         assert p.host.view.error.is_none()
         assert p.host.doc.url == "https://dl.test/page"
         assert p.html().contains("Thank you")
@@ -58,14 +58,93 @@ test "meta refresh to a download keeps the active document and does not re-trigg
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()
     let _ = p.set_content("<h1>Thank you</h1><meta http-equiv=refresh content='0;url=/file'>", "https://dl.test/refresh")
-    // Complete initial parse without following the refresh yet.
     assert p.host.view.phase is .Complete
     answer_head(mut p, "https://dl.test/file", 200, [
         net.Header { name: "content-type", value: "application/zip" }
         net.Header { name: "content-disposition", value: "attachment; filename=tool.zip" }
     ])
-    assert p.pre_nav.is_none()
+    assert p.host.pre_navs.is_empty()
     assert !pending_navigation(mut p)
     assert p.host.view.error.is_none()
     assert p.html().contains("Thank you")
+}
+
+test "concurrent iframe navigations stay independent and keep parent active on commit" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>parent</p><iframe id=a srcdoc='<p>a0</p>'></iframe><iframe id=b srcdoc='<p>b0</p>'></iframe>", "https://dl.test/")
+    p.wait(.Load, 2000)?
+    let _ = p.evaluate("frames[0].location.href = '/a1'; frames[1].location.href = '/b1'; 1")?
+    for _i in 0..4 { let _ = p.pump(now() + 5_000_000) }
+    assert p.host.pre_navs.len() == 2
+    let req_a = net.ReqId { raw: p.host.pre_navs[0].req }
+    let url_a = p.host.pre_navs[0].url.clone()
+    let req_b = net.ReqId { raw: p.host.pre_navs[1].req }
+    let url_b = p.host.pre_navs[1].url.clone()
+    deliver_event(mut p, .Head { id: req_a, head: net.Head { url: url_a, status: 200, status_text: "OK", protocol: "h2", redirected: false,
+        headers: [net.Header { name: "content-type", value: "text/html" }] } })
+    deliver_event(mut p, .Data { id: req_a, bytes: std.bytes.of_str("<p>a1</p>") })
+    deliver_event(mut p, .Done { id: req_a, bytes: [] })
+    // Parent document must stay active after the iframe commits.
+    assert p.host.at == 0 && p.html().contains("parent")
+    // Second iframe's pending navigation must still be intact.
+    assert p.host.pre_navs.len() == 1 && p.host.pre_navs[0].req == req_b.raw
+    deliver_event(mut p, .Head { id: req_b, head: net.Head { url: url_b, status: 200, status_text: "OK", protocol: "h2", redirected: false,
+        headers: [net.Header { name: "content-type", value: "text/html" }] } })
+    deliver_event(mut p, .Data { id: req_b, bytes: std.bytes.of_str("<p>b1</p>") })
+    deliver_event(mut p, .Done { id: req_b, bytes: [] })
+    assert p.host.at == 0 && p.host.pre_navs.is_empty()
+    assert p.evaluate("frames[0].document.body.textContent + '|' + frames[1].document.body.textContent")? == "\"a1|b1\""
+}
+
+test "set_content clears pending pre-commit navigation so late failure cannot overwrite it" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>old</p>", "https://dl.test/old")
+    p.wait(.Load, 2000)?
+    let _ = p.evaluate("location.href = '/slow'; 1")?
+    assert pending_navigation(mut p)
+    assert p.host.pre_navs.len() == 1
+    let abandoned = net.ReqId { raw: p.host.pre_navs[0].req }
+    let _ = p.set_content("<p>fresh</p>", "https://dl.test/fresh")
+    assert p.host.pre_navs.is_empty()
+    deliver_event(mut p, .Failed { id: abandoned, kind: .Aborted, message: "cancelled" })
+    assert p.host.view.error.is_none()
+    assert p.host.doc.url == "https://dl.test/fresh"
+    assert p.html().contains("fresh")
+}
+
+test "window.stop cancels a pending pre-commit navigation on a complete document" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>stay</p>", "https://dl.test/stay")
+    p.wait(.Load, 2000)?
+    let _ = p.evaluate("location.href = '/next'; 1")?
+    assert pending_navigation(mut p)
+    assert p.host.pre_navs.len() == 1
+    let stopped = net.ReqId { raw: p.host.pre_navs[0].req }
+    let _ = p.evaluate("window.stop(); 1")?
+    assert p.host.pre_navs.is_empty()
+    deliver_event(mut p, .Head { id: stopped, head: net.Head { url: "https://dl.test/next", status: 200, status_text: "OK", protocol: "h2", redirected: false,
+        headers: [net.Header { name: "content-type", value: "text/html" }] } })
+    deliver_event(mut p, .Data { id: stopped, bytes: std.bytes.of_str("<p>replaced</p>") })
+    deliver_event(mut p, .Done { id: stopped, bytes: [] })
+    assert p.host.doc.url == "https://dl.test/stay"
+    assert p.html().contains("stay")
+}
+
+test "committed in-page navigation records navigation timing on the new document" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>first</p>", "https://dl.test/first")
+    p.wait(.Load, 2000)?
+    let _ = p.evaluate("location.href = '/second'; 1")?
+    assert pending_navigation(mut p)
+    let id = net.ReqId { raw: p.host.pre_navs[0].req }
+    deliver_event(mut p, .Head { id, head: net.Head { url: "https://dl.test/second", status: 200, status_text: "OK", protocol: "h2", redirected: false,
+        headers: [net.Header { name: "content-type", value: "text/html" }] } })
+    deliver_event(mut p, .Data { id, bytes: std.bytes.of_str("<p>second</p>") })
+    deliver_event(mut p, .Done { id, bytes: [] })
+    p.wait(.Load, 2000)?
+    assert p.evaluate("(() => { const n = performance.getEntriesByType('navigation')[0]; return n.name + '|' + n.responseStatus + '|' + n.nextHopProtocol; })()")? == "\"https://dl.test/second|200|h2\""
 }

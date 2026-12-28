@@ -96,20 +96,20 @@ pub fn user_focus(mut rt: js.Runtime, n: base.NodeId) { HTMLOrSVGOrMathMLElement
 pub fn user_focus_end(mut rt: js.Runtime, n: base.NodeId) {
     let root = rt.host.doc.root_of(n)
     if DocumentOrShadowRoot_active_element(rt, root) == n { user_focus(mut rt, n); return }
-    let field = is_field(rt.host.doc, n)
-    if !field && ElementContentEditable_is_content_editable(rt.host.doc, n) && input_focusable(mut rt.host, n) {
+    user_focus(mut rt, n)
+    // Focus listeners can change the content or move focus elsewhere.
+    if input_focused(rt.host) != n { return }
+    if is_field(rt.host.doc, n) {
+        if !text_control(rt.host.doc, n) { return }
+        let end = html_units(control_text(rt, n))
+        select_range(mut rt, n, end, end, "none") catch { js.Throw { .. } => return }
+    } else if ElementContentEditable_is_content_editable(rt.host.doc, n) && input_focusable(mut rt.host, n) {
         let c = caret_spots(mut rt.host, n)
         let k = c.list.len()
         // White space that ends the content isn't shown.
         if k > 0 && c.list[k - 1].kind is .Char && c.list[k - 1].ch == ' ' && !keeps_space(rt.host, c.list[k - 1].at.node) { k -= 1 }
         let end = caret_place(c, k)
         select_between(mut rt, end, end)
-    }
-    user_focus(mut rt, n)
-    // Only now: a focus listener may have changed the value.
-    if field && input_focused(rt.host) == n && text_control(rt.host.doc, n) {
-        let end = html_units(control_text(rt, n))
-        select_range(mut rt, n, end, end, "none") catch { js.Throw { .. } => return }
     }
 }
 

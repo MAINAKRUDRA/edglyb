@@ -60,6 +60,14 @@ test "WebDriver keys go after what an editable element shows" {
     assert run(mut rt, "f.textContent") == "world"
 }
 
+test "WebDriver keys follow text appended during focus" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><div id=a contenteditable onfocus=\"this.firstChild.appendData(' world')\">hello</div>")
+    driver_keys(mut rt, "a", "X")
+    assert run(mut rt, "a.textContent") == "hello worldX"
+}
+
 test "WebDriver focus leaves inputs without a text caret alone" {
     let rt = js.Runtime.new()?
     defer rt.close()

@@ -473,7 +473,7 @@ pub fn Page.evaluate(mut p: Page, source: str) -> str fails { ScriptError } {
 
 priv fn wait_function(mut p: Page, source: str, until: u64) fails { LoadError } {
     loop {
-        if settle_limit(mut p.host, false) { return }
+        if settle_limit(mut p.host, false) { fail late("the function to return a truthy value") }
         if dispatch(mut p, .Predicate(base.own(source))) { return }
         let t = now()
         if t >= until { fail late("the function to return a truthy value") }

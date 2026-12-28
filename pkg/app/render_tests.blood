@@ -633,3 +633,24 @@ test "timezone reaches an iframe before its first dispatched task" {
         assert std.bytes.to_str(o.body)? == "[9,\"Asia/Tokyo\"]"
     }
 }
+
+test "a soft settle cutoff cannot satisfy an explicit wait or skip requested actions" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let j = Job { what: .Text, settle_ms: 100, timeout_ms: 2500,
+            html: .Some("<p>Hi</p><script>1</script>"), wait_selector: "#never" }
+        assert render(j).fail is .NoSuchElement
+        j.wait_selector = ""
+        j.wait_function = "false"
+        assert render(j).fail is .Timeout
+        j.wait_function = "true"
+        j.wait_selector = "p"
+        assert render(j).ok()
+        j.wait_selector = ""
+        j.wait_function = ""
+        j.actions = [.WaitFor("#never"), .Click("p")]
+        assert render(j).fail is .NoSuchElement
+        j.html = .Some("<p>Hi</p><script>function again(){Promise.resolve().then(again)}again()</script>")
+        j.actions = [.Click("p")]
+        assert render(j).fail is .Timeout
+    }
+}

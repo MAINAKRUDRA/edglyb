@@ -154,7 +154,18 @@ export async function load(page, url, { width, height, quiet = 300, limit = 1500
   let settled = false;
   while (performance.now() - t0 < limit) {
     // `eager`: the predicate alone decides. A worker's requests never report their end to the page.
-    if ((eager ? loaded : loaded && !open.size && performance.now() - last >= quiet) && (!wait || await page.eval(`!!(${wait})`).catch(() => false))) { settled = true; break; }
+    if (loaded && (eager || (!open.size && performance.now() - last >= quiet))) {
+      if (!wait) { settled = true; break; }
+      // A blocked renderer may never reply. Limit the probe to the remaining settling time.
+      const remaining = limit - (performance.now() - t0);
+      if (remaining <= 0) break;
+      try {
+        if (await withTimeout(page.eval(`!!(${wait})`).catch(() => false), remaining, 'wait predicate')) {
+          settled = true;
+          break;
+        }
+      } catch { break; }
+    }
     await new Promise((r) => setTimeout(r, 25));
   }
   await withTimeout(page.eval('Promise.race([document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))),new Promise(r=>setTimeout(r,1500))])'), 4000, 'frames').catch(() => {});

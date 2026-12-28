@@ -230,20 +230,45 @@ priv fn push_rest(mut out: std.bytes.Bytes, s: [u8], scheme: [u8]) {
     // and the colons inside a bracketed IPv6 address alone.
     let digits = host.len()
     while digits > 0 && host[digits - 1] >= '0' && host[digits - 1] <= '9' { digits -= 1 }
-    let first = digits
+    let first = host.len()
     if digits > 0 && digits < cut && host[digits - 1] == ':' {
+        first = digits
         while first + 1 < cut && host[first] == '0' { first += 1 }
         let port = host[first..cut]
         if ((scheme == b"http" || scheme == b"ws") && port == b"80") ||
-            ((scheme == b"https" || scheme == b"wss") && port == b"443") { cut = digits - 1 }
+            ((scheme == b"https" || scheme == b"wss") && port == b"443") { first = host.len() }
+        cut = digits - 1
     }
     // Only the host is case-insensitive, not a name and password before it.
     let at: u64 = 0
-    for k in 0..cut { if host[k] == '@' { at = k } }
-    for k in 0..cut {
-        if k >= digits && k < first { continue }
+    for k in 0..cut { if host[k] == '@' { at = k + 1 } }
+    for k in 0..at {
         let c = host[k]
-        if c > ' ' && c != '<' && c != '>' && c != '"' { out.push_byte(if k >= at { lower(c) } else { c }) }
+        if c > ' ' && c != '<' && c != '>' && c != '"' { out.push_byte(c) }
+    }
+    let end = if at < cut && host[at] == '[' { cut } else {
+        let colon = find_any(host, at, b":")
+        if colon < cut { colon } else { cut }
+    }
+    let name = text_of(host[at..end])
+    // Match the URL parser's canonical host spelling so equivalent Unicode
+    // and ACE references compare and deduplicate as one destination.
+    let ascii = try std.url.domain_to_ascii(name)
+    if ascii is .Ok(mapped) {
+        out.push_str(mapped)
+        for k in end..cut {
+            let c = host[k]
+            if c > ' ' && c != '<' && c != '>' && c != '"' { out.push_byte(c) }
+        }
+    } else {
+        for k in at..cut {
+            let c = host[k]
+            if c > ' ' && c != '<' && c != '>' && c != '"' { out.push_byte(lower(c)) }
+        }
+    }
+    if first < host.len() {
+        out.push_byte(':')
+        out.push_str(text_of(host[first..]))
     }
     let root = out.len()
     out.push_byte('/')

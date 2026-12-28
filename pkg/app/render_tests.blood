@@ -658,5 +658,8 @@ test "a soft settle cutoff cannot satisfy an explicit wait or skip requested act
         assert snapshot.ok() && snapshot.notes.contains("page did not settle")
         j.wait_function = "false"
         assert render(j).fail is .Timeout
+        j.timeout_ms = 1000
+        j.wait_function = "() => { while (true) {} }"
+        assert render(j).fail is .Timeout
     }
 }

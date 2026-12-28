@@ -29,6 +29,8 @@ test('ignore ephemeral ports only on lab hosts', () => {
     assert.equal(textSimilarity('http://'+host+':8080/a', 'http://'+host+':9123/a'), 1);
     assert.equal(textSimilarity('http://'+host+':8080.', 'http://'+host+':9123.'), 1);
     assert.equal(textSimilarity(host+':8080. Next', host+':9123. Next'), 1);
+    assert.equal(textSimilarity('http://'+host+':8080; then refresh.', 'http://'+host+':9123; then refresh.'), 1);
+    assert.ok(textSimilarity(host+':8080;param', host+':9123;param') < 1);
     assert.ok(textSimilarity(host+':8080.example', host+':9123.example') < 1);
   }
   for (const prefix of ['https://example.org/', 'https://example.org/a/', '/docs/', 'https://example.org/?key=']) {

@@ -155,6 +155,20 @@ priv fn lib_array_from(mut rt: Runtime, ctor: Value, src: Value, map: Value, thi
     result
 }
 
+/// Whether `concat` will copy a value from each place of `src`. Looks without running a getter or a
+/// trap, so a list that could say it isn't to be spread doesn't count, nor does one with holes.
+priv fn fills(rt: Runtime, src: Value) -> bool {
+    if !rt.is_dense(src) { return false }
+    let at = src.ix()
+    while at != 0 {
+        if rt.kind_of(at) == CLASS_PROXY || rt.find_prop(rt.shape_of(at), js.sym.AT_IS_CONCAT_SPREADABLE) != NIL { return false }
+        at = rt.shapes[rt.shape_of(at)].proto
+    }
+    let list = rt.elems(src.ix())
+    for i in 0u32..rt.array_len(src.ix()) { if rt.list_get(list, i).is_empty() { return false } }
+    true
+}
+
 priv fn lib_array_concat(mut rt: Runtime, o: Value, a: Args) -> Value fails { Throw } {
     let ctor = array_species_ctor(mut rt, o)?
     // Make room for everything at once. Growing step by step leaves a trail of outgrown lists.
@@ -162,7 +176,7 @@ priv fn lib_array_concat(mut rt: Runtime, o: Value, a: Args) -> Value fails { Th
     if ctor.is_undefined() {
         for j in 0u32..=a.argc {
             let src = if j == 0 { o } else { rt.arg(a, j - 1) }
-            room += if rt.is_dense(src) { rt.array_len(src.ix()).to_u64() } else { 1 }
+            room += if fills(rt, src) { rt.array_len(src.ix()).to_u64() } else { 1 }
         }
     }
     let result = array_alloc(mut rt, ctor, std.num.min(room, 0x0010_0000))?

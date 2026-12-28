@@ -135,3 +135,11 @@ test "a list built by concat doesn't grow the heap with outgrown lists" {
     assert rt.to_text(v)? == "6000 2999"
     assert rt.heap.len() < 16_000_000
 }
+
+test "concat makes no room for a list it doesn't spread, or for holes" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let v = rt.eval_script("const own = new Array(500000).fill(42); own[Symbol.isConcatSpreadable] = false; const inherited = new Array(500000).fill(42); Object.setPrototypeOf(inherited, Object.create(Array.prototype, { [Symbol.isConcatSpreadable]: { get: () => false } })); const holes = new Array(500000); let r, s; for (let i = 0; i < 100; i++) { r = [].concat(own, inherited); s = [].concat(holes) } [r.length, r[0] === own, r[1] === inherited, s.length, 0 in s].join()", "test")?
+    assert rt.to_text(v)? == "2,true,true,500000,false"
+    assert rt.heap.len() < 16_000_000
+}

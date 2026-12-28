@@ -607,7 +607,22 @@ priv fn stop_document(mut h: Host) {
     for i in 0..h.view.sheets.len() { if h.view.sheets[i].state is .Loading { h.view.sheets[i].state = .Failed } }
     for i in 0..h.view.scripts.items.len() { if h.view.scripts.items[i].state is .Loading { h.view.scripts.items[i].state = .Failed } }
     h.view.stopped = true
-    h.view.phase = .Failed
+    // What there is of a document lives on: its scripts run, load more and may go elsewhere. Only `load` never comes.
+    if h.view.phase is .Loading | .Interactive {
+        h.view.phase = .Complete
+        h.view.scripts.dom_ready = true
+        h.view.scripts.interactive = true
+        h.view.scripts.loaded = true
+        h.view.load_over = true
+        if !h.view.parser.is_empty() {
+            h.view.parser.clear()
+            h.view.spec.scan.clear()
+            h.view.scripts.aborted = true
+            h.view.scripts.suspended = false
+            h.view.scripts.blocking = NO_SLOT
+            h.view.scripts.due = base.NO_NODE
+        }
+    } else { h.view.phase = .Failed }
     for id in ids {
         h.io.cancel(net.ReqId { raw: id })
         let _ = finish_load(mut h, id)

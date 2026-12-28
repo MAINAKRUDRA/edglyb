@@ -255,7 +255,39 @@ test "settle: a page that stopped its own load is done, not started anew" {
     let _ = p.set_content("<!doctype html><p id=a>0</p><img src=/held.png><script>setTimeout(() => { stop(); setTimeout(() => a.textContent = 1, 20) }, 20)</script>", "https://example.test/")
     let t = now()
     p.wait(.Settled, 20000)?
-    assert p.host.view.phase is .Failed
     assert !p.host.unsettled && now() - t < 3_000_000_000
     assert p.evaluate("a.textContent")? == "\"1\""
+}
+
+test "a page that stopped its own load goes on running" {
+    // Stopped once it was parsed, and from the middle of it.
+    for early in [false, true] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+        defer p.close()
+        p.host.io.tap.mode = .Hold
+        let how = if early { "stop();document.write('<p>written');document.open()" } else { "setTimeout(stop,20)" }
+        let _ = p.set_content("<!doctype html><p id=a>0</p><img src=/held.png><script>L=[];onload=()=>L.push('load');$how</script><p id=b>rest", "https://example.test/")
+        p.wait(.Load, 3000)?
+        assert p.host.view.stopped
+        // Only what it had asked for before is held back.
+        p.host.io.tap.mode = .Off
+        let _ = p.evaluate("let s=document.createElement('script');s.textContent='L.push(1)';document.head.append(s);let m=document.createElement('script');m.type='module';m.textContent='L.push(2)';document.head.append(m);1")?
+        let until = now() + 300_000_000
+        while now() < until { let _ = p.pump(now() + 5_000_000) }
+        let heard = p.evaluate("L.sort().join()+' '+document.readyState")?
+        assert heard == "\"1,2 complete\""
+        // The rest of a page cut off early never comes, nor does what it writes.
+        assert p.evaluate("document.querySelectorAll('p').length")? == (if early { "1" } else { "2" })
+    }
+}
+
+test "a page that stopped its own load can go elsewhere" {
+    for how in ["stop();location.href='about:blank'", "setTimeout(()=>{stop();location.href='about:blank'},20)"] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+        defer p.close()
+        p.host.io.tap.mode = .Hold
+        let _ = p.set_content("<p>before<img src=/held.png><script>$how</script>", "https://example.test/")
+        p.wait(.Settled, 3000)?
+        assert p.host.doc.url == "about:blank" && !p.html().contains("before")
+    }
 }

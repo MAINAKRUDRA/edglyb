@@ -24,13 +24,15 @@ priv fn retry_wait_ms(tries: u64) -> u64 {
 /// Renders in this process. Every try gets the job's whole time limit, as in a worker.
 /// Unlike a worker, it can't be killed at the deadline: with `strict`, a late result is
 /// discarded even if encoding finished successfully.
-priv fn render_tries(b: Batch, job: Job, strict: bool) -> Output needs { std.sys.Host, std.tasks.Tasks } {
+priv fn render_tries(b: Batch, move job: Job, strict: bool) -> Output needs { std.sys.Host, std.tasks.Tasks } {
     let tries: u64 = 0
     loop {
         let deadline = std.perf.now_ns() + job.timeout_ms * 1_000_000
         let out = render(job)
         if strict && std.perf.now_ns() >= deadline { out = Output.failed(.Timeout, "page deadline exceeded") }
         if tries >= b.retries || !may_pass(job, out.fail, out.status) { return move out }
+        // A rendered error page can set cookies. Keep the last jar if this try has no snapshot.
+        if out.session_jar.is_some() { job.session_jar = move out.session_jar }
         tries += 1
         std.sys.Clock.sleep(std.time.millis(retry_wait_ms(tries).to_i64()))
     }

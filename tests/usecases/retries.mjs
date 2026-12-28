@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 // Another try after a failure that may pass, with --retries.
-export function retries({site,add,cli}) {
+export function retries({site,add,cli,tmp}) {
   // Busy once, then fine. A page without the element is asked for only once.
   function busy(path,times) {
     const seen = {hits:0};
@@ -16,6 +17,22 @@ export function retries({site,add,cli}) {
     const page = busy('/retries/one',1);
     const c = await cli(['text','--retries','2',page.url]);
     assert.deepEqual([c.code,c.stderr,c.stdout.toString().trim(),page.hits],[0,'','Ready',2]);
+  });
+  add('retries/cookie-jar',async()=>{
+    const jar = tmp+'/retry-cookies.json';
+    const seen = [];
+    const url = site.route('/retries/cookie-jar',(q,r)=>{
+      seen.push(q.headers.cookie);
+      const ready = q.headers.cookie === 'route=ready';
+      if (seen.length === 1) r.setHeader('Set-Cookie','route=ready; Path=/');
+      r.writeHead(ready?200:503,{'content-type':'text/html'});
+      r.end(ready?'<p>Ready</p>':'<p>Busy</p>');
+    });
+    const c = await cli(['text','--cookie-jar',jar,'--retries','1',url]);
+    assert.deepEqual(seen,[undefined,'route=ready']);
+    assert.deepEqual([c.code,c.stderr,c.stdout.toString().trim()],[0,'','Ready']);
+    const cookies = JSON.parse(fs.readFileSync(jar,'utf8'));
+    assert(cookies.some(c=>c.name==='route' && c.value==='ready'));
   });
   add('retries/batch',async()=>{
     const slow = busy('/retries/first',1), fine = busy('/retries/second',0), down = busy('/retries/third',9);

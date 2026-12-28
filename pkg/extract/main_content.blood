@@ -3,6 +3,8 @@ namespace extract
 priv fn noise(d: dom.Document, n: base.NodeId) -> bool {
     let a = d.nodes[n.ix].name
     if a == base.atom.BODY || a == base.atom.MAIN { return false }
+    // A heading is content whatever it is called: Docusaurus puts "anchorTargetStickyNavbar" on every one.
+    if a.ix >= base.atom.H1.ix && a.ix <= base.atom.H6.ix { return false }
     if a == base.atom.NAV || a == base.atom.ASIDE || a == base.atom.FOOTER { return true }
     let role: view str = attr_or(d, n, base.atom.ROLE)
     if role == "navigation" || role == "complementary" || role == "contentinfo" || role == "banner" { return true }

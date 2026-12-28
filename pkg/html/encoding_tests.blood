@@ -88,6 +88,24 @@ test "markup for a UTF-8 file is unchanged when no meta names another encoding" 
     assert named.encoding == "windows-1251" && serialize_utf8(named, named.root, false) == "<html><head></head><body><p>А</p></body></html>"
 }
 
+test "markup for a UTF-8 file names UTF-8 in a template's meta when that comes first" {
+    let cases: [(str, str)] = [
+        ("<template><meta charset=windows-1251></template><meta charset=koi8-r>", "<template><meta charset=\"utf-8\"></template><meta charset=\"koi8-r\">")
+        ("<template><meta charset=windows-1251></template>", "<template><meta charset=\"utf-8\"></template>")
+        ("<template><b></b><template><meta charset=windows-1251></template></template>", "<template><b></b><template><meta charset=\"utf-8\"></template></template>")
+        ("<template><meta http-equiv=\"content-type\" content=\"text/html; charset=koi8-r\"></template><meta charset=koi8-r>", "<template><meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\"></template><meta charset=\"koi8-r\">")
+    ]
+    for i in 0..cases.len() {
+        let doc = parse_text("${cases[i].0}<p>Ж</p>", Options {})
+        let before = serialize(doc, doc.root, false)
+        let saved = serialize_utf8(doc, doc.root, false)
+        assert saved == "<html><head>${cases[i].1}</head><body><p>Ж</p></body></html>"
+        assert (prescan(saved) ?? E_WINDOWS_1252) == E_UTF8
+        assert parse(saved, Options {}).encoding == "UTF-8"
+        assert serialize(doc, doc.root, false) == before
+    }
+}
+
 test "one element's markup for a UTF-8 file changes only with the meta in it" {
     let doc = parse_text("<meta charset=windows-1251><p>é", Options {})
     assert serialize_utf8(doc, doc.find(doc.root, base.atom.P), true) == "<p>é</p>"

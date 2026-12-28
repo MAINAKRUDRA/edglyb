@@ -17,6 +17,8 @@ All notable changes to Blood Browser are documented in this file.
 - Reduced memory use when `TypedArray.set` copies between views of the same type and buffer.
 - Improved the pull request template's proof prompt.
 - Sped up `indexOf`, `lastIndexOf` and `includes` on byte arrays.
+- Made depth-tested WebGL draws faster: large triangles are shaded in parallel and
+  hidden samples are not shaded, so more of a scene fits the unchanged draw limits.
 
 ### Added
 

@@ -158,6 +158,9 @@ priv fn uniform_size(name: str) -> u32 {
 }
 
 priv const DRAW_ALLOWANCE: u64 = 2400000000
+/// Samples times instructions from which a triangle is worth handing out: 128 by 64 of the shortest shader that
+/// `execute_with_pool` queues.
+priv const PARALLEL_WORK: u64 = 786432
 priv struct DrawArgs { indexed: bool, instanced: bool, u: [u32;12] }
 
 priv fn draw_call(mut g: Context, name: str, a: Args, schedule: (mut Context, move DrawArgs) -> Reply) -> Reply {
@@ -172,8 +175,10 @@ priv fn serial_draw(mut g: Context, move args: DrawArgs) -> Reply {
 
 priv fn draw_with_tasks(mut g: Context, args: DrawArgs) -> Reply needs { std.tasks.Tasks } {
     draw_using(mut g,args,{ mut t,s,p,mut m,tri,tex,mut fuel =>
-        // Only the byte color attachment is needed when both tests are off.
-        if tri.right-tri.left >= 128 && tri.top-tri.bottom >= 64 {
+        // Each strip gets its rows of the byte color attachment and of the depth.
+        let w = (tri.right-tri.left).to_u64()
+        let h = (tri.top-tri.bottom).to_u64()
+        if w >= 32 && h >= 32 && w*h*p.fragment.code.len() >= PARALLEL_WORK {
             strips(mut t,s,p,m,tri,tex,mut fuel)
         } else { rows(mut t,s,p,mut m,tri,tex,mut fuel,0) }
     })
@@ -301,7 +306,7 @@ pub fn execute(mut g: Context, name: str, a: Args) -> Reply {
 
 pub fn execute_with_pool(mut g: Context, name: str, a: Args, pool: Pool) -> Reply {
     execute_using(mut g,name,a,{ mut context,move args =>
-        if !context.state.depth && !context.state.stencil && !context.target.color.is_empty() &&
+        if !context.state.stencil && !context.target.color.is_empty() &&
             context.target.w >= 128 && context.target.w <= 4096 && context.target.h >= 64 &&
             context.programs[context.program].fragment.code.len() >= 96 {
             submit(mut context,pool,move args)

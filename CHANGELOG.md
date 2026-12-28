@@ -9,6 +9,8 @@ All notable changes to Blood Browser are documented in this file.
 - Reduced script memory use by allocating property-key and top-level name
   caches only when needed. Module key tables remain available during linking.
 - Made reading and iterating `classList` faster by reusing the element's class tokens.
+- Avoided copying every inline `style` value just to look for the
+  `sibling-` function prefix during style sharing.
 - Updated the website header and Context.dev links, including a GitHub link and
   a link-preview image.
 - Sped up `querySelectorAll('#id')` when an ID is unique or missing.

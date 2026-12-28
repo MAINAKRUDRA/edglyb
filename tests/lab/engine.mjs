@@ -63,8 +63,15 @@ export class Service {
   }
   async post(path,body) {
     const t0=performance.now();
-    const r=await fetch(this.base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(body.timeout_ms+30000)});
-    return {status:r.status,answer:await r.json(),ms:performance.now()-t0};
+    const signal=AbortSignal.timeout(body.timeout_ms+30000);
+    try {
+      const r=await fetch(this.base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal});
+      return {status:r.status,answer:await r.json(),ms:performance.now()-t0};
+    } catch(e) {
+      // The same deadline covers waiting for headers and reading the response body.
+      if(signal.aborted) throw new Failure('timeout','service request timed out',performance.now()-t0);
+      throw e;
+    }
   }
 }
 

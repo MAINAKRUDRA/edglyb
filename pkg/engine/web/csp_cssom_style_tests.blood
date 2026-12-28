@@ -13,3 +13,10 @@ test "CSP still blocks setAttribute style even after element.style was set" {
     let _ = p.set_content("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"style-src 'self'\"><body><p id=\"m\" style=\"display: none\">m</p></body>", "https://a.test/csp2")
     assert p.evaluate("const m = document.getElementById('m'); const markup = getComputedStyle(m).display; const x = document.createElement('p'); x.style.display = 'none'; x.setAttribute('style', 'display: flex'); document.body.append(x); markup + ',' + getComputedStyle(x).display")? == "\"block,block\""
 }
+
+test "CSP added later blocks replacement setAttribute style after detached element.style" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><head></head><body></body>", "https://a.test/csp3")
+    assert p.evaluate("const kept = document.createElement('p'); kept.style.display = 'none'; const replaced = document.createElement('p'); replaced.style.display = 'flex'; replaced.setAttribute('style', 'display: none'); const meta = document.createElement('meta'); meta.httpEquiv = 'Content-Security-Policy'; meta.content = \"style-src 'self'\"; document.head.append(meta); document.body.append(kept, replaced); getComputedStyle(kept).display + ',' + getComputedStyle(replaced).display")? == "\"none,block\""
+}

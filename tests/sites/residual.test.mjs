@@ -4,7 +4,7 @@ import {offset,classify} from './residual.mjs';
 import {encode} from '../lab/png.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
-import {execFileSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 test('a viewport mismatch does not stop diagnostics for other pages',t=>{
@@ -21,8 +21,10 @@ test('a viewport mismatch does not stop diagnostics for other pages',t=>{
   fs.writeFileSync(root+'/refs/b-k/ref.png',pixel(0));
   fs.writeFileSync(root+'/regions/k/control.png',pixel(0));
   fs.writeFileSync(root+'/run/b/got.png',pixel(255));
-  execFileSync(process.execPath,[fileURLToPath(new URL('./residual.mjs',import.meta.url)),'run'],
-    {env:{...process.env,BB_LAB:home},stdio:'pipe'});
+  const result=spawnSync(process.execPath,[fileURLToPath(new URL('./residual.mjs',import.meta.url)),'run'],
+    {env:{...process.env,BB_LAB:home},encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stderr,/^Skipping viewport mismatch: a$/m);
   assert.deepEqual(JSON.parse(fs.readFileSync(root+'/run/residual.json')).map(r=>r.id),['b']);
 });
 

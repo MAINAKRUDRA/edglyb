@@ -32,4 +32,5 @@ test('guard requires one result per guarded file before declaring success', t =>
   check(ids, ['a.html', 'c.html'], 2);
   check(ids, ['a.html'], 2);
   check([], [], 2);
+  check(['a.html', 'a.html'], ['a.html'], 2);
 });

@@ -14,6 +14,12 @@ def summarize(folder):
         data = json.loads((folder / f'shard-{i}.json').read_text())
         if (data['pin'], data['shard'], data['paths'], data['full']) != (run.PIN, f'{i}/4', ['.'], True):
             raise ValueError(f'wrong suite or shard {i}')
+        # Check each shard before totals can hide missing or misattributed results.
+        root = data['directories'].get('.', {})
+        passed, failed = root.get('pass', 0), root.get('fail', 0)
+        if (type(passed) is not int or type(failed) is not int or min(passed, failed) < 0
+                or not passed + failed or root.get('skip', 0) or failed != len(data['failures'])):
+            raise ValueError(f'inconsistent counts or skipped variants in shard {i}')
         for path, counts in data['directories'].items():
             dirs[path].update(counts)
         for row in data['failures']:
@@ -22,8 +28,6 @@ def summarize(folder):
                 raise ValueError(f'duplicate failure {key}')
             seen.add(key)
             failures.append(row)
-    if dirs['.']['fail'] != len(failures) or dirs['.']['skip']:
-        raise ValueError('inconsistent counts or skipped variants')
     failures.sort()
     (folder / 'combined.json').write_text(json.dumps(dict(pin=run.PIN, directories=dirs, failures=failures), indent=2))
     rows = ['| Directory | Passed | Failed | Pass rate |', '|---|---:|---:|---:|']

@@ -262,7 +262,15 @@ pub fn Lookup.take(mut l: Lookup, m: [u8], now_ns: u64) -> LookupState {
         if l.failed && l.addrs.is_empty() { return .NextTry }
         return .Done
     }
-    if !l.addrs.is_empty() || l.missing { l.deadline_ns = now_ns + DNS_GRACE_NS }
+    // RFC 8305 §3: once an IPv4 address is in, the AAAA answer gets only the resolution delay.
+    // After IPv6 addresses alone the same cut-off would end the lookup with a list that has no
+    // IPv4 address in it. The dial list is fixed from there on and the cache keeps it for its
+    // TTL, so a machine without an IPv6 route would fail every connection to the host with
+    // "Network is unreachable". A lookup that holds IPv6 addresses only waits on for the A
+    // answer, up to the try deadline that `ask` set.
+    let has_v4 = false
+    for a in l.addrs.clone() { if a is .V4(_) { has_v4 = true } }
+    if has_v4 || l.missing { l.deadline_ns = now_ns + DNS_GRACE_NS }
     .Waiting
 }
 

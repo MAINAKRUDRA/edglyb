@@ -196,6 +196,70 @@ priv fn dns_a_answer(q: Vec<u8>) -> Vec<u8> {
     r
 }
 
+priv fn dns_aaaa_answer(q: Vec<u8>) -> Vec<u8> {
+    let r = q.clone()
+    r[2] = 0x81
+    r[3] = 0x80
+    r[7] = 1
+    r[11] = 0
+    r.truncate(r.len() - 11)
+    r.push_bytes(b"\xc0\x0c\x00\x1c\x00\x01\x00\x00\x00\x3c\x00\x10\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01")
+    r
+}
+
+test "an AAAA answer first waits on for A past the resolution delay" {
+    // The dial list is fixed when the lookup ends, and the cache keeps it. A lookup that
+    // ends on IPv6 alone leaves a machine without an IPv6 route with nothing to try.
+    let d = test_dns("nameserver 10.0.0.2\n", "")
+    for late in [DNS_GRACE_NS - 10_000_000, DNS_GRACE_NS + 1, 4 * DNS_GRACE_NS, DNS_TRY_NS - 1_000] {
+        let l = Lookup.new(d, "example.com", 0, [0x1234, 0x1235])
+        let .Some((_, a, aaaa)) = l.ask(d, 1_000) else { fail std.NotFound {} }
+        assert l.take(dns_aaaa_answer(aaaa), 1_000) is .Waiting
+        assert l.deadline_ns == 1_000 + DNS_TRY_NS
+        assert l.take(dns_a_answer(a), 1_000 + late) is .Done
+        let order = dial_order(l.addrs())
+        assert order.len() == 2 && order[0] is .V6(_) && order[1] is .V4(_)
+    }
+}
+
+test "an A answer first still waits only the resolution delay for AAAA" {
+    let d = test_dns("nameserver 10.0.0.2\n", "")
+    let l = Lookup.new(d, "example.com", 0, [0x1234, 0x1235])
+    let .Some((_, a, aaaa)) = l.ask(d, 1_000) else { fail std.NotFound {} }
+    assert l.take(dns_a_answer(a), 1_000) is .Waiting
+    assert l.deadline_ns == 1_000 + DNS_GRACE_NS
+    // An AAAA answer inside the delay completes the pair.
+    assert l.take(dns_aaaa_answer(aaaa), 1_000 + DNS_GRACE_NS - 1) is .Done
+    let order = dial_order(l.addrs())
+    assert order.len() == 2 && order[0] is .V6(_) && order[1] is .V4(_)
+
+    // Without one, the lookup ends at the delay with the IPv4 address.
+    let l = Lookup.new(d, "example.com", 0, [0x1234, 0x1235])
+    let .Some((_, a, _)) = l.ask(d, 1_000) else { fail std.NotFound {} }
+    assert l.take(dns_a_answer(a), 1_000) is .Waiting
+    assert l.expired() is .Done
+    assert l.addrs().len() == 1 && l.addrs()[0] is .V4(_)
+}
+
+test "a host with only AAAA is not held up once A answers with no address" {
+    let d = test_dns("nameserver 10.0.0.2\n", "")
+    let l = Lookup.new(d, "example.com", 0, [0x1234, 0x1235])
+    let .Some((_, a, aaaa)) = l.ask(d, 1_000) else { fail std.NotFound {} }
+    assert l.take(dns_aaaa_answer(aaaa), 1_000) is .Waiting
+    assert l.take(dns_error(a, 0), 1_000) is .Done
+    assert l.addrs().len() == 1 && l.addrs()[0] is .V6(_)
+}
+
+test "an A answer that never comes ends at the try deadline with the IPv6 address" {
+    let d = test_dns("nameserver 10.0.0.2\n", "")
+    let l = Lookup.new(d, "example.com", 0, [0x1234, 0x1235])
+    let .Some((_, _a, aaaa)) = l.ask(d, 1_000) else { fail std.NotFound {} }
+    assert l.take(dns_aaaa_answer(aaaa), 1_000) is .Waiting
+    assert l.deadline_ns == 1_000 + DNS_TRY_NS
+    assert l.expired() is .Done
+    assert l.addrs().len() == 1 && l.addrs()[0] is .V6(_)
+}
+
 test "AAAA SERVFAIL first waits for and accepts A" {
     let d = test_dns("nameserver 10.0.0.2\n", "")
     let l = Lookup.new(d, "example.com", 0, [0x1234, 0x1235])

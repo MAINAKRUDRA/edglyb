@@ -72,6 +72,8 @@ pub struct Request {
     pub from_css: bool = false
     /// OPTIONS performed for the given parent, not an author request.
     pub probe: Option<ReqId> = .None
+    /// Match request rules as the parent while reporting the probe as Other.
+    pub probe_dest: Option<Dest> = .None
     pub priority: Priority = .Auto
     pub url: str
     pub method: str = "GET"

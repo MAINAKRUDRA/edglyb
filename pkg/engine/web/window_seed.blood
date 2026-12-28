@@ -5,6 +5,8 @@ namespace web
 pub linear struct WindowSeed {
     priv ready: Vec<js.Runtime>
     priv ua: css.UaCache
+    /// The system font index of the last page that measured text: none before that.
+    priv fonts: Vec<Installed> = []
 }
 
 pub fn WindowSeed.empty() -> WindowSeed {
@@ -63,6 +65,13 @@ pub fn Page.return_sheet(mut p: Page, mut source: WindowSeed) {
     p.host.enter(p.top)
     source.ua = take_sheet(mut p.host)
 }
+
+/// The system font index goes from page to page as well, so only the first that measures text lists the files and decodes
+/// the saved index. For the others `start_fonts` has it checked against the files. Not before text is measured: the
+/// check would hold up the first request on the I/O thread.
+pub fn Page.lend_fonts(mut p: Page, mut source: WindowSeed) { std.mem.swap(mut p.host.font.previous, mut source.fonts) }
+
+pub fn Page.return_fonts(mut p: Page, mut source: WindowSeed) { return_index(mut p.host, mut source.fonts) }
 
 /// The built-in sheet of a document that is about to go. Never one of the page's own sheets.
 priv fn take_sheet(mut h: Host) -> css.UaCache {

@@ -54,18 +54,23 @@ pub fn Host.return_fonts(mut h: Host, mut cache: WorkerFonts) {
         let engine = std.mem.replace(mut h.view.css, move blank)
         cache.ua = css.Engine.release_ua(move engine)
     }
+    if cache.enabled { return_index(mut h, mut cache.previous) }
+}
+
+/// Take the font index out of a page that is about to go, for the next one in this process.
+priv fn return_index(mut h: Host, mut previous: Vec<Installed>) {
     // A nonvisual job need not measure text. Keep its untouched cache;
     // a job that did measure can only replace (not append to) the old one.
-    if cache.enabled && h.font.phase is .Off {
-        cache.previous = std.mem.take(mut h.font.previous)
+    if h.font.phase is .Off {
+        std.mem.swap(mut previous, mut h.font.previous)
         return
     }
-    if h.font.watch.is_empty() || !cache.enabled || !(h.font.phase is .Ready) || h.font.reading != 0 { return }
+    if h.font.watch.is_empty() || !(h.font.phase is .Ready) || h.font.reading != 0 { return }
     for f in h.font.files { if f.ino == 0 || f.ctime == 0 { return } }
     let db = std.mem.replace(mut h.db, fonts.FontDb.new())
     let clean = fonts.FontDb.into_installed(move db)
     if move clean is .Some(index) {
-        cache.previous.push(Installed { db: move index, files: std.mem.take(mut h.font.files), watch: std.mem.take(mut h.font.watch) })
+        previous.push(Installed { db: move index, files: std.mem.take(mut h.font.files), watch: std.mem.take(mut h.font.watch) })
     }
 }
 

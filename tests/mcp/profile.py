@@ -3,6 +3,7 @@ import http.server, json, os, select, stat, subprocess, sys, tempfile, threading
 from pathlib import Path
 BIN=str(Path(sys.argv[1]).resolve())
 SECRET='Fixture-pass-71'
+SPLIT='Fixture=pass-72'
 
 class Site(http.server.BaseHTTPRequestHandler):
     def log_message(self,*_): pass
@@ -15,7 +16,7 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         body='<p>cookies: '+' '.join(sorted((self.headers.get('Cookie') or 'none').split('; ')))+'</p><p id=s></p>'
         if self.path=='/login': body+='<script>localStorage.token="t1"</script>'
-        if self.path=='/form': body+='<input type=password oninput="localStorage.typed=value;document.cookie=`typed=${value}; Max-Age=86400`">'
+        if self.path=='/form': body+='<input type=password oninput="localStorage.typed=value;for(const c of [`typed=${value}`,`${value}=1`,value,`inpath=1; Path=/${value}`])document.cookie=c+`; Max-Age=86400`">'
         body+='<script>s.textContent="storage: "+Object.keys(localStorage).sort().join()+"."</script>'
         self.wfile.write(body.encode())
 site=http.server.ThreadingHTTPServer(('127.0.0.1',0),Site)
@@ -25,7 +26,7 @@ ROOT=f'http://127.0.0.1:{site.server_port}'
 class Mcp:
     def __init__(self,*args,local=True):
         flags=['--allow-private-networks'] if local else []
-        self.p=subprocess.Popen([BIN,'mcp',*flags,*args],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0,env=dict(os.environ,FIXTURE_PASS=SECRET))
+        self.p=subprocess.Popen([BIN,'mcp',*flags,*args],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0,env=dict(os.environ,FIXTURE_PASS=SECRET,FIXTURE_SPLIT=SPLIT))
         self.id=0
     def __enter__(self):
         self.rpc('initialize',protocolVersion='2025-11-25',capabilities={},clientInfo={'name':'profile','version':'1'})
@@ -74,12 +75,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'BLOCKED' in m.call('goto',fails=True,url=ROOT+'/')
         m.call('goto',fails=True,url=store.as_uri())
     # What a site keeps of a granted password isn't saved.
-    with Mcp(keep,'--secret',f'FIXTURE_PASS={ROOT}') as m:
-        m.visit('/form')
-        m.call('fill',selector='input',secret='FIXTURE_PASS')
-        text=m.visit('/')
-        assert 'typed' in text and SECRET not in text,text
-    assert SECRET not in store.read_text() and 'kept' in store.read_text()
+    # A cookie can hold it in its name or path, or split at an "=" between name and value.
+    for name,secret in (('FIXTURE_PASS',SECRET),('FIXTURE_SPLIT',SPLIT)):
+        with Mcp(keep,'--secret',f'{name}={ROOT}') as m:
+            m.visit('/form')
+            m.call('fill',selector='input',secret=name)
+            text=m.visit('/')
+            assert 'typed' in text and secret not in text,text
+        saved=[(c['name'],c['path']) for c in json.loads(store.read_text())['cookies']]
+        assert saved==[('kept','/')],saved
+        assert secret not in store.read_text()
     with Mcp(keep) as m: m.call('cookies',action='clear')
     with Mcp(keep) as m: assert 'cookies: none' in m.visit('/')
     http_mode=subprocess.run([BIN,'serve','--mcp','--port=0',keep],capture_output=True,timeout=6)

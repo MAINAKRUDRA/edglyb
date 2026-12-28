@@ -47,6 +47,15 @@ priv fn profile_load(mut context:Context, file:str) needs { std.sys.Host } {
     }
 }
 
+/// A page picks a cookie's name and path as freely as its value. The pair is
+/// checked whole because a password with "=" in it is split between the two.
+priv fn holds_secret(c:net.Cookie, masks:Vec<str>) -> bool {
+    for text in ["${c.name}=${c.value}",c.path.clone(),c.domain.clone()] {
+        if tool_mask(text,masks) != text { return true }
+    }
+    false
+}
+
 priv fn profile_save(f:Front, file:str, at:u64 = 0) needs { std.sys.Host, std.os.Libc } {
     if file == "" || at >= f.contexts.len() { return }
     let now = std.sys.Clock.wall().ns/1000000000
@@ -54,11 +63,11 @@ priv fn profile_save(f:Front, file:str, at:u64 = 0) needs { std.sys.Host, std.os
     let masks:Vec<str> = []
     for s in f.browsers { if s.browser.context == f.contexts[at].id { masks = s.browser.masks.clone() } }
     let cookies = jar_of(f,at)
-    cookies.retain { c => c.expires is .Some(exp) && exp > now && tool_mask(c.value,masks) == c.value }
+    cookies.retain { c => c.expires is .Some(exp) && exp > now && !holds_secret(c,masks) }
     let data = "{\"cookies\":${cookies_json(cookies)},\"storage\":["
     let count:u64 = 0
     f.contexts[at].storage.for_each { origin,items =>
-        if data.len() < PROFILE_MAX && items != "{}" && tool_mask(items,masks) == items {
+        if data.len() < PROFILE_MAX && items != "{}" && tool_mask(items,masks) == items && tool_mask(origin,masks) == origin {
             if count != 0 { data.push(",") }
             data.push("[${q(origin)},$items]")
             count += 1

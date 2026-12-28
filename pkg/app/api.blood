@@ -122,6 +122,14 @@ pub fn scheme_of(url: str) -> str {
     ""
 }
 
+priv fn url_host_end(t: str) -> u64 {
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c == '/' || c == '?' || c == '#' { return i }
+    }
+    t.len()
+}
+
 /// The URL to load for what a person typed: `https://` in front when there is no scheme, `http://`
 /// for this machine.
 pub fn tidy_url(text: str) -> str fails { ApiError } {
@@ -137,8 +145,7 @@ pub fn tidy_url(text: str) -> str fails { ApiError } {
     }
     if s != "" { fail ApiError { status: 400, code: "bad_url", message: "can't open $s: URLs, only http, https, data and file" } }
     if t.starts_with("//") { return "https:$t" }
-    let host_end = t.len()
-    for i in 0..t.len() { let c = t.byte(i); if c == '/' || c == '?' || c == '#' { host_end = i; break } }
+    let host_end = url_host_end(t)
     let host: str = base.own(t[0..host_end])
     if is_loopback_name(host) || host_only(host) == "0.0.0.0" { "http://$t" } else { "https://$t" }
 }

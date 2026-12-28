@@ -20,13 +20,26 @@ test "Windows suggests only commands it has" {
 }
 
 test "a URL without a command gets the whole command" {
-    let hint = "Did you mean: blood-browser html https://example.com"
+    let hint = "Did you mean: blood-browser html 'https://example.com'"
     assert unknown_command("example.com", false).message == "unknown command: example.com. $hint"
     assert unknown_command("https://example.com", false).message == "unknown command: https://example.com. $hint"
-    assert command_for_url("localhost:3000/a") == "blood-browser html http://localhost:3000/a"
-    assert command_for_url("example.com/index.html") == "blood-browser html https://example.com/index.html"
-    assert command_for_url("https://a.test/?x=1&y=2") == "blood-browser html \"https://a.test/?x=1&y=2\""
+    assert command_for_url("localhost:3000/a") == "blood-browser html 'http://localhost:3000/a'"
+    assert command_for_url("example.com/index.html") == "blood-browser html 'https://example.com/index.html'"
+    assert command_for_url("https://a.test/?x=1&y=2") == "blood-browser html 'https://a.test/?x=1&y=2'"
     for cmd in ["", "html", "page.html", "./page.html", "../a", "/tmp/a.html", "C:\\page.html", "ftp://a.test", "--proxy=a.test", "screenshot."] {
         assert command_for_url(cmd) == ""
     }
+}
+
+test "a localhost query or fragment ends the host" {
+    assert command_for_url("localhost?x=1") == "blood-browser html 'http://localhost?x=1'"
+    assert command_for_url("localhost#section") == "blood-browser html 'http://localhost#section'"
+}
+
+test "a URL hint quotes one literal POSIX shell argument" {
+    assert command_for_url("https://example.com/\u{24}(id)") == "blood-browser html 'https://example.com/\u{24}(id)'"
+    assert command_for_url("https://example.com/`id`") == "blood-browser html 'https://example.com/`id`'"
+    assert command_for_url("https://example.com/O'Brien") == "blood-browser html 'https://example.com/O'\\''Brien'"
+    assert command_for_url("https://example.com/a\"b") == "blood-browser html 'https://example.com/a\"b'"
+    assert command_for_url("https://example.com/a)") == "blood-browser html 'https://example.com/a)'"
 }

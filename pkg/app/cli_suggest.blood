@@ -34,14 +34,14 @@ priv fn command_for_url(cmd: str) -> str {
     if cmd.starts_with("-") { return "" }
     let scheme = scheme_of(cmd)
     if scheme == "" {
-        let host = host_only(cmd[..cmd.find("/") ?? cmd.len()])
+        let host = host_only(cmd[..url_host_end(cmd)])
         let dot = host.find(".") ?? 0
         if !is_loopback_name(host) && (dot == 0 || host.ends_with(".") || host.contains(" ")) { return "" }
         // More likely a local file than a site.
         for end in [".html", ".htm", ".js", ".json"] { if host.ends_with(end) { return "" } }
     } else if !(scheme is "http" | "https" | "file") { return "" }
     let url = tidy_url(cmd) ?? return ""
-    // Shells give these a meaning of their own.
-    for mark in ["?", "&", ";", "(", " "] { if url.contains(mark) { return "blood-browser html \"$url\"" } }
-    "blood-browser html $url"
+    // Close the POSIX single-quoted argument around each escaped apostrophe.
+    let escaped = url.replace("'", "'\\''")
+    "blood-browser html '$escaped'"
 }

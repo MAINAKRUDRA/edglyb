@@ -67,16 +67,31 @@ export function causes(rows) {
 if(process.argv[1]===new URL(import.meta.url).pathname) {
   const a=args(undefined,['causes']);
   if(!a._.length) throw Error('which results?');
-  const run=open(a._);
-  if(a.kind) run.rows=run.rows.filter(r=>r.kind===a.kind);
-  if(a.category) run.rows=run.rows.filter(r=>r.category.startsWith(a.category));
+  function select(run) {
+    if(run.totals) {
+      // Failure-only reports have directory totals and file paths, not per-row categories.
+      if(a.kind) throw Error('--kind requires a report with test kinds');
+      if(!a.category) return run;
+      const dir=a.category.replace(/\/+$/,'');
+      if(!Object.hasOwn(run.totals,dir) || dir==='**All**') throw Error('No totals for directory '+dir);
+      const under=name=>name.startsWith(dir+'/');
+      run.rows=run.rows.filter(r=>under(r.id));
+      run.totals={'**All**':run.totals[dir],...Object.fromEntries(Object.entries(run.totals)
+        .filter(([k])=>k===dir || under(k)))};
+    } else {
+      if(a.kind) run.rows=run.rows.filter(r=>r.kind===a.kind);
+      if(a.category) run.rows=run.rows.filter(r=>r.category.startsWith(a.category));
+    }
+    return run;
+  }
+  const run=select(open(a._));
   if(a.save && run.totals) {const {'**All**':all,...categories}=run.totals; writeJson(a.save,{...run,rows:undefined,totals:undefined,shard:undefined,...all,categories,failures:run.rows});}
   else if(a.save) writeJson(a.save,{...run,rows:undefined,shard:undefined,categories:undefined,total:run.rows.length,passed:n(run.rows,r=>r.pass),results:run.rows});
   console.log(run.suite+' at `'+run.commit+'`'+(run.wpt?', WPT `'+run.wpt.slice(0,10)+'`':'')+'\n');
   if(a.causes) console.log(table(['Cause','Files','Example'],causes(run.rows).slice(0,+(a.top||30)).map(c=>['`'+c.cause.replace(/[|`]/g,' ')+'`',c.files,c.example])));
   else console.log(categories(run));
   if(a.baseline) {
-    const id=r=>r.id+' '+(r.mode||''), before=open([a.baseline]);
+    const id=r=>r.id+' '+(r.mode||''), before=select(open([a.baseline]));
     if(run.totals) {
       const failed=new Map(before.rows.map(r=>[id(r),r])), now=new Set(run.rows.map(id)), fresh=run.rows.filter(r=>!failed.has(id(r)));
       console.log('\nSince the baseline: '+[...failed.keys()].filter(k=>!now.has(k)).length+' failures are gone, '+fresh.length+' are new.');

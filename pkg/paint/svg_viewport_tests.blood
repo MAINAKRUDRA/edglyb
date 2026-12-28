@@ -47,3 +47,36 @@ test "the SVG doctype supplies neither the intrinsic dimensions nor the painting
     assert pixel(bm,59,19) == base.BLACK
     assert pixel(bm,60,19) == base.WHITE
 }
+
+test "inline SVG overflow follows the viewport style without changing the viewBox scale" {
+    for clipped in [false,true] {
+        let pg = page(80.0,40.0)
+        let b = add_box(mut pg,1,"svg",rect(20.0,0.0,40.0,40.0),base.TRANSPARENT)
+        pg.t.boxes[b].kind = .Replaced
+        if clipped {
+            pg.s.pool[b].overflow_x = .Hidden
+            pg.s.pool[b].overflow_y = .Hidden
+        }
+        let n = pg.t.boxes[b].node
+        pg.d.nodes[n.ix].ns = .Svg
+        pg.d.set_attr(n,base.atom.VIEW_BOX,"0 0 20 20")
+        let _ = element(mut pg.d,n,"rect",[("x","-5"),("y","0"),("width","30"),("height","10")])
+        let bm = shot(mut pg)
+        let outside = if clipped { base.WHITE } else { base.BLACK }
+        assert pixel(bm,14,10) == outside && pixel(bm,65,10) == outside
+        assert pixel(bm,30,10) == base.BLACK && pixel(bm,30,25) == base.WHITE
+    }
+}
+
+test "external SVG overflow stays within the replaced image" {
+    let pg = page(80.0,40.0)
+    let b = add_box(mut pg,1,"img",rect(20.0,0.0,40.0,40.0),base.TRANSPARENT)
+    pg.t.boxes[b].kind = .Replaced
+    let d = dom.Document.new()
+    let root = d.root
+    let svg = element(mut d,root,"svg",[("viewBox","0 0 40 40"),("overflow","visible")])
+    let _ = element(mut d,svg,"rect",[("width","60"),("height","20")])
+    let _ = pg.im.add_node(pg.t.boxes[b].node,.Vector(move d))
+    let bm = shot(mut pg)
+    assert pixel(bm,55,10) == base.BLACK && pixel(bm,65,10) == base.WHITE
+}

@@ -236,9 +236,12 @@ priv fn invoke_step(mut rt: js.Runtime, h: Handle, event: js.Value, name: str, p
         } else { cb }
         if !listener.is_nullish() {
             // `window.event` is that of the window the listener comes from.
-            let far = rt.class_of(listener) == js.CLASS_PROXY && is_far(rt, listener)
+            // Follow local binds, but a script proxy belongs to its own window.
+            let source = listener
+            while rt.class_of(source) == js.CLASS_BOUND { source = rt.hidden(source, 0) }
+            let far = rt.class_of(source) == js.CLASS_PROXY && is_far(rt, source)
             let outer: Option<(u32, js.Value)> = .None
-            if !step.shadow { if far { outer = peer_event(mut rt, listener, event) } else { rt.host.events.current = event } }
+            if !step.shadow { if far { outer = peer_event(mut rt, source, event) } else { rt.host.events.current = event } }
             listener_call(mut rt, listener, current, h, event, handler) catch {
                 js.Throw { v } => {
                     if rt.host.slots.event.at[i].trusted { idb_listener_exception(mut rt, step.target) }

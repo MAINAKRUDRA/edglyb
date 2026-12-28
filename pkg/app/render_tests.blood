@@ -652,5 +652,11 @@ test "a soft settle cutoff cannot satisfy an explicit wait or skip requested act
         j.html = .Some("<p>Hi</p><script>function again(){Promise.resolve().then(again)}again()</script>")
         j.actions = [.Click("p")]
         assert render(j).fail is .Timeout
+        j.actions = []
+        j.wait_function = "true"
+        let snapshot = render(j)
+        assert snapshot.ok() && snapshot.notes.contains("page did not settle")
+        j.wait_function = "false"
+        assert render(j).fail is .Timeout
     }
 }

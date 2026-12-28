@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {args, mkdir, pool, readJson, writeJson, run, sha, quantile, fontHash} from '../lab/util.mjs';
 import {visual,textSimilarity} from '../lab/score.mjs';
@@ -47,6 +48,18 @@ async function reference(browser,dir,a) {
     writeJson(dir+'/ref.json',{loaded,settled,text,errors,missing,ms,rss,chrome:browser.version});
   });
 }
+// Reference keys are shared across builds. Only the candidate cache depends on the executable.
+function binaryHash(bin) {
+  const paths=bin.includes('/')?[bin]:(process.env.PATH||'').split(path.delimiter).map(dir=>path.join(dir,bin));
+  for(const file of paths) {
+    try {
+      fs.accessSync(file,fs.constants.X_OK);
+      if(fs.statSync(file).isFile()) return sha(fs.readFileSync(file));
+    } catch { /* An unknown build cannot reuse a prior result. */ }
+  }
+  return null;
+}
+
 async function candidate(bin,dir,entry,refdir,budget) {
   const png=dir+'/got.png';
   fs.rmSync(png,{force:true});
@@ -87,6 +100,7 @@ if(process.argv[1]===new URL(import.meta.url).pathname) {
   // The shared driver controls launch flags (notably LCD rendering).
   const version=[fontHash(),execFileSync(CHROME,['--version'],{encoding:'utf8'}).trim(),
     ...['../lab/cdp.mjs','./chrome.mjs'].map(p=>sha(fs.readFileSync(new URL(p,import.meta.url))))];
+  const binary=opt.refs?null:binaryHash(opt.bin);
   const rows=[], start=performance.now(), browsers=[];
   let made=0;
   const hosts=fs.readdirSync(root+'/pages').filter(id=>(!opt.only||id.includes(opt.only))&&id!==opt.exclude).sort();
@@ -114,8 +128,8 @@ if(process.argv[1]===new URL(import.meta.url).pathname) {
       }
       const dir=mkdir(out+'/'+id);
       let result=opt.reuse&&readJson(dir+'/result.json',null);
-      if(!result||result.key!==key||(result.budget||0)!==budget) {
-        try {result={id,key,budget,...await candidate(opt.bin,dir,entry,refdir,budget)};}
+      if(!result||!binary||result.binary!==binary||result.key!==key||(result.budget||0)!==budget) {
+        try {result={id,key,budget,binary,...await candidate(opt.bin,dir,entry,refdir,budget)};}
         catch(e) {result={id,key,failure:String(e)};}
         writeJson(dir+'/result.json',result);
       }

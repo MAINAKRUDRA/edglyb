@@ -35,6 +35,7 @@ priv fn list_error(text: str) -> str {
 test "URL lists without an address or with a bad one are usage errors" {
     for text in ["", "\u{feff}", "\r\n \n# https://a.test\n"] { assert list_error(text) == "no URLs in --urls-file" }
     assert list_error("# Mail\na.test\nmailto:a@b.test\n") == "--urls-file line 3: can't open mailto: URLs, only http, https, data and file"
+    assert list_error("# Pages\n\ndata:text/plain,first\nhttps://[bad/\n") == "--urls-file line 4: invalid URL"
 }
 
 test "--urls-file adds to the URLs on the command line" {

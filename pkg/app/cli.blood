@@ -141,7 +141,9 @@ priv fn listed_urls(mut urls: Vec<str>, text: str) fails { ApiError } {
         n += 1
         let url = line.trim()
         if url == "" || url.starts_with("#") { continue }
-        urls.push(tidy_url(url) catch { ApiError { message, .. } => fail bad("--urls-file line $n: $message") })
+        let address = tidy_url(url) catch { ApiError { message, .. } => fail bad("--urls-file line $n: $message") }
+        let _ = std.url.parse(address) ?? fail bad("--urls-file line $n: invalid URL")
+        urls.push(move address)
     }
     if urls.len() == before { fail bad("no URLs in --urls-file") }
 }

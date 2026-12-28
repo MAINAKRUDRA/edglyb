@@ -132,3 +132,39 @@ test "markup: SVG playback keeps the same time origin across SVG and window load
     p.wait(.Load, 2000)?
     assert p.evaluate("beforeWindow===0 && paused.animationsPaused() && running===held && atLoad>=held")? == "true"
 }
+
+test "markup: peer imports notify open details in the importing document" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var L=[], d=document.querySelector('iframe').contentDocument;
+        var section=d.createElement('section');
+        section.innerHTML='<details open></details>';
+        var copy=document.importNode(section,true);
+        copy.firstChild.addEventListener('toggle', e=>L.push(e.oldState+e.newState));
+        document.body.append(copy)
+        """)?
+    p.wait_for_function("L.length>0", 1500)?
+    assert p.evaluate("L.join(' ')")? == "\"closedopen\""
+}
+
+test "markup: nested drawings load in closing order across siblings" {
+    let drawings = "<svg><svg onload='L.push(1)'><g><svg onload='L.push(2)'/></g><svg onload='L.push(3)'/></svg><svg onload='L.push(4)'/></svg>"
+    assert heard(drawings, "2 3 1 4 ready window")? == "\"2 3 1 4 ready window\""
+    assert tasks("<div id=d></div><script>d.innerHTML=\"$drawings\";L.push('sync')</script>", 5)? == "\"2 3 1 4 sync\""
+}
+
+test "markup: inspecting template contents leaves details inert until later insertion" {
+    assert tasks("<p><template id=t><details open>x</details></template><script>let f=t.content;f.firstChild.addEventListener('toggle',()=>L.push('open'));addEventListener('load',()=>{L.push('insert');document.body.append(f)})</script>", 2)? == "\"insert open\""
+}
+
+test "markup: an open SVG waits across writes while its closed children load" {
+    let p = input_page("<p>start")?
+    defer p.close()
+    let _ = p.evaluate("var L=[];document.open();document.write('<svg><svg onload=L.push(1)><svg onload=L.push(2)></svg>')")?
+    let _ = script_tasks(mut p)
+    assert p.evaluate("L.join(' ')")? == "\"2\""
+    let _ = p.evaluate("document.write('<svg onload=L.push(3)></svg></svg></svg>');document.close()")?
+    p.wait(.Load, 2000)?
+    assert p.evaluate("L.join(' ')")? == "\"2 3 1\""
+}

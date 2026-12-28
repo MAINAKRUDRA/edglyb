@@ -194,8 +194,11 @@ priv fn notify_details(mut rt: js.Runtime, ix: u32) {
     if changed.is_none() && !fresh { return }
     if ix >= rt.host.doc.nodes.len() { return }
     let node = base.NodeId { ix }
-    // Still in a template that no script has looked into: its handlers don't run.
-    if rt.host.doc.at(node).owner == rt.host.doc.root && !in_window(rt.host, node) { return }
+    // Fragment parsing can put the node in a template after queuing its task.
+    if in_template(rt.host, node) {
+        if fresh { let _ = rt.host.view.scripts.template_details.insert(ix) }
+        return
+    }
     let open = rt.host.doc.has_attr(node, base.atom.OPEN)
     let h = ToggleEvent_new(mut rt, "toggle", ToggleEventInit {
         old_state: if was_open { "open" } else { "closed" }, new_state: if open { "open" } else { "closed" }

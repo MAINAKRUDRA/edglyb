@@ -18,9 +18,9 @@ esac
 case $serve in none|cdp) ;; *) fail 'serve must be none or cdp.' ;; esac
 
 # The installer that came with this action. It checks the processor (AVX2 on x86-64), the system and the SHA-256.
-prefix=$RUNNER_TEMP/blood-browser
+# A folder of its own for every use, so that a second version in the same job leaves the first alone.
+prefix=$(mktemp -d "$RUNNER_TEMP/blood-browser.XXXXXXXX")
 program=$prefix/bin/blood-browser
-mkdir -p "$prefix"
 log=$prefix/install.log
 # With the folder on PATH already, the installer doesn't explain how to add it.
 if PATH="$prefix/bin:$PATH" sh "$(dirname "$0")/../install.sh" install --prefix "$prefix" --version "$version" >"$log" 2>&1; then

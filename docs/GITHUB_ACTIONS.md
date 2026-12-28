@@ -19,6 +19,8 @@ Replace `RELEASE_TAG` with the tag of a [release](https://github.com/context-dot
 | `path` | The full path of the program |
 | `endpoint` | With `serve: cdp`, the server's address, such as `http://127.0.0.1:41873` |
 
+A job can use the action more than once. Every use installs into a folder of its own, and `blood-browser` on PATH is the one installed last.
+
 ## Playwright
 
 This workflow starts the server and runs a script against it. No Chromium is downloaded.
@@ -48,7 +50,9 @@ Save this as `check.mjs` in your repository.
 ```js
 import { chromium } from 'playwright-core';
 
-const browser = await chromium.connectOverCDP(process.env.BROWSER_ENDPOINT);
+const token = process.env.BLOOD_BROWSER_TOKEN;
+const headers = token ? { Authorization: `Bearer ${token}` } : {};
+const browser = await chromium.connectOverCDP(process.env.BROWSER_ENDPOINT, { headers });
 try {
   const page = await browser.newPage();
   await page.setContent(`
@@ -62,7 +66,7 @@ try {
 }
 ```
 
-Expect `Saved`. For Puppeteer, pass the same address as `browserURL` to `puppeteer.connect`.
+Expect `Saved`. For Puppeteer without a token, pass the same address as `browserURL` to `puppeteer.connect`.
 
 The server listens only on `127.0.0.1`, on a free port, and ends with the job. The step waits up to 30 seconds until it answers. If it doesn't, the step fails and shows the server's log. Other programs on the same runner can connect too. On a shared self-hosted runner, set `BLOOD_BROWSER_TOKEN` for the job: the server then [asks for it](../apps/web/content/docs/playwright.mdx), and pages can't reach private addresses, including `localhost`.
 

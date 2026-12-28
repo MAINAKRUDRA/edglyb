@@ -48,6 +48,11 @@ jobs:
           test "$REFUSED" = failure
           if [[ "$RUNNER_OS" == Windows ]]; then test "$UNSERVED" = failure; fi
           if command -v blood-browser; then exit 1; fi
+      - id: older
+        name: Install an older version first
+        uses: ./
+        with:
+          version: v0.1.11
       - id: install
         name: Install only
         uses: ./
@@ -55,11 +60,14 @@ jobs:
         shell: bash
         env:
           PROGRAM: ${{ steps.install.outputs.path }}
+          OLDER: ${{ steps.older.outputs.path }}
           ENDPOINT: ${{ steps.install.outputs.endpoint }}
         run: |
           test -z "$ENDPOINT"
           "$PROGRAM" version
           test "$(blood-browser version)" = "$("$PROGRAM" version)"
+          "$OLDER" version | grep -F 0.1.11
+          test "$("$OLDER" version)" != "$("$PROGRAM" version)"
           blood-browser markdown --html '<h1>Tea</h1>' | grep '# Tea'
       - id: serve
         name: Install and serve
@@ -77,4 +85,22 @@ jobs:
           [[ "$BROWSER_ENDPOINT" == http://127.0.0.1:* ]]
           npm ci --ignore-scripts --no-audit --no-fund
           awk '/^```js$/ { on = 1; next } /^```$/ { on = 0 } on' ../../docs/GITHUB_ACTIONS.md >example.mjs
+          node example.mjs | grep -x Saved
+      - id: guarded
+        name: Install and serve with a token
+        if: runner.os != 'Windows'
+        uses: ./
+        env:
+          BLOOD_BROWSER_TOKEN: only-for-this-test
+        with:
+          serve: cdp
+      - name: Run the same example with the token
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: tests/cdp
+        env:
+          BROWSER_ENDPOINT: ${{ steps.guarded.outputs.endpoint }}
+          BLOOD_BROWSER_TOKEN: only-for-this-test
+        run: |
+          test "$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "$BROWSER_ENDPOINT/json/version")" = 401
           node example.mjs | grep -x Saved

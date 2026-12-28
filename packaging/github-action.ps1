@@ -5,7 +5,8 @@ try {
     $serve = if ($env:INPUT_SERVE) { $env:INPUT_SERVE } else { 'none' }
     if ($serve -cnotin 'none', 'cdp') { throw 'serve must be none or cdp.' }
     if ($serve -ceq 'cdp') { throw 'serve: cdp needs a Linux or macOS runner. The Windows program has no DevTools server.' }
-    $options = @{ InstallDir = Join-Path $env:RUNNER_TEMP 'blood-browser' }
+    # A folder of its own for every use, so that a second version in the same job leaves the first alone.
+    $options = @{ InstallDir = Join-Path $env:RUNNER_TEMP "blood-browser.$([guid]::NewGuid().ToString('N'))" }
     if ($env:INPUT_VERSION -and $env:INPUT_VERSION -cne 'latest') {
         if ($env:INPUT_VERSION -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'version must be latest or a release tag such as v0.1.12.' }
         $options.Version = $env:INPUT_VERSION

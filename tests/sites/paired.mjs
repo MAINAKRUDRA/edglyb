@@ -13,9 +13,10 @@ for(const r of readJson(dir+'/results.json')){
   if(!variants.length)continue;
   if(variants.length!==1)throw Error('Use a clean run directory');
   const v=variants[0],ref=fs.readFileSync(root+'/refs/'+r.id+'-'+r.key+'/ref.png');
-  const alt=visual(ref,fs.readFileSync(png+'.'+v+'.png')).visual;
+  const {visual:alt,size}=visual(ref,fs.readFileSync(png+'.'+v+'.png'));
+  // A change in capture dimensions is not a text rendering difference.
   pairs.push({id:r.id,lcd:v==='lcd'?alt:r.visual,gray:v==='gray'?alt:r.visual,
-    eligible:!r.failure&&!r.soft&&!r.chromeTimeout});
+    eligible:!r.size&&!size&&!r.failure&&!r.soft&&!r.chromeTimeout});
 }
 writeJson(dir+'/pairs.json',pairs);
 for(const [tag,set] of [['all',pairs],['near',pairs.filter(r=>r.gray>=.95&&r.gray<.99)]]){

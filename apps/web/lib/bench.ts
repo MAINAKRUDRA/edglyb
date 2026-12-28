@@ -26,6 +26,11 @@ type Engine = keyof typeof names;
 /** The most processor time the machine may have lost to others: the bench's own limit. */
 const STEAL = 0.01;
 
+function measurement(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('missing measurement');
+  return value;
+}
+
 function median(values: number[]): number {
   if (!values.length || !values.every(Number.isFinite)) throw new Error('missing measurement');
   const sorted = [...values].sort((x, y) => x - y), i = (sorted.length - 1) / 2;
@@ -89,8 +94,8 @@ function demo(dir: string): Group {
     measures: [
       ...task('A crawl of # pages', 'One page at a time. Less is better.', 'ms', 'crawl', link, (r) => r.ms),
       ...task('Memory for the crawl', 'The most the whole process tree used.', 'MiB', 'crawl', link, (r) => r.pssMiB),
-      ...task('Processor time for the crawl', 'Over all cores.', 'ms', 'crawl', link, (r) => r.cpuSec * 1000),
-      ...task('A Puppeteer script, run # times', 'Time for one run: open a shop page and read it.', 'ms', 'automation', shop, (r) => r.duration / r.count),
+      ...task('Processor time for the crawl', 'Over all cores.', 'ms', 'crawl', link, (r) => measurement(r.cpuSec) * 1000),
+      ...task('A Puppeteer script, run # times', 'Time for one run: open a shop page and read it.', 'ms', 'automation', shop, (r) => measurement(r.duration) / measurement(r.count)),
     ],
   };
 }
@@ -110,7 +115,7 @@ function pages(dir: string): Group {
       return { name: names[e], ours: e === 'blood', wait: wait('load'), value: median(mine.map(pick)), ...(failed && { note: `Up to ${failed} of ${mine[0].pages} pages failed in a round` }) };
     })));
   };
-  add('scripts', [['Pages a second', 'The pages’ own scripts run. More is better.', 'pages', (r) => r.pps], ['Processor time for a page', 'Less is better.', 'ms', (r) => r.cpuPerPage * 1000], ['Memory with eight pages at once', 'The most the whole process tree used.', 'MB', (r) => r.peakMB]]);
+  add('scripts', [['Pages a second', 'The pages’ own scripts run. More is better.', 'pages', (r) => r.pps], ['Processor time for a page', 'Less is better.', 'ms', (r) => measurement(r.cpuPerPage) * 1000], ['Memory with eight pages at once', 'The most the whole process tree used.', 'MB', (r) => r.peakMB]]);
   add('noscripts', [['Pages a second without scripts', 'Scripts are off in both browsers.', 'pages', (r) => r.pps]]);
   if (meta.steal.html !== undefined) add('html', [['Pages a second to HTML', 'Both hand over the HTML, scripts run. Another machine of this size, slower at the time.', 'pages', (r) => r.pps]]);
   return {
@@ -178,7 +183,7 @@ function full(dir: string): Group {
     measures: [
       ...task('From start to picture', 'A new process and one small page.', 'ms', cold, (r) => r.ms),
       ...task('Memory', 'The most the whole process tree used for that page.', 'MiB', cold, (r) => r.pssMiB),
-      ...task('Processor time', 'For that page, over all cores.', 'ms', cold, (r) => (r.perPageCpuSec ?? NaN) * 1000),
+      ...task('Processor time', 'For that page, over all cores.', 'ms', cold, (r) => measurement(r.perPageCpuSec) * 1000),
       ...task('A picture, once running', `Median over ${shots.length} test pages.`, 'ms', shots, (r) => r.ms),
     ],
   };

@@ -61,13 +61,17 @@ exec timeout -k 5 {args.timeout} {shlex.join(cmd+['--shard',spec])}'''
     p,n = data['passed'],data['total']
     if type(p) != int or type(n) != int or not 0 <= p <= n:
         raise ValueError('invalid counts')
+    if 'results' in data:
+        rows = data['results']
+        if len(rows) != n or sum(bool(row.get('pass')) for row in rows) != p:
+            raise ValueError(f'{host} shard {spec} counts disagree with results')
     print(f'{spec} {host}: {p}/{n}',file=sys.stderr)
     return data
 
 
 with ThreadPoolExecutor(max_workers=len(hosts)) as pool:
     chunks = list(pool.map(worker, enumerate(hosts,1)))
-if any(len({s.get(k) for s in chunks}) != 1 for k in ('suite','wpt','chrome','fonts','manifest')):
+if any(len({s.get(k) for s in chunks}) != 1 for k in ('suite','wpt','chrome','fonts','manifest','selected')):
     raise ValueError('incompatible machines / corpora')
 rows = [r for s in chunks for r in s.get('results',[])]
 passed = sum(s['passed'] for s in chunks)

@@ -46,3 +46,48 @@ test('service startup failures release the parent exit handler', { skip: process
   await assert.rejects(Service.start('/bin/false', 4), /service stopped/);
   assert.equal(process.listenerCount('exit'), before);
 });
+
+test('service startup deadline kills a silent group but leaves a ready service alone',
+  { skip: process.platform !== 'linux', timeout: 10000 }, async t => {
+    const { setTimeout: sleep } = await import('node:timers/promises');
+    const { once } = await import('node:events');
+    const before = process.listenerCount('exit');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'service-start-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const silent = path.join(dir, 'silent');
+    const ready = path.join(dir, 'ready');
+    fs.writeFileSync(silent, '#!/bin/sh\necho $$ > "$0.pid"\nexec sleep 30\n', {mode: 0o755});
+    fs.writeFileSync(ready, '#!/bin/sh\necho \'{"event":"listening","port":1234}\' >&2\nexec sleep 30\n', {mode: 0o755});
+    const rejected = assert.rejects(Service.start(silent, 4), /said nothing/);
+    const pidFile = silent + '.pid';
+    let pid;
+    for (let i = 0; i < 200 && !pid; i++) {
+      await sleep(10);
+      if (fs.existsSync(pidFile)) pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    }
+    assert.ok(pid > 0);
+    try {
+      t.mock.timers.tick(20001);
+      await rejected;
+      for (let i=0; i<100 && process.listenerCount('exit') !== before; i++) await sleep(10);
+      assert.equal(process.listenerCount('exit'), before);
+      assert.throws(() => process.kill(-pid, 0), {code: 'ESRCH'});
+    } finally {
+      try { process.kill(-pid, 'SIGKILL'); } catch {}
+    }
+    const service = await Service.start(ready, 4);
+    try {
+      t.mock.timers.tick(20001);
+      await sleep(30);
+      assert.equal(service.child.signalCode, null);
+      assert.equal(process.kill(-service.child.pid, 0), true);
+    } finally {
+      if (service.child.exitCode === null && service.child.signalCode === null) {
+        const exited = once(service.child, 'exit');
+        service.stop();
+        await exited;
+      }
+    }
+    assert.equal(process.listenerCount('exit'), before);
+  });

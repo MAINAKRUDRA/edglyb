@@ -81,7 +81,7 @@ Arrows point at what a package may use. Lower ones never know about higher ones.
 |---|---|---|
 | `base` | Ids, geometry, colour, atoms (interned names) | |
 | `dom` | Node arena, tree surgery, attributes, mutation log | `base` |
-| `html` | Encodings, tokenizer, tree builder, serializer | `dom` |
+| `html5` | Encodings, tokenizer, tree builder, serializer | `dom` |
 | `css` | Tokenizer, parser, selectors, media, cascade, computed values | `dom` |
 | `raster` | Paths, fills, strokes, gradients, images, clips, layers, blending | `base` |
 | `fonts` | sfnt, CFF, WOFF, WOFF2, matching, shaping, bidi, line breaks, outlines | `raster` |
@@ -94,7 +94,7 @@ Arrows point at what a package may use. Lower ones never know about higher ones.
 | `app` | CLI, service, workers, DevTools protocol | all |
 
 The interface files are written first and compile already. Read them before writing code against a package:
-`pkg/base/base.blood`, `pkg/dom/dom.blood`, `pkg/html/api.blood`, `pkg/css/computed.blood`, `pkg/raster/types.blood`, `pkg/fonts/types.blood`, `pkg/layout/tree.blood`, `pkg/paint/images.blood`, `pkg/net/protocol.blood`, `pkg/engine/js/ast.blood`, `pkg/engine/js/value.blood`, `pkg/engine/web/host.blood`.
+`pkg/base/base.blood`, `pkg/dom/dom.blood`, `pkg/html5/api.blood`, `pkg/css/computed.blood`, `pkg/raster/types.blood`, `pkg/fonts/types.blood`, `pkg/layout/tree.blood`, `pkg/paint/images.blood`, `pkg/net/protocol.blood`, `pkg/engine/js/ast.blood`, `pkg/engine/js/value.blood`, `pkg/engine/web/host.blood`.
 
 ### Entry points each package provides
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes pkg/html/encoding_tables.blood from the Encoding Standard's machine-readable files.
+"""Writes pkg/html5/encoding_tables.blood from the Encoding Standard's machine-readable files.
 
     python3 tools/gen_encodings.py encodings.json indexes.json
 
@@ -45,6 +45,6 @@ out += ["/// index gb18030 ranges: pointer, code point.", f"const GB_RANGES: [[u
 for i in range(0, len(r), 6):
     out.append("    " + " ".join(f"[{a}, {b}]," for a, b in r[i:i+6]))
 out += ["]"]
-path = os.path.join(os.path.dirname(__file__), "..", "pkg", "html", "encoding_tables.blood")
+path = os.path.join(os.path.dirname(__file__), "..", "pkg", "html5", "encoding_tables.blood")
 open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
 print(len(names), "encodings", len(labels), "labels")

@@ -16,3 +16,51 @@ test "sticky translated inside a padded containing block cannot enter its paddin
     assert rect(t,pin).x == 12.0
     assert rect(t,pin).y == 87.0
 }
+
+/// A table whose header sticks by its cell (0), its first row (1, of a
+/// two-row head) or its row group (2), over twenty 30px body rows.
+priv fn sticky_table(stick:u32) -> (Tree,u32) {
+    let p = page()
+    let root = add(mut p,0,style(.Block))
+    let table = add(mut p,root,style(.Table))
+    let head_style = style(.TableRowGroup)
+    if stick == 2 { head_style.position = .Sticky; head_style.inset[0] = .Len(.Px(0.0)) }
+    let head = add(mut p,table,move head_style)
+    let row_style = style(.TableRow)
+    if stick == 1 { row_style.position = .Sticky; row_style.inset[0] = .Len(.Px(0.0)) }
+    let row = add(mut p,head,move row_style)
+    let cell = style(.TableCell)
+    cell.width = px(100.0)
+    cell.height = px(30.0)
+    if stick == 0 { cell.position = .Sticky; cell.inset[0] = .Len(.Px(0.0)) }
+    let header = add(mut p,row,move cell)
+    if stick == 1 {
+        let second = add(mut p,head,style(.TableRow))
+        let under = style(.TableCell)
+        under.width = px(100.0)
+        under.height = px(30.0)
+        let _ = add(mut p,second,move under)
+    }
+    let body = add(mut p,table,style(.TableRowGroup))
+    for _ in 0..20 {
+        let r = add(mut p,body,style(.TableRow))
+        let c = style(.TableCell)
+        c.width = px(100.0)
+        c.height = px(30.0)
+        let _ = add(mut p,r,move c)
+    }
+    let t = solve(p)
+    (t,if stick == 0 { header } else if stick == 1 { row } else { head })
+}
+
+test "sticky table cell, row and row group hold at the top while the table scrolls" {
+    for stick in 0..3 {
+        let made = sticky_table(stick.to_u32())
+        let t = made.0
+        let node = made.1
+        for y in [0.0f32,30.0,45.0,100.0] {
+            t.scroll_to(0,0.0,y)
+            assert rect(t,node).y == 0.0
+        }
+    }
+}

@@ -341,11 +341,14 @@ test "EventSource reconnects with its last event id when the connection drops" {
     p.host.backlog.push(stream_head(first))
     p.host.backlog.push(.Data { id:first,bytes:std.bytes.of_str("retry: 1\nid: 7\ndata: a\n\n") })
     p.host.backlog.push(.Failed { id:first,kind:.Protocol,message:"the server closed the connection" })
+    p.host.io.tap.mode = .Hold
     p.wait(.Function("log.length===2"),1000)?
-    for _ in 0..50 { if p.host.io.next_id > first.raw { break }; let _ = p.pump(deadline_in(20)) }
-    assert p.host.io.next_id > first.raw
+    for _ in 0..50 { if !p.host.io.tap.held.is_empty() { break }; let _ = p.pump(deadline_in(20)) }
+    assert p.host.io.tap.held.len() == 1
+    // The server is told where to go on from.
+    assert p.host.io.tap.held[0].1.headers.any({ x => x.name == "last-event-id" && x.value == "7" })
     // The second stream sends no id, so the one it reports was kept from the first.
-    let second = net.ReqId { raw:p.host.io.next_id }
+    let second = p.host.io.tap.held[0].0
     p.host.backlog.push(stream_head(second))
     p.host.backlog.push(.Data { id:second,bytes:std.bytes.of_str("data: b\n\n") })
     p.wait(.Function("log.length===3"),1000)?

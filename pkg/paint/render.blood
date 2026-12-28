@@ -94,15 +94,15 @@ priv fn scene_cache_key(tree: layout.Tree, doc: dom.Document, styles: css.Styles
     h = (h ^ tree.republished.to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
     h = (h ^ tree.resumed_boxes.to_u64()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
     h = (h ^ tree.pins.len()).wrapping_mul(0xBF58_476D_1CE4_E5B9)
-    for pin in tree.pins {
-        if pin.box < tree.boxes.len() {
-            let bx: view layout.LBox = tree.boxes[pin.box]
-            h = (h ^ bx.x.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
-            h = (h ^ bx.y.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
-        }
-    }
+    // A new intrinsic image size can move ordinary boxes without changing
+    // the document version, box count or page size. Include pinned boxes here too.
     for i in 0..tree.boxes.len() {
         let bx: view layout.LBox = tree.boxes[i]
+        h = (h ^ bx.origin.to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+        h = (h ^ bx.x.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+        h = (h ^ bx.y.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+        h = (h ^ bx.w.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
+        h = (h ^ bx.h.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)
         if bx.scroll_x != 0.0 || bx.scroll_y != 0.0 {
             h = (h ^ i).wrapping_mul(0x94D0_49BB_1331_11EB)
             h = (h ^ bx.scroll_x.to_bits().to_u64()).wrapping_mul(0x94D0_49BB_1331_11EB)

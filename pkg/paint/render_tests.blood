@@ -476,3 +476,36 @@ test "scene cache key invalidates on viewport, motion, scroll, and awake changes
     let second = render_with(mut cache, pg.t, pg.d, pg.s, mut pg.db, pg.im, o)
     assert second.px == first.px
 }
+
+test "render_with keeps same-page image relayout consistent with fresh paint" {
+    let d = dom.Document.new()
+    let root = d.create_element("html")
+    d.append(d.root, root)
+    let img = d.create_element("img")
+    d.set_attr(img, base.atom.STYLE, "display:block")
+    d.append(root, img)
+    let block = d.create_element("div")
+    d.set_attr(block, base.atom.STYLE, "width:30px;height:30px;background:red")
+    d.append(root, block)
+    let engine = css.Engine.new(css.Media {})
+    let styles = engine.style_all(mut d)
+    let db = fonts.FontDb.new()
+    let sizes: Map<u32, layout.Replaced> = Map.new()
+    let opts = layout.Options { viewport: base.Size { w: 100.0, h: 100.0 } }
+    let o = Options { clip: rect(0.0, 0.0, 100.0, 100.0), backdrop: base.WHITE }
+    let images = Images.new()
+    let cache = Cache.new()
+    sizes.insert(img.ix, layout.Replaced { w: 50.0, h: 10.0, ratio: 5.0 })
+    let a = layout.run(d, styles, mut db, sizes, opts)
+    let before = render_with(mut cache, a, d, styles, mut db, images, o)
+    sizes.insert(img.ix, layout.Replaced { w: 50.0, h: 60.0, ratio: 50.0 / 60.0 })
+    let b = layout.run(d, styles, mut db, sizes, opts)
+    assert a.version == b.version && a.boxes.len() == b.boxes.len()
+    assert a.page.w == b.page.w && a.page.h == b.page.h
+    let after = render_with(mut cache, b, d, styles, mut db, images, o)
+    let fresh = render(b, d, styles, mut db, images, o)
+    let green = (15 * 100 + 10) * 4 + 1
+    assert before.px[green] == 0 && fresh.px[green] == 255
+    assert fresh.px[(65 * 100 + 10) * 4 + 1] == 0
+    assert after.px == fresh.px
+}

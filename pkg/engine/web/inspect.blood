@@ -23,7 +23,8 @@ pub enum ToolEvent {
 }
 
 /// A script for every new document, in the page's world or another by its key.
-pub struct ToolScript { pub inherit: bool = false, pub window: u32 = 0, pub world: str = "", pub source: str }
+/// `always` scripts also run in pages without a DevTools client, such as one-shot jobs.
+pub struct ToolScript { pub inherit: bool = false, pub always: bool = false, pub window: u32 = 0, pub world: str = "", pub source: str }
 
 /// A function that reports its calls, in one world or in all of them.
 pub struct ToolBinding { pub window: u32 = 0, pub name: str, pub world: Option<str> = .None }
@@ -72,6 +73,8 @@ pub linear struct Tools {
     pub recording_coverage: bool = false
     /// Scripts for every new document, before its own.
     pub preload: Vec<ToolScript> = []
+    /// Opt-in job-local storage for named preload worlds, shared by their documents.
+    pub preload_values: Map<str, str> = Map.new()
     /// Names of functions that report their call as `ToolEvent.Binding`.
     pub bindings: Vec<ToolBinding> = []
     pub events: Vec<ToolEvent> = []
@@ -463,20 +466,29 @@ const TOOL_DIALOGS: u32 = 100
 const TOOL_BINDING: u32 = 200
 const TOOL_AVAILABILITY: u32 = 201
 const TOOL_REQUEST_DEVICE: u32 = 202
+const TOOL_PRELOAD_VALUES: u32 = 203
 
 /// A heap was just set up: the console, dialogs, bindings, then the preload scripts.
 priv fn tools_fresh(mut rt: js.Runtime) {
-    if !rt.host.tools.on { return }
-    if rt.host.tools.zone is .Some(z) { rt.date_zone = z.clone() }
-    tools_world(mut rt)
+    let on = rt.host.tools.on
+    if on {
+        if rt.host.tools.zone is .Some(z) { rt.date_zone = z.clone() }
+        tools_world(mut rt)
+    }
     let window = rt.host.window_of(rt.host.at)
     for i in 0..rt.host.tools.preload.len() {
+        if !on && !rt.host.tools.preload[i].always { continue }
         if rt.host.tools.preload[i].window != window || inert_world(rt.host.tools.preload[i]) { continue }
         let source = rt.host.tools.preload[i].source.clone()
         let key = rt.host.tools.preload[i].world.clone()
         let realm = open_world(mut rt, key) ?? continue
         let back = rt.realm
         rt.realm = realm
+        if !key.is_empty() && rt.host.tools.preload_values.contains(key) {
+            let m = rt.add_mod(js.NativeMod { f: tool_call })
+            let store = rt.new_native(m, TOOL_PRELOAD_VALUES, "__bloodPreloadValues", 1)
+            rt.define_global("__bloodPreloadValues", store)
+        }
         let _ = rt.eval_script(source, "") catch { js.Throw { v } => { tools_exception(mut rt, v, false); js.UNDEFINED } }
         rt.realm = back
     }
@@ -568,6 +580,19 @@ priv fn tool_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails {
     if id == TOOL_REQUEST_DEVICE {
         let options = rt.arg(a, 0)
         return request_device(mut rt, options) catch { js.Throw { v } => { let p = rt.new_promise(); rt.reject(p, v); p } }
+    }
+    if id == TOOL_PRELOAD_VALUES {
+        let world = world_key(rt)
+        if world.is_empty() || !rt.host.tools.preload_values.contains(world) { return js.UNDEFINED }
+        if a.argc == 0 {
+            let text = rt.host.tools.preload_values.get_view(world) ?? "{}"
+            return rt.str(text.clone())
+        }
+        if !rt.arg(a, 0).is_string() { fail rt.type_error("Expected serialized preload values") }
+        let text = rt.to_utf8(rt.arg(a, 0))
+        if text.len() > 1048576 { fail rt.type_error("Preload values exceed 1 MiB") }
+        rt.host.tools.preload_values.insert(world, text)
+        return js.UNDEFINED
     }
     if id == TOOL_BINDING {
         let v = rt.hidden(rt.callee(a), 2)

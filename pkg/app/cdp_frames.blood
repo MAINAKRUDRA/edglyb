@@ -283,6 +283,7 @@ priv fn sync_frames(mut c: Cdp, mut p: web.Page) {
                 p.host.enter(p.top)
                 if !gone {
                     let f = i.to_u32()
+                    userscript_drop_document(mut c, mut p, c.frames[i].doc)
                     cancel_frame_request(mut c, mut p, f)
                     for k in 1..c.frames.len() {
                         if c.frames[k].live && c.frames[k].parent == f { drop_frame(mut c, mut p, k.to_u32()) }
@@ -372,6 +373,7 @@ priv fn in_document(d: dom.Document, n: base.NodeId) -> bool { n.is_some() && n.
 /// `inner`: the frame around it goes too.
 priv fn drop_frame(mut c: Cdp, mut p: web.Page, f: u32, inner: bool = false) {
     if !c.frames[f].live { return }
+    if c.frames[f].worker == 0 { userscript_drop_document(mut c, mut p, c.frames[f].doc) }
     cancel_frame_request(mut c, mut p, f)
     if c.frames[f].worker != 0 {
         c.drop_worlds(mut p, f)

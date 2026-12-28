@@ -55,6 +55,32 @@ and JSON-LD, and `extract` with a [selector schema](extract.md) for precise
 fields. A clipped result starts with `nextOffset`; repeat with that byte
 offset and the same inputs. Reads are live, not a frozen snapshot.
 Repeating `evaluate` re-executes the expression, including its side effects.
+`userscripts` keeps Tampermonkey-style scripts in the browser. `add` takes
+the whole `source`, starting with a `// ==UserScript==` block with at
+least one `@match` or `@include`. The script runs at once on matching open
+pages and on every matching page loaded later, at its `@run-at` (default
+`document-idle`). With `@grant none`, or no grant, it shares the page's
+world with only `GM_info` and `GM_addStyle`. Other grants run it in an isolated world. Each capability needs its own
+`@grant`. Legacy and promise names grant the same operation. Supported names include `GM_setValue`, `GM_getValue`,
+`GM_deleteValue`, `GM_listValues`, `GM_getResourceText`,
+`GM_getResourceURL`, `GM_xmlhttpRequest`, `GM_log`, their `GM.*` promise
+forms and `unsafeWindow` (that world's window). Use `@grant none` alone.
+Storage is limited to 1 MiB of JSON per script. Values last for the life of
+the browser and are shared by its tabs. A page sees what was stored before
+it loaded. In one-shot commands, values last only for the current job,
+including navigations. Responses to GM requests are limited to 8 MiB. `GM_xmlhttpRequest` reaches only hosts named by
+`@connect` (`self`, `localhost`, a domain with its subdomains, or `*`),
+skips CORS and still obeys `--allow-origin` and the private network rule.
+GM requests do not follow redirects, so an allowed origin cannot redirect a
+script to an unapproved host. `@require` and `@resource` are fetched once when the script is added, under
+the same rules, with Tampermonkey's `#sha256=` check. Popups get the
+scripts of their opener's browser. `remove` stops a script on pages loaded
+later and drops its values. `--userscript FILE` adds one to every browser
+for the life of the server. `serve --cdp` takes it too. Each browser can have
+up to 32 scripts in total, including startup files. Once a secret is
+used, `add` is refused like `evaluate`. Once the browser accepts a script
+through `add`, secret entry is disabled across its tabs, including while
+dependencies load and after removal. Start a clean session to use a secret.
 `search` navigates to DuckDuckGo by default. Choose a search URL prefix
 ending in the query assignment with `--search-url`. Queries go to that
 provider. The tests use a local search endpoint, not a live provider.

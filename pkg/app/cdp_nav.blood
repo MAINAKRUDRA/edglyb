@@ -144,6 +144,8 @@ priv fn replace_document(mut c: Cdp, mut p: web.Page, url: str, loader: str) {
         publish_storage(mut c, mut p)
         publish_databases(mut c, mut p)
     }
+    // Unload handlers may have started GM requests; cancel them before reuse.
+    userscript_drop_document(mut c, mut p, c.frames[0].doc)
     retire_network(mut c,p,loader)
     put_workers_to_sleep(mut c, mut p)
     let i = c.frames.len()
@@ -560,6 +562,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
                 i -= 1
                 if c.frames[i].live && c.frames[i].parent == frame { drop_frame(mut c, mut p, i.to_u32()) }
             }
+            userscript_drop_document(mut c, mut p, c.frames[frame].doc)
             c.frames[frame].loader = loader
             c.frames[frame].seen = Steps {}
             c.frames[frame].opens = 0

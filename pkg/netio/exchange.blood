@@ -383,11 +383,12 @@ pub fn Io.job_head(mut io: Io, j: u32, status: u16, reason: str, headers: Vec<ne
         if cors_refusal(headers, io.job_origin(ji), io.jobs[ji].req.credentials) is .Some(why) { io.job_fail(j, .Cors, why); return false }
     }
     io.jobs[ji].keep = []
+    let limit = io.job_response_limit(ji)
     if status != 204 && status != 304 && io.jobs[ji].method != "HEAD" && header_get(headers, "content-length") is .Some(n) {
-        if (std.num.parse_u64(n) ?? 0) > io.config.max_body { io.job_fail(j, .TooLarge, "the answer is larger than allowed ($n bytes)"); return false }
+        if (std.num.parse_u64(n) ?? 0) > limit { io.job_fail(j, .TooLarge, "the answer is larger than allowed ($n bytes)"); return false }
     }
     if status != 204 && status != 304 && io.jobs[ji].method != "HEAD" && has_header(headers, "content-encoding") {
-        if move Decoding.from_header(header_all(headers, "content-encoding"), io.config.max_body) is .Some(d) { io.jobs[ji].decoding.push(move d) }
+        if move Decoding.from_header(header_all(headers, "content-encoding"), limit) is .Some(d) { io.jobs[ji].decoding.push(move d) }
     }
     io.jobs[ji].status = status
     io.jobs[ji].phase = .Body
@@ -444,6 +445,11 @@ pub fn Io.emit_head(io: Io, ji: u64, status: u16, reason: str, headers: Vec<net.
     } })
 }
 
+priv fn Io.job_response_limit(io: Io, ji: u64) -> u64 {
+    let limit = io.jobs[ji].req.response_limit
+    if limit == 0 { io.config.max_body } else { std.num.min(limit, io.config.max_body) }
+}
+
 /// Part of the body, still encoded.
 pub fn Io.job_body(mut io: Io, j: u32, bytes: [u8]) needs { std.sys.Net, std.sys.Poll } {
     let ji = j.to_u64()
@@ -451,8 +457,10 @@ pub fn Io.job_body(mut io: Io, j: u32, bytes: [u8]) needs { std.sys.Net, std.sys
     io.job_alive(ji)
     if io.jobs[ji].hollow { return }
     io.jobs[ji].encoded = io.jobs[ji].encoded.saturating_add(bytes.len())
+    if io.jobs[ji].req.response_limit > 0 && io.jobs[ji].encoded > io.job_response_limit(ji) { io.job_fail(j, .TooLarge, "the answer is larger than allowed"); return }
     if io.jobs[ji].decoding.is_empty() {
-        if bytes.len() > io.config.max_body || io.jobs[ji].total > io.config.max_body - bytes.len() { io.job_fail(j, .TooLarge, "the answer is larger than allowed"); return }
+        let limit = io.job_response_limit(ji)
+        if bytes.len() > limit || io.jobs[ji].total > limit - bytes.len() { io.job_fail(j, .TooLarge, "the answer is larger than allowed"); return }
         io.jobs[ji].total += bytes.len()
         io.cache_body(ji, bytes)
         if io.jobs[ji].req.stream {
@@ -474,7 +482,7 @@ priv fn Io.job_decoded(mut io: Io, j: u32, move out: Vec<u8>) -> bool needs { st
     if out.is_empty() { return true }
     let ji = j.to_u64()
     io.jobs[ji].total += out.len()
-    if io.jobs[ji].total > io.config.max_body { io.job_fail(j, .TooLarge, "the answer is larger than allowed"); return false }
+    if io.jobs[ji].total > io.job_response_limit(ji) { io.job_fail(j, .TooLarge, "the answer is larger than allowed"); return false }
     io.cache_body(ji, out)
     if io.jobs[ji].req.stream { io.emit(.Data { id: io.jobs[ji].id, bytes: move out }) }
     else if io.jobs[ji].body.is_empty() { io.jobs[ji].body = move out }

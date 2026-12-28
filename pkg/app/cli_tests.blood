@@ -92,6 +92,8 @@ test "Chrome print-to-pdf flags translate to native PDF defaults" {
     assert translated == ["pdf", "-o", "invoice.pdf", "file:///tmp/invoice.html", "--print-background"]
     let .Some(default_path) = chrome_pdf_args(["--print-to-pdf", "--disable-gpu", "file:///tmp/invoice.html"])? else { assert false; return }
     assert default_path == ["pdf", "-o", "output.pdf", "file:///tmp/invoice.html", "--header-footer", "--print-background"]
+    assert chrome_pdf_args(["--userscript", "a.user.js", "--print-to-pdf=check.pdf", "--no-pdf-header-footer", "--userscript=b.user.js", "https://site.test/"])? == .Some(["pdf", "-o", "check.pdf", "--userscript=a.user.js", "--userscript=b.user.js", "https://site.test/", "--print-background"])
+    assert chrome_pdf_args(["--userscript", "--print-to-pdf", "about:blank"])?.is_none()
     assert chrome_pdf_args(["--headless", "file:///tmp/invoice.html"])?.is_none()
     assert (try chrome_pdf_args(["--print-to-pdf="])).is_err()
     assert chrome_pdf_args(["pdf", "--html", "--print-to-pdf"])?.is_none()

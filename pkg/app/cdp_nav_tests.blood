@@ -48,6 +48,11 @@ test "same-document fragment navigation does not consume a form POST" {
     c.form = .Some(net.Request { url: "http://127.0.0.1:8080/p#result", method: "POST", body: std.bytes.of_str("a=1") })
     let blocked = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/p#result", "", 0, 0)?
     assert blocked == .Some("{\"frameId\":\"target\",\"errorText\":\"net::ERR_ABORTED\"}") && c.nav.is_none()
+
+    // MCP/agent/run tools have no dialog prompt tool, so goto leaves a page with beforeunload.
+    c.tools.seq = 1
+    let allowed = navigate(mut c, mut p, 0, "http://127.0.0.1:8080/next", "", 0, 0)?
+    assert allowed.is_none() && c.nav.is_some()
 }
 
 

@@ -34,6 +34,10 @@ const HANDLER = `onload="this.onload=null;this.rel='stylesheet'"`, LATE = [
 const KINDS = Buffer.from(`<!doctype html><meta charset=windows-1250><script src=/u.js?1 charset=utf-8></script><script src=/u.js?2></script><script src=/u.js?3 charset=nonsense></script>
 <script>new MutationObserver((l) => l.forEach((m) => m.addedNodes.forEach((n) => { if (n.id === 'off') n.type = 'text/later'; }))).observe(document, { childList: true, subtree: true })</script>
 <script id=off>r.push('ran')</script><script>r.push('end')</script>`, 'latin1');
+// Pages that start a download by themselves, or when their link is clicked.
+const THANKS = { script: `<script>location.href='/file'</script>`, refresh: `<meta http-equiv=refresh content='0;url=/file'>`, type: `<script>location='/zip'</script>`,
+  empty: `<script>location='/empty'</script>`, form: `<form method=post action=/file></form><script>document.forms[0].submit()</script>`,
+  link: `<a href=/file>Get it</a>`, away: `<script>location='/dir/page.html'</script>` };
 const server = http.createServer((req, res) => {
   const send = (code, type, body, more = {}) => { res.writeHead(code, { 'content-type': type, ...more }); res.end(body); };
   if (req.url === '/start') send(302, 'text/plain', '', { location: '/dir/page.html' });
@@ -47,6 +51,10 @@ const server = http.createServer((req, res) => {
   else if (req.url === '/hung') send(200, 'text/html', `<!doctype html><script src=/never.js></script><h1>Content</h1><script>document.body.append('ran')</script><p>end</p>`);
   else if (req.url === '/never.js') setTimeout(() => send(200, 'text/javascript', ''), 15000).unref();
   else if (req.url === '/slow.css') setTimeout(() => send(200, 'text/css', 'body{background:rgb(1,2,3)}'), 400);
+  else if (req.url.startsWith('/thanks')) send(200, 'text/html', `<!doctype html><h1>Thank you</h1>${THANKS[req.url.slice(7)]}`);
+  else if (req.url === '/file') send(200, 'application/zip', 'PK', { 'content-disposition': 'attachment; filename=tool.zip' });
+  else if (req.url === '/zip') send(200, 'application/zip', 'PK');
+  else if (req.url === '/empty') { res.writeHead(204); res.end(); }
   else send(404, 'text/plain', 'no');
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -128,6 +136,16 @@ if (process.argv.includes('--js')) {
 check('js: a text page wraps its lines whatever policy came with it', (await run('eval', `${base}/text`, '--script', 'getComputedStyle(document.querySelector("pre")).whiteSpace+(document.documentElement.scrollWidth<=innerWidth)')).out.toString().trim() === '"pre-wraptrue"');
   check('js: the character set of a script, and one that an observer switches off', (await run('eval', `${base}/kinds`, '--script', 'r.join()')).out.toString().trim() === '"1,2,2,end"');
     check('js: when time is up the rest of the document is still read, without its scripts', h.includes('Content') && h.includes('end') && !h.includes('ran'), h);
+  for (const how of ['script', 'refresh', 'type', 'empty', 'form']) {
+    const r = await run('text', `${base}/thanks${how}`);
+    check(`js: a page that starts a download is still read (${how})`, r.code === 0 && r.out.toString().trim() === 'Thank you', r.out + r.err);
+  }
+  const got = await run('eval', `${base}/thankslink`, '--actions', '[{"click":"a"},{"evaluate":"document.title=\'next\'"}]', '--script', 'document.title + document.links.length');
+  check('js: actions go on after a click that downloads', got.code === 0 && got.out.toString().trim() === '"next1"', got.out + got.err);
+  const away = await run('eval', `${base}/thanksaway`, '--script', 'location.pathname + "|" + document.referrer + "|" + history.length');
+  check('js: a page that leaves for another still does', away.out.toString().trim().startsWith(`"/dir/page.html|${base}/thanksaway|`), away.out + away.err);
+  const file = await run('text', `${base}/file`);
+  check('js: asking for a download itself is an error', file.code === 6 && file.err.includes('a download, not a page'), file.out + file.err);
   for (let i = 0; i < LATE.length; i++) {
     const r = await run('eval', `${base}/late${i}`, '--script', 'getComputedStyle(document.body).backgroundColor');
     check(`js: a style applied by its preload's load event, ${i + 1}`, r.out.toString().trim() === '"rgb(1, 2, 3)"', r.out + r.err);

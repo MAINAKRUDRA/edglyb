@@ -81,9 +81,9 @@ priv fn svg_stroke(mut p:Painter,mut db:fonts.FontDb,g:Svg,n:base.NodeId,a:Pen,q
             let .Some(host) = a.host else { return }
             let .Some(back) = invert(host) else { return }
             let .Some(un_pm) = invert(p.m) else { return }
-            raster.outline(q.transformed(back.mul(p.m)),st,scale_of(host)).transformed(un_pm.mul(host))
+            raster.outline(q.transformed(back.mul(p.m)),st,raster.stretch(host)).transformed(un_pm.mul(host))
         } else {
-            raster.outline(q,st,scale_of(p.m))
+            raster.outline(q,st,raster.stretch(p.m))
         }
         if outlined.pts.is_empty() { return }
         let stroke_pen = Pen { rule:.NonZero, fill_alpha:a.stroke_alpha, ..a }

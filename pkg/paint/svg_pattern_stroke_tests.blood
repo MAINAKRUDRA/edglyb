@@ -102,3 +102,26 @@ test "SVG path stroked with pattern respects non-scaling-stroke" {
     // Under scale(4), a non-scaling stroke-width=4 stays ~4px tall instead of ~16px.
     assert green_rows >= 3 && green_rows <= 5
 }
+
+priv fn cubic_stroke(stroke: str) -> raster.Bitmap {
+    let d = dom.Document.new()
+    let html = d.create_element("html")
+    d.append(d.root,html)
+    let svg = element(mut d,html,"svg",[("width","240"),("height","120")])
+    let tile = element(mut d,svg,"pattern",[("id","tile"),("patternUnits","userSpaceOnUse"),("width","12"),("height","120")])
+    let _ = element(mut d,tile,"rect",[("width","12"),("height","120"),("fill","red")])
+    let _ = element(mut d,svg,"path",[("d","M 1 60 C 3 0 9 120 11 60"),("transform","scale(20,1)"),
+        ("fill","none"),("stroke",base.own(stroke)),("stroke-width","2")])
+    let db = fonts.FontDb.new()
+    let e = css.Engine.new(css.Media {})
+    let st = e.style_all(mut d)
+    let tree = layout.run(d,st,mut db,Map.new(),layout.Options { viewport:base.Size { w:240.0,h:120.0 } })
+    render(tree,d,st,mut db,Images.new(),Options { clip:rect(0.0,0.0,240.0,120.0) })
+}
+
+test "SVG patterned cubic matches a solid stroke under uneven scaling" {
+    let solid = cubic_stroke("red")
+    let patterned = cubic_stroke("url(#tile)")
+    assert pixel(solid,120,60) == rgb(255,0,0)
+    assert patterned.px == solid.px
+}

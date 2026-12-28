@@ -63,7 +63,10 @@ exec timeout -k 5 {args.timeout} {shlex.join(cmd+['--shard',spec])}'''
         raise ValueError('invalid counts')
     if 'results' in data:
         rows = data['results']
-        if len(rows) != n or sum(bool(row.get('pass')) for row in rows) != p:
+        if not isinstance(rows, list) or any(
+                not isinstance(row, dict) or type(row.get('pass')) is not bool for row in rows):
+            raise ValueError(f'{host} shard {spec} expected result rows with boolean pass')
+        if len(rows) != n or sum(row['pass'] for row in rows) != p:
             raise ValueError(f'{host} shard {spec} counts disagree with results')
     print(f'{spec} {host}: {p}/{n}',file=sys.stderr)
     return data

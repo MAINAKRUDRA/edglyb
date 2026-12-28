@@ -168,6 +168,8 @@ priv fn lut_from_linear(lut: LinearLut, x: f32) -> f32 {
 
 @inline
 priv fn lut_from_linear_byte(lut: LinearLut, x: f32) -> u32 {
+    if x <= 0.0 { return 0 }
+    if x >= 1.0 { return 255 }
     let bi = std.num.min(255, (x.sqrt() * 255.0).to_u32()).to_u64()
     let k = lut.bucket[bi].to_u64()
     while k < 255 && x >= lut.thresh[k] { k += 1 }
@@ -176,7 +178,21 @@ priv fn lut_from_linear_byte(lut: LinearLut, x: f32) -> u32 {
 }
 
 @inline
+priv fn matrix_cols(m: [f32; 20]) -> u8 {
+    let mask: u8 = 0
+    if m[0] != 0.0 || m[5] != 0.0 || m[10] != 0.0 || m[15] != 0.0 { mask |= 1 }
+    if m[1] != 0.0 || m[6] != 0.0 || m[11] != 0.0 || m[16] != 0.0 { mask |= 2 }
+    if m[2] != 0.0 || m[7] != 0.0 || m[12] != 0.0 || m[17] != 0.0 { mask |= 4 }
+    mask
+}
+
+@inline
 priv fn matrix_pixel_lut(p: u32, m: [f32; 20], lut: LinearLut) -> u32 {
+    matrix_pixel_lut_masked(p, m, lut, matrix_cols(m))
+}
+
+@inline
+priv fn matrix_pixel_lut_masked(p: u32, m: [f32; 20], lut: LinearLut, cols: u8) -> u32 {
     let ai = p >> 24
     let r: f32 = 0.0
     let g: f32 = 0.0
@@ -190,9 +206,9 @@ priv fn matrix_pixel_lut(p: u32, m: [f32; 20], lut: LinearLut) -> u32 {
     } else {
         a = ai.to_f32() / 255.0
         let k = if a > 0.0 { 1.0 / (255.0 * a) } else { 0.0 }
-        r = to_linear((p & 255).to_f32() * k)
-        g = to_linear(((p >> 8) & 255).to_f32() * k)
-        b = to_linear(((p >> 16) & 255).to_f32() * k)
+        if cols & 1 != 0 { r = to_linear((p & 255).to_f32() * k) }
+        if cols & 2 != 0 { g = to_linear(((p >> 8) & 255).to_f32() * k) }
+        if cols & 4 != 0 { b = to_linear(((p >> 16) & 255).to_f32() * k) }
     }
     let x = clamp32(m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4], 0.0, 1.0)
     let y = clamp32(m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9], 0.0, 1.0)
@@ -235,6 +251,7 @@ priv fn color_matrix(mut b: Bitmap, m: [f32; 20], linear: bool) {
     }
     if at + 4 > b.px.len() { return }
     let lut = make_linear_lut()
+    let cols = matrix_cols(m)
     while at + 4 <= b.px.len() {
         let p = std.bytes.load_u32_le(b.px, at)
         if p >> 24 == 0 && skip {
@@ -243,7 +260,7 @@ priv fn color_matrix(mut b: Bitmap, m: [f32; 20], linear: bool) {
             continue
         }
         if p != last {
-            made = matrix_pixel_lut(p, m, lut)
+            made = matrix_pixel_lut_masked(p, m, lut, cols)
             last = p
         }
         std.bytes.store_u32_le_slice(mut b.px, at, made)

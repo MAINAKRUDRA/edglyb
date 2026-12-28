@@ -203,3 +203,15 @@ test "items of a flex box or a grid, and floats, stand apart in text, fields, ta
     assert tables(d, .Some(s), .Json) == r#"[[["Plan","Fee"],["Basic","19\n99"]]]"#
     assert links(d, .Some(s), Options {})[0].text == "Issues 4"
 }
+
+test "flex link separates text from image alt text" {
+    let d = page("<a href='/x' style='display:flex'>19<img alt='99'></a>")
+    let s = styled(mut d, "")
+    assert links(d, .Some(s), Options {})[0].text == "19 99"
+}
+
+test "flex items in a table cell separate text from image alt text" {
+    let d = page("<table><tr><th>Plan<th>Fee<tr><td>Basic<td><div style='display:flex'>19<img alt='99'></div></td></tr></table>")
+    let s = styled(mut d, "")
+    assert tables(d, .Some(s), .Json) == r#"[[["Plan","Fee"],["Basic","19\n99"]]]"#
+}

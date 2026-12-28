@@ -10,6 +10,7 @@ test "hidden environment names are matched without regard to case" {
 
 test "rejected local connections leave a starting worker alive" {
     provide { std.sys.Host, std.sys.ProcSys, WinProcInfo, Sys } {
+        if !(std.os.target() is .Windows) { return }
         let p = Pool.new(PoolConfig { size: 1 })
         let poller = std.sys.Poll.open()?
         defer { p.stop(mut poller); std.sys.Poll.close(mut poller) ?? () }

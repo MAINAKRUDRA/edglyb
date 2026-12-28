@@ -21,6 +21,8 @@ All notable changes to Blood Browser are documented in this file.
 - Sped up `indexOf`, `lastIndexOf` and `includes` on byte arrays.
 - Made depth-tested WebGL draws faster: large triangles are shaded in parallel and
   hidden samples are not shaded, so more of a scene fits the unchanged draw limits.
+- Made indexed WebGL draws faster: a vertex shared by several triangles is usually
+  shaded once instead of once per triangle.
 
 ### Added
 

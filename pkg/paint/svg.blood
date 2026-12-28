@@ -357,6 +357,17 @@ priv fn svg_allowed(d:dom.Document,n:base.NodeId) -> bool {
     false
 }
 
+// Drawing programs can put their own data before the first eligible child.
+// Painting and geometry must select the same branch.
+priv fn svg_switch_child(d: dom.Document, n: base.NodeId) -> base.NodeId {
+    let child = d.at(n).first
+    while child.is_some() {
+        if d.at(child).kind is .Element && svg_allowed(d,child) { return child }
+        child = d.at(child).next
+    }
+    base.NO_NODE
+}
+
 priv fn inherit(g: Svg, n: base.NodeId, old: Pen) -> Pen {
     let d = g.d
     let a = old
@@ -467,16 +478,8 @@ priv fn svg_node(mut p: Painter, mut db: fonts.FontDb, g: Svg, n: base.NodeId, o
     if tag == "svg" || tag == "g" || tag == "a" || tag == "symbol" {
         svg_children(mut p,mut db,g,n,a,depth,mut budget)
     } else if tag == "switch" {
-        // Only the first child meant for a browser like this one. Drawing
-        // programs put their own data in front of it.
-        let child = d.at(n).first
-        while child.is_some() {
-            if d.at(child).kind is .Element && svg_allowed(d,child) {
-                svg_node(mut p,mut db,g,child,a,depth+1,mut budget)
-                break
-            }
-            child = d.at(child).next
-        }
+        let child = svg_switch_child(d,n)
+        if child.is_some() { svg_node(mut p,mut db,g,child,a,depth+1,mut budget) }
     } else if tag == "text" {
         svg_text(mut p,mut db,g,n,a,depth,mut budget)
     } else if tag == "foreignObject" {

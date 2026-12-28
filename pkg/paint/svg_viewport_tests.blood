@@ -100,3 +100,28 @@ test "SVG ink includes a late visible use beyond the hit testing budget" {
     assert c.r >= 120 && c.r <= 135
     assert pixel(bm,40,10) == base.WHITE
 }
+
+test "offscreen SVG switches measure only the selected branch with and without opacity" {
+    for faded in [false,true] {
+        let pg = page(80.0,40.0)
+        let area = rect(-100.0,0.0,20.0,20.0)
+        let b = add_box(mut pg,1,"svg",area,base.TRANSPARENT)
+        pg.t.boxes[b].kind = .Replaced
+        if faded { pg.s.pool[b].opacity = 0.5 }
+        let root = pg.t.boxes[b].node
+        pg.d.nodes[root.ix].ns = .Svg
+        let choice = element(mut pg.d,root,"switch",[("transform","translate(110 0)")])
+        let _ = element(mut pg.d,choice,"rect",[("requiredExtensions","urn:unsupported"),("width","60"),("height","20")])
+        let chosen = element(mut pg.d,choice,"rect",[("width","20"),("height","20")])
+        let _ = element(mut pg.d,choice,"rect",[("width","60"),("height","20")])
+        let places = svg_places(pg.d,pg.s,mut pg.db,root,area)
+        assert places.len() == 1 && places[0].node == chosen
+        let ink = svg_ink(pg.d,pg.s,mut pg.db,root,area)
+        assert ink.x <= 10.0 && ink.right() >= 30.0 && ink.right() < 40.0
+        let bm = shot(mut pg)
+        let c = pixel(bm,20,10)
+        if faded { assert c.r >= 120 && c.r <= 135 }
+        else { assert c == base.BLACK }
+        assert pixel(bm,50,10) == base.WHITE
+    }
+}

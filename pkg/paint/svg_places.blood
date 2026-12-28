@@ -47,7 +47,7 @@ priv fn place_node(g: Svg, mut db: fonts.FontDb, n: base.NodeId, old: Pen, at: b
     budget -= 1
     let d = g.d
     let tag = d.atoms.text(d.nodes[n.ix].name)
-    if tag == "defs" || svg_property(g,n,css.prop.DISPLAY,"display") == "none" { return }
+    if tag == "defs" || svg_property(g,n,css.prop.DISPLAY,"display") == "none" || !svg_allowed(d,n) { return }
     let a = inherit(g,n,old)
     let q = svg_shape(g,n,a.size)
     let m = read_transforms(svg_property(g,n,css.prop.TRANSFORM,"transform")) ?? base.IDENTITY
@@ -73,6 +73,11 @@ priv fn place_node(g: Svg, mut db: fonts.FontDb, n: base.NodeId, old: Pen, at: b
             if d.atoms.text(d.at(child).name) != "symbol" { place_node(g,mut db,child,a,t,depth+1,as_node,mut budget,mut out) }
             child = d.at(child).next
         }
+        return
+    }
+    if tag == "switch" {
+        let child = svg_switch_child(d,n)
+        if child.is_some() { place_node(g,mut db,child,a,t,depth+1,as_node,mut budget,mut out) }
         return
     }
     if tag == "use" {

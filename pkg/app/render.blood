@@ -366,7 +366,7 @@ priv fn net_config(job: Job) -> net.Config fails { web.LoadError } {
         windows_roots: std.os.target() is .Windows
         prefer_markdown: job.what is .Markdown && job.prefer_markdown
         user_agent: job.user_agent.clone(), insecure: job.insecure, allow_private: job.allow_private, allow_file: job.allow_file
-        http2: job.http2, clock_ms: job.clock_ms, no_proxy: job.no_proxy.clone(), host_rules: job.host_rules.clone(), block_hosts: job.block_hosts.clone(), timeout_ms: job.timeout_ms
+        http2: job.http2, clock_ms: job.clock_ms, no_proxy: job.no_proxy.clone(), browser_proxy: job.browser_proxy, host_rules: job.host_rules.clone(), block_hosts: job.block_hosts.clone(), timeout_ms: job.timeout_ms
     }
     if !job.accept_language.is_empty() { c.accept_language = job.accept_language.clone() }
     for i in 0..job.headers.len() {
@@ -391,7 +391,20 @@ priv fn set_proxies(mut c: net.Config, text: str) fails { web.LoadError } {
     c.proxy = .None
     c.secure_proxy = .None
     c.split_proxy = false
-    if !text.contains("=") {
+    // A URL may contain `=` in credentials. Treat it as Chrome's list syntax
+    // only when its first non-empty entry starts with a list scheme.
+    let list = false
+    for part in text.split(";") {
+        let t = part.trim()
+        if t.is_empty() { continue }
+        let cut = t.find("=") catch { std.NotFound { .. } => break }
+        {
+            let key = t[..cut].trim()
+            list = key == "http" || key == "https" || key == "socks" || key == "ftp"
+        }
+        break
+    }
+    if !list {
         let proxy = parse_proxy(text)?
         c.proxy = proxy
         return

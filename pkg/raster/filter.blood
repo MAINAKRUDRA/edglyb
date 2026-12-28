@@ -135,7 +135,10 @@ priv struct LinearLut {
 
 priv fn make_linear_lut() -> LinearLut {
     let to_lin: [f32; 256] = [0.0; 256]
-    for i in 0..256 { to_lin[i] = to_linear(i.to_f32() / 255.0) }
+    // Match matrix_pixel's reciprocal multiply exactly. A steep matrix can
+    // amplify even a single rounding difference before clamping.
+    let k: f32 = 1.0 / 255.0
+    for i in 0..256 { to_lin[i] = to_linear(i.to_f32() * k) }
     let from_lin: [f32; 513] = [0.0; 513]
     for i in 0..513 {
         let t = i.to_f32() / 512.0
@@ -152,15 +155,6 @@ priv fn make_linear_lut() -> LinearLut {
         bucket[bi] = cur.to_u8()
     }
     LinearLut { to_lin, from_lin, thresh, bucket }
-}
-
-@inline
-priv fn lut_to_linear(lut: LinearLut, x: f32) -> f32 {
-    if x <= 0.04045 { return x / 12.92 }
-    let f = clamp32(x, 0.0, 1.0) * 255.0
-    let i = f.to_u64()
-    if i >= 255 { return lut.to_lin[255] }
-    lut.to_lin[i] + (lut.to_lin[i + 1] - lut.to_lin[i]) * (f - i.to_f32())
 }
 
 @inline
@@ -196,9 +190,9 @@ priv fn matrix_pixel_lut(p: u32, m: [f32; 20], lut: LinearLut) -> u32 {
     } else {
         a = ai.to_f32() / 255.0
         let k = if a > 0.0 { 1.0 / (255.0 * a) } else { 0.0 }
-        r = lut_to_linear(lut, (p & 255).to_f32() * k)
-        g = lut_to_linear(lut, ((p >> 8) & 255).to_f32() * k)
-        b = lut_to_linear(lut, ((p >> 16) & 255).to_f32() * k)
+        r = to_linear((p & 255).to_f32() * k)
+        g = to_linear(((p >> 8) & 255).to_f32() * k)
+        b = to_linear(((p >> 16) & 255).to_f32() * k)
     }
     let x = clamp32(m[0] * r + m[1] * g + m[2] * b + m[3] * a + m[4], 0.0, 1.0)
     let y = clamp32(m[5] * r + m[6] * g + m[7] * b + m[8] * a + m[9], 0.0, 1.0)
@@ -219,27 +213,8 @@ priv fn color_matrix(mut b: Bitmap, m: [f32; 20], linear: bool) {
     // Neighbours are often equal.
     let last: u32 = 0
     let made: u32 = 0
-    let known = false
+    let misses: u64 = 0
     let at: u64 = 0
-    if linear && b.px.len() >= 1024 {
-        let lut = make_linear_lut()
-        while at + 4 <= b.px.len() {
-            let p = std.bytes.load_u32_le(b.px, at)
-            if p >> 24 == 0 && skip {
-                std.bytes.store_u32_le_slice(mut b.px, at, 0)
-                at += 4
-                continue
-            }
-            if !known || p != last {
-                made = matrix_pixel_lut(p, m, lut)
-                last = p
-                known = true
-            }
-            std.bytes.store_u32_le_slice(mut b.px, at, made)
-            at += 4
-        }
-        return
-    }
     while at + 4 <= b.px.len() {
         let p = std.bytes.load_u32_le(b.px, at)
         if p >> 24 == 0 && skip {
@@ -247,10 +222,29 @@ priv fn color_matrix(mut b: Bitmap, m: [f32; 20], linear: bool) {
             at += 4
             continue
         }
-        if !known || p != last {
+        if misses == 0 || p != last {
+            // Only pay for the tables after 256 cache misses and with
+            // at least 256 pixels left to amortize construction.
+            if linear && misses == 256 && b.px.len() - at >= 1024 { break }
             made = matrix_pixel(p, m, linear)
             last = p
-            known = true
+            misses += 1
+        }
+        std.bytes.store_u32_le_slice(mut b.px, at, made)
+        at += 4
+    }
+    if at + 4 > b.px.len() { return }
+    let lut = make_linear_lut()
+    while at + 4 <= b.px.len() {
+        let p = std.bytes.load_u32_le(b.px, at)
+        if p >> 24 == 0 && skip {
+            std.bytes.store_u32_le_slice(mut b.px, at, 0)
+            at += 4
+            continue
+        }
+        if p != last {
+            made = matrix_pixel_lut(p, m, lut)
+            last = p
         }
         std.bytes.store_u32_le_slice(mut b.px, at, made)
         at += 4

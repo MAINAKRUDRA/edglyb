@@ -378,7 +378,11 @@ priv fn loaded_by(mut p: Page, until: u64) fails { LoadError } { p.wait_load(unt
 
 /// Go where a script or a refresh sends the page, and wait for that to load. True when it did: waiting starts anew.
 priv fn moved_on(mut p: Page, end: u64, limit: u64, sprint: bool) -> bool fails { LoadError } {
-    if !pending_navigation(mut p) && p.host.view.phase is .Complete { return false }
+    if !pending_navigation(mut p) {
+        if p.host.view.phase is .Complete { return false }
+        // `window.stop()` ends a load for good. There is nothing to wait for, and to start anew would never end.
+        if p.host.view.phase is .Failed { p.check()?; return false }
+    }
     p.host.scheduler.sprint = false
     p.wait_load(end)?
     let t = now()
@@ -568,7 +572,8 @@ pub fn Page.screenshot_clip(mut p:Page,o:ShotOptions) -> base.Rect fails { LoadE
     if target is .Some(n) {
         let b = if n.ix < p.host.view.tree.of_node.len() { p.host.view.tree.of_node[n.ix] } else { layout.NONE }
         if b == layout.NONE { fail LoadError { kind: .NoSuchElement, message: "${o.selector} has no box" } }
-        clip = p.host.view.tree.page_rect(b)
+        // Client bounds include transforms and nested scrolling. Paint takes page coordinates.
+        clip = rect_of_box(p.host, b).offset(p.host.view.scroll.x, p.host.view.scroll.y)
     }
     if !(clip.w > 0.0 && clip.h > 0.0) { fail LoadError { kind: .NoSuchElement, message: "nothing to show: the area is empty" } }
     if !paintable(clip, p.host.o.scale) {

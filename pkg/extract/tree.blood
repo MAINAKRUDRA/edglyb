@@ -258,14 +258,15 @@ priv fn wraps_block(doc: dom.Document, styles: Option<view css.Styles>, n: base.
 /// Only a copy that is actually written can replace `n`. An aria-hidden sibling
 /// is not evidence of a repeat: adjacent painted digits can all be aria-hidden.
 priv fn said_next_to(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId, own: str, tags: [Tag], known: [ClassFlag]) -> bool {
-    let s = own.trim()
-    if s.is_empty() || s.len() > 400 { return false }
+    if own.trim().len() > 400 { return false }
+    // Compare both rendered labels without recursively checking their neighbours.
+    let rendered = visible_text(doc, styles, n, tags, known, false, false, false)
+    let s = rendered.trim()
+    if s.is_empty() { return false }
     for side in [doc.at(n).prev, doc.at(n).next] {
         let at = side
         while at.is_some() && doc.at(at).kind is .Text && doc.at(at).text.trim().is_empty() { at = if side == doc.at(n).prev { doc.at(at).prev } else { doc.at(at).next } }
         if at.is_none() || attr_or(doc, at, base.atom.ARIA_HIDDEN) == "true" { continue }
-        if doc.text_content(at).trim() != s { continue }
-        // Probe without repeat suppression, so checking a neighbour cannot check us again.
         if doc.at(at).kind is .Text | .CData {
             let parent = doc.at(at).parent
             if parent.is_some() && !(shows(doc, styles, parent, tag_of(tags, doc.at(parent)), tags, known, false) is .Yes) { continue }

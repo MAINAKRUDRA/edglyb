@@ -23,3 +23,4 @@ tests/stylespeed/equal text eol=lf
 tests/webgl/conformance text eol=lf
 tests/webgl/gallery text eol=lf
 tools/fleet text eol=lf
+.github/workflows/*.yml text eol=lf

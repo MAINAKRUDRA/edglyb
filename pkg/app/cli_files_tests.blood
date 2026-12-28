@@ -58,6 +58,11 @@ test "option files that can't be used are errors" {
         for _i in 0..1_048_576 { big.push(32) }
         std.sys.Fs.write(path, big)?
         assert option_error("@$path", "") == "--spec: $path is empty"
+        big[0] = 120
+        std.sys.Fs.write(path, big)?
+        let stdin = ""
+        let text = option_text("script", "@$path", mut stdin)?
+        assert text.len() == 1_048_576 && text.starts_with("x")
         big.push(32)
         std.sys.Fs.write(path, big)?
         assert option_error("@$path", "") == "--spec: $path is over 1 MiB"

@@ -40,7 +40,24 @@ def cli(*cmd, expect=0, stdin=None):
     return p.stdout
 
 
+def check_option_limit():
+    # Keep a reader on the same Linux pipe to count bytes left after
+    # the one-byte overflow probe, through both CLI input paths.
+    for source in ("@-", "@/dev/stdin"):
+        with subprocess.Popen([binary, "eval", "--html", "x", "--script", source],
+                              stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as proc:
+            with open(f"/proc/self/fd/{proc.stdin.fileno()}", "rb") as remaining:
+                try:
+                    _, err = proc.communicate(b"x" * (1 << 20) + b"!tail", timeout=8)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    raise
+                assert proc.returncode == 2 and b"is over 1 MiB" in err, (source, err)
+                assert remaining.read() == b"tail", source
+
+
 def check_cli(tmp):
+    check_option_limit()
     assert cli("version") == cli("--version")
     assert b"memory" in cli("doctor")
     assert b"--viewport" in cli("help") == cli("--help")

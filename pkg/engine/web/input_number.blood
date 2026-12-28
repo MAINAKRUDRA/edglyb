@@ -53,6 +53,17 @@ priv fn number_typed(h: Host, n: base.NodeId) -> str {
     h.html_api.data[i.to_owned()].typed.clone()
 }
 
+/// The `type` of `n` was written, by any way there is. An input that is no number field any more forgets the
+/// text that wasn't its value.
+priv fn number_type_changed(mut h: Host, n: base.NodeId) {
+    if !h.doc.is_element(n, base.atom.INPUT) || input_type(h.doc, n) == "number" { return }
+    let .Some(i) = h.html_api.fields.lookup(html_key(h, n)) else { return }
+    if h.html_api.data[i].typed == "" { return }
+    h.html_api.data[i].bad_input = false
+    h.html_api.data[i].typed = ""
+    h.doc.note_state(n)
+}
+
 /// What of `data` goes into `n` over its selection: everything, but in a number field.
 priv fn number_data(mut rt: js.Runtime, n: base.NodeId, data: Option<str>) -> Option<str> {
     let .Some(piece) = data else { return .None }

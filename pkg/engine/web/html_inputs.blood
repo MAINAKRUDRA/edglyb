@@ -212,8 +212,6 @@ pub fn HTMLInputElement_set_type(mut rt: js.Runtime, this: base.NodeId, value: s
     if t == before { return }
     if before == "file" { clear_files(mut rt, this) }
     let i = field_ix(mut rt.host, this)
-    rt.host.html_api.data[i].bad_input = false
-    rt.host.html_api.data[i].typed = ""
     if input_default_mode(t) || input_default_mode(before) || t == "file" {
         rt.host.html_api.data[i].dirty = false
         if input_default_mode(t) && !input_default_mode(before) && old != "" {

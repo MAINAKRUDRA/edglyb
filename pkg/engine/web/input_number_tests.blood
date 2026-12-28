@@ -49,6 +49,31 @@ test "number field: the text stays while the value is no number" {
     check_html(mut rt, "run('-'); x.type='text'; x.value==='' && !x.validity.badInput")?
 }
 
+test "number field: another type forgets the typed text, however it is set" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f><input id=x name=n type=number step=any></form>")
+    check_html(mut rt, """
+    var put=s=>document.execCommand('insertText',false,s);
+    var now=()=>x.value+'|'+x.validity.badInput+'|'+new FormData(f).get('n');
+    var shown=()=>{x.select();return getSelection().toString()};
+    var start=()=>{x.value='';put('1');put('e');return now()==='|true|'};
+    var away=fn=>{var a=start();fn();var b=now();x.setAttribute('type','number');var c=now();put('4');return a&&[b,c,now(),shown()].join()==='|false|,|false|,4|false|4,4'};
+    var same=fn=>{var a=start();fn();var b=now();put('4');return a&&[b,now(),shown()].join()==='|true|,1e4|false|1e4,1e4'};
+    x.focus(); document.activeElement===x
+    """)?
+    check_html(mut rt, "away(()=>x.setAttribute('type','text'))")?
+    check_html(mut rt, "away(()=>x.removeAttribute('type'))")?
+    check_html(mut rt, "away(()=>x.toggleAttribute('type'))")?
+    check_html(mut rt, "away(()=>x.setAttributeNS(null,'type','text'))")?
+    check_html(mut rt, "away(()=>{x.getAttributeNode('type').value='text'})")?
+    check_html(mut rt, "away(()=>{var a=document.createAttribute('type');a.value='text';x.setAttributeNode(a)})")?
+    check_html(mut rt, "away(()=>{x.type='text'})")?
+    check_html(mut rt, "away(()=>x.setAttribute('type','hidden'))")?
+    check_html(mut rt, "same(()=>x.setAttribute('type','number')) && same(()=>x.setAttribute('type','NUMBER'))")?
+    check_html(mut rt, "same(()=>{x.type='number'}) && same(()=>x.setAttributeNS('urn:x','type','text'))")?
+}
+
 test "number field: input events see the value after each edit" {
     let rt = js.Runtime.new()?
     defer rt.close()

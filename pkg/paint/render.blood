@@ -17,18 +17,26 @@ pub struct Cache {
     /// The document and style pass `cached_scene` was built from.
     priv scene_doc: u32 = 0
     priv scene_pass: u64 = 0
+    /// Only callers that invalidate via `scene_for` / `forget_scene` opt into Scene reuse.
+    priv scene_armed: bool = false
 }
 
 pub fn Cache.new() -> Cache { Cache { glyphs: new_glyphs(), decoded: Map.new() } }
 
 /// Layout can change without a new document version, as when an image or font arrives.
-pub fn Cache.forget_scene(mut c: Cache) { c.cached_scene = .None }
+pub fn Cache.forget_scene(mut c: Cache) {
+    c.cached_scene = .None
+    c.scene_armed = false
+}
 
 /// Documents share a cache, and animations restyle without a new version.
+/// Opts `c` into Scene reuse; direct `render_with` callers without layout/style
+/// invalidation leave the cache unarmed and rebuild the Scene on each call.
 pub fn Cache.scene_for(mut c: Cache, doc: u32, style_pass: u64) {
-    if c.scene_doc != doc || c.scene_pass != style_pass { c.forget_scene() }
+    if c.scene_doc != doc || c.scene_pass != style_pass { c.cached_scene = .None }
     c.scene_doc = doc
     c.scene_pass = style_pass
+    c.scene_armed = true
 }
 
 @derive(Copy)
@@ -132,7 +140,7 @@ pub fn render_jobs(mut cache:Cache,tree:layout.Tree,doc:dom.Document,styles:css.
         raster.Canvas.over(raster.Bitmap { w, h, px: Vec.filled(w.to_u64() * h.to_u64() * 4, 255) })
     } else { raster.Canvas.new(w, h) }
     canvas.bound_work()
-    let key = scene_cache_key(tree, doc, styles)
+    let key = if cache.scene_armed { scene_cache_key(tree, doc, styles) } else { 0 }
     let scene = if key != 0 && key == cache.scene_key && cache.cached_scene.is_some() {
         match std.mem.replace(mut cache.cached_scene, .None) {
             .Some(sc) => move sc

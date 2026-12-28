@@ -710,8 +710,13 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value)
             p.load_cookies(cookies_of(j_at(v, "list")))
         }
         "database" => {
+            // Local connections restored from this delivery share a starting
+            // point. It is not a continuation of any earlier local writer.
             p.host.tools.database_revision += 1
-            let _ = web.replace_image(mut p.host.tools.databases, database_image(v))
+            let item = database_image(v)
+            item.chain = p.host.tools.database_revision
+            item.revision = item.chain
+            let _ = web.replace_image(mut p.host.tools.databases, move item)
         }
         "permissions" => load_grants(mut p, v)
         "storage" => load_storage(mut p, j_str(v, "origin"), j_at(v, "items"))

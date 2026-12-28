@@ -6,6 +6,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Reduced script memory use by allocating property-key and top-level name
+  caches only when needed. Module key tables remain available during linking.
 - Made reading and iterating `classList` faster by reusing the element's class tokens.
 - Updated the website header and Context.dev links, including a GitHub link and
   a link-preview image.
@@ -22,6 +24,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Added
 
+- `--urls-file` for page commands reads URLs from a text file, one per line, or
+  from standard input with `-`.
 - GitHub community files: issue forms for bugs, features, and site
   compatibility; a Contributor Covenant Code of Conduct; CODEOWNERS;
   Dependabot configuration; and CI checks for repository metadata and the web
@@ -29,6 +33,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- The `fill` tool sets date, time, month, week, range and color inputs, and fails
+  without touching the field when a control can't hold the value.
 - A page that starts a download, or whose link to one is clicked, stays open and
   can be read, instead of failing the job with "a download, not a page".
 

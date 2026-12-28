@@ -31,6 +31,8 @@ await exclusive('test262',async()=>{
 });
 
 // Exit 1 only says that some tests failed. A missing or partial report is a failed run.
+// Exit 1 can also be a Python exception before the runner writes anything.
+fs.rmSync(raw,{force:true});
 const r=await python(['tests/test262/run.py','--no-build','--full','--shard',(+m[1]-1)+'/'+m[2],'--jobs',String(a.jobs||cores),'--report',raw,...a._],+(a.limit||3600)*1000);
 if(r.timedOut || ![0,1].includes(r.code) || !fs.existsSync(raw)) throw Error('run.py ended with '+(r.timedOut?'a timeout':r.code)+': '+r.stderr.slice(-1500));
 const {pin,directories,failures}=readJson(raw), all=directories['.'], n=(d,k)=>d[k]||0;

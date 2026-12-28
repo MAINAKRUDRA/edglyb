@@ -3,9 +3,14 @@ import json, os, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 bin=str(Path(sys.argv[1]).resolve())
+release=threading.Event()
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def do_GET(self):
+        if self.path=='/hang':
+            release.wait(10)
+            self.send_response(204);self.end_headers()
+            return
         self.send_response(200);self.send_header('Content-Type','text/html');self.end_headers()
         if self.path=='/editor':
             self.wfile.write(b'''<title>Editor</title><h1>Editor</h1><button id="b">Edit</button>
@@ -13,6 +18,9 @@ class Fixture(BaseHTTPRequestHandler):
             return
         if self.path=='/next':
             self.wfile.write(b'<title>Next</title><h1>Next</h1>')
+            return
+        if self.path=='/slow':
+            self.wfile.write(b'<title>Fast DOM</title><h1>Ready</h1><img src="/hang">')
             return
         self.wfile.write(b'''<title>Shop</title><h1>Mint</h1><input id="q">
           <button onclick="document.querySelector('h1').textContent=document.getElementById('q').value">Change</button>
@@ -45,6 +53,11 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(('127.0.0.1',0),Fix
           const heading=await page.extract({name:"h1"});
           return [nav.includes("Navigated"),heading.name];''')
         assert json.loads(leave.stdout)==[True,'Next'],leave.stdout
+        slow=run('''await page.goto("__url__/slow",{waitUntil:"domcontentloaded",timeoutMs:4000});
+          const heading=await page.extract({name:"h1"});
+          return heading.name;''')
+        assert slow.stdout.strip()=='Ready',slow.stdout
+        run('await page.goto({url:"__url__/slow",waitUntil:"bogus"});',ok=False)
         assert 'step' in run('await page.click("button");',ok=False).stderr
         run('await page.screenshot("../escape.png");',ok=False)
         run('return require("fs");',ok=False)
@@ -52,6 +65,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(('127.0.0.1',0),Fix
         run('await new Promise(()=>{});',ok=False)
         run('bad + ;',ok=False)
         run('while(true){}',ok=False)
-        print('script API, trace, screenshot, restrictions and failures passed')
+        print('script API, trace, screenshot, waitUntil, restrictions and failures passed')
     finally:
+        release.set()
         server.shutdown();th.join()

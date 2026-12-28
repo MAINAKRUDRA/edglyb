@@ -100,14 +100,25 @@ priv fn tool_short(text:str,n:u64) -> str {
     "${text[..text.floor_char_boundary(n)]}…"
 }
 
+priv fn tool_navigation_done(c:Cdp) -> bool {
+    let wait = if c.tools.name == "goto" { j_str(j_at(c.tools.message,"args"),"waitUntil") } else { "" }
+    match wait {
+        "domcontentloaded" => c.frames[0].seen.dom || !c.frames[0].loading
+        "networkidle2" => c.frames[0].seen.almost
+        "networkidle0" => c.frames[0].seen.idle
+        _ => !c.frames[0].loading
+    }
+}
+
 priv fn tool_step(mut c:Cdp,mut p:web.Page) -> Option<ToolResult> needs { std.tasks.Tasks } fails { DriverError } {
     let name = c.tools.name.clone()
     if c.tools.navigation_error != "" {
         return .Some(tool_bad("Navigation failed: ${c.tools.navigation_error}. Check the URL, server and network policy."))
     }
     if c.tools.acted {
-        if c.nav.is_some() || c.frames[0].loading || !c.downloads.is_empty() { return .None }
+        if c.nav.is_some() || !c.downloads.is_empty() { return .None }
         if c.tools.file { return .Some(ToolResult { text:"Download requested. Check the configured download folder." }) }
+        if !tool_navigation_done(c) { return .None }
         return .Some(ToolResult { text:tool_summary(c,p) })
     }
     let args = j_at(c.tools.message,"args")

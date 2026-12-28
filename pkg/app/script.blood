@@ -22,7 +22,7 @@ priv const SCRIPT_BRIDGE:str = """
       else if(name==='scroll' && typeof x==='number') args={y:x};
       else if(typeof x==='string') {
         if(name==='screenshot') { image=x; args={}; }
-        else if(name==='goto') args={url:x};
+        else if(name==='goto') args=(y&&typeof y==='object')?Object.assign({},y,{url:x}):{url:x};
         else if(name==='search') args={query:x};
         else if(name==='evaluate') args={expression:x};
         else if(name==='press') args={key:x};

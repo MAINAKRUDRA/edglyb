@@ -14,6 +14,17 @@ test "front matter leaves out what the page lacks" {
     }
 }
 
+test "front matter is the same without reading JSON-LD and microdata items" {
+    let d = page(r#"<title>Soup</title><script type="application/ld+json">{"name":"Stew","author":"Ann"}</script><p id=more itemprop=extra>Salt</p><article itemscope itemref=more><h1 itemprop=name>Broth</h1><meta itemprop=author content=Sam><meta itemprop=datePublished content=2026-01-02><time itemprop=dateModified datetime=2026-02-03>Feb</time></article>"#)
+    let all = read_meta(d, d.root, true)
+    assert all.json_ld.len() == 1 && all.microdata.len() == 1
+    let few = read_meta(d, d.root, false)
+    assert few.json_ld.is_empty() && few.microdata.is_empty()
+    let out = with_front_matter(d, "")
+    assert out == front_matter(all, d.url)
+    assert out == "---\ntitle: \"Soup\"\nsource: \"https://example.org/a/\"\nauthor: \"Sam\"\npublished: \"2026-01-02\"\nmodified: \"2026-02-03\"\n---\n"
+}
+
 test "a page can't pass its own Markdown off as front matter" {
     let d = page("<p>Hi</p>")
     d.url = "about:blank"

@@ -4,7 +4,7 @@ namespace extract
 
 /// `markdown` with the front matter of the whole document before it.
 pub fn with_front_matter(d: dom.Document, markdown: str) -> str {
-    let out = front_matter(read_meta(d, d.root), d.url)
+    let out = front_matter(read_meta(d, d.root, false), d.url)
     if !markdown.is_empty() { out.push("\n"); out.push(markdown) }
     out
 }

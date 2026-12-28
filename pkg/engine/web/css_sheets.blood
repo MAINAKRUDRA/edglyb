@@ -269,12 +269,16 @@ priv fn in_other_document(d: dom.Document, n: base.NodeId) -> bool {
     root != d.root && d.at(root).kind is .Document
 }
 
+priv fn aside_css_type(d: dom.Document, n: base.NodeId) -> bool {
+    let kind = attr_or_empty(d, n, base.atom.TYPE)
+    kind.is_empty() || std.text.eq_ignore_ascii_case(kind, "text/css")
+}
+
 /// The sheet of a `<style>` in a document that a script made, as `createHTMLDocument` does. It can be read and changed,
 /// though it styles nothing. `NO_SLOT` for other elements.
 priv fn aside_sheet(mut h: Host, n: base.NodeId) -> u32 {
     if h.doc.at(n).name != base.atom.STYLE || !(h.doc.at(n).ns is .Html | .Svg) || !in_other_document(h.doc, n) { return NO_SLOT }
-    let kind = attr_or_empty(h.doc, n, base.atom.TYPE)
-    if !kind.is_empty() && !std.text.eq_ignore_ascii_case(kind, "text/css") { return NO_SLOT }
+    if !aside_css_type(h.doc, n) { return NO_SLOT }
     let text = h.doc.text_content(n)
     let key = (h.at, n.ix)
     if h.cssom.aside.lookup(key) is .Some(id) { if h.cssom.sheets[id].text == text { return id } }

@@ -20,3 +20,28 @@ test "such a sheet goes with its element or text, and styles nothing" {
     assert aside("const d=make(),s=style(d,'p{color:rgb(9,9,9)}');d.head.append(s);s.sheet.insertRule('p{color:rgb(8,8,8)}');const a=getComputedStyle(p).color;s.sheet.deleteRule(0);document.head.append(s);return [a,getComputedStyle(p).color,document.styleSheets.length].join('|')")? ==
         "\"rgb(0, 0, 0)|rgb(9, 9, 9)|2\""
 }
+
+test "removing a windowless style discards its CSSOM edits" {
+    assert aside("const d=make(),s=style(d,'a{}');d.head.append(s);const x=s.sheet;x.insertRule('b{}');s.remove();d.head.append(s);return [x.ownerNode===null,s.sheet!==x,s.sheet.cssRules.length,d.styleSheets[0]===s.sheet].join()")? ==
+        "\"true,true,1,true\""
+}
+
+test "removing an ancestor detaches only its windowless sheets" {
+    assert aside("const d=make(),p=d.createElement('div'),s=style(d),t=style(d);d.head.append(t);d.body.append(p);p.append(s);const x=s.sheet,y=t.sheet;x.insertRule('b{}');p.remove();d.body.append(p);return [x.ownerNode===null,s.sheet!==x,s.sheet.cssRules.length,t.sheet===y].join()")? ==
+        "\"true,true,0,true\""
+}
+
+test "windowless style media changes update the existing sheet" {
+    assert aside("const d=make(),s=style(d);d.head.append(s);const x=s.sheet,m=x.media;x.insertRule('a{}');const r=x.cssRules[0];s.media='print';const a=m.mediaText;s.setAttribute('media','screen');const b=x.media.mediaText;s.removeAttribute('media');return [a,b,m.mediaText,s.sheet===x,x.cssRules[0]===r].join()")? ==
+        "\"print,screen,,true,true\""
+}
+
+test "windowless style text edits release the owner before the next sheet read" {
+    assert aside("const d=make(),s=style(d,'a{}');d.head.append(s);const x=s.sheet;x.insertRule('b{}');s.textContent='i{}';const gone=x.ownerNode===null;s.firstChild.data='a{}';return [gone,s.sheet!==x,s.sheet.cssRules.length,s.sheet.ownerNode===s].join()")? ==
+        "\"true,true,1,true\""
+}
+
+test "a non CSS type detaches the windowless sheet even across a type toggle" {
+    assert aside("const d=make(),s=style(d);d.head.append(s);const x=s.sheet;x.insertRule('b{}');s.type='text/plain';const gone=x.ownerNode===null,empty=s.sheet===null;s.type='text/css';return [gone,empty,s.sheet!==x,s.sheet.cssRules.length].join()")? ==
+        "\"true,true,true,0\""
+}

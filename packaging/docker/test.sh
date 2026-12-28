@@ -32,12 +32,14 @@ check 'fonts and CA roots (doctor)' sh -c "docker run --rm $platform $image doct
 check 'mcp over stdin and stdout' node "$here/glibc/mcp-check.mjs" docker run --rm -i $platform "$image" mcp
 check 'read-only root, no capabilities (as compose.yaml)' sh -c "docker run --rm $platform --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true $image html example.com | grep -q 'Example Domain'"
 
-# Without a token the container makes one up and says so; nothing answers without it.
+# Without a token the container makes one up and writes it to a file, not the log; nothing answers without it.
 docker run -d --name "$name-open" $platform -p 127.0.0.1::9222 "$image" >/dev/null
 port=$(docker port "$name-open" 9222/tcp | head -1 | sed 's/.*://')
 sleep 2
-token=$(docker logs "$name-open" 2>&1 | sed -n 's/^No BLOOD_BROWSER_TOKEN given. Token for this run: //p')
-check 'no token given: one is made up and printed' test -n "$token"
+token=$(docker exec "$name-open" cat /tmp/blood-browser-token 2>/dev/null || :)
+check 'no token given: one is made up and written to a file' test -n "$token"
+check 'the made-up token is not in the log' sh -c "! docker logs $name-open 2>&1 | grep -qF '$token'"
+check 'the token file is readable only by its owner' sh -c "test \"\$(docker exec $name-open stat -c %a /tmp/blood-browser-token)\" = 600"
 check 'CDP refuses a request without the token' sh -c "! curl -fsS http://127.0.0.1:$port/json/version"
 check 'CDP answers with the made-up token' curl -fsS -H "Authorization: Bearer $token" "http://127.0.0.1:$port/json/version"
 

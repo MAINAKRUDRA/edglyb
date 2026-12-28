@@ -8,7 +8,9 @@ test('closing the scorer settles active, queued and subsequent requests', {timeo
   const png = encode({w:1, h:1, data:Buffer.alloc(4)});
   const failed = [scorer.visual(png, png), scorer.difference(png, png)]
     .map(request => assert.rejects(request, /scorer closed/));
-  await scorer.close();
+  const closing = scorer.close();
+  assert.strictEqual(scorer.close(), closing);
+  await closing;
   let timer;
   try {
     await Promise.race([Promise.all(failed), new Promise((_, reject) => {

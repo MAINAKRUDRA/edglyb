@@ -35,6 +35,7 @@ import pytest
 
 journal = Path(env['JOURNAL'])
 start = {}
+failed = set()
 
 
 def record(node, status, error=''):
@@ -59,11 +60,17 @@ def pytest_collection_modifyitems(config, items):
 
 
 def pytest_runtest_logstart(nodeid, location):
+    failed.discard(nodeid)
     start[nodeid] = time.monotonic()
     record(nodeid, 'running')
 
 
 def pytest_runtest_logreport(report):
+    # The journal keeps the last verdict. A skipped finalizer cannot undo a failure.
+    if report.failed:
+        failed.add(report.nodeid)
+    elif report.nodeid in failed:
+        return
     if report.failed or report.skipped or report.when == 'call':
         status = report.outcome
         if report.failed and 'Timeout' in report.longreprtext:

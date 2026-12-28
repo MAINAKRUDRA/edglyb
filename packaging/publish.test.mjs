@@ -53,8 +53,11 @@ test('stamp the CLI, package and embedded MCP version in a disposable checkout',
   assert.ok(read('package').includes('version: "1.20.34"'));
   const info = read('mcp').match(/^priv const MCP_INFO: str = (.+)$/m)[1];
   assert.deepEqual(JSON.parse(JSON.parse(info)), { name: 'blood-browser', version: '1.20.34' });
+  const main = read('main'), pkg = read('package');
   writeFileSync('pkg/app/mcp.blood', '');
   assert.throws(() => stamp('1.20.35'), /Missing/);
+  assert.equal(read('main'), main);
+  assert.equal(read('package'), pkg);
 });
 
 test('stop on partial failure, resume in platform-first order, and never overwrite a version', async t => {
@@ -214,5 +217,24 @@ test('pack.mjs rejects empty, truncated and unreadable programs with its own mes
     assert.match(result.stderr, message);
     assert.match(result.stderr, /^pack\.mjs: /);
     assert.doesNotMatch(result.stderr, /RangeError|ERR_BUFFER|ERR_OUT_OF_RANGE|pack\.mjs:\d+/);
+  }
+});
+
+test('Publish workflow gates on the durable completed-publication ref and supports scheduled and manual callers', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/publish.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /schedule:\n    - cron: '0 2 \* \* \*'/);
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.doesNotMatch(workflow, /\n  push:/);
+  assert.match(workflow, /commits\/\$GITHUB_SHA\/status/);
+  assert.match(workflow, /statuses\/\$GITHUB_SHA/);
+  assert.match(workflow, /needs\.npm\.result == 'success'[\s\S]*needs\.docker\.result == 'success'[\s\S]*needs\.mcp\.result == 'success'/);
+  for (const file of ['docker.yml', 'mcp-registry.yml']) {
+    const child = readFileSync(new URL('../.github/workflows/' + file, import.meta.url), 'utf8');
+    assert.match(child, /github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'/);
+    if (file === 'docker.yml') {
+      assert.match(child, /inputs\.publish/);
+      assert.match(workflow, /publish: true/);
+      assert.match(child, /\(github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'\)/);
+    }
   }
 });

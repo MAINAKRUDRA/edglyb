@@ -347,6 +347,8 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
         id: j_str(open, "id"), ctx: j_str(open, "context"), config: config.clone(), objects: Map.new(), functions: Map.new()
         net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }, trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: seed, first_url: j_str(open, "url")
     }
+    // A zone this machine doesn't know leaves pages in UTC: a browser has to start all the same.
+    if c.config.timezone != "" && !page.set_zone(c.config.timezone) { c.config.timezone = "" }
     let cookies = cookies_of(j_at(open, "cookies"))
     if !cookies.is_empty() { page.host.io.send(.LoadCookies(move cookies)) }
     let stores = j_at(open, "storage")

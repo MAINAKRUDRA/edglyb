@@ -28,6 +28,12 @@
 
 ## Quickstart
 
+With Node, there's nothing to install at all:
+
+```sh
+npx -y @context-dot-dev/blood-browser html example.com
+```
+
 **Windows x64** — Download and review [install.ps1](https://github.com/context-dot-dev/blood-browser/releases/latest/download/install.ps1) from the latest release, then run it from the download directory in x64 PowerShell.
 
 ```powershell
@@ -43,6 +49,8 @@ The [Windows CLI](docs/WINDOWS.md) requires AVX2. To update, run the installer a
 curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh
 ```
 
+On Linux and macOS, the installer above enables a daily check for new releases in interactive terminals. At `Update now? [Y/n]`, press Enter to upgrade in place or type `n` to skip. Set `BLOOD_BROWSER_NO_UPDATE_NOTIFIER=1` to disable the check. CI and piped commands skip it automatically.
+
 Open a new terminal. Grab a page's HTML, after its JavaScript has run:
 
 ```sh
@@ -56,12 +64,6 @@ blood-browser screenshot example.com -o page.png
 ```
 
 That's it. No Chrome to download, no drivers, nothing else to install. The shell installer works on Linux (x64 with AVX2, or Arm64 with Armv8.2 dot-product instructions; glibc 2.28 or newer: Ubuntu 20.04, Debian 10, RHEL 8, Amazon Linux 2023) and on Macs with Apple silicon. Armv8.0 and Armv8.1 Arm64 machines, including Raspberry Pi 4, are not supported by the released binary; source builds for those CPUs have not been verified.
-
-With Node, there's nothing to install at all:
-
-```sh
-npx -y @context-dot-dev/blood-browser html example.com
-```
 
 Btw, since you're here already, mind dropping a star? [![Star on GitHub](https://img.shields.io/github/stars/context-dot-dev/blood-browser?style=social)](https://github.com/context-dot-dev/blood-browser)
 
@@ -86,6 +88,12 @@ Btw, since you're here already, mind dropping a star? [![Star on GitHub](https:/
 | Size on disk | 26 MB | 273 MB | **10x less** |
 
 <sub>Headless Chromium is `chrome-headless-shell` 151. The crawl and the Puppeteer script are public scripts, used unchanged. The gap is biggest on light pages. On heavy sites it shrinks, and Chrome wins some. <a href="docs/BENCHMARKS.md">Every number, and how to run them yourself</a>.</sub>
+
+For a CLI crawl, if the first link in `#nav` means the links you need are ready,
+add `--wait-until load --wait-for "#nav a"` to the `links` command below.
+This waits for a matching element after load instead of using the default
+`settled` check. If links arrive in batches, wait for a signal that the last
+batch is ready, or keep the default.
 
 ## Commands
 
@@ -256,3 +264,4 @@ On another system, `doctor` names the packages it needs. [How the code is laid o
 [MIT](LICENSE). Fork it, change it, make it better. Fonts and other third-party files keep [their own terms](THIRD-PARTY.md).
 
 **Why it exists:** we're [Context.dev](https://link.context.dev/blood), and we wanted to see if our web crawler could run faster on far fewer resources. So we built it a browser.
+

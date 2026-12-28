@@ -16,6 +16,7 @@ HTML="""<!doctype html><meta charset=utf-8><title>Fixture</title>
 <button>Sign in</button></form>
 <select id=size><option value=s>Small</option><option value=l>Large</option></select>
 <input type=checkbox id=agree>
+<input type=date id=day><input type=range id=size-cm>
 <button id=add onclick="document.querySelector('#basket').textContent='Cart: '+document.querySelector('#size').value">Add</button><div id=basket></div>
 <input type=file id=file>
 <a id=download href="/file" download="receipt.txt">Receipt</a>
@@ -86,6 +87,10 @@ async def run(base,directory,mode):
         await call('hover',ref=ref)
         await call('check',selector='#agree')
         await call('select',selector='#size',value='l')
+        await call('fill',selector='#day',value='2027-01-15')
+        await call('fill',selector='#day',value='15/01/2027',fail=True)
+        await call('fill',selector='#size-cm',value='30')
+        assert '2027-01-15 30' in await call('evaluate',expression="document.querySelector('#day').value+' '+document.querySelector('#size-cm').value")
         await call('click',ref=ref)
         await call('wait',text='Cart: l',timeoutMs=1200)
         assert 'true' in await call('evaluate',expression="document.querySelector('#agree').checked")
@@ -102,7 +107,13 @@ async def run(base,directory,mode):
         await call('press',key='Home')
         await call('screenshot')
         first=re.search(r'\* ([A-F0-9]{32})',await call('tabs'))[1]
-        second=re.search(r'\* ([A-F0-9]{32})',await call('tabs',action='open'))[1]
+        first_page=await call('tabs',action='open',limit=20)
+        offset=int(re.search(r'nextOffset=(\d+)',first_page)[1])
+        continued=await call('tabs',action='open',offset=offset,limit=20)
+        assert continued==await call('tabs',action='list',offset=offset,limit=20)
+        tabs=await call('tabs')
+        assert len(re.findall(r'[-*] [A-F0-9]{32} ',tabs))==2
+        second=re.search(r'\* ([A-F0-9]{32})',tabs)[1]
         assert first!=second
         await call('search',query='local test')
         assert 'local test' in await call('markdown')

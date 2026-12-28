@@ -186,6 +186,7 @@ priv fn compile_module(mut rt: js.Runtime, x: js.Value, validate: bool) -> js.Va
         }
     }
     if validate { return js.TRUE }
+    if web.csp_wasm(mut rt) is .Some(why) { fail error(mut rt,6,why) }
     account(mut rt,m.cost+512)?
     let ix = rt.wasm.modules.len().to_u32()
     rt.wasm.modules.push(move m)

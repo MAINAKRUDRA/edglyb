@@ -199,6 +199,8 @@ priv fn notify_details(mut rt: js.Runtime, ix: u32) {
         if fresh { let _ = rt.host.view.scripts.template_details.insert(ix) }
         return
     }
+    // A detached toggle also satisfies any notification deferred by a template.
+    let _ = rt.host.view.scripts.template_details.remove(ix)
     let open = rt.host.doc.has_attr(node, base.atom.OPEN)
     let h = ToggleEvent_new(mut rt, "toggle", ToggleEventInit {
         old_state: if was_open { "open" } else { "closed" }, new_state: if open { "open" } else { "closed" }

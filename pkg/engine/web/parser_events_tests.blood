@@ -168,3 +168,17 @@ test "markup: an open SVG waits across writes while its closed children load" {
     p.wait(.Load, 2000)?
     assert p.evaluate("L.join(' ')")? == "\"2 3 1\""
 }
+
+test "markup: a detached toggle consumes the deferred template toggle" {
+    assert tasks("""
+        <p><template id=t><details open></details></template>
+        <script>
+        const box=document.createElement('div'), d=t.content.firstChild;
+        box.append(d);
+        d.addEventListener('toggle', e=>L.push(e.oldState+e.newState));
+        d.open=false;
+        d.open=true;
+        setTimeout(()=>{ document.body.append(box); L.push('insert') }, 0);
+        </script>
+        """, 2)? == "\"openopen insert\""
+}

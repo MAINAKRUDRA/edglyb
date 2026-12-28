@@ -37,6 +37,8 @@ const KINDS = Buffer.from(`<!doctype html><meta charset=windows-1250><script src
 // Pages that start a download by themselves, or when their link is clicked.
 const THANKS = { script: `<script>location.href='/file'</script>`, refresh: `<meta http-equiv=refresh content='0;url=/file'>`, type: `<script>location='/zip'</script>`,
   empty: `<script>location='/empty'</script>`, form: `<form method=post action=/file></form><script>document.forms[0].submit()</script>`,
+  unload: `<a href=/destination>Go</a><script>addEventListener('unload', () => { void document.cookie; })</script>`,
+  repeat: `<a id=file href=/file>Download</a><a id=empty href=/empty>Empty</a><a id=go href=/destination>Go</a>`,
   link: `<a href=/file>Get it</a>`, away: `<script>location='/dir/page.html'</script>` };
 const server = http.createServer((req, res) => {
   const send = (code, type, body, more = {}) => { res.writeHead(code, { 'content-type': type, ...more }); res.end(body); };
@@ -51,6 +53,7 @@ const server = http.createServer((req, res) => {
   else if (req.url === '/hung') send(200, 'text/html', `<!doctype html><script src=/never.js></script><h1>Content</h1><script>document.body.append('ran')</script><p>end</p>`);
   else if (req.url === '/never.js') setTimeout(() => send(200, 'text/javascript', ''), 15000).unref();
   else if (req.url === '/slow.css') setTimeout(() => send(200, 'text/css', 'body{background:rgb(1,2,3)}'), 400);
+  else if (req.url === '/destination') send(200, 'text/html', '<!doctype html><h1>Destination</h1>');
   else if (req.url.startsWith('/thanks')) send(200, 'text/html', `<!doctype html><h1>Thank you</h1>${THANKS[req.url.slice(7)]}`);
   else if (req.url === '/file') send(200, 'application/zip', 'PK', { 'content-disposition': 'attachment; filename=tool.zip' });
   else if (req.url === '/zip') send(200, 'application/zip', 'PK');
@@ -65,7 +68,8 @@ fs.writeFileSync(path.join(dir, 'page.html'), PAGE);
 fs.writeFileSync(path.join(dir, 's/style.css'), CSS);
 
 const run = (...args) => new Promise((resolve) => {
-  const p = spawn(bin, args, { timeout: 20000 }), out = [], err = [];
+  const env = args.includes('--timings') ? { ...process.env, BLOOD_LOAD_TRACE: '1' } : process.env;
+  const p = spawn(bin, args, { timeout: 20000, env }), out = [], err = [];
   p.stdout.on('data', (d) => out.push(d)); p.stderr.on('data', (d) => err.push(d));
   p.on('close', (code, signal) => resolve({ code, signal, out: Buffer.concat(out), err: Buffer.concat(err).toString() }));
 });
@@ -144,6 +148,21 @@ check('js: a text page wraps its lines whatever policy came with it', (await run
   check('js: actions go on after a click that downloads', got.code === 0 && got.out.toString().trim() === '"next1"', got.out + got.err);
   const away = await run('eval', `${base}/thanksaway`, '--script', 'location.pathname + "|" + document.referrer + "|" + history.length');
   check('js: a page that leaves for another still does', away.out.toString().trim().startsWith(`"/dir/page.html|${base}/thanksaway|`), away.out + away.err);
+  const unload = await run('text', `${base}/thanksunload`, '--actions', '[{"click":"a"}]', '--json', '--timings');
+  const result = JSON.parse(unload.out.toString() || '{}');
+  const events = Object.keys(result.timings ?? {}).filter(k => k.includes('.document-')).map(k => k.split('.')[2]);
+  const destination = events.slice(events.indexOf('document-done') + 1);
+  check('js: unload cookie read preserves destination response order', unload.code === 0 && result.content?.trim() === 'Destination'
+    && /^document-head (document-data )+document-done$/.test(destination.join(' ')), events + ' ' + result.content + unload.err);
+  // More than MAX_REFRESHES responses that leave the document in place.
+  const clicks = Array.from({ length: 12 }, (_, i) => ({ click: i % 2 ? '#empty' : '#file' }));
+  const requests = [];
+  const record = req => requests.push(req.url);
+  server.on('request', record);
+  const next = await run('text', `${base}/thanksrepeat`, '--actions', JSON.stringify([...clicks, { click: '#go' }]));
+  server.off('request', record);
+  check('js: downloads and 204s leave room for navigation', next.code === 0 && next.out.toString().trim() === 'Destination'
+    && requests.filter(url => url === '/file' || url === '/empty').length === clicks.length, requests + ' ' + next.out + next.err);
   const file = await run('text', `${base}/file`);
   check('js: asking for a download itself is an error', file.code === 6 && file.err.includes('a download, not a page'), file.out + file.err);
   for (let i = 0; i < LATE.length; i++) {

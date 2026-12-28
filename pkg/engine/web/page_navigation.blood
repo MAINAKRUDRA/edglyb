@@ -86,7 +86,6 @@ priv fn asks_first(h: Host, url: str) -> bool {
 priv fn go_when_answered(mut p: Page, move req: net.Request, from: str) -> bool {
     let start_ns = now()
     let asked = net.Request { url: req.url.clone(), dest: .Document, mode: .Navigate }
-    p.hops += 1
     let id = p.host.io.start(move req)
     let answer: Option<net.Event> = .None
     while answer.is_none() {
@@ -102,6 +101,10 @@ priv fn go_when_answered(mut p: Page, move req: net.Request, from: str) -> bool 
         p.host.note("stayed on the page: ${head.url} is a download or has no content")
         return false
     }
+    // Unload handlers can read cookies and queue the document's Data and Done.
+    // Keep the response head ahead of them in the backlog.
+    if move answer is .Some(ev) { p.host.backlog.push(move ev) }
+    p.hops += 1
     restart_window(mut p, asked.url)
     p.host.clock.start()
     p.host.view.phase = .Requested
@@ -110,7 +113,6 @@ priv fn go_when_answered(mut p: Page, move req: net.Request, from: str) -> bool 
     p.host.timing_control_navigation(id.raw, asked, start_ns)
     p.host.loads.insert(id.raw, Pending { doc: p.host.at, what: .Document })
     p.host.active += 1
-    if move answer is .Some(ev) { p.host.backlog.push(move ev) }
     true
 }
 

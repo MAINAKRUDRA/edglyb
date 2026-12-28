@@ -18,6 +18,14 @@ test "HTML, markdown, missing attributes and invalid specs" {
     assert select(d, "{") == "null"
 }
 
+test "absolute extraction distinguishes an empty URL from a missing attribute" {
+    let d = page("<a href=''>Again</a><a>Missing</a><a href='javascript:void(0)'>Inert</a>")
+    d.url = "https://shop.test/menu?q#top"
+    let spec = r#"{"urls":{"selector":"a","attr":"href","absolute":true,"all":true}}"#
+    assert select(d, spec) == r#"{"urls":["https://shop.test/menu?q",null,""]}"#
+    assert select(d, r#"{"raw":{"selector":"a","attr":"href"}}"#) == r#"{"raw":""}"#
+}
+
 test "title selector extracts document title text even inside head" {
     let d = page("<html><head><title>  Test   Title  </title></head><body><h1>Heading</h1><p>Paragraph</p></body></html>")
     assert select(d, "{\"title\":\"title\",\"head_title\":\"head title\",\"h1\":\"h1\",\"p\":\"p\"}") == "{\"title\":\"Test Title\",\"head_title\":\"Test Title\",\"h1\":\"Heading\",\"p\":\"Paragraph\"}"
@@ -29,6 +37,12 @@ test "attribute fields fold ASCII case for HTML elements in HTML documents only"
     assert select(d, spec) == r#"{"url":"https://example.org/soup","box":"0 0 10 10","missing":null}"#
     d.content_type = "application/xhtml+xml"
     assert select(d, r#"{"url":{"selector":"a","attr":"HREF"}}"#) == r#"{"url":null}"#
+}
+
+test "number fields preserve unsigned integers through the full 64-bit range" {
+    let d = page("<i>9223372036854775807</i><i>9223372036854775808</i><i>9223372036854775809</i><i> 18446744073709551615 </i><i>-12</i><i>2.75</i><i>n/a</i>")
+    let spec = r#"{"ids":{"selector":"i","all":true,"type":"number"}}"#
+    assert select(d, spec) == r#"{"ids":[9223372036854775807,9223372036854775808,9223372036854775809,18446744073709551615,-12,2.75,null]}"#
 }
 
 test "data grids, spans and CSV quoting" {
@@ -106,6 +120,24 @@ test "links distinguish a cross-origin base, deduplicate resolved URLs and skip 
     assert ls.len() == 2
     assert !ls[0].internal && ls[0].url == "https://cdn.org/about" && ls[0].rel == "nofollow"
     assert ls[1].internal && ls[1].text == "Home"
+}
+
+test "alternate feed links match the media type and preserve the declared spelling" {
+    let d = page(r#"<link rel=alternate type="Application/RSS+XML" href=rss>
+        <link rel=alternate type=" application/atom+xml ; charset=UTF-8" href=atom>
+        <link rel=alternate type="application/feed+json;version=1" href=json>
+        <link rel=alternate type="application/rss+xml-extra" href=suffix>
+        <link rel=alternate type="text/plain; note=application/atom+xml" href=parameter>"#)
+    let m = std.json.Value.parse(metadata(d))?
+    let feeds = m.get("feeds")?
+    assert feeds.len() == 3
+    assert option(feeds.at(0)?, "mime") == "Application/RSS+XML"
+    assert option(feeds.at(1)?, "mime") == " application/atom+xml ; charset=UTF-8"
+    assert option(feeds.at(2)?, "url") == "https://example.org/a/json"
+    let other = m.get("alternates")?
+    assert other.len() == 2
+    assert option(other.at(0)?, "url") == "https://example.org/a/suffix"
+    assert option(other.at(1)?, "url") == "https://example.org/a/parameter"
 }
 
 test "repeated Open Graph, social fallback and alternate links" {

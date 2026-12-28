@@ -31,7 +31,10 @@ export class Scorer {
   visual(ref, got, {exact=false, crop=null}={}) {return this.ask({ref, got, exact, crop});}
   /** Same answer as `difference(ref, got)`. */
   difference(ref, got) {return this.ask({ref, got, raw:true});}
-  ask(m) {return new Promise((ok, no)=>{this.queue.push({m, ok, no}); this.next();});}
+  ask(m) {
+    if(this.closing) return Promise.reject(Error('scorer closed'));
+    return new Promise((ok, no)=>{this.queue.push({m, ok, no}); this.next();});
+  }
   next() {
     while(this.queue.length) {
       let w=this.idle.pop();
@@ -40,6 +43,7 @@ export class Scorer {
         w=new Worker(fileURLToPath(import.meta.url));
         this.all.push(w);
         w.on('message', a=>{
+          if(this.closing) return;
           const job=w.job; w.job=null; this.idle.push(w);
           if(a.error) job.no(Error(a.error)); else job.ok(a.value);
           this.next();
@@ -51,7 +55,19 @@ export class Scorer {
       w.postMessage(job.m);
     }
   }
-  close() {return Promise.all(this.all.map(w=>w.terminate()));}
+  close() {
+    if(this.closing) return this.closing;
+    const error=Error('scorer closed');
+    for(const job of this.queue) job.no(error);
+    this.queue.length=0;
+    for(const w of this.all) {
+      w.job?.no(error);
+      w.job=null;
+    }
+    this.idle.length=0;
+    this.closing=Promise.all(this.all.splice(0).map(w=>w.terminate()));
+    return this.closing;
+  }
 }
 
 // Full references include horizontal overflow too. Never discard an

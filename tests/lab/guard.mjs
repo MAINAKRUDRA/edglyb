@@ -23,6 +23,7 @@ const fail=m=>{console.error(m); process.exit(2);};
 async function check() {
   try {checkBinary(a);} catch(e) {fail(e.message);}
   const out=path.resolve(a.out||at('guard')), ids=lines(LIST), t0=Date.now();
+  if(!ids.length || new Set(ids).size!==ids.length) fail('guard: expected a nonempty list of unique files in guard.txt');
   fs.rmSync(out,{recursive:true,force:true});
   mkdir(out);
   // The first run of a machine fetches the suite and installs its host names, once.
@@ -74,10 +75,12 @@ async function run(bin,ids,out,few) {
       ok(readJson(dir+'/results.json').results);
     });
   })))).flat();
-  if(rows.length!==ids.length) {
-    const have=new Set(rows.map(r=>r.id));
-    fail('guard: files in guard.txt that the suite no longer selects: '+ids.filter(i=>!have.has(i)).slice(0,5).join(', '));
+  // A duplicate or an unexpected result can hide an omitted file even when totals match.
+  const pending=new Set(ids);
+  for(const row of rows) {
+    if(!pending.delete(row.id)) fail('guard: duplicate or unexpected result: '+row.id);
   }
+  if(pending.size) fail('guard: files in guard.txt that the suite no longer selects: '+[...pending].slice(0,5).join(', '));
   return rows;
 }
 /** Shares culprit's worktree and builds, so the same base is built once. */

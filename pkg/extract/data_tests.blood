@@ -67,6 +67,29 @@ test "data grids, spans and CSV quoting" {
     assert tables(d, .None, .Csv) == "A,B\r\none,\"a,b\"\r\none,\"\"\"ok\"\"\"\r\n"
 }
 
+test "table extraction reads signed positive spans and skips leading zeros" {
+    let d = page("<table><tr><th>A<th>B<th>C<tr><td rowspan=0000000001 colspan=' +2'>both<td>last<tr><td>x<td>y<td>z</table>")
+    assert tables(d, .None, .Json) == r#"[[["A","B","C"],["both","","last"],["x","y","z"]]]"#
+    assert markdown(d, .None, Options {}) == "| A | B | C |\n| --- | --- | --- |\n| both |  | last |\n| x | y | z |\n"
+    let spans = page("<table><tr><td rowspan=+2>A<td colspan=0000000002>B<tr><td>C<td>D<tr><td>E<td>F<td>G</table>")
+    assert tables(spans, .None, .Csv) == "A,B,\r\nA,C,D\r\nE,F,G\r\n"
+}
+
+test "zero and invalid span prefixes stay distinct" {
+    let d = page("<table><tr><td rowspan=+0000000000 colspan='+'>x</table><img width='+1' height=00000000000099999999999999999999>")
+    let cell = d.find(d.root, base.atom.TD)
+    assert num_attr(d, cell, base.atom.ROWSPAN, 1) == 0
+    assert num_attr(d, cell, base.atom.COLSPAN, 1) == 1
+    let img = d.find(d.root, base.atom.IMG)
+    assert num_attr(d, img, base.atom.WIDTH, 99) == 99
+    assert num_attr(d, img, base.atom.HEIGHT, 99) > 1
+}
+
+test "padded dimensions keep real images and still skip tracking pixels" {
+    let d = page("<img src=/pie.jpg alt=Pie width=000000000640><img src=/pixel height=0000000001>")
+    assert markdown(d, .None, Options {}) == "![Pie](https://example.org/pie.jpg)\n"
+}
+
 test "microdata properties follow tree order across itemref and descendants" {
     let d = page("<p id=a itemprop=recipeIngredient>salt</p><article itemscope itemref='b a c'><p id=c itemprop=recipeIngredient>peas</p></article><p id=b itemprop=recipeIngredient>water</p>")
     let m = std.json.Value.parse(metadata(d))?

@@ -291,3 +291,19 @@ test "a page that stopped its own load can go elsewhere" {
         assert p.host.doc.url == "about:blank" && !p.html().contains("before")
     }
 }
+
+test "a page that stopped its own load can retry the same image" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let url = "https://example.test/held.svg"
+    let _ = p.set_content("<img src='/held.svg'>", "https://example.test/")
+    assert object_held(p.host, url).raw != 0
+    let _ = p.evaluate("stop(); 1")?
+    assert p.host.view.stopped && object_held(p.host, url).raw == 0
+    let _ = p.evaluate("let result='', retry=new Image(); retry.onload=()=>result='load'; retry.onerror=()=>result='error'; retry.src='/held.svg'; 1")?
+    assert object_held(p.host, url).raw != 0
+    object_answer(mut p, url, url, "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'/>")
+    let _ = p.wait_for_function("result !== ''", 1000)?
+    assert p.evaluate("result + ':' + retry.naturalWidth")? == "\"load:12\""
+}

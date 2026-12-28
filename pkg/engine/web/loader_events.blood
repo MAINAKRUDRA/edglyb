@@ -625,7 +625,11 @@ priv fn stop_document(mut h: Host) {
     } else { h.view.phase = .Failed }
     for id in ids {
         h.io.cancel(net.ReqId { raw: id })
-        let _ = finish_load(mut h, id)
+        if finish_load(mut h, id) is .Some(p) && p.what is .Image(ix) {
+            // Finish existing users, but let a later request for the same picture retry.
+            image_arrived(mut h, ix, .None, "")
+            let _ = h.image_ix.remove(h.images[ix].name())
+        }
     }
     if h.view.parent != NO_SLOT { left_frame(mut h) }
 }

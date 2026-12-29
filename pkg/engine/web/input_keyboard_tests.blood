@@ -170,6 +170,19 @@ test "input: inserted text fires textInput before the value changes" {
     assert p.evaluate("seen.join(' ')")? == "\"beforeinput:InputEvent:cd: textInput:TextEvent:cd: input:InputEvent:cd:cd\""
 }
 
+test "input: select() focuses the field, and what is typed replaces its text" {
+    let p = input_page("<textarea id=t>text</textarea><input id=n type=number value=5><input id=c type=checkbox><input id=d disabled value=a><textarea id=h hidden>b</textarea>")?
+    defer p.close()
+    assert p.evaluate("t.select();[document.activeElement.id,t.selectionStart,t.selectionEnd]")? == r#"["t",0,4]"#
+    insert_text(mut p, "new")
+    assert p.evaluate("t.value")? == r#""new""#
+    let _ = p.evaluate("n.select()")?
+    insert_text(mut p, "7")
+    assert p.evaluate("[document.activeElement.id,n.value]")? == r#"["n","7"]"#
+    assert p.evaluate("[c,d,h].map(x=>{document.activeElement.blur();x.select();return document.activeElement.id})")? == r#"["c","",""]"#
+    assert p.evaluate("var o=document.createElement('textarea');o.select();document.activeElement.tagName")? == r#""BODY""#
+}
+
 test "input: canceling textInput stops inserted text" {
     let p = input_page("<input id=x>")?
     defer p.close()

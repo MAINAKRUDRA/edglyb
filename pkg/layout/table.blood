@@ -303,6 +303,8 @@ pub fn Ctx.layout_table(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,floor:f32) -> f32 {
     let prior = c.measured_tables.remove(b)
     let measured = prior.is_some()
     let t = if move prior is .Some(grid) { move grid } else { table_parts(c,b) }
+    c.t.boxes[b].table_grid_top = 0.0
+    c.t.boxes[b].table_grid_bottom = 0.0
     if !(c.tx(b).mode is .HorizontalTb) { return vertical_table(mut c,b,t,w,h) }
     let fixed = c.st(b).table_fixed && !(c.st(b).width is .Auto | .MaxContent | .FitContent)
     // Percentage tracks refer to the assignable width, excluding all gutters.
@@ -508,6 +510,10 @@ pub fn Ctx.layout_table(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32,floor:f32) -> f32 {
     }
     c.t.boxes[b].baseline = base
     c.t.boxes[b].last_baseline = base
+    if !t.captions.is_empty() {
+        c.t.boxes[b].table_grid_top = top
+        c.t.boxes[b].table_grid_bottom = y
+    }
     captions(mut c,t,b,w,y,true) - c.top_edge(b)
 }
 

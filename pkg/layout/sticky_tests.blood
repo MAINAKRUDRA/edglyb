@@ -17,6 +17,56 @@ test "sticky translated inside a padded containing block cannot enter its paddin
     assert rect(t,pin).y == 87.0
 }
 
+test "sticky cells and rows stop before a bottom caption" {
+    for cell in [true,false] {
+        let p = page()
+        p.s.texts[0].border_spacing = base.Size { w:0.0,h:0.0 }
+        p.s.texts[0].caption_bottom = true
+        let port = sized(200.0,100.0)
+        port.overflow_y = .Auto
+        let scroller = add(mut p,0,move port)
+        let table = add(mut p,scroller,style(.Table))
+        let caption = style(.TableCaption)
+        caption.height = px(60.0)
+        let cap = add(mut p,table,move caption)
+        let target = NONE
+        for i in 0..4 {
+            let group = add(mut p,table,style(.TableRowGroup))
+            let row = style(.TableRow)
+            let col = style(.TableCell)
+            col.width = px(100.0)
+            col.height = px(30.0)
+            if i == 0 {
+                if cell {
+                    col.position = .Sticky
+                    col.inset[0] = .Len(.Px(0.0))
+                } else {
+                    row.position = .Sticky
+                    row.inset[0] = .Len(.Px(0.0))
+                }
+            }
+            let tr = add(mut p,group,move row)
+            let td = add(mut p,tr,move col)
+            if i == 0 { target = if cell { td } else { tr } }
+        }
+        let _ = add(mut p,scroller,sized(100.0,200.0))
+        let t = solve(p)
+        let a = t.of_node[scroller]
+        let original = rect(t,target)
+        assert rect(t,cap).y == 120.0
+        assert rect(t,cap).h == 60.0
+        t.scroll_to(a,0.0,60.0)
+        assert rect(t,target).y == 0.0
+        t.scroll_to(a,0.0,105.0)
+        assert rect(t,cap).y == 15.0
+        assert rect(t,target).bottom() == rect(t,cap).y
+        t.scroll_to(a,0.0,120.0)
+        assert rect(t,target).bottom() == 0.0
+        t.scroll_to(a,0.0,0.0)
+        assert rect(t,target) == original
+    }
+}
+
 test "sticky cells and rows stay pinned across groups and stop at the table edge" {
     for cell in [true,false] {
         let p = page()

@@ -64,6 +64,9 @@ pub struct LBox {
     /// Text after `white-space` and `text-transform`: `Tree.text[text_from..text_to]`.
     pub text_from: u32 = 0
     pub text_to: u32 = 0
+    /// Normal-flow grid edges of a captioned horizontal table, relative to its border box.
+    pub table_grid_top: f32 = 0.0
+    pub table_grid_bottom: f32 = 0.0
     /// Table cells: row, column and spans.
     pub row: u32 = 0
     pub col: u32 = 0
@@ -286,6 +289,10 @@ pub fn Tree.repin(mut t:Tree, viewport:base.Point) {
         let min_y = bd.t + pad.t - local_y
         let max_x = start + pw - pad.r - width - local_x
         let max_y = bd.t + ph - pad.b - height - local_y
+        if (t.boxes[n].kind is .TableCell | .TableRow) && t.boxes[p].kind is .Table && t.boxes[p].table_grid_bottom > t.boxes[p].table_grid_top {
+            min_y = t.boxes[p].table_grid_top - local_y
+            max_y = t.boxes[p].table_grid_bottom - height - local_y
+        }
         let dx = within(nx - natural_x,(fmin(min_x,0.0),fmax(max_x,0.0)))
         let dy = within(ny - natural_y,(fmin(min_y,0.0),fmax(max_y,0.0)))
         t.boxes[n].x = pin.x + dx

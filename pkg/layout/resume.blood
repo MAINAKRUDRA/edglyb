@@ -54,6 +54,8 @@ priv struct Redo {
     wide:Option<f32>
     baseline:f32
     last_baseline:f32
+    table_grid_top:f32
+    table_grid_bottom:f32
     margin:base.Edges
 }
 
@@ -557,7 +559,7 @@ priv fn seek(mut c:Ctx,mut todo:Vec<Redo>,from:u32) {
             }
             let x = c.t.boxes[at]
             todo.push(Redo { b:at,last:c.measures[slot],earlier:move earlier,min_w:c.w[at].min_w,max_w:c.w[at].max_w,wide:c.wide_tables.lookup(at),
-                baseline:x.baseline,last_baseline:x.last_baseline,margin:x.margin })
+                baseline:x.baseline,last_baseline:x.last_baseline,table_grid_top:x.table_grid_top,table_grid_bottom:x.table_grid_bottom,margin:x.margin })
             forget(mut c,at)
             return
         }
@@ -587,7 +589,7 @@ priv fn redo(mut c:Ctx,x:Redo) -> bool {
     let r = c.measures[c.w[x.b].measure]
     c.t.boxes[x.b].margin = x.margin
     let b = c.t.boxes[x.b]
-    same_out && r.out == k.out && r.content == k.content && same(b.baseline,x.baseline) && same(b.last_baseline,x.last_baseline)
+    same_out && r.out == k.out && r.content == k.content && same(b.baseline,x.baseline) && same(b.last_baseline,x.last_baseline) && b.table_grid_top == x.table_grid_top && b.table_grid_bottom == x.table_grid_bottom
 }
 
 /// Only an out-of-flow box's own size or place, which its parent doesn't see.

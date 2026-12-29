@@ -66,7 +66,8 @@ export class Browser {
       const url = await new Promise((ok, no) => {
         p.once('error', no);
         let s = ''; const t = setTimeout(() => no(new Error('Chrome did not start: ' + s)), 30000).unref();
-        p.stderr.on('data', (d) => { s += d; const m = /DevTools listening on (ws:\S+)/.exec(s); if (m) { clearTimeout(t); ok(m[1]); s = ''; } if (s.length > 1e5) s = s.slice(-1e4); });
+        // A stderr chunk can end in the middle of the WebSocket URL.
+        p.stderr.on('data', (d) => { s += d; const m = /DevTools listening on (ws:\S+)\s/.exec(s); if (m) { clearTimeout(t); ok(m[1]); s = ''; } if (s.length > 1e5) s = s.slice(-1e4); });
         p.on('exit', () => { clearTimeout(t); no(new Error('Chrome exited: ' + s)); });
       });
       b.conn = await withTimeout(Connection.open(url), 10000, 'Chrome WebSocket');

@@ -18,7 +18,46 @@ priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> 
     let tree = parse_web(mut rt.host, source, external, false) catch {
         js.ast.SyntaxError { message, pos } => { fail source_error(mut rt, message, source, name, pos) }
     }
+    if !external && !tree.is_module && name == "" {
+        let v = immediate_primitive(mut rt, tree, false)?
+        if !v.is_empty() { return v }
+    }
     rt.eval_program(move tree, name, external && eligible(rt.host, source.len()))?
+}
+
+/// An unnamed primitive expression cannot capture bindings or install a
+/// function. Parse first, and still link any script visible to devtools.
+priv fn immediate_primitive(mut rt: Runtime, tree: js.ast.Program, direct: bool) -> Value fails { Throw } {
+    if tree.list(tree.body).len() != 1 || rt.host.view.debug_evals || rt.host.tools.recording_coverage
+        || rt.origin_row != 0 || rt.origin_column != 0 { return EMPTY }
+    let stmt = tree.nodes[tree.list(tree.body)[0]]
+    if !(stmt.op is .ExprStmt) { return EMPTY }
+    let item = tree.nodes[stmt.a]
+    if !(item.op is .Null | .True | .False | .Num | .Str) || !source_url(tree.text()).is_empty() { return EMPTY }
+    let value = match item.op {
+        .Null => NULL
+        .True => TRUE
+        .False => FALSE
+        .Num => Value.num(tree.nums[item.a])
+        .Str => rt.str_wtf8(tree.str(item.a))
+        _ => EMPTY
+    }
+    // Only direct eval used to link this expression. Unnamed script
+    // evaluation already had a fast path with a separate source limit.
+    // The parsed tree is about to be dropped, so count it for this poll
+    // without retaining it in metadata on either success or failure.
+    let syntax = if direct { syntax_bytes(tree) } else { 0u64 }
+    rt.live_bytes += syntax
+    defer { rt.live_bytes -= std.num.min(rt.live_bytes, syntax) }
+    rt.poll(true)?
+    value
+}
+
+priv fn syntax_bytes(tree: view js.ast.Program) -> u64 {
+    384 + tree.nodes.len() * 24 + tree.source.len() + tree.extra.len()
+        + tree.lists.len() * 4 + tree.refs.len() * 20 + tree.nums.len() * 8
+        + tree.strs.len() * (if tree.is_module { 16u64 } else { 8u64 }) + tree.funcs.len() * 116 + tree.bindings.len() * 20
+        + tree.scopes.len() * 24 + tree.classes.len() * 44 + tree.members.len() * 16 + tree.spans.len() * 60
 }
 
 pub fn Runtime.eval_program(mut rt: Runtime, move tree: js.ast.Program, name: str, reusable: bool = false) -> Value fails { Throw } {
@@ -59,13 +98,12 @@ priv fn link_unit(mut rt: Runtime, move tree: js.ast.Program, name0: str) -> u32
         rt.modules.referrers.insert(unit, referrer)
     }
     let names = Vec.with_capacity<Value>(tree.strs.len())
-    let keys = Vec.with_capacity<Key>(tree.strs.len())
-    let bindings = Vec.filled(tree.strs.len(), NameIC {})
+    let keys: Vec<Key> = if tree.is_module { Vec.with_capacity<Key>(tree.strs.len()) } else { [] }
     // Names and strings that no code asks for needn't become atoms, above all most of those every parser
     // starts with. The text stays when the syntax goes, so `unit_name` can make one at any time.
     for i in 0..tree.strs.len() {
         names.push(Value { bits: UNMADE | i })
-        keys.push(Key { bits: UNMADE | i })
+        if tree.is_module { keys.push(Key { bits: UNMADE | i }) }
     }
     for i in 0..tree.funcs.len() {
         let f = tree.funcs[i]
@@ -75,17 +113,14 @@ priv fn link_unit(mut rt: Runtime, move tree: js.ast.Program, name0: str) -> u32
             kind: f.kind, generator: f.is_generator, async_fn: f.is_async
         })
     }
-    charge_syntax(mut rt, 384 + tree.nodes.len() * 24 + tree.source.len() + tree.extra.len()
-        + tree.lists.len() * 4 + tree.refs.len() * 20 + tree.nums.len() * 8
-        + tree.strs.len() * 40 + tree.funcs.len() * 116 + tree.bindings.len() * 20
-        + tree.scopes.len() * 24 + tree.classes.len() * 44 + tree.members.len() * 16 + tree.spans.len() * 60)
+    charge_syntax(mut rt, syntax_bytes(tree))
     let row = rt.origin_row
     let column = rt.origin_column
     rt.origin_row = 0
     rt.origin_column = 0
     let origin = if name0 == "<eval>" || name0 == "<Function>" { eval_origin(mut rt) } else { "" }
     let actual:Option<str> = if name == name0 { .None } else { .Some(base.own(name0)) }
-    rt.units.push(Unit { realm: rt.realm, tree: move tree, referrer:move actual, name: base.own(name), first, names: move names, keys: move keys, bindings: move bindings, row, column, origin })
+    rt.units.push(Unit { realm: rt.realm, tree: move tree, referrer:move actual, name: base.own(name), first, names: move names, keys: move keys, bindings: [], row, column, origin })
     if rt.units[unit].tree.is_module { link_names(mut rt, unit) }
     first
 }
@@ -108,17 +143,28 @@ pub fn Runtime.unit_name(mut rt: Runtime, unit: u32, id: u32) -> Value {
 /// The same as a property key.
 @inline
 pub fn Runtime.unit_key(mut rt: Runtime, unit: u32, id: u32) -> Key {
+    if rt.units[unit].keys.is_empty() { make_key_cache(mut rt, unit) }
     let k = rt.units[unit].keys[id]
     if is_unmade(k.bits) { make_name(mut rt, unit, id); return rt.units[unit].keys[id] }
     k
 }
 
 @inline(never)
+priv fn make_key_cache(mut rt: Runtime, unit: u32) {
+    // Modules need their whole table while linking; other scripts may never ask for a key.
+    let n = rt.units[unit].names.len()
+    let keys = Vec.with_capacity<Key>(n)
+    for i in 0..n { keys.push(Key { bits: UNMADE | i }) }
+    rt.units[unit].keys = move keys
+    charge_metadata(mut rt, n * 8)
+}
+
+@inline(never)
 priv fn make_name(mut rt: Runtime, unit: u32, id: u32) {
-    let text = rt.units[unit].tree.str(id).to_vec()
-    let v = rt.str_wtf8(text)
+    let v = rt.units[unit].names[id]
+    if is_unmade(v.bits) { v = rt.str_wtf8(rt.units[unit].tree.str(id).to_vec()) }
     let k = rt.key_of(v)
-    rt.units[unit].keys[id] = k
+    if !rt.units[unit].keys.is_empty() { rt.units[unit].keys[id] = k }
     rt.units[unit].names[id] = if k.is_index() { v } else { Value { bits: k.bits } }
 }
 
@@ -149,6 +195,14 @@ priv fn closure(mut rt: Runtime, number: u32, env: Value) -> Value {
     f
 }
 
+/// The object that constructor `f` makes for `new target`, with room for the `names` that `f` sets on it.
+/// A derived class adds the names of its own constructor.
+priv fn new_instance(mut rt: Runtime, proto: Value, f: Value, names: u32, target: Value) -> Value {
+    let more = if target != f && rt.class_of(target) == CLASS_FUNCTION { rt.funcs[rt.hidden(target, 0).ix()].slots.to_u32() } else { 0 }
+    let shape = rt.root_shape(proto.ix(), CLASS_OBJECT, 0, std.num.max(4, names + more))
+    Value.object(rt.new_cell(shape))
+}
+
 /// The argument window belongs to the caller. A JS call pushes only a frame and a
 /// register window; callbacks through native code start another interpreter entry.
 priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u32) fails { Throw } {
@@ -177,7 +231,7 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
         if !info.ctor { fail rt.type_error("Not a constructor") }
         let p = rt.get(target, js.sym.PROTOTYPE)?
         if !p.is_object() { p = default_prototype(mut rt, target, P_OBJECT)? }
-        this = rt.new_object_with(p, CLASS_OBJECT, 0)
+        this = new_instance(mut rt, p, f, info.slots.to_u32(), target)
     } else if kind is .Arrow {
         // Lexically resolved this uses the captured binding. The register
         // fallback in an arrow belongs to the enclosing script or module.
@@ -492,6 +546,51 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 if rt.stack[dst].is_nullish() { rt.frames[fi].pc = pc; fail rt.type_error("Cannot destructure null or undefined") }
             }
             RARE => {
+                // Fuse ++, backedge, captured bound load and < only
+                // for integers. A miss (including the polling turn)
+                // falls through to the original instructions unchanged.
+                if (ins >> 8) & 255 == LOOP_ENV {
+                    let x = rt.stack[dst]
+                    if rt.fuel > 1 && x.is_int() && x.as_int() != 2147483647 {
+                        let env = scope_out(rt, rt.stack[base + 1], (c >> 16) & 255)
+                        let limit = rt.val(env_slot(rt, env, c >> 24))
+                        if limit.is_int() {
+                            let next = x.as_int() + 1
+                            rt.stack[dst] = Value.int(next)
+                            rt.stack[base + ((c >> 8) & 255)] = limit
+                            rt.fuel -= 1
+                            pc = if next < limit.as_int() { b + 5 } else { rt.code[b + 3] }
+                        }
+                    }
+                    continue
+                }
+                // Mirror LOOP_LT without adding a direction check to every ascending step.
+                if (ins >> 8) & 255 == LOOP_GT {
+                    let x = rt.stack[dst]
+                    if x.is_int() && x.as_int() != -2147483648 {
+                        rt.stack[dst] = Value.int(x.as_int() - 1)
+                    } else {
+                        rt.frames[fi].pc = pc
+                        let v = step_slow(mut rt, x, 1)?
+                        rt.stack[dst] = v
+                    }
+                    rt.fuel -= 1
+                    if rt.fuel <= 0 {
+                        rt.frames[fi].pc = pc
+                        rt.safepoint()
+                        rt.poll()?
+                        rt.refuel()
+                    }
+                    let left = rt.stack[dst]
+                    let right = if c < 128 { rt.stack[base + c] } else if c < RHS_CONST { Value.int((c - 128).to_i32()) } else { operand(rt, base, c) }
+                    if left.is_int() && right.is_int() {
+                        if left.as_int() > right.as_int() { pc = b }
+                    } else {
+                        rt.frames[fi].pc = pc
+                        if binary(mut rt, 18, left, right)? == TRUE { pc = b }
+                    }
+                    continue
+                }
                 if (ins >> 8) & 255 == SWITCH {
                     let x = rt.stack[dst]
                     if x.is_double() || x.is_bigint() || (x.is_string() && rt.heap[x.ix()] & HF_ATOM == 0) { pc += (c + 1) * 2; continue }

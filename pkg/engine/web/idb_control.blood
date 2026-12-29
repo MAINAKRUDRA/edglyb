@@ -292,7 +292,7 @@ priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>) -> Vec<js.Value> f
 priv fn decode_database(mut rt: js.Runtime, name: str, body: str) -> IDBDatabase fails { NotFound, js.Throw } {
     let data = std.json.decode<SavedDb>(body) ?? fail NotFound {}
     let live = live_cells(mut rt, data.cells)?
-    let db = IDBDatabase { name: base.own(name), version: data.version, closed: true }
+    let db = IDBDatabase { name: base.own(name), version: data.version }
     for s in data.stores {
         let store = IdbStore { name: s.name.clone(), next: s.next, auto: s.auto }
         if s.path is .Some(path) { store.path = .Some(live_path(path)) }

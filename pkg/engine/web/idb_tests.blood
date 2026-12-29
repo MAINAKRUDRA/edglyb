@@ -30,6 +30,94 @@ test "IndexedDB transaction abort restores prior values and key generator" {
     assert win_eval(mut rt, "count===1")? == js.TRUE
 }
 
+test "each IndexedDB open gives a connection of its own" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var p=indexedDB.open('d'),q=indexedDB.open('d'),read,parent,after='';
+        p.onupgradeneeded=()=>p.result.createObjectStore('s');
+        """)?
+    rt.run_jobs()?
+    let _ = win_eval(mut rt, """
+        var a=p.result,b=q.result;
+        a.transaction('s','readwrite').objectStore('s').put('shared',1);
+        a.close();
+        try{a.transaction('s')}catch(e){after=e.name}
+        var t=b.transaction('s');parent=t.db===b;
+        t.objectStore('s').get(1).onsuccess=e=>read=e.target.result;
+        """)?
+    rt.collect()
+    rt.run_jobs()?
+    assert win_eval(mut rt, "a!==b && after==='InvalidStateError' && parent && read==='shared'")? == js.TRUE
+}
+
+test "an IndexedDB upgrade waits until the older connections are closed" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var log=[],first=indexedDB.open('d'),second=indexedDB.open('d');
+        first.onupgradeneeded=()=>first.result.createObjectStore('s');
+        """)?
+    rt.run_jobs()?
+    let _ = win_eval(mut rt, """
+        var a=first.result,b=second.result;
+        a.onversionchange=e=>log.push('a'+e.oldVersion+e.newVersion);
+        b.onversionchange=()=>{log.push('b');b.close()};
+        var up=indexedDB.open('d',2),later=indexedDB.open('d');
+        up.onblocked=e=>log.push('blocked'+e.oldVersion+e.newVersion+up.readyState);
+        up.onupgradeneeded=()=>{
+          log.push('upgrade');up.result.createObjectStore('new');
+          try{a.createObjectStore('no')}catch(e){log.push(e.name)}
+        };
+        up.onsuccess=()=>log.push('success');
+        later.onsuccess=()=>log.push('later'+later.result.version);
+        """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='a12,b,blocked12pending'")? == js.TRUE
+    rt.collect()
+    let _ = win_eval(mut rt, "a.close()")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.slice(3).join()==='upgrade,InvalidStateError,success,later2'")? == js.TRUE
+    assert win_eval(mut rt, "a.version===1 && [...a.objectStoreNames].join()==='s' && later.result!==up.result")? == js.TRUE
+}
+
+test "an IndexedDB deletion waits, and is not blocked by a connection that closes in time" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, "var log=[],q=indexedDB.open('d');q.onupgradeneeded=()=>q.result.createObjectStore('s')")?
+    rt.run_jobs()?
+    let _ = win_eval(mut rt, """
+        q.result.onversionchange=e=>log.push('change'+e.newVersion);
+        var gone=indexedDB.deleteDatabase('d'),again=indexedDB.open('d');
+        gone.onblocked=()=>log.push('blocked');
+        gone.onsuccess=e=>log.push('gone'+e.oldVersion);
+        again.onupgradeneeded=e=>log.push('new'+e.oldVersion);
+        again.onsuccess=()=>log.push('open'+again.result.objectStoreNames.length);
+        """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='changenull,blocked'")? == js.TRUE
+    let _ = win_eval(mut rt, "q.result.close()")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.slice(2).join()==='gone1,new0,open0'")? == js.TRUE
+    let _ = win_eval(mut rt, """
+        log=[];
+        again.result.onversionchange=async()=>{await 0;again.result.close()};
+        var up=indexedDB.open('d',5);
+        up.onblocked=()=>log.push('blocked');
+        up.onupgradeneeded=()=>{log.push('upgrade');up.result.close()};
+        up.onsuccess=()=>log.push('success');
+        up.onerror=e=>{e.preventDefault();log.push(up.error.name)};
+        """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='upgrade,AbortError'")? == js.TRUE
+}
+
 test "IndexedDB compound paths, renames, record options and unique indexes" {
     let rt = js.Runtime.new()?
     defer rt.close()

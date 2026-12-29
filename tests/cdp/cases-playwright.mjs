@@ -495,6 +495,35 @@ t('worker response CSP controls imports and their redirects', async ({ page, eq 
     for (const server of [site, outside]) { server.close(); server.closeAllConnections(); }
   }
 });
+t('IndexedDB: two open tabs alternate completed writes', async ({ page, context, base, eq }) => {
+  const open = async tab => {
+    await tab.goto(base + '/');
+    await tab.evaluate(() => new Promise((resolve, reject) => {
+      const r = indexedDB.open('tabs', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('rows');
+      r.onsuccess = () => { window.db = r.result; resolve(); };
+      r.onerror = () => reject(r.error);
+    }));
+    return tab;
+  };
+  const step = (tab, key) => tab.evaluate(key => new Promise((resolve, reject) => {
+    const tx = window.db.transaction('rows', key ? 'readwrite' : 'readonly');
+    const store = tx.objectStore('rows');
+    if (key) store.put(key, key);
+    const keys = store.getAllKeys();
+    tx.oncomplete = () => resolve(keys.result);
+    tx.onabort = () => reject(tx.error);
+  }), key);
+
+  const a = await open(page), b = await open(await context.newPage());
+  await step(a, 'a1');
+  const afterA = await step(b);
+  await step(b, 'b1');
+  const afterB = await step(a, 'a2');
+  const fresh = await open(await context.newPage());
+  eq([afterA, afterB, await step(fresh)], [['a1'], ['a1', 'a2', 'b1'], ['a1', 'a2', 'b1']]);
+});
+
 for (const setup of ['new', 'deleted store', 'controller restore', 'resizable buffer']) {
   t('IndexedDB: a page and a worker alternate writes / ' + setup, async ({ page, context, base, eq }) => {
     // Restore into a new target before either of its two connections writes.

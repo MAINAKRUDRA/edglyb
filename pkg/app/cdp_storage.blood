@@ -101,7 +101,7 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
 }
 
 priv fn database_frame(item: web.DatabaseImage) -> str {
-    "{\"op\":\"database\",\"origin\":${q(item.origin)},\"name\":${q(item.name)},\"body\":${q(item.body)}}"
+    "{\"op\":\"database\",\"origin\":${q(item.origin)},\"name\":${q(item.name)},\"parent\":${q(item.parent)},\"body\":${q(item.body)}}"
 }
 
 priv fn database_image(v: std.json.Value) -> web.DatabaseImage {

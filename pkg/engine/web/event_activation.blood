@@ -104,7 +104,7 @@ priv fn post_activate(mut rt: js.Runtime, a: Activation, allowed: bool, trusted:
         }
         "label" => {
             let control = HTMLLabelElement_control(rt.host.doc, n)
-            if control.is_some() && !rt.host.doc.has_attr(control, base.atom.DISABLED) {
+            if control.is_some() && !control_disabled(rt.host.doc, control) {
                 HTMLOrSVGOrMathMLElement_focus(mut rt, control, FocusOptions {})
                 synthetic_click(mut rt, control, trusted)
             }

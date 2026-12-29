@@ -78,6 +78,26 @@ test "a late meta in a long head counts for the title before it, and one behind 
     assert head_scan("<head><style>$pad") is .More && head_scan("<head><meta name=a content=b><meta charset") is .More
 }
 
+/// The text when `first` has come, and when `rest` is there too.
+priv fn bytes_in_parts(guess: Guess, first: [u8], rest: [u8]) -> str {
+    let p = Parser.new(Options { guess: guess })
+    let doc = dom.Document.new()
+    p.feed(mut doc, first)
+    let _ = p.run(mut doc)
+    let early = doc.text_content(doc.root)
+    p.feed(mut doc, rest)
+    p.finish()
+    while !(p.run(mut doc) is .Done) {}
+    "$early|${doc.text_content(doc.root)}"
+}
+
+test "a short first part past ASCII waits for what names or completes it" {
+    assert bytes_in_parts(.Never, b"<p>\xBF</p>", b"<meta charset=iso-8859-2>") == "|ż"
+    assert bytes_in_parts(.File, b"<p>\xC3", b"\xA9</p>") == "|é"
+    // A named encoding doesn't wait.
+    assert bytes_in_parts(.Never, b"<meta charset=iso-8859-2><p>\xBF</p>", b"<p>x</p>") == "ż|żx"
+}
+
 test "plain body text starts early across fragments without losing encoding metadata" {
     let whole = parse("<title>t</title>Hello world", Options {})
     assert whole.text_content(whole.root) == "tHello world"

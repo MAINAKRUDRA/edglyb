@@ -49,6 +49,11 @@ fn Source.set_text(mut s: Source) {
 
 fn Source.push(mut s: Source, b: [u8]) { s.raw.push_bytes(b) }
 
+priv fn all_ascii(b: [u8]) -> bool {
+    for c in b { if c >= 128 { return false } }
+    true
+}
+
 fn Source.name(s: Source) -> str { ENCODINGS[s.encoding].clone() }
 
 fn Source.settle(mut s: Source, e: u64, tentative: bool) {
@@ -73,7 +78,12 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
         } else {
             let known = find_encoding(s.label)
             // A page that comes in parts is read from where its head is over: nothing there would name an encoding, as in Chrome.
-            let enough = known.is_some() || ended || raw.len() >= SNIFF_BYTES || !(head_scan(raw) is .More)
+            // Bytes past ASCII wait: a `<meta>` can still say what they are, and one alone may be half a character.
+            let enough = known.is_some() || ended || raw.len() >= SNIFF_BYTES || match head_scan(raw) {
+                .Found(_) => true
+                .Over => all_ascii(raw)
+                .More => false
+            }
             let upto = std.num.min(raw.len(), SNIFF_BYTES)
             let found: Option<u64> = if enough && known.is_none() { prescan(raw.view_of()[0..upto]) } else { .None }
             if enough && known.is_none() && found.is_none() && raw.len() > SNIFF_BYTES {

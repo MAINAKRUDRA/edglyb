@@ -59,6 +59,9 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(('127.0.0.1',0),Fix
               await page.goto("__url__");
               return {before,after:await page.evaluate(()=>localStorage.getItem("key"))};'''.replace('OVERWRITE',json.dumps(overwrite)))
             assert json.loads(r.stdout)=={'before':'new','after':'new'},r.stdout
+        vp=run('''await page.goto("__url__");
+          return await page.evaluate(()=>[window.innerWidth,window.innerHeight]);''','--viewport','1280x720')
+        assert json.loads(vp.stdout)==[1280,720],vp.stdout
         assert 'step' in run('await page.click("button");',ok=False).stderr
         run('await page.screenshot("../escape.png");',ok=False)
         run('return require("fs");',ok=False)

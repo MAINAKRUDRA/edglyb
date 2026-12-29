@@ -321,8 +321,9 @@ priv fn weigh(mut rt: Runtime) fails { Throw } {
 
 priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Value, rooted_callback: bool = false) -> Value fails { Throw } {
     let open = std.mem.replace(mut rt.open, false)
+    let cls = rt.class_of(f)
     // Scripts count their own steps. What a native costs can't be known, so ask the clock before one.
-    if rt.class_of(f) == CLASS_FUNCTION { rt.tick()? } else { rt.poll()?; if rt.fuel <= 0 { rt.refuel() } }
+    if cls == CLASS_FUNCTION { rt.tick()? } else { rt.poll()?; if rt.fuel <= 0 { rt.refuel() } }
     if rt.depth >= rt.max_depth || rt.top.to_u64() + args.len() + 2 > rt.max_stack {
         fail rt.range_error("Maximum call stack size exceeded")
     }
@@ -344,35 +345,36 @@ priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Val
     // roots before realm handling or a callback safepoint can run.
     let end = top + 2 + args.len().to_u32()
     rt.reserve_stack(end)
-    rt.stack[top] = f
-    rt.stack[top + 1] = this
-    for i in 0..args.len() { rt.stack[top.to_u64() + 2 + i] = args[i] }
+    let sl = rt.stack.view_of_mut()
+    sl[top] = f
+    sl[top + 1] = this
+    for i in 0..args.len() { sl[top.to_u64() + 2 + i] = args[i] }
     rt.top = end
     if rt.worlds {
         let realm = target_realm(mut rt, f)?
         if realm != rt.realm && web.crosses(rt, realm) { return web.world_call(mut rt, f, this, args, target, realm)? }
     }
-    if rt.class_of(f) == CLASS_HOST_ALL {
-        return web.all_call(mut rt, f, args)?
+    match cls {
+        CLASS_FUNCTION => {
+            // Open rooted callbacks have already published f, this and args above.
+            // Service allocation pressure only here, never while bare native locals exist.
+            if rooted_callback && rt.no_gc == rt.entry.level && (rt.gc_due || rt.full_due || rt.gc_stress) { rt.safepoint() }
+            execute(mut rt, top, args.len().to_u32(), target)?
+        }
+        CLASS_NATIVE => native_window(mut rt, f, top + 2, args.len().to_u32(), target, false)?
+        CLASS_BOUND => {
+            let callee = rt.hidden(f, 0)
+            let receiver = rt.hidden(f, 1)
+            let list = rt.hidden(f, 2)
+            let all_args = elements(mut rt, list)?
+            for x in args { all_args.push(x) }
+            rt.open = open
+            apply(mut rt, callee, receiver, all_args, if target == f { callee } else { target }, rooted_callback)?
+        }
+        CLASS_PROXY => proxy_call(mut rt, f, this, args, target)?
+        CLASS_HOST_ALL => web.all_call(mut rt, f, args)?
+        _ => { fail rt.type_error("${value_text(mut rt, f)} is not a function") }
     }
-    if rt.class_of(f) == CLASS_PROXY { return proxy_call(mut rt, f, this, args, target)? }
-    if rt.class_of(f) == CLASS_BOUND {
-        let callee = rt.hidden(f, 0)
-        let receiver = rt.hidden(f, 1)
-        let list = rt.hidden(f, 2)
-        let all_args = elements(mut rt, list)?
-        for x in args { all_args.push(x) }
-        rt.open = open
-        return apply(mut rt, callee, receiver, all_args, if target == f { callee } else { target }, rooted_callback)?
-    }
-    if rt.class_of(f) == CLASS_FUNCTION {
-        // Open rooted callbacks have already published f, this and args above.
-        // Service allocation pressure only here, never while bare native locals exist.
-        if rooted_callback && rt.no_gc == rt.entry.level && (rt.gc_due || rt.full_due || rt.gc_stress) { rt.safepoint() }
-        return execute(mut rt, top, args.len().to_u32(), target)?
-    }
-    if rt.class_of(f) != CLASS_NATIVE { fail rt.type_error("${value_text(mut rt, f)} is not a function") }
-    native_window(mut rt, f, top + 2, args.len().to_u32(), target, false)?
 }
 
 /// `Runtime.call`, or with a `target` `construct`, for a caller that has entered the realm of `f`.

@@ -17,6 +17,30 @@ priv fn forward_call(mut rt: Runtime, method: Value, at: u32, argc: u32, dst: u3
     let receiver = if argc > 0 { rt.stack[at+2] } else { UNDEFINED }
     let list = if argc > 1 { rt.stack[at+3] } else { UNDEFINED }
     if !list.is_nullish() && !list.is_object() { return false }
+    let top = rt.top
+    if list.is_object() {
+        let (elems, n) = fast_arg_list(rt, list)
+        if elems != 0 {
+            let dense = true
+            for i in 0u32..n {
+                if rt.heap[elems + 1 + i] == EMPTY.bits { dense = false; break }
+            }
+            if dense {
+                if top.to_u64() + n.to_u64() + 2 > rt.max_stack { fail rt.range_error("Maximum call stack size exceeded") }
+                rt.reserve_stack(top + n + 2)
+                {
+                    let st = rt.stack.view_of_mut()
+                    st[top] = f
+                    st[top + 1] = receiver
+                    for i in 0u32..n { st[top + 2 + i] = Value { bits: rt.heap[elems + 1 + i] } }
+                }
+                rt.top = top + n + 2
+                push_frame(mut rt, top, n, UNDEFINED, dst)?
+                rt.frames[rt.frames.len() - 1].window = top
+                return true
+            }
+        }
+    }
     // A length or index getter may reenter JS. Preserve the native depth
     // guard during list conversion and protect newly returned values.
     let args: Vec<Value> = []
@@ -29,7 +53,6 @@ priv fn forward_call(mut rt: Runtime, method: Value, at: u32, argc: u32, dst: u3
         rt.depth -= 1
         args = actuals?
     }
-    let top = rt.top
     if top.to_u64()+args.len()+2 > rt.max_stack { fail rt.range_error("Maximum call stack size exceeded") }
     let _ = rt.push(f)
     let _ = rt.push(receiver)

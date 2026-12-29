@@ -21,6 +21,18 @@ priv const Q_CALL: u8 = 14
 priv const Q_HAS_INSTANCE: u8 = 15
 /// Getter of a typed array's length.
 priv const Q_TYPED_LENGTH: u8 = 16
+priv const Q_POP: u8 = 17
+priv const Q_SHIFT: u8 = 18
+priv const Q_UNSHIFT: u8 = 19
+priv const Q_INDEX_OF: u8 = 20
+priv const Q_INCLUDES: u8 = 21
+priv const Q_LAST_INDEX_OF: u8 = 22
+priv const Q_APPLY: u8 = 23
+priv const Q_MAP_GET: u8 = 24
+priv const Q_MAP_HAS: u8 = 25
+priv const Q_MAP_SET: u8 = 26
+priv const Q_SET_HAS: u8 = 27
+priv const Q_SET_ADD: u8 = 28
 
 /// `rt.quick` has a place for the first 128 functions of the first 32 modules.
 priv const QUICK_SIZE: u64 = 4096
@@ -39,18 +51,26 @@ priv fn find_quick(mut rt: Runtime) {
     let math = rt.get(rt.global(), rt.key("Math")) ?? UNDEFINED
     let text = rt.proto(P_STRING)
     let ctor = rt.get(text, js.sym.CONSTRUCTOR) ?? UNDEFINED
-    let list: [(Value, str, u8); 13] = [
+    let arr = rt.proto(P_ARRAY)
+    let map_p = rt.proto(P_MAP)
+    let set_p = rt.proto(P_SET)
+    let list: [(Value, str, u8); 24] = [
         (text, "charCodeAt", Q_CHAR_CODE_AT), (text, "charAt", Q_CHAR_AT), (math, "imul", Q_IMUL)
         (math, "sqrt", Q_SQRT), (math, "floor", Q_FLOOR), (math, "ceil", Q_CEIL), (math, "abs", Q_ABS)
-        (math, "min", Q_MIN), (math, "max", Q_MAX), (rt.proto(P_ARRAY), "push", Q_PUSH)
+        (math, "min", Q_MIN), (math, "max", Q_MAX), (arr, "push", Q_PUSH), (arr, "pop", Q_POP)
+        (arr, "shift", Q_SHIFT), (arr, "unshift", Q_UNSHIFT), (arr, "indexOf", Q_INDEX_OF)
+        (arr, "includes", Q_INCLUDES), (arr, "lastIndexOf", Q_LAST_INDEX_OF)
         (rt.proto(F_ARRAY), "isArray", Q_IS_ARRAY), (rt.proto(P_OBJECT), "hasOwnProperty", Q_HAS_OWN)
         (ctor, "fromCharCode", Q_FROM_CHAR_CODE)
+        (map_p, "get", Q_MAP_GET), (map_p, "has", Q_MAP_HAS), (map_p, "set", Q_MAP_SET)
+        (set_p, "has", Q_SET_HAS), (set_p, "add", Q_SET_ADD)
     ]
     for item in list {
         let f = rt.get(item.0, rt.key(item.1)) ?? UNDEFINED
         note_quick(mut rt, f, item.2)
     }
     note_quick(mut rt, rt.proto(F_FUNCTION_CALL), Q_CALL)
+    note_quick(mut rt, rt.proto(F_FUNCTION_APPLY), Q_APPLY)
     let test_instance = rt.get(rt.proto(P_FUNCTION), js.sym.AT_HAS_INSTANCE) ?? UNDEFINED
     note_quick(mut rt, test_instance, Q_HAS_INSTANCE)
     let bytes = rt.get(rt.global(), rt.key("Uint8Array")) ?? UNDEFINED
@@ -66,6 +86,32 @@ priv fn note_quick(mut rt: Runtime, f: Value, q: u8) {
     if m < 32 && id < 128 { rt.quick[(m << 7) | id] = q }
 }
 
+/// Fast dense elements slice info `(elems_list, len)` for an Array or unmapped Arguments object, or `(0, 0)`.
+priv fn fast_arg_list(rt: Runtime, list: Value) -> (u32, u32) {
+    if !list.is_object() { return (0, 0) }
+    let o = list.ix()
+    let class = rt.kind_of(o)
+    let shape = rt.shape_of(o)
+    if rt.shapes[shape].flags & SF_INDEXES != 0 { return (0, 0) }
+    let n: u32 = 0
+    if class == CLASS_ARRAY {
+        n = rt.array_len(o)
+    } else if class == CLASS_ARGUMENTS || class == CLASS_PLAIN_ARGUMENTS {
+        if class == CLASS_ARGUMENTS && rt.list_cap(rt.hidden(list, 1).ix()) != 0 { return (0, 0) }
+        let pos = rt.find_prop(shape, js.sym.LENGTH)
+        if pos == NIL { return (0, 0) }
+        let p = rt.prop_at(shape, pos)
+        if p.flags & ACCESSOR != 0 { return (0, 0) }
+        let lv = rt.val(rt.slot_at(o, shape, p.slot))
+        if !lv.is_int() || lv.as_int() < 0 { return (0, 0) }
+        n = lv.ix()
+    } else { return (0, 0) }
+    if n == 0 { return (0, 0) }
+    let elems = rt.elems(o)
+    if n > rt.list_cap(elems) { return (0, 0) }
+    (elems, n)
+}
+
 /// Function `q` with its window at `at`: itself, `this` and `argc` arguments. No script can run in here,
 /// and nothing is collected.
 @inline(never)
@@ -76,7 +122,33 @@ priv fn quick_native(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value {
         let f = rt.stack[at + 1]
         if rt.class_of(f) != CLASS_NATIVE { return EMPTY }
         let inner = quick_number(rt, f)
-        return if inner == 0 || inner == Q_CALL { EMPTY } else { quick_native(mut rt, inner, at + 1, argc - 1) }
+        return if inner == 0 || inner == Q_CALL || inner == Q_APPLY { EMPTY } else { quick_native(mut rt, inner, at + 1, argc - 1) }
+    }
+    if q == Q_APPLY {
+        if argc < 2 { return EMPTY }
+        let f = rt.stack[at + 1]
+        if rt.class_of(f) != CLASS_NATIVE { return EMPTY }
+        let inner = quick_number(rt, f)
+        if inner != Q_MIN && inner != Q_MAX { return EMPTY }
+        let (elems, n) = fast_arg_list(rt, rt.stack[at + 3])
+        if elems == 0 || n > 64 { return EMPTY }
+        let best = Value { bits: rt.heap[elems + 1] }
+        if !best.is_number() { return EMPTY }
+        let best_num = best.as_num()
+        if best_num != best_num { return EMPTY }
+        for i in 1u32..n {
+            let v = Value { bits: rt.heap[elems + 1 + i] }
+            if !v.is_number() { return EMPTY }
+            let vn = v.as_num()
+            if inner == Q_MIN {
+                if vn < best_num { best = v; best_num = vn }
+                else if !(best_num < vn) && !(best.is_int() && v.is_int()) { return EMPTY }
+            } else {
+                if vn > best_num { best = v; best_num = vn }
+                else if !(best_num > vn) && !(best.is_int() && v.is_int()) { return EMPTY }
+            }
+        }
+        return best
     }
     let this = rt.stack[at + 1]
     let x = if argc > 0 { rt.stack[at + 2] } else { UNDEFINED }
@@ -102,21 +174,72 @@ priv fn quick_native(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value {
         Q_SQRT => if x.is_number() { Value.num(x.as_num().sqrt()) } else { EMPTY }
         Q_ABS => if x.is_number() { Value.num(x.as_num().abs()) } else { EMPTY }
         Q_MIN | Q_MAX => {
-            if argc != 2 { return EMPTY }
-            let y = rt.stack[at + 3]
-            if !x.is_number() || !y.is_number() { return EMPTY }
-            let l = x.as_num()
-            let r = y.as_num()
-            // NaN and zeros of either sign are left to the full rules.
-            if l < r { if q == Q_MIN { x } else { y } }
-            else if r < l { if q == Q_MIN { y } else { x } }
-            else if x.is_int() && y.is_int() { x } else { EMPTY }
+            if argc < 2 || argc > 8 || !x.is_number() { return EMPTY }
+            let best = x
+            let best_num = x.as_num()
+            if best_num != best_num { return EMPTY }
+            for i in 1u32..argc {
+                let y = rt.stack[at + 2 + i]
+                if !y.is_number() { return EMPTY }
+                let yn = y.as_num()
+                if q == Q_MIN {
+                    if yn < best_num { best = y; best_num = yn }
+                    else if !(best_num < yn) && !(best.is_int() && y.is_int()) { return EMPTY }
+                } else {
+                    if yn > best_num { best = y; best_num = yn }
+                    else if !(best_num > yn) && !(best.is_int() && y.is_int()) { return EMPTY }
+                }
+            }
+            best
         }
         Q_PUSH => {
             if argc != 1 || rt.class_of(this) != CLASS_ARRAY { return EMPTY }
             let n = rt.array_len(this.ix())
             if n >= 0x7FFF_FFFF || !set_index_fast(mut rt, this, Value.int(n.to_i32()), x) { return EMPTY }
             Value.int(n.to_i32() + 1)
+        }
+        Q_POP => {
+            if rt.class_of(this) != CLASS_ARRAY { return EMPTY }
+            let o = this.ix()
+            let n = rt.array_len(o)
+            if n == 0 { return if rt.heap[o] & (HF_FIXED_LENGTH | HF_PROTO) != 0 { EMPTY } else { UNDEFINED } }
+            let list = free_list(rt, this, n.to_u64())
+            if list == 0 { return EMPTY }
+            let last = n - 1
+            let v = rt.list_get(list, last)
+            rt.list_set(list, last, EMPTY)
+            rt.set_array_len(o, last)
+            if v.is_empty() { UNDEFINED } else { v }
+        }
+        Q_SHIFT => {
+            if rt.class_of(this) != CLASS_ARRAY { return EMPTY }
+            let o = this.ix()
+            let n = rt.array_len(o)
+            if n == 0 { return if rt.heap[o] & (HF_FIXED_LENGTH | HF_PROTO) != 0 { EMPTY } else { UNDEFINED } }
+            let list = free_list(rt, this, n.to_u64())
+            if list == 0 { return EMPTY }
+            let first = rt.list_get(list, 0)
+            if first.is_empty() { first = UNDEFINED }
+            if n > 1 { rt.heap.copy_within(list.to_u64() + 1, list.to_u64() + 2, n.to_u64() - 1) }
+            rt.heap[list.to_u64() + n.to_u64()] = EMPTY.bits
+            rt.set_array_len(o, n - 1)
+            first
+        }
+        Q_UNSHIFT => {
+            if argc != 1 || rt.class_of(this) != CLASS_ARRAY { return EMPTY }
+            let o = this.ix()
+            let n = rt.array_len(o)
+            if n == 0 { return if set_index_fast(mut rt, this, Value.int(0), x) { Value.int(1) } else { EMPTY } }
+            if !open_gap(mut rt, this, n.to_u64(), 0, 0, 1) { return EMPTY }
+            rt.heap[rt.elems(o).to_u64() + 1] = x.bits
+            Value.uint(n.to_u64() + 1)
+        }
+        Q_INDEX_OF | Q_INCLUDES | Q_LAST_INDEX_OF => {
+            if argc != 1 || rt.class_of(this) != CLASS_ARRAY { return EMPTY }
+            let n = rt.array_len(this.ix()).to_u64()
+            if n == 0 { return if q == Q_INCLUDES { FALSE } else { Value.int(-1) } }
+            let id: u32 = if q == Q_INDEX_OF { 11 } else if q == Q_INCLUDES { 12 } else { 13 }
+            find_dense(mut rt, this, n, id, x, 0, n)
         }
         Q_IS_ARRAY => {
             let class = rt.class_of(x)
@@ -132,6 +255,33 @@ priv fn quick_native(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value {
         }
         Q_FROM_CHAR_CODE => {
             if argc == 1 && x.is_int() { rt.str_unit(x.as_int().to_u32() & 0xFFFF) } else { EMPTY }
+        }
+        Q_MAP_GET | Q_MAP_HAS | Q_SET_HAS => {
+            let want = if q == Q_SET_HAS { CLASS_SET } else { CLASS_MAP }
+            if rt.class_of(this) != want { return EMPTY }
+            let p = ordered_find(mut rt, this, collection_key(x))
+            if q == Q_MAP_GET { if p != 0 { rt.val(p + 1) } else { UNDEFINED } }
+            else { Value.bool(p != 0) }
+        }
+        Q_MAP_SET | Q_SET_ADD => {
+            let want = if q == Q_SET_ADD { CLASS_SET } else { CLASS_MAP }
+            if rt.class_of(this) != want { return EMPTY }
+            let k = collection_key(x)
+            let p = ordered_find(mut rt, this, k)
+            let v = if q == Q_SET_ADD { k } else if argc > 1 { rt.stack[at + 3] } else { UNDEFINED }
+            if p != 0 {
+                rt.set_val(p + 1, v)
+                return this
+            }
+            let len = rt.hidden(this, 2).ix()
+            let n = rt.hidden(this, 1).ix()
+            let serial = rt.hidden(this, 4)
+            if len >= n / 2 || serial.bits == 0xffff_ffff_ffff { return EMPTY }
+            ordered_append(mut rt, rt.hidden(this, 0).ix(), n, len, k, v, serial)
+            rt.set_hidden(this, 2, Value.raw(len.to_u64() + 1))
+            rt.set_hidden(this, 3, Value.raw(rt.hidden(this, 3).bits + 1))
+            rt.set_hidden(this, 4, Value.raw(serial.bits + 1))
+            this
         }
         _ => EMPTY
     }

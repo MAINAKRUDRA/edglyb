@@ -67,6 +67,8 @@ priv fn cv_source(mut rt: js.Runtime, value: js.Value, extended: bool) -> ImageB
         if rt.host.slots.blob.at[r.ix].mime == "image/svg+xml" || sniff(bytes) == "image/svg+xml" {
             images.items.push(.Vector(html.parse(bytes,html.Options { charset:"utf-8" })))
         } else { images.items.push(paint.probe(move bytes)) }
+        // An <img> shows what there is of a cut file, a bitmap needs all of it.
+        if images.items[0] is .Encoded(e) && e.cut { fail cv_error(mut rt,"InvalidStateError") }
         out.bm = paint.picture_bitmap(mut rt.host.db,images,0) ?? raster.Bitmap.new(0,0)
     } else if r.cls == CLS_HTML_IMAGE_ELEMENT || r.cls == CLS_SVG_IMAGE_ELEMENT || r.cls == CLS_HTML_VIDEO_ELEMENT {
         let .Some(use) = rt.host.view.images.lookup(r.ix) else { return ImageBitmap {} }

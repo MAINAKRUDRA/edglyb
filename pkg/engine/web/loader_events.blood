@@ -602,6 +602,7 @@ priv fn stop_document(mut h: Host) {
     let ids: Vec<u64> = []
     h.loads.for_each { id, q =>
         if q.doc == doc && !(q.what is .Bound { .. } | .FontFile(_) | .FontIndex) { ids.push(id) }
+        else if q.what is .Image(ix) && h.images[ix].users.contains(doc) { ids.push(id) }
     }
     h.view.pending = 0
     for i in 0..h.view.sheets.len() { if h.view.sheets[i].state is .Loading { h.view.sheets[i].state = .Failed } }

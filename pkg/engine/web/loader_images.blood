@@ -366,8 +366,10 @@ priv fn image_passed_on(mut h: Host, id: u64) -> bool {
     let me = h.at
     if !h.images[ix].users.any({ u => u != me }) { return false }
     h.images[ix].users.retain { u => u != me }
-    let heir = h.images[ix].users[0]
-    if h.loads.index_of_opt(id) is .Some(i) { h.loads.with_value_mut(i, { mut r => r.doc = heir }) }
+    if q.doc == me {
+        let heir = h.images[ix].users[0]
+        if h.loads.index_of_opt(id) is .Some(i) { h.loads.with_value_mut(i, { mut r => r.doc = heir }) }
+    }
     let lost = h.images.len().to_u32()
     // The name keeps it apart from the picture that may still come.
     let key = "${h.images[ix].name()} stopped"

@@ -196,6 +196,56 @@ priv fn read_urls_file(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio }
     std.bytes.Bytes.into_vec(move buf)
 }
 
+priv fn is_windows_drive(text: str) -> bool {
+    if text.len() < 3 { return false }
+    let c = text.byte(0)
+    ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && text.byte(1) == ':' && (text.byte(2) == '\\' || text.byte(2) == '/')
+}
+
+/// Encode a filesystem path into a `file://` URL, keeping `/` separators and any Windows drive letter literal.
+priv fn path_to_file_url(path: str) -> str {
+    let slash = path.replace("\\", "/")
+    if is_windows_drive(slash) {
+        let rest: str = ""
+        std.url.encode_component(mut rest, slash[2..])
+        return "file:///${slash[0..2]}${rest.replace("%2F", "/")}"
+    }
+    let encoded: str = ""
+    std.url.encode_component(mut encoded, slash)
+    let escaped = encoded.replace("%2F", "/")
+    if escaped.starts_with("/") { "file://$escaped" } else { "file:///$escaped" }
+}
+
+/// Normalize a CLI URL operand. Local paths (absolute, explicit relative `./` / `../`, Windows drive
+/// paths, or existing regular files) become `file://` URLs; everything else goes through `tidy_url`.
+priv fn cli_url(text: str) -> str needs { std.sys.Fs } fails { ApiError } {
+    if text.is_empty() { return tidy_url(text)? }
+    if is_windows_drive(text) {
+        let abs = (try std.sys.Fs.resolve(text)).ok() ?? text.clone()
+        return tidy_url(path_to_file_url(abs))?
+    }
+    if text.starts_with("/") && !text.starts_with("//") {
+        let abs = (try std.sys.Fs.resolve(text)).ok() ?? text.clone()
+        return tidy_url(path_to_file_url(abs))?
+    }
+    if text.starts_with("./") || text.starts_with("../") || text.starts_with(".\\") || text.starts_with("..\\") {
+        let abs = (try std.sys.Fs.resolve(text)).ok() ?? match try std.sys.Fs.resolve(".") {
+            .Ok(cwd) => std.path.join(cwd, text)
+            .Err(_) => text.clone()
+        }
+        return tidy_url(path_to_file_url(abs))?
+    }
+    let trimmed = text.trim()
+    if !trimmed.starts_with("//") && scheme_of(trimmed) == "" {
+        if (try std.sys.Fs.stat(text)) is .Ok(st) && st.kind is .File {
+            if (try std.sys.Fs.resolve(text)) is .Ok(abs) {
+                return tidy_url(path_to_file_url(abs))?
+            }
+        }
+    }
+    tidy_url(text)?
+}
+
 priv struct Batch {
     job: Job
     urls: Vec<str>
@@ -248,7 +298,7 @@ priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs, std.sys.S
         if what is .Evaluate && r.job.source == "" { r.job.source = option_text("script", operands.pop() ?? "", mut stdin)? }
         if what is .Extract && r.job.spec == "" { r.job.spec = option_text("spec", operands.pop() ?? "", mut stdin)? }
     }
-    for url in operands { urls.push(tidy_url(url)?) }
+    for url in operands { urls.push(cli_url(url)?) }
     if has(m, "urls-file") {
         let bytes = read_urls_file(value(m, "urls-file", ""))?
         listed_urls(mut urls, std.text.from_utf8_slice(bytes) ?? fail bad("--urls-file isn't UTF-8"))?
@@ -309,7 +359,7 @@ priv fn emit(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.o
 /// Use the ordinary validations and job defaults, including for errors.
 priv fn parse_batch(what: What, args: Vec<str>) -> Batch needs { std.sys.Fs, std.sys.Stdio } fails { ApiError, cli.Usage, std.sys.IoError } {
     if args.len() == 2 && !args[1].starts_with("-") {
-        let job = Job { what, url: tidy_url(args[1])?, native_depth: NATIVE_DEPTH }
+        let job = Job { what, url: cli_url(args[1])?, native_depth: NATIVE_DEPTH }
         check_job(job)?
         let urls: Vec<str> = [job.url.clone()]
         return Batch { job: move job, urls, output: "-", synced: false, json: false, width: 4 }

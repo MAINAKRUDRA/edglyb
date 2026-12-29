@@ -24,6 +24,7 @@ pub struct Resolved {
     /// Only changes made here. A missing value masks an inherited name
     /// (initial or invalid); a missing key consults the previous owner.
     priv var_parent:u32 = NO_STYLE
+    priv dirty_regs: u64 = 0xFFFF_FFFF_FFFF_FFFF
     priv vars: Map<str,Option<str>>
     priv tainted:Set<str> = Set.new()
 }
@@ -39,6 +40,8 @@ pub struct Engine {
     priv pending: UaCache = UaCache {}
     priv author_start: u32 = 1
     priv registrations: Vec<Registration> = []
+    priv reg_index: Map<str,u32> = Map.new()
+    priv has_url_reg: bool = false
     priv cyclic: Map<str,Vec<str>> = Map.new()
     priv script_regs: Vec<Registration> = []
     priv index: Index
@@ -330,6 +333,8 @@ priv fn reindex(mut e: Engine) {
     e.pseudo_rules.clear()
     e.frames.clear()
     e.registrations.clear()
+    e.reg_index.clear()
+    e.has_url_reg = false
     e.cyclic.clear()
     e.escapes = Escapes {}
     let layers = layer_ranks(e.sheets,e.author_start)
@@ -451,6 +456,10 @@ priv fn reindex(mut e: Engine) {
         }
     }
     for reg in e.script_regs { install_registration(mut e.registrations, reg.clone()) }
+    for ri in 0..e.registrations.len() {
+        if e.registrations[ri].syntax.contains("<url>") { e.has_url_reg = true }
+        e.reg_index.insert(e.registrations[ri].name.clone(), ri.to_u32())
+    }
     e.last_media = e.media
     e.index = move idx
     e.layers = move layers

@@ -174,3 +174,59 @@ test "replaceChildren preserves focus redirected by blur" {
         document.activeElement === second && events.join() === 'a-blur,b-focus,b-focusin,a-focusout'
         """)? == "true"
 }
+
+test "replaceChild blurs a descendant focused while the incoming node is in another parent" {
+    let p = input_page("<div id=panel><button></button></div><div id=other></div>")?
+    defer p.close()
+    assert p.evaluate("""
+        const outgoing = panel.firstChild, incoming = document.createElement('div');
+        const field = incoming.appendChild(document.createElement('input'));
+        const events = [];
+        for (const name of ['blur', 'focusout']) {
+            other.addEventListener(name, e => events.push(e.type + ':' + e.target.isConnected), true);
+        }
+        outgoing.focus();
+        outgoing.onblur = () => { other.append(incoming); field.focus() };
+        panel.replaceChild(incoming, outgoing);
+        incoming.parentNode === panel && document.activeElement === document.body &&
+            events.join() === 'blur:true,focusout:true'
+        """)? == "true"
+}
+
+test "replaceChild respects a second blur handler that moves the incoming node" {
+    let p = input_page("<div id=panel><button></button></div><div id=other></div><div id=dest></div>")?
+    defer p.close()
+    assert p.evaluate("""
+        const outgoing = panel.firstChild, incoming = document.createElement('button');
+        outgoing.focus();
+        outgoing.onblur = () => { other.append(incoming); incoming.focus() };
+        incoming.onblur = () => dest.append(incoming);
+        let error;
+        try { panel.replaceChild(incoming, outgoing) } catch (e) { error = e.name }
+        error === 'NotFoundError' && incoming.parentNode === dest && !outgoing.parentNode
+        """)? == "true"
+}
+
+test "replaceChild groups adjacent removals but not removals separated by a sibling" {
+    let p = input_page("<div id=panel></div>")?
+    defer p.close()
+    assert p.evaluate("""
+        [true, false].every(adjacent => {
+            const outgoing = document.createElement('button'), incoming = document.createElement('button');
+            panel.replaceChildren(outgoing);
+            if (!adjacent) panel.append(document.createElement('i'));
+            const observer = new MutationObserver(() => {});
+            observer.observe(panel, {childList:true});
+            outgoing.focus();
+            outgoing.onblur = () => panel.append(incoming);
+            panel.replaceChild(incoming, outgoing);
+            const records = observer.takeRecords();
+            observer.disconnect();
+            if (records[0].addedNodes[0] !== incoming || records[1].removedNodes[0] !== outgoing) return false;
+            if (adjacent) return records.length === 2 && records[1].removedNodes[1] === incoming &&
+                records[1].addedNodes[0] === incoming;
+            return records.length === 4 && records[2].removedNodes[0] === incoming &&
+                records[3].addedNodes[0] === incoming;
+        })
+        """)? == "true"
+}

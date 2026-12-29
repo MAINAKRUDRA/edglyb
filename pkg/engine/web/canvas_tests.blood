@@ -460,3 +460,28 @@ test "canvas JS: image data with edges outside the canvas, dirty boxes and opaqu
         near && solid && opaque[0][14 * 8 + 4 + 0] === src.data[8] && plain[0].some(v => v)
         ""","canvas")? == js.TRUE
 }
+
+test "canvas: a data document can read its decoded blob image after revocation" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    let _ = p.set_content("<canvas></canvas>", "data:text/html,")
+    p.wait(.Load, 1000)?
+    assert p.evaluate("""
+        (async () => {
+            const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9" fill="red"/></svg>';
+            const image = new Image();
+            image.src = URL.createObjectURL(new Blob([svg], {type:'image/svg+xml'}));
+            await image.decode();
+            const ctx = document.querySelector('canvas').getContext('2d');
+            function read() {
+                ctx.drawImage(image, 0, 0);
+                try { return ctx.getImageData(0,0,1,1).data.join() }
+                catch (e) { return e.name }
+            }
+            const before = read();
+            URL.revokeObjectURL(image.src);
+            ctx.canvas.width = 9;
+            return [origin,before,read()].join('|');
+        })()
+        """)? == "\"null|255,0,0,255|255,0,0,255\""
+}

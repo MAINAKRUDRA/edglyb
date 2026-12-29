@@ -402,6 +402,7 @@ pub struct ImageSlot {
     /// A redirect to a different origin must not expose referenced elements.
     pub sprite_ok: bool = false
     pub opaque: bool = false
+    pub blob_creator: u32 = NO_SLOT
     /// Asked for with the `crossorigin` attribute by this origin, "" for any other request. When the
     /// server agreed, scripts of that origin may read the pixels.
     pub reader: str = ""

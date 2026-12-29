@@ -42,8 +42,8 @@ priv fn pack_media(mut rt:js.Runtime, mut graph:WireGraph, r:Ref, ix:u32, depth:
         }
         CLS_IMAGE_BITMAP => {
             transferable_media(mut rt,r)?
-            graph.bytes += rt.host.slots.image_bitmap.at[r.ix].bm.px.len()
-            if graph.bytes > 16777216 { fail clone_error(mut rt) }
+            let size = rt.host.slots.image_bitmap.at[r.ix].bm.px.len()
+            wire_add(mut rt,mut graph,size)?
             if graph.canvases.contains(ix) { .Bitmap(ImageBitmap {}) }
             else { .Bitmap(rt.host.slots.image_bitmap.at[r.ix].clone()) }
         }

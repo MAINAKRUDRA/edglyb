@@ -149,6 +149,36 @@ test "console is a writable data property with an empty intermediate prototype" 
     assert d == js.TRUE
 }
 
+test "structured clone has no limit on the number of objects but the memory of the page" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    assert win_eval(mut rt, "var rows=[];for(var i=0;i<100100;i++)rows.push({});var c=structuredClone(rows);c.length===100100 && c[100099]!==rows[100099] && typeof c[100099]==='object'")? == js.TRUE
+    // The first copy stays alive: a second one can't use its place again.
+    rt.collect()
+    rt.set_heap_limit(rt.live_bytes + 1_000_000)
+    let text = try { let _ = rt.eval_script("structuredClone(rows)", "large.js")?; "" } catch { js.Throw { v } => rt.format_uncaught(v) }
+    assert text.contains("JavaScript heap limit exceeded") && rt.terminated
+}
+
+test "a message has room for more nodes than a history entry" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    let list = win_eval(mut rt, "new Array(65600).fill(7)")?
+    let graph = WireGraph { room: mail_limit(rt.host) }
+    // Growing step by step would take three times the memory.
+    graph.nodes.reserve(65601)
+    let _ = wire_encode(mut rt, mut graph, list, 0)?
+    assert graph.nodes.len() == 65601 && graph.nodes[0].edges.len() == 65600 && !wire_full(graph)
+    graph.room = 0
+    assert wire_full(graph)
+    graph.room = wire_size(graph) - 1
+    assert wire_full(graph)
+    let small = prepare_graph(mut rt, js.Value.int(1), [])?
+    assert small.room == mail_limit(rt.host) && small.nodes.len() == 1
+}
+
 test "structured clone preserves Map and Set cycles and handles binary base64" {
     let rt = js.Runtime.new()?
     defer rt.close()

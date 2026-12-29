@@ -16,6 +16,10 @@ cleanup() { docker rm -f "$name" "$name-api" "$name-open" >/dev/null 2>&1 || :; 
 trap cleanup EXIT
 run() { docker run --rm $platform "$image" "$@"; }
 
+# Let the servers start and Docker probe health during the one-shot checks.
+docker run -d --name "$name" $platform -p 127.0.0.1::9222 -e BLOOD_BROWSER_TOKEN=secret-for-test "$image" >/dev/null
+docker run -d --name "$name-open" $platform -p 127.0.0.1::9222 "$image" >/dev/null
+
 check 'version' sh -c "docker run --rm $platform $image version | grep -qx 'blood-browser [0-9.]*'"
 version_flag() {
     expected=$(run version) || return 1
@@ -33,10 +37,14 @@ check 'mcp over stdin and stdout' node "$here/glibc/mcp-check.mjs" docker run --
 check 'read-only root, no capabilities (as compose.yaml)' sh -c "docker run --rm $platform --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true $image html example.com | grep -q 'Example Domain'"
 
 # Without a token the container makes one up and writes it to a file, not the log; nothing answers without it.
-docker run -d --name "$name-open" $platform -p 127.0.0.1::9222 "$image" >/dev/null
 port=$(docker port "$name-open" 9222/tcp | head -1 | sed 's/.*://')
-sleep 2
-token=$(docker exec "$name-open" cat /tmp/blood-browser-token 2>/dev/null || :)
+for _ in $(seq 50); do
+    token=$(docker exec "$name-open" cat /tmp/blood-browser-token 2>/dev/null || :)
+    if test -n "$token" && curl -fsS -H "Authorization: Bearer $token" "http://127.0.0.1:$port/json/version" >/dev/null 2>&1; then
+        break
+    fi
+    sleep 0.2
+done
 check 'no token given: one is made up and written to a file' test -n "$token"
 check 'the made-up token is not in the log' sh -c "! docker logs $name-open 2>&1 | grep -qF '$token'"
 check 'the token file is readable only by its owner' sh -c "test \"\$(docker exec $name-open stat -c %a /tmp/blood-browser-token)\" = 600"
@@ -44,7 +52,6 @@ check 'CDP refuses a request without the token' sh -c "! curl -fsS http://127.0.
 check 'CDP answers with the made-up token' curl -fsS -H "Authorization: Bearer $token" "http://127.0.0.1:$port/json/version"
 
 # CDP with a token of our own: a DevTools client loads a page. The health check turns healthy.
-docker run -d --name "$name" $platform -p 127.0.0.1::9222 -e BLOOD_BROWSER_TOKEN=secret-for-test "$image" >/dev/null
 port=$(docker port "$name" 9222/tcp | head -1 | sed 's/.*://')
 for _ in $(seq 50); do curl -fsS -H 'Authorization: Bearer secret-for-test' "http://127.0.0.1:$port/json/version" >/dev/null 2>&1 && break; sleep 0.2; done
 check 'CDP: webSocketDebuggerUrl with the token' sh -c "curl -fsS -H 'Authorization: Bearer secret-for-test' http://127.0.0.1:$port/json/version | grep -q webSocketDebuggerUrl"

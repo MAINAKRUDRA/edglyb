@@ -58,9 +58,11 @@ priv fn cuts(t: layout.Tree, st: css.Styles, repeated: [bool], sheet: f32) -> Cu
         if avoid(css.computed_text(st,n,.None,"break-inside")) { out.keeps.push(band) }
         if b.next < t.boxes.len() {
             let next = t.page_rect(b.next)
-            // A full sheet cannot keep even one pixel of its next sibling.
-            // Backing up a pixel here shifts every subsequent sheet boundary.
-            if (r.h < sheet-0.01 || r.h > sheet+0.01) && (avoid(after) || avoid(css.computed_text(st,t.boxes[b.next].node,.None,"break-before"))) {
+            // A section that fills its last sheet cannot keep even one pixel of its
+            // next sibling. Backing up a pixel shifts every subsequent sheet boundary.
+            let over = r.h - (r.h / sheet + 0.5).floor() * sheet
+            let full = r.h > sheet-0.01 && over > -0.01 && over < 0.01
+            if !full && (avoid(after) || avoid(css.computed_text(st,t.boxes[b.next].node,.None,"break-before"))) {
                 out.keeps.push(Band { top:std.num.max(r.y,r.bottom()-1.0),bottom:std.num.min(next.bottom(),next.y+1.0) })
             }
         }

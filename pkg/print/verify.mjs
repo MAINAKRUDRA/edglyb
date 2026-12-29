@@ -109,6 +109,9 @@ async function checks() {
     const pages = tool('pdftotext','-layout',file,'-').split('\f').slice(0,-1);
     assert.deepEqual(pages.map(s=>s.trim()),['One','Two','Three'],keep);
   }
+  // The same after a section of two whole sheets, whose second one has no text.
+  await render(file,'--html',small+'<div style="height:240px;break-after:avoid">A</div><div style="height:120px">B</div><div style="height:120px;break-before:page">C</div>');
+  assert.deepEqual(tool('pdftotext','-layout',file,'-').split('\f').slice(0,-1).map(s=>s.replace(/\s/g,'')),['A','','B','C']);
   // Even a short final sibling cannot pull an exact mandatory cut back.
   await render(file,'--html',small+'<div style="height:80px">A</div><div style="height:40px;break-after:avoid">B</div><div style="break-before:page">C</div>');
   assert.deepEqual(tool('pdftotext','-layout',file,'-').split('\f').slice(0,-1).map(s=>s.replace(/\s/g,'')),['AB','C']);

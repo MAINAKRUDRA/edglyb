@@ -34,6 +34,8 @@ priv struct Reader {
     prune: bool = false
     /// A sign was left out here.
     mark: bool = false
+    /// Text was left out because its element is invisible.
+    unseen: bool = false
 }
 
 priv fn read_event(mut r: Reader, d: dom.Document, st: Option<view css.Styles>, tags: [Tag], known: [ClassFlag]) -> Option<Event> {
@@ -55,6 +57,7 @@ priv fn read_event(mut r: Reader, d: dom.Document, st: Option<view css.Styles>, 
         let x: view dom.Node = d.nodes[n.ix]
         if x.kind is .Text | .CData {
             if r.stack.len() == 0 || !r.stack[r.stack.len() - 1].mute { return .Some(e) }
+            if !x.text.trim_view().is_empty() { r.unseen = true }
             continue
         }
         if x.kind is .Element {
@@ -180,6 +183,16 @@ pub fn text_at(d: dom.Document, st: Option<view css.Styles>, o: Options, root: b
     if root.ix.to_u64() >= d.nodes.len() { return "" }
     let lookup = TextLookup {}
     text_with_lookup(d, st, o, root, mut lookup)
+}
+
+/// Whether `root` holds text with `visibility: hidden`, which a page may be about to show.
+pub fn has_unseen_text(d: dom.Document, st: Option<view css.Styles>, root: base.NodeId) -> bool {
+    if root.ix.to_u64() >= d.nodes.len() { return false }
+    let tags = tag_table(d, st.is_some())
+    let known = class_flags(d)
+    let r = Reader { at: root }
+    while read_event(mut r, d, st, tags, known) is .Some(_) { if r.unseen { return true } }
+    r.unseen
 }
 
 // The atom IDs depend on the document, and noscript depends on the style mode.

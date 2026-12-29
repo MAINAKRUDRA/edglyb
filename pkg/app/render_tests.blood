@@ -648,6 +648,17 @@ test "invalid job timezone fails without changing UTC default" {
 }
 
 
+test "an empty text says that the page has invisible text" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (html, want) in [("<p style='visibility:hidden'>hello</p>", true), ("<p style='display:none'>hello</p>", false), ("", false), ("<p>hi</p><p style='visibility:hidden'>hello</p>", false)] {
+            for what in [What.Text, What.Markdown] {
+                let o = render(Job { what, html: .Some(html.clone()) })
+                assert o.ok() && o.notes.any({ note => note.contains("visibility: hidden") }) == want
+            }
+        }
+    }
+}
+
 test "timezone reaches an iframe before its first dispatched task" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let o = render(Job { what:.Evaluate, timezone:"Asia/Tokyo", source:"let f=document.createElement('iframe');document.body.append(f);[f.contentWindow.eval('new Date(0).getHours()'),f.contentWindow.eval('Intl.DateTimeFormat().resolvedOptions().timeZone')]", html:.Some("<body>") })

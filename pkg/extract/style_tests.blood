@@ -7,6 +7,15 @@ test "computed visibility, block overrides and pre-line do not leak across sibli
     assert markdown(d, .Some(s), Options {}) == "Ayes\n\nB C  \nD\n\nE\n"
 }
 
+test "text that is only invisible is known to be there" {
+    for (html, want) in [("<div class=wait><p>Prices</p></div>", true), ("<div class=wait> <img alt=''></div>", false), ("<p class=gone>Menu</p>", false), ("<p>Prices</p>", false),
+        ("<div class=wait><p class=gone>Menu</p><script>go()</script></div>", false), ("<p>Now</p><p class=wait>Later</p>", true), ("", false)] {
+        let d = page("<body>$html</body>")
+        let s = styled(mut d, ".wait { visibility:hidden } .gone { display:none }")
+        assert has_unseen_text(d, .Some(s), d.root) == want
+    }
+}
+
 test "checkbox reflects a live change, not just its default" {
     let d = page("<ul><li><input type=checkbox checked>Go</ul>")
     let n = d.find(d.root, base.atom.INPUT)

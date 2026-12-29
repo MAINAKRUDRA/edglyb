@@ -273,10 +273,12 @@ priv fn one_output(mut page: web.Page, job: Job, what: What, until: u64) -> Outp
             } else if what is .Text {
                 let text = extract.text_at(page.host.doc, .Some(page.host.view.styles), o, root)
                 page.host.clock.mark("text")
+                note_unseen(mut page, root, text)
                 text_output("text/plain; charset=utf-8", text)
             } else {
                 let text = extract.markdown_at(page.host.doc, .Some(page.host.view.styles), o, root)
                 page.host.clock.mark("markdown")
+                note_unseen(mut page, root, text)
                 text_output("text/markdown; charset=utf-8", text)
             }
         }
@@ -288,6 +290,13 @@ priv fn one_output(mut page: web.Page, job: Job, what: What, until: u64) -> Outp
         }
         .Render => bundle(mut page, job, until)?
         .Pdf => print_page(mut page,job,until)
+    }
+}
+
+/// An empty result can mean that the page had not shown its text yet.
+priv fn note_unseen(mut page: web.Page, root: base.NodeId, text: str) {
+    if text.trim_view().is_empty() && extract.has_unseen_text(page.host.doc, .Some(page.host.view.styles), root) {
+        page.host.note("the result is empty, but the page has text with visibility: hidden, which it may show later")
     }
 }
 

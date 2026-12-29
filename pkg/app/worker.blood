@@ -142,7 +142,8 @@ pub fn worker_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, 
         let scripts = std.sys.Env.var("BLOOD_JS_CACHE") != .Some("0")
         let replay = std.sys.Env.var("BLOOD_REPLAY_TASKS") == .Some("1")
         let timezone = std.sys.Env.var("TZ") ?? ""
-        return net.with_io(net.Config {}, { move io => page_loop(move io,max_output,scripts,replay,timezone) })
+        let zoneinfo = std.sys.Env.var("TZDIR") ?? ""
+        return net.with_io(net.Config {}, { move io => page_loop(move io,max_output,scripts,replay,timezone,zoneinfo) })
     }
     // An empty frame says we are up.
     if !write_frame([]) { return 0 }
@@ -166,7 +167,7 @@ pub fn worker_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, 
     }
 }
 
-priv fn page_loop(move pipe:net.Handle,max_output:u64,scripts:bool,replay:bool,timezone:str) -> u8 needs { std.sys.Clock, std.tasks.Tasks, Sys } {
+priv fn page_loop(move pipe:net.Handle,max_output:u64,scripts:bool,replay:bool,timezone:str,zoneinfo:str) -> u8 needs { std.sys.Clock, std.tasks.Tasks, Sys } {
     let io = move pipe
     let head: [u8; 4] = [0; 4]
     let fonts = web.WorkerFonts.new(true)
@@ -187,7 +188,7 @@ priv fn page_loop(move pipe:net.Handle,max_output:u64,scripts:bool,replay:bool,t
             }
             let out = if move parsed is .Some(job) {
                 let zone = if job.timezone.is_empty() { timezone.clone() } else { job.timezone.clone() }
-                let (o,next) = render_pooled(job,zone,move io,mut fonts)
+                let (o,next) = render_pooled(job,zone,zoneinfo,move io,mut fonts)
                 io = move next
                 move o
             } else { Output.failed(.BadJob, "the job didn't decode") }

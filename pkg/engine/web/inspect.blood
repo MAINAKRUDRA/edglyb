@@ -317,11 +317,25 @@ pub fn Page.commit_frame(mut p: Page, doc: u32, id: net.ReqId, referrer: str, mo
 /// event. True when something was done.
 pub fn Page.catch_up(mut p: Page) -> bool { script_tasks(mut p) }
 
+/// The zoneinfo roots a named time zone is looked up in, most specific first: the
+/// operator's `TZDIR`, then the standard tree, then the common `/etc` one for systems
+/// that relocate it there (NixOS and the like).
+pub fn zone_roots(zoneinfo_dir: str) -> Vec<str> {
+    let roots: Vec<str> = Vec.with_capacity<str>(3)
+    if !zoneinfo_dir.is_empty() { roots.push(zoneinfo_dir.clone()) }
+    roots.push("/usr/share/zoneinfo")
+    roots.push("/etc/zoneinfo")
+    roots
+}
+
 /// Minimal installations may ship IANA links only in the source index.
 /// Resolve a single link, never a path supplied by a remote client.
 priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
-    if p.read_file("/usr/share/zoneinfo/$name") is .Some(data) { return .Some(data.clone()) }
-    let index = p.read_file("/usr/share/zoneinfo/tzdata.zi") ?? return .None
+    let roots = zone_roots(p.host.o.zoneinfo_dir)
+    for r in roots { if p.read_file("$r/$name") is .Some(data) { return .Some(data.clone()) } }
+    let index: Option<Vec<u8>> = .None
+    for r in roots { if index is .None { index = p.read_file("$r/tzdata.zi") } }
+    let index = index ?? return .None
     if index.len() > 1048576 { return .None }
     let text = std.text.from_utf8_lossy(index)
     let suffix = " $name"
@@ -329,7 +343,9 @@ priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
         if line.starts_with("L ") && line.ends_with(suffix) {
             let fields = line.split(" ")
             if fields.len() != 3 || fields[1].contains(".") || fields[1].starts_with("/") { return .None }
-            return p.read_file("/usr/share/zoneinfo/${fields[1]}")
+            let target = fields[1].clone()
+            for r in roots { if p.read_file("$r/$target") is .Some(data) { return .Some(data.clone()) } }
+            return .None
         }
     }
     .None
@@ -349,7 +365,12 @@ pub fn Page.set_zone(mut p: Page, name: str) -> bool {
             zone = js.date.Zone.fixed(label, m)
         } else {
             let found = zone_file(mut p, name)
-            if found is .None { for other in js.zone_spellings(name) { if found is .None { found = p.read_file("/usr/share/zoneinfo/$other") } } }
+            if found is .None {
+                let roots = zone_roots(p.host.o.zoneinfo_dir)
+                for other in js.zone_spellings(name) {
+                    if found is .None { for r in roots { if found is .None { found = p.read_file("$r/$other") } } }
+                }
+            }
             let bytes = found ?? return false
             let .Some(z) = js.date.Zone.parse(name, bytes) else { return false }
             zone = z.clone()

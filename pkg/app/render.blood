@@ -15,6 +15,7 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
     }
     let started = std.perf.now_ns()
     let timezone = if job.timezone.is_empty() { std.sys.Env.var("TZ") ?? "" } else { job.timezone.clone() }
+    let zoneinfo = std.sys.Env.var("TZDIR") ?? ""
     let config = net_config(job) catch { web.LoadError { kind, message } => return Output.failed(fail_kind(kind), message) }
     // A fixed date and PRNG seed alone must not change the event loop.
     // Task tie-breaking is experimental and can affect visual outcomes.
@@ -33,7 +34,7 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
         let (ua, parse_us) = move prepared
         cache.prime(move ua)
         let up = std.perf.now_ns()
-        let (r,finished_io) = run_job(job, timezone.clone(), move io, mut cache,false,replay,replay_io,trace_turns,cap)
+        let (r,finished_io) = run_job(job, timezone.clone(), zoneinfo.clone(), move io, mut cache,false,replay,replay_io,trace_turns,cap)
         finished_io.close()
         if job.timings {
             if prime { r.timings.push(Timing { stage: "ua prepare", us:parse_us }) }
@@ -49,7 +50,7 @@ priv fn render_worker(job: Job, mut cache: web.WorkerFonts) -> Output needs { st
 }
 
 /// A job on a page of its own. Holds no host service: everything outside goes through `io`.
-priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.WorkerFonts, retained:bool, replay:bool, replay_io:bool, trace_turns:bool, cap:u64 = 150) -> (Output,net.Handle) needs { std.tasks.Tasks } {
+priv fn run_job(job: Job, timezone: str, zoneinfo: str, move io: net.Handle, mut cache: web.WorkerFonts, retained:bool, replay:bool, replay_io:bool, trace_turns:bool, cap:u64 = 150) -> (Output,net.Handle) needs { std.tasks.Tasks } {
     let share = !job.prefer_markdown && job.session_jar.is_some() && !job.insecure && job.proxy.is_empty() && job.headers.is_empty()
     if share && !retained && !job.session_cache.is_empty() { io.send(.RestoreHttp(job.session_cache.clone())) }
     if job.session_jar is .Some(jar) { io.send(.LoadCookies(jar.clone())) }
@@ -67,6 +68,7 @@ priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.Wor
     page.host.o.replay_io = replay_io
     page.host.o.trace_turns = trace_turns
     page.host.o.data_cap_ms = cap
+    page.host.o.zoneinfo_dir = zoneinfo.clone()
     // Use the same identity in script feature selection and HTTP requests.
     page.host.tools.agent = job.user_agent.clone()
     page.host.borrow_fonts(mut cache)
@@ -114,7 +116,7 @@ priv fn finish_job(mut page: web.Page, job: Job, timezone: str) -> Output needs 
 }
 
 /// Unlike a one-shot CLI job the service has an I/O task standing by.
-priv fn render_pooled(job:Job, timezone:str, move io:net.Handle, mut cache:web.WorkerFonts) -> (Output,net.Handle)
+priv fn render_pooled(job:Job, timezone:str, zoneinfo:str, move io:net.Handle, mut cache:web.WorkerFonts) -> (Output,net.Handle)
     needs { std.sys.Clock, std.tasks.Tasks } {
     let start = std.perf.now_ns()
     if job.width == 0 || job.height == 0 || job.width > 1_000_000 || job.height > 1_000_000
@@ -129,7 +131,7 @@ priv fn render_pooled(job:Job, timezone:str, move io:net.Handle, mut cache:web.W
     // Parsed author data never crosses a session or network-policy boundary.
     cache.begin_assets(hit,job.session_ticket!=0 && job.session_jar.is_some())
     let replay = cache.replay_tasks && job.clock_ms > 0.0 && !job.seed.is_empty()
-    let (out,pipe) = run_job(job,timezone,move io,mut cache,hit,replay,false,false)
+    let (out,pipe) = run_job(job,timezone,zoneinfo,move io,mut cache,hit,replay,false,false)
     let keep = out.ok() && out.session_jar.is_some()
     pipe.send(.ParkPage(if keep { job.session_ticket } else { 0 }))
     if job.timings {

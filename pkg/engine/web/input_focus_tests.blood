@@ -165,3 +165,17 @@ test "input: only the first direct summary of closed details admits focus" {
     """)?
     assert actual == "true"
 }
+
+test "input: a field slotted into closed details isn't visible and takes no focus" {
+    let p = input_page("<button id=a>a</button><div id=h><input id=b></div>")?
+    defer p.close()
+    let actual = p.evaluate("""
+    let root=h.attachShadow({mode:'open'});
+    root.innerHTML='<details><summary>More</summary><slot></slot></details>';
+    a.focus();b.focus();
+    let seen=[b.checkVisibility(),document.activeElement===b];
+    root.firstChild.open=true;b.focus();
+    seen.concat(b.checkVisibility(),document.activeElement===b).join()
+    """)?
+    assert actual == "\"false,false,true,true\""
+}

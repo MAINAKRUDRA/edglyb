@@ -89,7 +89,13 @@ priv fn show_frame(mut h: Host, r: base.Rect) {
 
 pub fn user_focusable(mut h: Host, n: base.NodeId) -> bool { input_focusable(mut h, n) }
 
+/// Whether `n` is in content that the page skips. It can't take the focus, so keys would go elsewhere.
+pub fn user_skipped(mut h: Host, n: base.NodeId) -> bool { h.ensure_style(); in_skipped(h, n) }
+
 pub fn user_focus(mut rt: js.Runtime, n: base.NodeId) { HTMLOrSVGOrMathMLElement_focus(mut rt, n, FocusOptions {}) }
+
+/// False when the field can't take the focus or gave it away.
+pub fn user_fill(mut rt: js.Runtime, n: base.NodeId, text: str) -> bool { input_focusable(mut rt.host, n) && input_fill(mut rt, n, text) }
 
 pub fn user_resized(mut rt: js.Runtime) { let _ = fire_event(mut rt, WINDOW, "resize", false, false, false) }
 

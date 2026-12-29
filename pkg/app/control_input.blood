@@ -156,12 +156,14 @@ priv fn click_center(mut p: web.Page, a: NodeAt) -> base.Point fails { DriverErr
     fail inactive()
 }
 
-priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: std.json.Value) -> str fails { DriverError } {
+/// With `check` nothing is cleared: only whether it could be.
+priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: std.json.Value, check: bool = false) -> str fails { DriverError } {
     let n = a.node
     p.host.enter(a.doc)
     let tag = tag_of(p.host.doc, n)
     let file = tag == "input" && lower_ascii(attr_text(p.host.doc, n, "type")) == "file"
     let disabled = web.control_disabled(p.host.doc,n)
+    let skipped = web.user_skipped(mut p.host, n)
     let kind = lower_ascii(attr_text(p.host.doc,n,"type"))
     let cannot_clear = tag == "input" && kind is "button" | "hidden" | "submit" | "image" | "checkbox" | "radio" | "reset"
     let readonly = attr_of(p.host.doc, n, "readonly").is_some()
@@ -214,9 +216,10 @@ priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: st
         return "null"
     }
     let _ = element_center(mut p, a)?
-    if disabled { fail inactive() }
+    if disabled || skipped { fail inactive() }
     let text = if action == "value" { wd_string(v, "text")? } else { "" }
     follow_focus(mut p, a.doc)
+    if check { return "null" }
     let h = p.open_heap(a.doc) ?? fail no_window()
     if action == "clear" && ((tag == "input" && web.HTMLInputElement_value(p.runtimes[h.ix], n) == "") || (tag == "textarea" && web.HTMLTextAreaElement_value(p.runtimes[h.ix], n) == "")) {
         p.close_heap(h)

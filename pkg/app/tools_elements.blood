@@ -184,6 +184,7 @@ priv fn tool_action(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value,a:Node
     let ty = lower_ascii(attr_text(p.host.doc,n,"type"))
     let value = j_str(args,"value")
     if attr_of(p.host.doc,n,"disabled").is_some() { fail inactive() }
+    if name is "fill" | "press" && web.user_skipped(mut p.host,n) { fail inactive() }
     if name == "select" {
         if tag != "select" { fail invalid_arg("Choose a select control from forms.") }
         let query = css.parse_selector("option") ?? fail bad_selector()
@@ -235,11 +236,19 @@ priv fn tool_action(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value,a:Node
             if !ok { fail inactive() }
             return
         }
-        let _ = element_input(mut c,mut p,a,"clear",.Null)?
+        // Text goes over what is there. Cleared first, a field would lose the focus, and the page would hear of an empty one.
+        let over = !given.is_empty()
+        let _ = element_input(mut c,mut p,a,"clear",.Null,over)?
         let h = p.open_heap(a.doc) ?? fail no_window()
-        web.user_focus(mut p.runtimes[h.ix],n)
-        web.user_text(mut p.runtimes[h.ix],given)
+        let ok = true
+        if over && tag is "input" | "textarea" { ok = web.user_fill(mut p.runtimes[h.ix],n,given) }
+        else {
+            web.user_focus(mut p.runtimes[h.ix],n)
+            if over { web.set_text_content(mut p.runtimes[h.ix],n,"") }
+            web.user_text(mut p.runtimes[h.ix],given)
+        }
         p.close_heap(h)
+        if !ok { fail inactive() }
         return
     }
     if name == "press" {

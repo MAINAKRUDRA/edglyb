@@ -76,8 +76,8 @@ priv fn input_disabled(d: dom.Document, n: base.NodeId) -> bool {
 
 priv fn input_focusable(mut h: Host, n: base.NodeId) -> bool {
     if !can_focus(h.doc, n) { return focusable_region(mut h, n) }
-    if h.doc.is_element(n, base.atom.AREA) { return h.doc.has_attr(n, base.atom.HREF) }
     h.ensure_style()
+    if h.doc.is_element(n, base.atom.AREA) { return h.doc.has_attr(n, base.atom.HREF) }
     let k = css.style_id(h.view.styles, n, .None)
     if k >= h.view.styles.pool.len() { return false }
     let i = h.view.styles.pool[k].text

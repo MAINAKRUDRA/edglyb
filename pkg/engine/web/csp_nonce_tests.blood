@@ -9,3 +9,26 @@ test "a script with the policy's nonce as a property runs, one without doesn't" 
     let _ = p.evaluate("var log=[]; 1")?
     assert goes(mut p, "var put=x=>log.push(String(x)),add=n=>{const s=document.createElement('script');if(n)s.nonce=n;s.text='put(\"'+n+'\")';document.head.append(s);return s};add('Ab1');add('');add('ab1');put(add('Ab1').nonce)", "Ab1|Ab1|Ab1")?
 }
+
+test "sandbox without allow-scripts still runs client rAF and timers while keeping page scripts blocked" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.tools.on = true
+    p.host.view.sandbox_scripts = true
+    let _ = p.set_content("<!doctype html><script>window.__pageRan=true</script><form method=post action=/x><button>Go</button></form>", "https://sandbox.test/")
+    let _ = try p.wait(.Load, 1000)
+    // Open heap as CDP does, then schedule nested rAF and setTimeout under tools.asked.
+    let .Some(h) = p.open_heap(p.top) else { assert false; return }
+    p.runtimes[h.ix].host.tools.asked = true
+    let _ = p.runtimes[h.ix].eval_script("window.__steps=[]; requestAnimationFrame(() => { window.__steps.push('raf1'); requestAnimationFrame(() => { window.__steps.push('raf2'); setTimeout(() => { window.__steps.push('timer'); }, 0); }); });", "client")?
+    p.runtimes[h.ix].host.tools.asked = false
+    // A timer not scheduled by the client (ours=false) in realm 0 must remain blocked.
+    let _ = p.runtimes[h.ix].eval_script("setTimeout(() => { window.__steps.push('blocked'); }, 0);", "page")?
+    p.close_heap(h)
+    let until = deadline_in(1000)
+    for _i in 0..40 {
+        let _ = p.pump(until)
+        if p.evaluate("window.__steps.length")? == "3" { break }
+    }
+    assert p.evaluate("Boolean(window.__pageRan) + '|' + window.__steps.join(',')")? == "\"false|raf1,raf2,timer\""
+}

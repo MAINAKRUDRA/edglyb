@@ -123,6 +123,35 @@ test "deep band BBox tracks rounded PDF matrix values instead of unrounded f32" 
     assert boxes[0] == "${num(want.x)} ${num(want.y)} ${num(want.right())} ${num(want.bottom())}"
 }
 
+test "nested tiny scales keep the far edge of a Form XObject BBox" {
+    let p = empty_pdf()
+    let s = ""
+    let db = fonts.FontDb.new()
+    let tree = empty_tree()
+    let images = paint.Images.new()
+    let page = base.Rect { x:0.0,y:0.0,w:1080.0,h:1920.0 }
+    let tiny = base.Affine { a:0.001,b:0.0,c:0.0,d:1.0,e:0.0,f:0.0 }
+    let ops = [
+        paint.Draw.Save
+        paint.Draw.Concat(tiny)
+        paint.Draw.Concat(tiny)
+        paint.Draw.Layer(0.5,.SrcOver,[])
+        // Between 1 and 2 on the page.
+        paint.Draw.Rect(base.Rect { x:1_000_000.0,y:10.0,w:1_000_000.0,h:20.0 },base.BLACK)
+        paint.Draw.EndLayer
+        paint.Draw.Restore
+    ]
+    replay(mut p,mut s,mut db,tree,dom.Document.new(),images,ops,page)
+    let boxes = extract_bboxes(pdf_text(p))
+    assert boxes.len() == 1
+    let edges = boxes[0].split(" ")
+    assert edges.len() == 4
+    let right = std.num.parse_f64(edges[2]) ?? 0.0
+    assert right >= 1_079_000_000.0 && right <= 1_081_000_000.0
+    assert bound(5.5) == "5.5" && bound(-7.0) == "-7"
+    assert bound(1_080_000_000.0) == "1080000000.0" && bound(-1_080_000_000.0) == "-1080000000.0"
+}
+
 test "singular transform keeps Form XObject BBox finite and skips clamping" {
     let p = empty_pdf()
     let s = ""

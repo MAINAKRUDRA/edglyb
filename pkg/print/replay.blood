@@ -131,7 +131,7 @@ priv fn replay(mut p: Pdf, mut s: str, mut db: fonts.FontDb, tree: layout.Tree, 
                 let bbox = local_bounds(bbox_ctm, page_clip) ?? base.Rect {
                     x: page_clip.x - 1.0, y: page_clip.y - 1.0, w: page_clip.w + 2.0, h: page_clip.h + 2.0
                 }
-                let bounds = "${num(bbox.x)} ${num(bbox.y)} ${num(bbox.right())} ${num(bbox.bottom())}"
+                let bounds = "${bound(bbox.x)} ${bound(bbox.y)} ${bound(bbox.right())} ${bound(bbox.bottom())}"
                 let id = stream(mut p.w,"/Type /XObject /Subtype /Form /BBox [$bounds] /Group << /S /Transparency /I true /CS /DeviceRGB >>",s)
                 if layer.blend is .DstIn {
                     // Mask the preceding content of the isolated layer, not

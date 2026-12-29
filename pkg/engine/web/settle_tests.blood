@@ -297,15 +297,22 @@ test "a page that stopped its own load can retry the same image" {
     defer p.close()
     p.host.io.tap.mode = .Hold
     let url = "https://example.test/held.svg"
-    let _ = p.set_content("<img src='/held.svg'>", "https://example.test/")
+    let _ = p.set_content("<body style='margin:0'><img src='/held.svg' style='display:block;width:20px;height:20px'>", "https://example.test/")
     assert object_held(p.host, url).raw != 0
     let _ = p.evaluate("stop(); 1")?
     assert p.host.view.stopped && object_held(p.host, url).raw == 0
     let _ = p.evaluate("let result='', retry=new Image(); retry.onload=()=>result='load'; retry.onerror=()=>result='error'; retry.src='/held.svg'; 1")?
     assert object_held(p.host, url).raw != 0
-    object_answer(mut p, url, url, "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'/>")
+    object_answer(mut p, url, url, "image/svg+xml", "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8'><rect width='12' height='8' fill='red'/></svg>")
     let _ = p.wait_for_function("result !== ''", 1000)?
     assert p.evaluate("result + ':' + retry.naturalWidth")? == "\"load:12\""
+    // The retry shows its picture, the image that was cut off doesn't.
+    let _ = p.evaluate("retry.style='display:block;width:20px;height:20px';document.body.append(retry);1")?
+    let _ = p.screenshot(ShotOptions {})?
+    let shot = p.host.paint(base.Rect { x: 0.0, y: 0.0, w: 20.0, h: 40.0 }, base.WHITE)
+    let red = [0u64, 0u64]
+    for i in 0..800 { if shot.px[i * 4] == 255 && shot.px[i * 4 + 1] == 0 { red[i / 400] += 1 } }
+    assert red[0] == 0 && red[1] > 0
 }
 
 test "an image goes on loading for the page when a frame that wants it too stops" {

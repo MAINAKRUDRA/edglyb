@@ -627,9 +627,11 @@ priv fn stop_document(mut h: Host) {
         if image_passed_on(mut h, id) { continue }
         h.io.cancel(net.ReqId { raw: id })
         if finish_load(mut h, id) is .Some(p) && p.what is .Image(ix) {
-            // Finish existing users, but let a later request for the same picture retry.
+            // Finish existing users, but let a later request for the same picture retry, and not show here.
+            let name = base.own(h.images[ix].name())
+            let _ = h.image_ix.remove(name)
+            h.images[ix].key = "$name stopped"
             image_arrived(mut h, ix, .None, "")
-            let _ = h.image_ix.remove(h.images[ix].name())
         }
     }
     if h.view.parent != NO_SLOT { left_frame(mut h) }

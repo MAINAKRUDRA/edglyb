@@ -28,8 +28,14 @@ pub fn HTMLFormElement_reset(mut rt: js.Runtime, this: base.NodeId) {
         html_flag(mut rt.host.doc, n, dom.F_CHECKED_DIRTY | dom.F_CHECKED, false)
         if html_tag(rt.host.doc, n) == "select" {
             let opts = select_items(rt.host.doc, n)
-            for o in opts { html_flag(mut rt.host.doc, o, dom.F_CHECKED_DIRTY | dom.F_CHECKED, false) }
-            sync_choice(mut rt.host.doc, n, false)
+            let last = base.NO_NODE
+            for o in opts {
+                let on = rt.host.doc.has_attr(o, base.atom.SELECTED)
+                html_flag(mut rt.host.doc, o, dom.F_CHECKED_DIRTY, false)
+                html_flag(mut rt.host.doc, o, dom.F_CHECKED, on)
+                if on { last = o }
+            }
+            sync_choice(mut rt.host.doc, n, false, last)
         }
     }
     rt.host.doc.note_state(this)

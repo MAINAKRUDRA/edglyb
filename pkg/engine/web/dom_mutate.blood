@@ -131,9 +131,11 @@ priv fn insert_all(mut rt: js.Runtime, parent: base.NodeId, list: [base.NodeId],
     let prev = if before.is_some() { rt.host.doc.at(before).prev } else { rt.host.doc.at(parent).last }
     let owner = doc_of(rt.host.doc, parent)
     let connected = rt.host.doc.is_connected(parent)
+    let preferred = base.NO_NODE
     for n in list {
         if rt.host.doc.nodes[n.ix].owner != owner { adopt_tree(mut rt, n, owner) }
         rt.host.doc.insert(parent, n, before)
+        if rt.host.doc.is_element(n, base.atom.OPTION) && option_marked(rt.host.doc, n) { preferred = n }
     }
     if rt.host.doc.shadows > 0 { for n in list { slots_inserted(mut rt, parent, n) } }
     if rt.host.dom.custom.active() { for n in list { custom_inserted(mut rt, n, connected) } }
@@ -141,7 +143,7 @@ priv fn insert_all(mut rt: js.Runtime, parent: base.NodeId, list: [base.NodeId],
     if record && (rt.host.observe || rt.host.dom.watched.len() > 0) { record_children(mut rt, parent, list, [], prev, before) }
     if connected { for n in list { after_connect(mut rt, n) } }
     else if rt.host.doc.is_element(parent, base.atom.PICTURE) { picture_filled(mut rt, parent, list) }
-    if connected || rt.host.doc.nodes[parent.ix].flags & dom.F_SCRIPT_STARTED == 0 { children_changed(mut rt, parent) }
+    if connected || rt.host.doc.nodes[parent.ix].flags & dom.F_SCRIPT_STARTED == 0 { children_changed(mut rt, parent, preferred) }
 }
 
 /// "Post-connection steps": loads and scripts. A script may have moved the node since.
@@ -182,11 +184,11 @@ priv fn run_inserted(mut rt: js.Runtime, from: u64) {
 }
 
 /// Elements that act on their children: a script that had no text yet, a style sheet.
-priv fn children_changed(mut rt: js.Runtime, parent: base.NodeId) {
+priv fn children_changed(mut rt: js.Runtime, parent: base.NodeId, preferred: base.NodeId = base.NO_NODE) {
     if !(rt.host.doc.nodes[parent.ix].kind is .Element) { return }
     let tag = rt.host.doc.nodes[parent.ix].name
     if tag == base.atom.SELECT { html_flag(mut rt.host.doc, parent, dom.F_CHECKED_DIRTY, false) }
-    select_tree_changed(mut rt.host.doc, parent)
+    select_tree_changed(mut rt.host.doc, parent, preferred)
     if tag != base.atom.STYLE && tag != base.atom.SCRIPT { return }
     let from = rt.host.view.scripts.items.len()
     rt.host.children_changed(parent)

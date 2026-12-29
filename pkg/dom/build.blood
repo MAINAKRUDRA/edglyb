@@ -27,6 +27,9 @@ pub fn Document.create_element_with(mut d: Document, name: base.Atom, ns: Ns, pr
             }
         }
         d.nodes[id.ix].attrs = move attrs
+        if name == base.atom.OPTION && ns is .Html && d.has_attr(id, base.atom.SELECTED) {
+            d.nodes[id.ix].flags |= F_CHECKED
+        }
     }
     d.nodes[id.ix].prefix = prefix
     id

@@ -26,3 +26,36 @@ test "HTML: only ungrouped first options can be placeholders through wrappers" {
         J(missing, s.validity.valueMissing)
         """, "true,false")?
 }
+
+test "HTML: prepending a placeholder keeps the selected option and submitted value" {
+    verify_page("<form><select name=q><option>A<option>B</select></form>", """
+        const form = doc.body.firstChild, s = form.firstChild, a = s.options[0];
+        const before = s.querySelectorAll('option:checked').length;
+        s.insertBefore(new Option('X'), a);
+        J(before, s.value, s.selectedIndex, new FormData(form).get('q'),
+          s.querySelector('option:checked') === a, a.defaultSelected)
+        """, "1,A,1,A,true,false")?
+}
+
+test "HTML: assigning a select value leaves unchosen options responsive to defaultSelected" {
+    verify_page("<form><select name=q><option>A<option>B</select></form>", """
+        const form = doc.body.firstChild, s = form.firstChild, b = s.options[1];
+        s.value = 'A';
+        b.defaultSelected = true;
+        const after = J(s.selectedIndex, b.defaultSelected, b.selected, new FormData(form).get('q'));
+        s.value = 'A';
+        form.reset();
+        J(after, s.value, s.querySelectorAll('option:checked').length)
+        """, "1,true,true,B,B,1")?
+}
+
+test "HTML: an explicitly selected placeholder wins even when it comes first" {
+    verify_page("<form><select name=q><option>A<option>B</select></form>", """
+        const form = doc.body.firstChild, s = form.firstChild;
+        s.prepend(new Option('X', 'x', false, true));
+        const before = J(s.value, s.querySelectorAll(':checked').length);
+        form.reset();
+        s.add(new Option('Y', 'y', false, true), 0);
+        J(before, s.selectedIndex, new FormData(form).get('q'), s.querySelectorAll(':checked').length)
+        """, "x,1,0,y,1")?
+}

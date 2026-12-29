@@ -472,7 +472,7 @@ priv fn range_state(d: dom.Document, n: base.NodeId) -> u8 {
 }
 priv fn checked(d: dom.Document, n: base.NodeId, original: bool) -> bool {
     let el = d.at(n)
-    if !original && el.flags & dom.F_CHECKED_DIRTY != 0 { return el.flags & dom.F_CHECKED != 0 }
+    if !original && (el.name == base.atom.OPTION || el.flags & dom.F_CHECKED_DIRTY != 0) { return el.flags & dom.F_CHECKED != 0 }
     if d.atoms.text(el.name) == "option" { return has(d, n, "selected") }
     d.atoms.text(el.name) == "input" && attribute(d, n, "type") is .Some(t) && (t == "checkbox" || t == "radio") && has(d, n, "checked")
 }

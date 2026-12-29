@@ -50,10 +50,11 @@ export async function replay(req, res, u, name) {
   }
   if (r.location) { h.location = localize(new URL(r.location, r.url).href, port); res.writeHead(r.status, h); res.end(); return true; }
   let b; try { b = fs.readFileSync(path.join(r.dir, r.body)); } catch { res.writeHead(404); res.end(); return true; }
-  if (/^(text\/|application\/(json|javascript|x-javascript|xml|xhtml|manifest|ld\+json)|image\/svg)/.test(h['content-type'])) {
+  const type = h['content-type'].split(';', 1)[0].trim().toLowerCase();
+  if (/^(text\/|application\/(json|javascript|x-javascript|xml|xhtml|manifest|ld\+json)|image\/svg)/.test(type)) {
     // Latin-1 keeps every byte of any ASCII-compatible encoding.
     let t = localize(b.toString('latin1'), port);
-    if (/html/.test(h['content-type'])) t = inertMarkup(t).replace(/\sintegrity\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy[^>]*>/gi, '');
+    if (type === 'text/html' || type === 'application/xhtml+xml') t = inertMarkup(t).replace(/\sintegrity\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/<meta[^>]+http-equiv\s*=\s*["']?content-security-policy[^>]*>/gi, '');
     b = Buffer.from(t, 'latin1');
   }
   h['content-length'] = b.length; res.writeHead(r.status, h); res.end(req.method === 'HEAD' ? undefined : b);

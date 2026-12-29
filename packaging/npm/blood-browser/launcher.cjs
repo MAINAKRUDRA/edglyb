@@ -79,12 +79,19 @@ function program() {
   let manifest;
   try {
     manifest = require.resolve(pkg + '/package.json');
-  } catch {
+  } catch (error) {
+    if (error.code === 'ERR_INVALID_PACKAGE_CONFIG') fail(pkg + '/package.json is invalid. Reinstall ' + SCOPE + '.');
     fail('the package ' + pkg + ' is missing. npm installs it with this one unless optional dependencies are off: ' +
       'reinstall without --no-optional or --omit=optional (npm install ' + SCOPE + ').');
   }
   const own = require('./package.json').version;
-  const theirs = JSON.parse(fs.readFileSync(manifest, 'utf8')).version;
+  let theirs;
+  try {
+    theirs = JSON.parse(fs.readFileSync(manifest, 'utf8'))?.version;
+  } catch {
+    fail(pkg + '/package.json could not be read. Reinstall ' + SCOPE + '.');
+  }
+  if (typeof theirs !== 'string' || !theirs) fail(pkg + '/package.json has no version. Reinstall ' + SCOPE + '.');
   if (own !== theirs) fail(pkg + ' is version ' + theirs + ', not ' + own + '. Reinstall ' + SCOPE + '.');
   return path.join(path.dirname(manifest), 'bin', process.platform === 'win32' ? NAME + '.exe' : NAME);
 }

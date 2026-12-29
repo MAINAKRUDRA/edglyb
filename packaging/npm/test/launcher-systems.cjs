@@ -47,6 +47,10 @@ if (process.platform !== 'win32' && typeof process.execve === 'function') {
     check('darwin', 'arm64', /^blood-browser: .* is missing\. Reinstall /, file);
     fs.writeFileSync(path.join(pkg, 'bin', 'blood-browser'), '', { mode: 0o644 });
     check('darwin', 'arm64', /^blood-browser: .* is not executable\./, file);
+    fs.writeFileSync(path.join(pkg, 'package.json'), 'null');
+    check('darwin', 'arm64', /^blood-browser: .*package.json.*Reinstall /, file);
+    fs.writeFileSync(path.join(pkg, 'package.json'), '{"version":');
+    check('darwin', 'arm64', /^blood-browser: .*Reinstall /, file);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

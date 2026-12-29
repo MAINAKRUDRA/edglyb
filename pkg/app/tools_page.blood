@@ -16,6 +16,8 @@ priv struct ToolPage {
     url: str = ""
     navigation_error: str = ""
     file: bool = false
+    /// The status of an answer that ended a download.
+    refused: u16 = 0
     masks: Vec<str> = []
     waiting: Option<(u32,js.Root)> = .None
 }
@@ -33,6 +35,7 @@ priv fn tool_enter(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
     tool_release(mut c,mut p)
     c.tools.seq = seq
     c.tools.file = false
+    c.tools.refused = 0
     c.tools.navigation_error = ""
     let hidden = j_str(v,"credential")
     if hidden != "" && !c.tools.masks.contains(hidden) { c.tools.masks.push(hidden) }
@@ -110,6 +113,7 @@ priv fn tool_step(mut c:Cdp,mut p:web.Page) -> Option<ToolResult> needs { std.ta
     }
     if c.tools.acted {
         if c.nav.is_some() || c.frames[0].loading || !c.downloads.is_empty() { return .None }
+        if c.tools.refused != 0 { return .Some(tool_bad("Download failed: the server answered HTTP ${c.tools.refused}. No file was saved.")) }
         if c.tools.file { return .Some(ToolResult { text:"Download requested. Check the configured download folder." }) }
         return .Some(ToolResult { text:tool_summary(c,p) })
     }

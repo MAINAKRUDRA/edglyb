@@ -241,7 +241,7 @@ priv fn net_notes(mut c: Cdp, mut p: web.Page) {
                 if c.net.reqs.get_view(id.raw) is .Some(r) && r.req.probe is .Some(parent) {
                     p.host.io.send(.PreflightAnswer { parent, status: head.status, headers: head.headers.clone() })
                 }
-                download_head(mut c, id.raw, head)
+                download_head(mut c, mut p, id.raw, head)
                 response_came(mut c, id.raw, head, at)
                 if c.nav is .Some(n) && n.req == id.raw { nav_head(mut c, mut p, head) }
                 else if c.net.reqs.get_view(id.raw) is .Some(rec) && rec.req.dest is .Frame {

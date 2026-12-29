@@ -53,6 +53,7 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
     }
     timing_event(mut h, id, doc, ev)
     if bound is .Some(b) {
+        if b.1 == API_WS && ev is .WsOpened { .. } { h.tools.cookies_dirty = true }
         if ev is .Head { head, .. } && essence(header(head, "content-type")) == "text/event-stream" {
             if h.loads.index_of_opt(id) is .Some(i) { h.loads.with_value_mut(i, { mut r => r.data_start = 0 }) }
         }

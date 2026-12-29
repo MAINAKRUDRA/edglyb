@@ -7,6 +7,19 @@ test "computed visibility, block overrides and pre-line do not leak across sibli
     assert markdown(d, .Some(s), Options {}) == "Ayes\n\nB C  \nD\n\nE\n"
 }
 
+test "a class for screen readers hides only what styles take out of the flow" {
+    let html = "<p>Open <span class='sr-only wide'>settings</span> now</p><p class=visually-hidden>Shipping is free.</p>"
+    for (sheet, want) in [("", "Open settings now\n\nShipping is free."), (".sr-only { position:absolute; width:1px; height:1px; overflow:hidden } .wide { position:static; width:auto; height:auto; overflow:visible }", "Open settings now\n\nShipping is free."),
+        (".sr-only, .visually-hidden { position:absolute; left:-9999px }", "Open now"), (".sr-only, .visually-hidden { position:fixed; clip-path:inset(50%) }", "Open now")] {
+        let d = page(html)
+        let s = styled(mut d, sheet)
+        let got = text(d, .Some(s), Options {})
+        if got != want { assert "$sheet: $got" == want }
+    }
+    let d = page(html)
+    assert text(d, .None, Options {}) == "Open now"
+}
+
 test "checkbox reflects a live change, not just its default" {
     let d = page("<ul><li><input type=checkbox checked>Go</ul>")
     let n = d.find(d.root, base.atom.INPUT)

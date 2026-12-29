@@ -31,12 +31,36 @@ priv fn jar_of(f: Front, ctx: u64) -> Vec<net.Cookie> {
     cookies_of(std.json.Value.parse(f.contexts[ctx].cookies) ?? .Null)
 }
 
+priv fn live_cookies(move all: Vec<net.Cookie>, unix: i64) -> Vec<net.Cookie> {
+    all.retain { ck => ck.expires.is_none() || (ck.expires ?? 0) > unix }
+    all
+}
+
+priv fn live_jar(f: Front, ctx: u64) -> Vec<net.Cookie> needs { std.sys.Host } {
+    let unix = std.sys.Clock.wall().ns / 1_000_000_000
+    live_cookies(move jar_of(f, ctx), unix)
+}
+
+priv fn clear_origin_cookies(move all: Vec<net.Cookie>, origin: str) -> Vec<net.Cookie> {
+    let .Ok(u) = try std.url.parse(origin) else { return all }
+    let host = u.host.ascii_lower_str()
+    all.retain { ck => !domain_covers(ck, host) }
+    all
+}
+
+priv fn clear_cookies_for_origin(mut f: Front, ctx: u64, origin: str) needs { std.sys.Poll, Sys } {
+    let all = clear_origin_cookies(move jar_of(f, ctx), origin)
+    f.contexts[ctx].cookies = cookies_json(all)
+    if ctx == 0 { f.unsaved = true }
+    share_cookies(mut f, ctx, .None)
+}
+
 priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Value) -> str
     needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { CdpError } {
     match method {
         "Storage.getCookies" | "Network.getAllCookies" => {
             let c = context_of(f, s, params)?
-            "{\"cookies\":${f.contexts[c].cookies}}"
+            "{\"cookies\":${cookies_json(live_jar(f, c))}}"
         }
         "Network.getCookies" => {
             let c = context_of(f, s, params)?
@@ -45,8 +69,15 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
             for i in 0..given.len() { if given.at_view(i) is .Some(u) { urls.push(u.as_str() ?? "") } }
             let target = f.sessions[s].target
             let top = if target < f.targets.len() { f.targets[target].url.clone() } else { "" }
-            if !given.is_array() { urls.push(top.clone()) }
-            let all = jar_of(f, c)
+            if !given.is_array() {
+                urls.push(top.clone())
+                if target < f.targets.len() {
+                    for u in f.targets[target].frame_urls {
+                        if !urls.contains(u) { urls.push(u.clone()) }
+                    }
+                }
+            }
+            let all = live_jar(f, c)
             all.retain { x => urls.any({ u => cookie_applies(x,u,top) }) }
             "{\"cookies\":${cookies_json(all)}}"
         }

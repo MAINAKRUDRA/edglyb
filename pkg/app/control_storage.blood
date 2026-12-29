@@ -68,9 +68,12 @@ priv fn platform_storage(mut c: Cdp, mut p: web.Page, session: u32, method: str,
         let names = j_str(v,"storageTypes").split(",")
         if origin == "://" || origin == "" || origin == "null" { fail cdp_params("Invalid storage origin") }
         for kind in names {
-            if !(kind is "local_storage" | "session_storage" | "indexeddb" | "cache_storage" | "all") {
+            if !(kind is "local_storage" | "session_storage" | "indexeddb" | "cache_storage" | "cookies" | "all") {
                 fail cdp_params("Unsupported storage type: $kind")
             }
+        }
+        if names.contains("all") || names.contains("cookies") {
+            c.tell_front("{\"op\":\"clear_cookies_origin\",\"origin\":${q(origin)}}")
         }
         if names.contains("all") || names.contains("indexeddb") { let _ = p.storage_registry(origin,false,.None,true) }
         if names.contains("all") || names.contains("cache_storage") { let _ = p.storage_registry(origin,true,.None,true) }

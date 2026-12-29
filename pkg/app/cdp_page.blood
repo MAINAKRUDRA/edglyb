@@ -104,6 +104,8 @@ pub struct Cdp {
     first_url: str = ""
     told_url: str = ""
     told_title: str = ""
+    told_frames: Vec<str> = []
+    told_driver_url: str = ""
     /// What the emulation commands set.
     override_size: bool = false
     override_screen: bool = false
@@ -229,11 +231,22 @@ pub fn Cdp.tell_front(mut c: Cdp, body: str) { push_frame(mut c.tx, FRAME_CTL, c
 priv fn sync_info(mut c: Cdp, mut p: web.Page) {
     if !c.frames[0].seen.commit { return }
     let title = if c.frames[0].seen.dom || p.host.view.phase is .Loading { p.title() } else { "" }
-    if c.told_url == c.frames[0].url && c.told_title == title { return }
+    let frames: Vec<str> = []
+    for i in 0..c.frames.len() {
+        if c.frames[i].live && c.frames[i].worker == 0 && !c.frames[i].url.is_empty() && !frames.contains(c.frames[i].url) {
+            frames.push(c.frames[i].url.clone())
+        }
+    }
+    let driver_url = if c.driver.frame != "" && c.frame_of(c.driver.frame) is .Some(df) { c.frames[df].url.clone() } else { c.frames[0].url.clone() }
+    if c.told_url == c.frames[0].url && c.told_title == title && c.told_frames == frames && c.told_driver_url == driver_url { return }
     c.told_url = c.frames[0].url.clone()
     c.told_title = title.clone()
+    c.told_frames = frames.clone()
+    c.told_driver_url = driver_url.clone()
     p.host.name_page(c.window, title)
-    c.tell_front("{\"op\":\"info\",\"url\":${q(c.told_url)},\"title\":${q(title)}}")
+    let urls_json: Vec<str> = []
+    for u in frames { urls_json.push(q(u)) }
+    c.tell_front("{\"op\":\"info\",\"url\":${q(c.told_url)},\"title\":${q(title)},\"frames\":[${std.text.join(urls_json, ",")}],\"driverUrl\":${q(driver_url)}}")
 }
 
 /// Tell clients everything that changed.

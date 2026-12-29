@@ -141,3 +141,34 @@ test "Emulation.setEmulatedMedia resets omitted media features" {
     assert !p.host.o.print && !p.host.o.dark && p.host.o.gamut == 0
     assert !p.host.o.reduced_motion && !p.host.o.more_contrast && !p.host.o.less_transparency && !p.host.o.less_data && !p.host.o.forced_colors
 }
+
+test "cookies filter expired entries, clear by origin and sync frame and driver URLs" {
+    let keep = cookie_of(std.json.Value.parse("{\"name\":\"live\",\"value\":\"1\",\"url\":\"https://shop.example.test/\",\"expires\":2000}")?)?
+    let expired = cookie_of(std.json.Value.parse("{\"name\":\"old\",\"value\":\"2\",\"url\":\"https://shop.example.test/\",\"expires\":1000}")?)?
+    let session = cookie_of(std.json.Value.parse("{\"name\":\"sess\",\"value\":\"3\",\"url\":\"https://other.example.test/\"}")?)?
+    let alive = live_cookies([keep.clone(), expired, session.clone()], 1500)
+    assert alive.len() == 2 && alive[0].name == "live" && alive[1].name == "sess"
+
+    let cleared = clear_origin_cookies(move alive, "https://shop.example.test")
+    assert cleared.len() == 1 && cleared[0].name == "sess"
+
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "top", loader: "l0", url: "http://127.0.0.1:8080/frames", seen: Steps { commit: true, dom: true, load: true } })
+    c.frames.push(FrameRec { doc: 1, id: "child", parent: 0, loader: "l1", url: "http://127.0.0.1:8080/child/p", seen: Steps { commit: true, dom: true, load: true } })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = platform_storage(mut c, mut p, 1, "Storage.clearDataForOrigin", std.json.Value.parse("{\"origin\":\"https://shop.example.test\",\"storageTypes\":\"all\"}")?)?
+    let _ = platform_storage(mut c, mut p, 1, "Storage.clearDataForOrigin", std.json.Value.parse("{\"origin\":\"https://shop.example.test\",\"storageTypes\":\"cookies\"}")?)?
+    assert std.text.from_utf8_lossy(c.tx).contains("\"op\":\"clear_cookies_origin\"")
+
+    c.tx.clear()
+    c.driver.frame = "child"
+    sync_info(mut c, mut p)
+    let info = std.text.from_utf8_lossy(c.tx)
+    assert info.contains("\"frames\":[\"http://127.0.0.1:8080/frames\",\"http://127.0.0.1:8080/child/p\"]")
+    assert info.contains("\"driverUrl\":\"http://127.0.0.1:8080/child/p\"")
+}

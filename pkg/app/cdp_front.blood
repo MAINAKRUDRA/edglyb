@@ -79,6 +79,8 @@ priv struct Target {
     tab: str
     ctx: str
     url: str = "about:blank"
+    frame_urls: Vec<str> = []
+    driver_url: str = ""
     title: str = ""
     opener: str = ""
     pid: i32 = 0

@@ -94,9 +94,11 @@ priv fn driver_cookies(mut f: Front, d: u64, op: str, v: std.json.Value) -> str 
     let origin: str = ""
     let context_site: str = ""
     let url: str = ""
+    let top_url: str = ""
     if !bidi {
         let t = driver_target(f, d, f.drivers[d].current)?
-        url = f.targets[t].url.clone()
+        top_url = f.targets[t].url.clone()
+        url = if f.targets[t].driver_url != "" { f.targets[t].driver_url.clone() } else { top_url.clone() }
         ctx = f.targets[t].ctx.clone()
     } else if v.get_view("partition").is_some() {
         let part = j_at(v, "partition")
@@ -150,7 +152,7 @@ priv fn driver_cookies(mut f: Front, d: u64, op: str, v: std.json.Value) -> str 
         all.retain { ck =>
             let yes = if bidi {
                 (site == "" || site == ck.partition) && (context_site == "" || ck.partition == "" || context_site == ck.partition) && cookie_match(ck,filter)
-            } else { cookie_applies(ck,url,url) && (name == "" || ck.name == name) }
+            } else { cookie_applies(ck,url,top_url) && (name == "" || ck.name == name) }
             if yes && !delete { matched.push(wd_cookie(ck, bidi)) }
             !(delete && yes)
         }

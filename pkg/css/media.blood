@@ -5,6 +5,9 @@ pub struct Media {
     pub query_em: f32 = 16.0
     pub width: f32 = 1280.0
     pub height: f32 = 720.0
+    /// What viewport units measure where a print is laid out wider than its sheet; 0 is the same as the viewport.
+    pub area_width: f32 = 0.0
+    pub area_height: f32 = 0.0
     /// The screen; 0 is the same as the viewport.
     pub device_width: f32 = 0.0
     pub device_height: f32 = 0.0

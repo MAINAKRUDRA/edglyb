@@ -77,3 +77,19 @@ test "a late meta in a long head counts for the title before it, and one behind 
     assert head_scan("<head><title>x</title></head><meta charset=iso-8859-2>") is .Over
     assert head_scan("<head><style>$pad") is .More && head_scan("<head><meta name=a content=b><meta charset") is .More
 }
+
+test "plain body text starts early across fragments without losing encoding metadata" {
+    let whole = parse("<title>t</title>Hello world", Options {})
+    assert whole.text_content(whole.root) == "tHello world"
+    assert whole.encoding == "windows-1252"
+    assert in_parts("<title>t</title>Hello", " world") == "tHello|tHello world|windows-1252"
+    assert in_parts("Hello", " world") == "Hello|Hello world|windows-1252"
+    assert head_scan("<title>t</titlex>word") is .More
+    assert head_scan("<style>p{color:red}") is .More
+    assert head_scan("<!-- pending") is .More
+    assert head_scan("<!-- done -->  ") is .More
+    assert head_scan("<!-- done -->abc") is .Over
+    assert head_scan(b"<\x00?\x00") is .More
+    assert in_parts("Hello", "<meta charset=utf-8><p>é</p>") == "Hello|Helloé|UTF-8"
+    assert head_scan(b"<meta charset=utf-8>\x00") is .Found(_)
+}

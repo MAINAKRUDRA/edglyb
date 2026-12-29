@@ -265,13 +265,29 @@ priv enum HeadScan { Found(u64), Over, More }
 priv fn head_scan(b: [u8]) -> HeadScan {
     let i: u64 = 0
     loop {
+        // The short-prefix probe may end at ordinary ASCII body text.
+        // Leave the long-head scan and ambiguous multibyte prefixes alone.
+        if b.len() < SNIFF_BYTES {
+            i = skip_space(b, i)
+            if i < b.len() && b[i] >= 32 && b[i] < 127 && b[i] != '<' {
+                for byte in b { if byte == 0 { return .More } }
+                return .Over
+            }
+        }
         i = scan1(b, i, '<')
         if i + 3 >= b.len() { return .More }
         if b[i + 1] == '!' && b[i + 2] == '-' && b[i + 3] == '-' {
             i = b.find(i + 2, b.len(), "-->")
+            if i >= b.len() { return .More }
+            i += 3
             continue
         }
-        if b[i + 1] == '!' || b[i + 1] == '?' { i = scan1(b, i, '>'); continue }
+        if b[i + 1] == '!' || b[i + 1] == '?' {
+            i = scan1(b, i, '>')
+            if i >= b.len() { return .More }
+            i += 1
+            continue
+        }
         let closes = b[i + 1] == '/'
         let from = if closes { i + 2 } else { i + 1 }
         if !is_alpha(b[from]) { i += 1; continue }
@@ -286,8 +302,10 @@ priv fn head_scan(b: [u8]) -> HeadScan {
             let one: Vec<u8> = std.bytes.of_str("<meta")
             one.push_bytes(b[start..i + 1])
             if prescan(one) is .Some(e) { return .Found(e) }
+            i += 1
             continue
         }
+        i += 1
         let own = name is "script" | "noscript" | "style" | "link" | "object" | "title" | "base" | "meta"
         if !own && (closes || !(name is "html" | "head")) { return .Over }
         if !closes && name is "script" | "noscript" | "style" | "title" {
@@ -297,7 +315,8 @@ priv fn head_scan(b: [u8]) -> HeadScan {
                 if i + 2 + name.len() >= b.len() { return .More }
                 let same = true
                 for k in 0..name.len() { if lower(b[i + 2 + k]) != name.byte(k) { same = false } }
-                if same { break }
+                let end = i + 2 + name.len()
+                if same && (b[end] == '>' || b[end] == '/' || is_space(b[end])) { break }
                 i += 2
             }
         }

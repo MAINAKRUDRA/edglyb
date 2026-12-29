@@ -86,10 +86,16 @@ if (process.send) {
     p.send([i, cores]);
   })))).flat().sort((p, q) => q.weight - p.weight);
   const dir = mkdir(path.join(a.out, 'eye'));
-  all.slice(0, +(a.top || 40)).forEach((p, i) => {
+  const selected = all.slice(0, +(a.top || 40));
+  selected.forEach((p, i) => {
     const [f, g] = p.files, name = String(i).padStart(3, '0') + '.png';
     fs.writeFileSync(path.join(dir, name), pair(decode(fs.readFileSync(f)), decode(fs.readFileSync(g)), p.box), { mode: 0o600 });
     console.log(`${name} ${p.pass ? 'pass' : 'fail'} ${(p.visual * 100).toFixed(2)}% weight ${p.weight} at ${p.box.join()} ${p.id}`);
   });
+  // A narrower filter or smaller --top can leave earlier ranks in the output directory.
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^(?:\d{3}|[1-9]\d{3,})\.png$/.test(entry.name)) continue;
+    if (parseInt(entry.name, 10) >= selected.length) fs.unlinkSync(path.join(dir, entry.name));
+  }
   console.log(`${all.length} patches on ${new Set(all.map((p) => p.id)).size} of ${rows.length} pages`);
 }

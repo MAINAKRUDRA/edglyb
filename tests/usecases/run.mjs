@@ -38,7 +38,7 @@ const {pool, run, shard, sleep, writeJson} = await import('../lab/util.mjs');
 const {shell} = await import('../lab/sh.mjs');
 delete process.env.BLOOD_BROWSER_TOKEN;
 for (const name of Object.keys(process.env)) if (/^(https?|all|no)_proxy$/i.test(name)) delete process.env[name];
-const cli = argv => run(opts.bin, argv, {timeout: 10000, cwd: tmp});
+const cli = (argv, env) => run(opts.bin, argv, {timeout: 10000, cwd: tmp, env});
 let service, base, site;
 function stop() {
   if (service?.pid) try { process.kill(-service.pid, 'SIGKILL'); } catch {}

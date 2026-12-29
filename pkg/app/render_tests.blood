@@ -648,6 +648,13 @@ test "invalid job timezone fails without changing UTC default" {
 }
 
 
+test "TZ is read in the forms of the C library" {
+    assert env_zones("Asia/Tokyo") == ["Asia/Tokyo"] && env_zones(":Asia/Tokyo") == ["Asia/Tokyo"]
+    assert env_zones(":/usr/share/zoneinfo/Asia/Tokyo") == ["Asia/Tokyo"] && env_zones("") == [""] && env_zones(":") == [""]
+    assert env_zones("JST-9") == ["JST-9", "+09:00"] && env_zones("<-0330>3:30") == ["<-0330>3:30", "-03:30"]
+    assert env_zones(":/etc/localtime") == ["/etc/localtime"]
+}
+
 test "timezone reaches an iframe before its first dispatched task" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let o = render(Job { what:.Evaluate, timezone:"Asia/Tokyo", source:"let f=document.createElement('iframe');document.body.append(f);[f.contentWindow.eval('new Date(0).getHours()'),f.contentWindow.eval('Intl.DateTimeFormat().resolvedOptions().timeZone')]", html:.Some("<body>") })

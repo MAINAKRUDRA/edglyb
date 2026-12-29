@@ -10,6 +10,10 @@ export function errors({site,add,api,cli,serviceURL}) {
     r.end('%PDF-1.4\n%%EOF\n');
   });
   const bad = 'bad_request';
+  for (const [TZ,want] of [['JST-9','9'],[':JST-9','9'],['<-0330>3:30','20'],[':/etc/localtime','0'],['nowhere','0']]) add('errors/tz/'+TZ,async()=>{
+    const c = await cli(['eval','--html',html,'--script','new Date(0).getHours()'],{TZ});
+    assert.deepEqual([c.code,c.stdout.toString().trim()],[0,want],c.stderr);
+  });
   for (const [id,path,options,status,code,message] of [
     ['path','/v1/unknown',{},404,'not_found','unknown page endpoint'],
     ['method','/v1/text',{method:'PUT'},405,'method','use GET or POST'],

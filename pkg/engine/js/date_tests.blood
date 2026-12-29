@@ -50,6 +50,11 @@ test "TZif truncation, recurring DST, gap and fold" {
     assert time_string(parse("2024-07"), z) == "20:00:00 GMT-0400 (Eastern Daylight Time)"
 }
 
+test "a POSIX zone without summer time is an offset" {
+    assert posix_offset("JST-9") == .Some(540) && posix_offset("<+0530>-5:30") == .Some(330) && posix_offset("EST5") == .Some(-300)
+    for bad in ["", "JST", "Asia/Tokyo", "EST5EDT,M3.2.0,M11.1.0", "JST-99", "/etc/localtime"] { assert posix_offset(bad).is_none() }
+}
+
 test "time zones go by the names Chrome gives them" {
     assert long_name("America/Jamaica", false) == "Eastern Standard Time" && long_name("Europe/Dublin", true) == "Irish Standard Time"
     assert long_name("Australia/Lord_Howe", true) == "Lord Howe Daylight Time" && long_name("Asia/Kolkata", false) == "India Standard Time"

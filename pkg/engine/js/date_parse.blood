@@ -424,6 +424,12 @@ priv fn footer(b: [u8]) -> Option<Tail> {
     .Some(Tail { standard: base, summer, start, end })
 }
 
+/// Minutes east of UTC for a POSIX zone without summer time, such as `JST-9` or `<+0530>-5:30`.
+pub fn posix_offset(text: str) -> Option<i64> {
+    let t = footer(std.bytes.of_str(text))?
+    if t.standard == t.summer { .Some(t.standard.to_i64() / 60) } else { .None }
+}
+
 priv fn transition(y: i32, rule: Rule, offset: i32) -> i64 {
     let day: i64 = 0
     if rule.month == 0 {

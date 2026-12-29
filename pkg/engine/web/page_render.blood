@@ -368,6 +368,8 @@ priv fn has_face_rules(v: View) -> bool {
     false
 }
 
+/// Load the images that styles name. What has no box, by its own `display: none` or an ancestor's, asks for
+/// none, as in Chrome: the style pass that gives it a box comes back here.
 priv fn style_images(mut h: Host) -> bool {
     h.ensure_style()
     if h.view.style_images_at == h.view.style_pass { return false }
@@ -376,7 +378,7 @@ priv fn style_images(mut h: Host) -> bool {
     let seen: Set<u32> = Set.new()
     for i in 0..h.view.styles.of_node.len() {
         let s = h.view.styles.of_node[i]
-        if s != css.NO_STYLE && seen.insert(s) {
+        if s != css.NO_STYLE && css.rendered_style(h.view.styles, s) && seen.insert(s) {
             let style: view css.ComputedStyle = h.view.styles.pool[s]
             image_urls(style,mut urls)
             if s < h.view.styles.resolved.len() && h.view.styles.resolved[s].props.get_view(css.prop.BORDER_IMAGE_SOURCE) is .Some(.Url(url)) {
@@ -387,7 +389,9 @@ priv fn style_images(mut h: Host) -> bool {
             }
         }
     }
-    h.view.styles.pseudos.for_each { _, s => image_urls(h.view.styles.pool[s], mut urls) }
+    h.view.styles.pseudos.for_each { _, s =>
+        if css.rendered_style(h.view.styles, s) { image_urls(h.view.styles.pool[s], mut urls) }
+    }
     let before = h.images.len()
     h.css_pictures = true
     for i in 0..urls.len() { let _ = h.want_image(urls[i]) }

@@ -24,7 +24,16 @@ export function serve(port = 0, host = '127.0.0.1') {
     if (req.method === 'HEAD') return res.end();
     createReadStream(send).pipe(res);
   });
-  return new Promise((ok) => server.listen(port, host, () => ok({ url: `http://${host}:${server.address().port}`, close: () => { server.closeAllConnections(); server.close(); } })));
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      resolve({
+        url: `http://${host}:${server.address().port}`,
+        close: () => { server.closeAllConnections(); server.close(); },
+      });
+    });
+  });
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const at = process.argv.indexOf('--port');

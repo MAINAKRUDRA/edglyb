@@ -37,3 +37,49 @@ test "a rooted allocation over the budget still prevents later page script execu
     rt.set_deadline(0)
     assert (try rt.eval_script("6*7","blocked")).is_err() && rt.terminated
 }
+
+test "partial collections under a large CDP heap limit do not ratchet gc_at or skip follow-up full GC" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    // Match initialize_realm for CDP-controlled pages (2 GiB JS limit > 768 MiB PAGE_LIMIT).
+    rt.set_heap_limit(2_147_483_648)
+    rt.collect()
+    let baseline_gc_at = rt.gc_at
+    let baseline_live = rt.live_bytes
+    // Allocate >2*gc_at of unrooted garbage that predates a native callback, then trigger a partial collection.
+    for _ in 0..10 { let _ = rt.new_array_sized(200000) }
+    rt.no_gc += 1
+    let before = enter(mut rt)
+    rt.collect_young()
+    // Partial collection must not ratchet gc_at up to conservatively retained garbage,
+    // and must schedule a follow-up full collection once the native unwinds.
+    assert rt.gc_at == baseline_gc_at
+    assert rt.full_due
+    leave(mut rt, before)
+    rt.no_gc -= 1
+    rt.safepoint()
+    assert !rt.full_due
+    assert rt.live_bytes < baseline_live + 1_000_000
+}
+
+test "alloc_slow reuses earlier retired runs beyond the last 8 instead of growing the heap" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.collect()
+    // Allocate a large array followed by 12 small separated runs, then drop all of them.
+    let _ = rt.eval_script("""
+        let keep = [];
+        for (let round = 0; round < 12; round++) {
+            let big = new Array(20000).fill(round);
+            let smalls = [];
+            for (let i = 0; i < 16; i++) {
+                smalls.push(new Array(80).fill(i));
+                keep.push({ r: round, i });
+            }
+            if (keep.length > 64) keep.length = 64;
+            big[0] + smalls.length;
+        }
+    """, "reuse.js")?
+    rt.collect()
+    assert rt.heap.len() * 8 < 16_000_000
+}

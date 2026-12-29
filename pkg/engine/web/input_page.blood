@@ -42,6 +42,8 @@ priv struct InputState {
     compat: bool = false
     /// A press may become a drag: where it was, what would be dragged, and the drag's state.
     from: base.Point = base.Point { x: 0.0, y: 0.0 }
+    /// What would be dragged is still to be decided, by the first move after the press.
+    may_drag: bool = false
     grabbed: base.NodeId = base.NO_NODE
     dragging: bool = false
     accepts: bool = false

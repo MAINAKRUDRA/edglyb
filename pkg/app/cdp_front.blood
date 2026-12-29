@@ -48,8 +48,8 @@ priv struct Context {
     names: Map<str, str> = Map.new()
     grants: str = "[]"
     databases: Vec<web.DatabaseImage> = []
-    /// `localStorage`, by origin, as the pages last told it.
-    storage: Map<str, str>
+    /// Authoritative `localStorage` contents by origin, updated by page mutations.
+    storage: Map<str, Map<str,str>>
 }
 
 priv struct Target {
@@ -140,6 +140,8 @@ priv struct CdpPageConfig {
     frame_targets: bool = false
     /// Sandboxed frames too: `IsolateSandboxedIframes`.
     sandbox_targets: bool = false
+    /// Frames don't wait for the ticks of a screen: `--disable-frame-rate-limit`.
+    fast_frames: bool = false
     width: u32 = 800
     height: u32 = 600
     user_agent: str = ""

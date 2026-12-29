@@ -2,6 +2,8 @@
 /// or layout; rowspan=0 ends at the end of the current row group.
 namespace layout
 
+priv const COLUMN_LIMIT:u32 = 1024
+
 priv struct Table {
     rows:Vec<u32> = []
     captions:Vec<u32> = []
@@ -37,10 +39,10 @@ priv fn table_parts(c:Ctx,b:u32) -> Table {
                     .TableColumn => {
                         let j = c.t.boxes[at].first
                         if j == NONE { j = at }
-                        while j != NONE && t.columns.len() < TRACK_LIMIT {
+                        while j != NONE && t.columns.len() < COLUMN_LIMIT {
                             if c.t.boxes[j].kind is .TableColumn {
                                 for k in 0..c.t.boxes[j].col_span {
-                                    if t.columns.len() >= TRACK_LIMIT { break }
+                                    if t.columns.len() >= COLUMN_LIMIT { break }
                                     t.columns.push(j)
                                 }
                             }
@@ -67,8 +69,8 @@ priv fn table_parts(c:Ctx,b:u32) -> Table {
         while x != NONE {
             if c.t.boxes[x].kind is .TableCell {
                 while col < busy.len() && busy[col] > i { col += 1 }
-                col = std.num.min(col,TRACK_LIMIT - 1)
-                let cols = std.num.min(c.t.boxes[x].col_span,TRACK_LIMIT - col)
+                col = std.num.min(col,COLUMN_LIMIT - 1)
+                let cols = std.num.min(c.t.boxes[x].col_span,COLUMN_LIMIT - col)
                 let rows = std.num.min(c.t.boxes[x].row_span,end - i)
                 t.cells.push(Cell { b:x,col,row:i,cols,rows })
                 while busy.len() < col + cols { busy.push(0) }

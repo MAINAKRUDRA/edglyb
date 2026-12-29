@@ -2,7 +2,22 @@
 /// can use the heights measured at the resolved column widths.
 namespace layout
 
-const TRACK_LIMIT:u32 = 1024
+/// The lines that css-grid-2 asks for at least ("Clamping Overlarge Grids").
+const TRACK_LIMIT:u32 = 10000
+/// Every grid may have this many tracks, and every item may span as many. What goes beyond counts, for all grids
+/// of one layout together: after `TRACK_EXTRA` of them the grids that follow stay within `TRACK_FREE`.
+priv const TRACK_FREE:u32 = 1024
+priv const TRACK_EXTRA:u64 = 4_000_000
+
+priv fn track_limit(c:Ctx) -> u32 { if c.long_tracks < TRACK_EXTRA { TRACK_LIMIT } else { TRACK_FREE } }
+
+/// How many of `n` tracks may be had after `used` extra ones.
+priv fn spanned(n:u32,mut used:u64) -> u32 {
+    if n <= TRACK_FREE { return n }
+    if used >= TRACK_EXTRA { return TRACK_FREE }
+    used += (n - TRACK_FREE).to_u64()
+    n
+}
 
 /// `0fr` is flexible like any other fr: its content sets no preferred size, and it takes no share. A track with this
 /// fraction is one.
@@ -69,25 +84,26 @@ priv fn repeat_size(t:Track) -> f32 {
 }
 
 priv fn tracks(c:Ctx,list:css.TrackList,whole:f32,gap:f32,mut out:Vec<Track>) {
+    let limit = track_limit(c)
     let remaining = whole + gap
     for t in list.tracks {
         if !(t is .AutoRepeat { .. }) { remaining -= gap + repeat_size(track(c,t,whole)) }
     }
     for t in list.tracks {
-        if out.len() >= TRACK_LIMIT { break }
+        if out.len() >= limit { break }
         if t is .AutoRepeat { fit, tracks:group, .. } {
             if group.is_empty() { continue }
             let step:f32 = 0.0
             for part in group { step += fmax(repeat_size(track(c,part,whole)),1.0) + gap }
-            let count = fmin(fmax(remaining / step,1.0),TRACK_LIMIT.to_f32()).floor().to_u32()
+            let count = fmin(fmax(remaining / step,1.0),limit.to_f32()).floor().to_u32()
             for j in 0..count {
                 for part in group {
-                    if out.len() >= TRACK_LIMIT { break }
+                    if out.len() >= limit { break }
                     let one = track(c,part,whole)
                     one.fit = fit
                     out.push(one)
                 }
-                if out.len() >= TRACK_LIMIT { break }
+                if out.len() >= limit { break }
             }
         } else { out.push(track(c,t,whole)) }
     }
@@ -271,28 +287,47 @@ priv fn placement(c:Ctx,id:u32,pair:(css.GridLine,css.GridLine),n:u32,col:bool,n
     (a,std.num.min(span,TRACK_LIMIT - a))
 }
 
-priv fn occupied(bits:Vec<u64>,x:u32,y:u32,w:u32,h:u32) -> bool {
-    for j in y..std.num.min(y + h,TRACK_LIMIT) {
-        for i in x..std.num.min(x + w,TRACK_LIMIT) {
-            let k = j * TRACK_LIMIT + i
-            if k / 64 < bits.len() && bits[k / 64] & (1u64 << (k % 64)) != 0 { return true }
+/// The bits of word `k` that stand for the places from `x` to before `right`.
+priv fn word_mask(k:u32,x:u32,right:u32) -> u64 {
+    let low = if k == x / 64 { x % 64 } else { 0 }
+    let high = if k == (right - 1) / 64 { (right - 1) % 64 } else { 63 }
+    (std.u64.MAX >> (63 - high + low)) << low
+}
+
+/// `bits` has a row of words for each line in use, only as long as that line needs.
+priv fn occupied(bits:Vec<Vec<u64>>,x:u32,y:u32,w:u32,h:u32,mut steps:u32) -> bool {
+    let right = std.num.min(x + w,TRACK_LIMIT)
+    let first = x / 64
+    for j in y..std.num.min(y + h,bits.len().to_u32()) {
+        let end = std.num.min((right - 1) / 64 + 1,bits[j].len().to_u32())
+        for k in first..end {
+            steps += 1
+            if bits[j][k] & word_mask(k,x,right) != 0 { return true }
         }
     }
     false
 }
 
-priv fn place_cells(mut g:Grid,columns:bool,dense:bool) {
-    let bits:Vec<u64> = []
+priv fn place_cells(mut g:Grid,columns:bool,dense:bool,limit:u32) {
+    let bits:Vec<Vec<u64>> = []
     let extent = std.num.max(1u32,if columns { g.y.len().to_u32() } else { g.x.len().to_u32() })
-    for a in g.cells {
+    for a in mut g.cells {
+        if a.col != NONE { a.col = std.num.min(a.col,limit - 1) }
+        if a.row != NONE { a.row = std.num.min(a.row,limit - 1) }
+        a.cols = std.num.min(a.cols,limit - or_none(a.col))
+        a.rows = std.num.min(a.rows,limit - or_none(a.row))
         let x = if columns { a.row } else { a.col }
         let w = if columns { a.rows } else { a.cols }
-        extent = std.num.max(extent,std.num.min(TRACK_LIMIT,or_none(x) + w))
+        extent = std.num.max(extent,std.num.min(limit,or_none(x) + w))
     }
+    // Where the last item of the same size and line went. Places only fill up, so the next such item
+    // can't go before it, and a search from the start would take the square of the number of items.
+    let last:Map<(u32,u32,u32),(u32,u32)> = Map.new()
     let cursor:u32 = 0
     let line:u32 = 0
     let steps:u32 = 0
     for phase in 0..3 {
+        last.clear()
         for i in 0..g.cells.len() {
             let a = g.cells[i]
             let x = if columns { a.row } else { a.col }
@@ -302,43 +337,48 @@ priv fn place_cells(mut g:Grid,columns:bool,dense:bool) {
             let stage = if y == NONE { 2 } else if x == NONE { 1 } else { 0 }
             if stage != phase { continue }
             let auto = x == NONE
+            let across = if stage == 1 { y } else { x }
+            let key = (across,w,h)
+            let from = if stage == 1 || dense { last.lookup(key) ?? (0u32,0u32) } else { (0u32,0u32) }
             if stage == 2 {
-                if dense { cursor = 0
-                    line = 0
+                if dense {
+                    cursor = if auto { from.0 } else { 0 }
+                    line = from.1
                 }
                 if !auto && x < cursor { line += 1 }
                 y = line
                 if auto { x = cursor }
-            } else if auto { x = 0 }
-            while phase > 0 && y < TRACK_LIMIT && steps < 4000000 {
+            } else if auto { x = from.0 }
+            while phase > 0 && y < limit && steps < 4000000 {
                 steps += 1
                 if phase == 2 && x + w > extent { x = 0
                     y += 1
                     continue
                 }
-                if !occupied(bits,x,y,w,h) { break }
+                if !occupied(bits,x,y,w,h,mut steps) { break }
                 if auto { x += 1 } else { y += 1 }
-                if phase == 1 && x >= TRACK_LIMIT { break }
+                if phase == 1 && x >= limit { break }
             }
-            x = std.num.min(x,TRACK_LIMIT - 1)
-            y = std.num.min(y,TRACK_LIMIT - 1)
-            if phase == 1 { extent = std.num.max(extent,std.num.min(TRACK_LIMIT,x + w)) }
+            x = std.num.min(x,limit - 1)
+            y = std.num.min(y,limit - 1)
+            if phase == 1 || dense { last.insert(key,(x,y)) }
+            if phase == 1 { extent = std.num.max(extent,std.num.min(limit,x + w)) }
             if phase == 2 { cursor = x + w
                 line = y
             }
-            let right = std.num.min(TRACK_LIMIT,x + w)
-            let bottom = std.num.min(TRACK_LIMIT,y + h)
+            let right = std.num.min(limit,x + w)
+            let bottom = std.num.min(limit,y + h)
+            let first = x / 64
+            let end = (right - 1) / 64 + 1
+            while bits.len() < bottom { bits.push([]) }
             for v in y..bottom {
-                for u in x..right {
-                    let k = v * TRACK_LIMIT + u
-                    while bits.len() <= k / 64 { bits.push(0) }
-                    bits[k / 64] |= 1u64 << (k % 64)
-                }
+                while bits[v].len() < end { bits[v].push(0) }
+                for k in first..end { bits[v][k] = bits[v][k] | word_mask(k,x,right) }
             }
             a.col = if columns { y } else { x }
             a.row = if columns { x } else { y }
-            a.cols = std.num.min(a.cols,TRACK_LIMIT - a.col)
-            a.rows = std.num.min(a.rows,TRACK_LIMIT - a.row)
+            a.cols = std.num.min(a.cols,limit - a.col)
+            a.rows = std.num.min(a.rows,limit - a.row)
             g.cells[i] = a
         }
     }
@@ -380,6 +420,8 @@ priv fn grid(mut c:Ctx,b:u32,w:f32,h:f32) -> Grid {
     let g = Grid { vertical,gx:c.gap(c.st(b).column_gap,w,0.0),gy:c.gap(c.st(b).row_gap,h,or_else(c.dim(c.st(b).row_gap,0.0),0.0)) }
     let area_x:u64 = 0
     let area_y:u64 = 0
+    let limit = track_limit(c)
+    let used = c.long_tracks
     if id != NONE {
         let st = c.grids[id]
         if c.subgrid.get_view(b) is .Some(inherited) {
@@ -424,7 +466,7 @@ priv fn grid(mut c:Ctx,b:u32,w:f32,h:f32) -> Grid {
         if c.has(x,W_OOF) { continue }
         let col = placement(c,id,c.st(x).column,g.x.len().to_u32(),true,g.xnames)
         let row = placement(c,id,c.st(x).row,g.y.len().to_u32(),false,g.ynames)
-        g.cells.push(Cell { b:x,col:col.0,row:row.0,cols:col.1,rows:row.1 })
+        g.cells.push(Cell { b:x,col:col.0,row:row.0,cols:spanned(col.1,mut used),rows:spanned(row.1,mut used) })
     }
     let leading_x:u32 = 0
     let leading_y:u32 = 0
@@ -448,7 +490,7 @@ priv fn grid(mut c:Ctx,b:u32,w:f32,h:f32) -> Grid {
             leading_y = 0
         }
     }
-    place_cells(mut g,id != NONE && c.grids[id].flow_column,id != NONE && c.grids[id].dense)
+    place_cells(mut g,id != NONE && c.grids[id].flow_column,id != NONE && c.grids[id].dense,limit)
     let cols:u32 = 0
     let rows:u32 = 0
     let clipped_x = id != NONE && c.grids[id].columns.subgrid && !g.xnames.is_empty() && !g.x.is_empty()
@@ -469,6 +511,9 @@ priv fn grid(mut c:Ctx,b:u32,w:f32,h:f32) -> Grid {
     }
     implicit(c,id,mut g.x,cols,true,if vertical { h } else { w },area_x)
     implicit(c,id,mut g.y,rows,false,if vertical { w } else { h },area_y)
+    let _ = spanned(g.x.len().to_u32(),mut used)
+    let _ = spanned(g.y.len().to_u32(),mut used)
+    c.long_tracks = used
     if vertical {
         std.mem.swap(mut g.x,mut g.y)
         std.mem.swap(mut g.xnames,mut g.ynames)
@@ -862,21 +907,22 @@ priv fn meet_span(needs:Vec<Need>,mut v:Vec<Track>,gap:f32,n:u32) {
         let rem = a.automatic - gaps
         for j in a.at..a.at + n { rem -= v[j].size }
         if rem <= 0.0 { continue }
-        // Up to the limits first, in equal parts, and then past them.
+        // Up to the limits first, in equal parts, and then past them. Each round shares out all that is left, so
+        // a few rounds do even where thousands of tracks have different limits.
         let part:Vec<f32> = Vec.filled(n.to_u64(),0.0)
         loop {
             let count:f32 = 0.0
-            let least = std.f32.INFINITY
             for k in 0..n {
                 let t = v[a.at + k]
                 let free = base_limit(t) - t.size - part[k]
-                if !t.fixed && free > EPS { count += 1.0; least = fmin(least,free) }
+                if !t.fixed && free > EPS { count += 1.0 }
             }
             if count == 0.0 || rem <= EPS { break }
-            let each = fmin(least,rem / count)
+            let each = rem / count
             for k in 0..n {
                 let t = v[a.at + k]
-                if !t.fixed && base_limit(t) - t.size - part[k] > EPS { part[k] += each; rem -= each }
+                let free = base_limit(t) - t.size - part[k]
+                if !t.fixed && free > EPS { let more = fmin(free,each); part[k] += more; rem -= more }
             }
         }
         if rem > EPS {

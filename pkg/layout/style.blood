@@ -295,6 +295,8 @@ pub struct Ctx {
     pub history:Vec<Remembered> = []
     /// Boxes laid out so far, again counted again. See `Ctx.spent`.
     pub work:u64 = 0
+    /// Grid tracks beyond the first 1,024 of an axis or an item. See `TRACK_EXTRA`.
+    pub long_tracks:u64 = 0
     /// The place of each box in `t.grids`.
     pub tracked:Map<u32,u32> = Map.new()
     pub ls: Vec<LStyle>

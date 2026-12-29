@@ -340,7 +340,8 @@ priv fn script_eval(mut c: Cdp, mut rt: js.Runtime, mode: ScriptMode, op: str, v
     if op == "script.evaluate" { let expr = wd_string(v, "expression")?; return match try rt.eval_script(expr, source_name(expr)) { .Ok(x) => .Ok(x), .Err(e) => .Err(e.v) } }
     let source = if mode.bidi { wd_string(v, "functionDeclaration")? } else {
         let body = wd_string(v, "script")?
-        if op == "POST execute/async" { "function(...args){ return new Promise((resolve,reject)=>{(function(){\n$body\n}).apply(window,args.concat([resolve]))}) }" }
+        // Without a call of the callback, a promise that the script returns settles it.
+        if op == "POST execute/async" { "function(...args){ return new Promise((resolve,reject)=>{(v=>{if(v!==null&&(typeof v==='object'||typeof v==='function')&&typeof v.then==='function')resolve(v)})((function(){\n$body\n}).apply(window,args.concat([resolve])))}) }" }
         else { "function(){\n$body\n}" }
     }
     let args = j_at(v, if mode.bidi { "arguments" } else { "args" })

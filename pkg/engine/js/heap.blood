@@ -79,15 +79,12 @@ pub fn Runtime.val(rt: Runtime, at: u32) -> Value { Value { bits: rt.heap[at] } 
 @inline(always)
 pub fn Runtime.set_val(mut rt: Runtime, at: u32, v: Value) { rt.heap[at] = v.bits }
 
+@inline(always)
 @overflow(wrap)
 priv fn cell_words(h: u64) -> u32 {
-    match (h >> 32).to_u8() {
-        KIND_FREE => h.to_u32()
-        KIND_LIST => (h.to_u32() + 2) & 0xFFFF_FFFE
-        KIND_RAW => (h.to_u32() + 2) & 0xFFFF_FFFE
-        KIND_BIGINT => (h.to_u32() + 2) & 0xFFFF_FFFE
-        _ => (h >> 48).to_u32()
-    }
+    let top = (h >> 48).to_u32()
+    if top != 0 { return top }
+    if (h >> 32).to_u8() == KIND_FREE { h.to_u32() } else { (h.to_u32() + 2) & 0xFFFF_FFFE }
 }
 
 /// Room for `words` words, an even number of at least 2. The caller fills all of them before
@@ -109,14 +106,16 @@ pub fn Runtime.alloc_slow(mut rt: Runtime, words: u32) -> u32 {
     if class < SMALL_LISTS {
         let at = rt.free_lists[class]
         if at != 0 {
-            rt.free_lists[class] = rt.heap[at + 1].to_u32()
+            let next = rt.heap[at + 1].to_u32()
+            rt.free_lists[class] = next
+            if next == 0 { rt.free_lists[0] &= ~(1u32 << (class - 1)) }
             hand_out(mut rt, at, at + words)
             return at
         }
     }
-    // The newest free runs, a few of them; the rest wait for smaller requests.
+    // The newest free runs, up to 32 of them; the rest wait for smaller requests.
     let n = rt.runs.len()
-    for back in 0u64..std.num.min(n, 8) {
+    for back in 0u64..std.num.min(n, 32) {
         let i = n - 1 - back
         let run = rt.runs[i]
         let len = (run >> 32).to_u32()
@@ -124,13 +123,35 @@ pub fn Runtime.alloc_slow(mut rt: Runtime, words: u32) -> u32 {
             let at = run.to_u32()
             let _ = try rt.runs.swap_remove(i)
             hand_out(mut rt, at, at + len)
-            if words >= 1024 {
+            if words >= 1024 || len - words <= rt.bump_end - rt.bump {
                 rt.retire(at + words, at + len)
                 return at
             }
             rt.retire(rt.bump, rt.bump_end)
             rt.bump = at + words
             rt.bump_end = at + len
+            return at
+        }
+    }
+    // Split a larger small-class free block (tracked by the bitmask in `free_lists[0]`)
+    // before growing the heap, so coalesced dead runs of 8..64 words are never orphaned.
+    if class < SMALL_LISTS - 1 {
+        let above = rt.free_lists[0] & (0xFFFF_FFFFu32 << class)
+        if above != 0 {
+            let c = 32 - above.leading_zeros()
+            let at = rt.free_lists[c]
+            let next = rt.heap[at + 1].to_u32()
+            rt.free_lists[c] = next
+            if next == 0 { rt.free_lists[0] &= ~(1u32 << (c - 1)) }
+            let len = c * 2
+            hand_out(mut rt, at, at + len)
+            if len - words > rt.bump_end - rt.bump {
+                rt.retire(rt.bump, rt.bump_end)
+                rt.bump = at + words
+                rt.bump_end = at + len
+            } else {
+                rt.retire(at + words, at + len)
+            }
             return at
         }
     }
@@ -204,12 +225,32 @@ pub fn Runtime.retire(mut rt: Runtime, from: u32, to: u32) {
     if to <= from { return }
     let len = to - from
     rt.heap[from] = len.to_u64()
-    if len / 2 < SMALL_LISTS {
-        rt.heap[from + 1] = rt.free_lists[len / 2].to_u64()
-        rt.free_lists[len / 2] = from
+    let class = len / 2
+    if class < SMALL_LISTS {
+        rt.heap[from + 1] = rt.free_lists[class].to_u64()
+        rt.free_lists[class] = from
+        rt.free_lists[0] |= 1u32 << (class - 1)
     } else {
         rt.heap[from + 1] = 0
         rt.runs.push(from.to_u64() | (len.to_u64() << 32))
+    }
+}
+
+const EMPTY_WORDS: [u64; 256] = [EMPTY.bits; 256]
+
+@inline
+priv fn fill_empty(mut rt: Runtime, from: u32, n: u32) {
+    if n <= 16 {
+        for i in from..from + n { rt.heap[i] = EMPTY.bits }
+        return
+    }
+    let i: u64 = 0
+    let base = from.to_u64()
+    let total = n.to_u64()
+    while i < total {
+        let chunk = std.num.min(256, total - i)
+        std.buf.copy_from_slice<u64>(mut rt.heap.items, base + i, EMPTY_WORDS, 0, chunk)
+        i += chunk
     }
 }
 
@@ -219,7 +260,7 @@ pub fn Runtime.new_list(mut rt: Runtime, cap: u32) -> u32 {
     let n = cap | 1
     let at = rt.alloc(n + 1)
     rt.heap[at] = n.to_u64() | (KIND_LIST.to_u64() << 32)
-    for i in at + 1..at + 1 + n { rt.heap[i] = EMPTY.bits }
+    fill_empty(mut rt, at + 1, n)
     at
 }
 
@@ -237,9 +278,54 @@ pub fn Runtime.list_set(mut rt: Runtime, list: u32, i: u32, v: Value) { rt.heap[
 @overflow(wrap)
 pub fn Runtime.grow_list(mut rt: Runtime, list: u32, cap: u32) -> u32 {
     let old = rt.list_cap(list)
-    let at = rt.new_list(cap)
-    let n = std.num.min(old, rt.list_cap(at))
+    let new_cap = cap | 1
+    if list != 0 && new_cap > old && rt.entry.level == 0 {
+        let extra = new_cap - old
+        let tail = list + old + 1
+        if tail == rt.bump && rt.bump_end - rt.bump >= extra {
+            rt.bump += extra
+            rt.heap[list] = new_cap.to_u64() | (KIND_LIST.to_u64() << 32)
+            fill_empty(mut rt, list + 1 + old, extra)
+            return list
+        }
+        let end = rt.heap.len().to_u32()
+        let at_end = (tail == rt.bump && rt.bump_end == end) || tail == end
+        if at_end {
+            // Only extend the tail of `rt.heap` in place if no existing free run can hold `new_cap + 1`.
+            let fit = false
+            let rn = rt.runs.len()
+            for back in 0u64..std.num.min(rn, 32) {
+                if (rt.runs[rn - 1 - back] >> 32).to_u32() >= new_cap + 1 { fit = true; break }
+            }
+            if !fit {
+                if tail != rt.bump {
+                    rt.retire(rt.bump, rt.bump_end)
+                    rt.bump = end
+                    rt.bump_end = end
+                }
+                let have = end - rt.bump
+                let need = extra - have
+                let grow = if need > REGION { need } else if end < REGION { std.num.max(8192u32, need) } else { REGION }
+                let left = grow
+                while left > 0 {
+                    let chunk = std.num.min(left, REGION).to_u64()
+                    grow_words(mut rt, chunk)
+                    left -= chunk.to_u32()
+                }
+                rt.bump_end = end + grow
+                rt.charge(grow.to_u64() * 8)
+                rt.bump += extra
+                rt.heap[list] = new_cap.to_u64() | (KIND_LIST.to_u64() << 32)
+                fill_empty(mut rt, list + 1 + old, extra)
+                return list
+            }
+        }
+    }
+    let at = rt.alloc(new_cap + 1)
+    rt.heap[at] = new_cap.to_u64() | (KIND_LIST.to_u64() << 32)
+    let n = std.num.min(old, new_cap)
     if n > 0 { rt.heap.copy_within((at + 1).to_u64(), (list + 1).to_u64(), n.to_u64()) }
+    if new_cap > n { fill_empty(mut rt, at + 1 + n, new_cap - n) }
     if list != 0 { rt.retire(list, list + old + 1) }
     at
 }
@@ -329,41 +415,57 @@ pub fn Runtime.mark_cell(mut rt: Runtime, cell: u32) {
     let h = rt.heap[cell]
     if h & HF_MARK == 0 {
         rt.heap[cell] = h | HF_MARK
+        let kind = (h >> 32).to_u8()
+        if kind == KIND_STRING && h & HF_ROPE == 0 || kind == KIND_BIGINT || kind == KIND_RAW { return }
         rt.marks.push(cell)
     }
 }
 
+@inline
 priv fn mark_words(mut rt: Runtime, from: u32, to: u32) {
     for i in from..to {
-        let v = Value { bits: rt.heap[i] }
-        if v.bits >= OBJECT_BITS { rt.mark_cell(v.ix()) }
+        let bits = rt.heap[i]
+        if bits >= OBJECT_BITS { rt.mark_cell(bits.to_u32()) }
     }
 }
 
-priv fn mark_shape(mut rt: Runtime, shape: u32) {
-    if rt.shapes[shape].marked { return }
-    rt.shapes[shape].marked = true
-    let s = rt.shapes[shape]
-    if s.proto != 0 { rt.mark_cell(s.proto) }
-    if !rt.tables[s.table].marked {
-        rt.tables[s.table].marked = true
-        for i in 0..rt.tables[s.table].props.len() {
-            let k = rt.tables[s.table].props[i].key
-            if k >= OBJECT_BITS { rt.mark_cell(k.to_u32()) }
-        }
-    }
-}
-
-priv fn drain_marks(mut rt: Runtime) {
+@inline(never)
+priv fn drain_marks(mut rt: Runtime) -> u64 {
+    let popped: u64 = 0
+    let has_private = !rt.private_slots.is_empty()
     while rt.marks.len() > 0 {
         let n = rt.marks.len() - 1
         let at = rt.marks[n]
         rt.marks.truncate(n)
+        popped += 1
         let h = rt.heap[at]
-        if !rt.private_slots.is_empty() && (h >> 32).to_u8() >= CLASS_OBJECT {
-            if rt.private_slots.lookup(at) is .Some(record) { rt.mark(record) }
+        let kind = (h >> 32).to_u8()
+        if kind >= CLASS_OBJECT {
+            if has_private {
+                if rt.private_slots.lookup(at) is .Some(record) { rt.mark(record) }
+            }
+            let w = rt.heap[at + 1]
+            if w != 0 {
+                let e = w.to_u32()
+                if e != 0 { rt.mark_cell(e) }
+                let o = (w >> 32).to_u32()
+                if o != 0 { rt.mark_cell(o) }
+            }
+            if kind >= CLASS_WEAK_MAP {
+                if kind == CLASS_WEAK_REF || kind == CLASS_WEAK_MAP {
+                    // Slot 0 (target or ephemeron table) is handled by `mark_ephemerons`.
+                    mark_words(mut rt, at + 3, at + (h >> 48).to_u32())
+                    rt.weak.push(at)
+                    continue
+                }
+                if kind == CLASS_HOST || kind == CLASS_HOST_EXOTIC || kind == CLASS_HOST_ALL || kind == CLASS_GLOBAL {
+                    web.trace_binding(mut rt, at)
+                }
+            }
+            mark_words(mut rt, at + 2, at + (h >> 48).to_u32())
+            continue
         }
-        match (h >> 32).to_u8() {
+        match kind {
             KIND_LIST => mark_words(mut rt, at + 1, at + 1 + h.to_u32())
             KIND_STRING => {
                 if h & HF_ROPE != 0 {
@@ -378,38 +480,10 @@ priv fn drain_marks(mut rt: Runtime) {
                 mark_words(mut rt, at + 1, at + (h >> 48).to_u32())
             }
             KIND_ACCESSOR => mark_words(mut rt, at + 1, at + 3)
-            KIND_BIGINT => {}
-            KIND_RAW => {}
-            KIND_FREE => {}
-            CLASS_WEAK_REF => {
-                // The target in slot 0 isn't marked; `clear_weak` looks at it later.
-                mark_shape(mut rt, h.to_u32())
-                let w = rt.heap[at + 1]
-                rt.mark_cell(w.to_u32())
-                rt.mark_cell((w >> 32).to_u32())
-                mark_words(mut rt, at + 3, at + (h >> 48).to_u32())
-                rt.weak.push(at)
-            }
-            CLASS_WEAK_MAP => {
-                // Slot 0 is the table, a list of key, value pairs. See `mark_ephemerons`.
-                mark_shape(mut rt, h.to_u32())
-                let w = rt.heap[at + 1]
-                rt.mark_cell(w.to_u32())
-                rt.mark_cell((w >> 32).to_u32())
-                mark_words(mut rt, at + 3, at + (h >> 48).to_u32())
-                rt.weak.push(at)
-            }
-            _ => {
-                let kind = (h >> 32).to_u8()
-                if kind == CLASS_HOST || kind == CLASS_HOST_EXOTIC || kind == CLASS_HOST_ALL || kind == CLASS_GLOBAL { web.trace_binding(mut rt, at) }
-                mark_shape(mut rt, h.to_u32())
-                let w = rt.heap[at + 1]
-                rt.mark_cell(w.to_u32())
-                rt.mark_cell((w >> 32).to_u32())
-                mark_words(mut rt, at + 2, at + (h >> 48).to_u32())
-            }
+            _ => {}
         }
     }
+    popped
 }
 
 /// During a collection: whether cell `o` was reached.
@@ -449,11 +523,14 @@ priv fn mark_ephemerons(mut rt: Runtime) {
                 i += 2
             }
         }
-        drain_marks(mut rt)
+        if !rt.marks.is_empty() { let _ = drain_marks(mut rt) }
         // Nodes keep each other's wrappers alive in ways only the page knows.
         if web.mark_trees(mut rt) {
-            drain_marks(mut rt)
-            again = true
+            let initial = rt.marks.len()
+            let popped = drain_marks(mut rt)
+            // Only repeat if draining the newly marked wrappers reached further objects
+            // or if weak collections may now have newly live keys.
+            if popped > initial || !rt.weak.is_empty() { again = true }
         }
     }
     web.drop_wrappers(mut rt)
@@ -627,7 +704,7 @@ priv fn mark_older(mut rt: Runtime) {
         }
         at += cell_words(h)
     }
-    drain_marks(mut rt)
+    let _ = drain_marks(mut rt)
 }
 
 priv fn heap_pressure(rt: Runtime) -> bool {
@@ -659,18 +736,16 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     rt.bump_end = 0
     rt.marks.clear()
     rt.weak.clear()
-    for i in 0..rt.shapes.len() { rt.shapes[i].marked = false }
-    for i in 0..rt.tables.len() { rt.tables[i].marked = false }
     mark_roots(mut rt)
-    drain_marks(mut rt)
+    let _ = drain_marks(mut rt)
     if partial { mark_older(mut rt) }
     mark_ephemerons(mut rt)
     // Forget atoms nobody uses. Symbols of `Symbol.for` are in `roots`.
     for i in 0..rt.atoms.len() {
         let c = rt.atoms[i]
-        if c != 0 && rt.heap[c] & HF_MARK == 0 { rt.atoms[i] = DEAD_ATOM }
+        if c > DEAD_ATOM && rt.heap[c] & HF_MARK == 0 { rt.atoms[i] = DEAD_ATOM }
     }
-    sweep(mut rt)
+    sweep(mut rt, partial)
     rt.gc_count += 1
     rt.debt = 0
     rt.gc_due = false
@@ -720,14 +795,37 @@ priv fn mark_roots(mut rt: Runtime) {
     rt.mark(rt.exc)
     rt.mark(rt.new_target)
     // Shapes in inline caches and in the table of root shapes stay: caches are not told of deaths.
-    for i in 1..rt.shapes.len() { mark_shape(mut rt, i.to_u32()) }
+    // Every shape and table is marked here once, so `drain_marks` never needs to re-visit shapes.
+    for i in 1..rt.shapes.len() {
+        let p = rt.shapes[i].proto
+        if p != 0 { rt.mark_cell(p) }
+    }
+    for t in 1..rt.tables.len() {
+        let props = rt.tables[t].props.view_of()
+        for j in 0..props.len() {
+            let k = props[j].key
+            if k >= OBJECT_BITS { rt.mark_cell(k.to_u32()) }
+        }
+    }
 }
 
-priv fn sweep(mut rt: Runtime) {
+priv fn sweep(mut rt: Runtime, partial: bool) {
     for i in 0..rt.free_lists.len() { rt.free_lists[i] = 0 }
     rt.runs.clear()
     rt.live_chars.clear()
     rt.live_wide.clear()
+    let before = rt.latin.len() + rt.wide.len() * 2
+    let compact = before > 1_048_576 || before > rt.heap_limit / 4
+    let has_response = !rt.response_cells.is_empty()
+    let has_private = !rt.private_slots.is_empty()
+    let chars_sorted = true
+    let wide_sorted = true
+    let last_char_off: u32 = 0
+    let last_wide_off: u32 = 0
+    let latin_end = rt.entry.latin
+    let wide_end = rt.entry.wide
+    let latin_gap = false
+    let wide_gap = false
     let at: u32 = 2
     let end = rt.heap.len().to_u32()
     let run: u32 = 0
@@ -737,15 +835,32 @@ priv fn sweep(mut rt: Runtime) {
         let n = cell_words(h)
         if h & HF_MARK != 0 {
             rt.heap[at] = h & ~HF_MARK
-            if (h >> 32).to_u8() == KIND_STRING && h & HF_ROPE == 0 {
+            if compact && (h >> 32).to_u8() == KIND_STRING && h & HF_ROPE == 0 {
                 // Strings completely within [0, entry.latin/wide) cannot move during partial GC
                 // and cannot extend compact_text's initial pinned range.
-                let off = rt.heap[at + 1].to_u32().to_u64()
+                let off = rt.heap[at + 1].to_u32()
+                let slen = h.to_u32().to_u64()
                 let wide = h & HF_WIDE != 0
                 let lim = if wide { rt.entry.wide } else { rt.entry.latin }
-                if off + h.to_u32().to_u64() > lim {
-                    let e = (off << 32) | at.to_u64()
-                    if wide { rt.live_wide.push(e) } else { rt.live_chars.push(e) }
+                if off.to_u64() + slen > lim {
+                    let e = (off.to_u64() << 32) | at.to_u64()
+                    if wide {
+                        if off < last_wide_off { wide_sorted = false }
+                        else {
+                            last_wide_off = off
+                            if off.to_u64() > wide_end { wide_gap = true }
+                            if off.to_u64() + slen > wide_end { wide_end = off.to_u64() + slen }
+                        }
+                        rt.live_wide.push(e)
+                    } else {
+                        if off < last_char_off { chars_sorted = false }
+                        else {
+                            last_char_off = off
+                            if off.to_u64() > latin_end { latin_gap = true }
+                            if off.to_u64() + slen > latin_end { latin_end = off.to_u64() + slen }
+                        }
+                        rt.live_chars.push(e)
+                    }
                 }
             }
             if run != 0 {
@@ -755,18 +870,63 @@ priv fn sweep(mut rt: Runtime) {
             live += n.to_u64()
         } else {
             let kind = (h >> 32).to_u8()
-            if kind == KIND_STRING && !rt.response_cells.is_empty() { let _ = rt.response_cells.remove(at) }
-            if kind >= CLASS_OBJECT && !rt.private_slots.is_empty() { let _ = rt.private_slots.remove(at) }
-            if kind == CLASS_HOST || kind == CLASS_HOST_EXOTIC || kind == CLASS_HOST_ALL { web.free_binding(mut rt, at) }
-            if kind == CLASS_ARRAY_BUFFER { finalize_buffer(mut rt, at) }
+            if kind >= CLASS_OBJECT {
+                if has_private { let _ = rt.private_slots.remove(at) }
+                if kind >= CLASS_ARRAY_BUFFER {
+                    if kind == CLASS_ARRAY_BUFFER { finalize_buffer(mut rt, at) }
+                    else if kind == CLASS_HOST || kind == CLASS_HOST_EXOTIC || kind == CLASS_HOST_ALL { web.free_binding(mut rt, at) }
+                }
+            } else if has_response && kind == KIND_STRING {
+                let _ = rt.response_cells.remove(at)
+            }
             if run == 0 { run = at }
         }
         at += n
     }
-    if run != 0 { rt.retire(run, end) }
+    let shrunk = false
+    if run != 0 {
+        if !partial && rt.heap.cap() >= 2_097_152 && run.to_u64() * 4 <= rt.heap.cap() {
+            let keep = std.num.max(run.to_u64() * 2, 262_144)
+            let next = Vec.with_capacity<u64>(keep)
+            std.buf.copy_from_slice<u64>(mut next.items, 0, rt.heap[0..run.to_u64()], 0, run.to_u64())
+            rt.heap = move next
+            shrunk = true
+        } else if !partial {
+            // Keep the trailing dead space directly as the active bump region so
+            // subsequent allocations hit the inline fast path and trailing arrays can grow in place.
+            rt.heap[run] = (end - run).to_u64()
+            rt.bump = run
+            rt.bump_end = end
+        } else {
+            rt.retire(run, end)
+        }
+    }
     rt.heap[0] = KIND_LIST.to_u64() << 32
-    let before = rt.latin.len() + rt.wide.len() * 2
-    if before > 1_048_576 || before > rt.heap_limit / 4 { compact_text(mut rt) }
+    if compact {
+        let need_latin = rt.latin.len() > 0 && (!chars_sorted || latin_gap || latin_end < rt.latin.len())
+        let need_wide = rt.wide.len() > 0 && (!wide_sorted || wide_gap || wide_end < rt.wide.len())
+        if need_latin || need_wide { compact_text(mut rt, need_latin, need_wide, chars_sorted, wide_sorted) }
+        if !partial {
+            if rt.latin.cap() >= 4_194_304 && rt.latin.len() * 4 <= rt.latin.cap() {
+                let next = Vec.with_capacity<u8>(std.num.max(rt.latin.len() * 2, 65536))
+                next.push_bytes(rt.latin)
+                rt.latin = move next
+                shrunk = true
+            }
+            if rt.wide.cap() >= 2_097_152 && rt.wide.len() * 4 <= rt.wide.cap() {
+                let next = Vec.with_capacity<u16>(std.num.max(rt.wide.len() * 2, 32768))
+                next.append_copy(rt.wide)
+                rt.wide = move next
+                shrunk = true
+            }
+        }
+    }
+    if !partial {
+        if rt.marks.cap() > 131_072 { rt.marks = [] }
+        if rt.live_chars.cap() > 131_072 { rt.live_chars = [] }
+        if rt.live_wide.cap() > 131_072 { rt.live_wide = [] }
+        if shrunk { let _ = std.mem.trim_heap() }
+    }
     rt.live_bytes = live * 8 + rt.latin.len() + rt.wide.len() * 2 + rt.buffer_bytes + rt.metadata_bytes
 }
 
@@ -803,62 +963,72 @@ priv fn finalize_buffer(mut rt: Runtime, o: u32) {
 
 /// Slide live text to the front. Ranges that overlap (substrings) stay overlapping. What was there at
 /// `entry` counts as one live range from the start, so it stays where it is.
-priv fn compact_text(mut rt: Runtime) {
-    std.slice.sort_u64(mut rt.live_chars)
-    let to: u64 = 0
-    let from: u64 = 0
-    let end = rt.entry.latin
-    for i in 0..rt.live_chars.len() {
-        let cell = rt.live_chars[i].to_u32()
-        let off = rt.live_chars[i] >> 32
-        let len = rt.heap[cell].to_u32().to_u64()
-        if off >= end {
-            if end > from {
-                if to != from { rt.latin.copy_within(to, from, end - from) }
-                to += end - from
+priv fn compact_text(mut rt: Runtime, need_latin: bool, need_wide: bool, chars_sorted: bool, wide_sorted: bool) {
+    if need_latin {
+        if !chars_sorted { std.slice.sort_u64(mut rt.live_chars) }
+        let to: u64 = 0
+        let from: u64 = 0
+        let end = rt.entry.latin
+        for i in 0..rt.live_chars.len() {
+            let e = rt.live_chars[i]
+            let cell = e.to_u32()
+            let off = e >> 32
+            let len = rt.heap[cell].to_u32().to_u64()
+            if off >= end {
+                if end > from {
+                    if to != from { rt.latin.copy_within(to, from, end - from) }
+                    to += end - from
+                }
+                from = off
+                end = off
             }
-            from = off
-            end = off
-        }
-        if off + len > end { end = off + len }
-        rt.heap[cell + 1] = (rt.heap[cell + 1] & 0xFFFF_FFFF_0000_0000) | (to + (off - from))
-    }
-    if end > from {
-        if to != from { rt.latin.copy_within(to, from, end - from) }
-        to += end - from
-    }
-    rt.latin.truncate(to)
-    std.slice.sort_u64(mut rt.live_wide)
-    to = 0
-    from = 0
-    end = rt.entry.wide
-    for i in 0..rt.live_wide.len() {
-        let cell = rt.live_wide[i].to_u32()
-        let off = rt.live_wide[i] >> 32
-        let len = rt.heap[cell].to_u32().to_u64()
-        if off >= end {
-            if end > from {
-                if to != from { rt.wide.copy_within(to, from, end - from) }
-                to += end - from
+            if off + len > end { end = off + len }
+            if to != from {
+                rt.heap[cell + 1] = (rt.heap[cell + 1] & 0xFFFF_FFFF_0000_0000) | (to + (off - from))
             }
-            from = off
-            end = off
         }
-        if off + len > end { end = off + len }
-        rt.heap[cell + 1] = (rt.heap[cell + 1] & 0xFFFF_FFFF_0000_0000) | (to + (off - from))
+        if end > from {
+            if to != from { rt.latin.copy_within(to, from, end - from) }
+            to += end - from
+        }
+        rt.latin.truncate(to)
     }
-    if end > from {
-        if to != from { rt.wide.copy_within(to, from, end - from) }
-        to += end - from
+    if need_wide {
+        if !wide_sorted { std.slice.sort_u64(mut rt.live_wide) }
+        let to: u64 = 0
+        let from: u64 = 0
+        let end = rt.entry.wide
+        for i in 0..rt.live_wide.len() {
+            let e = rt.live_wide[i]
+            let cell = e.to_u32()
+            let off = e >> 32
+            let len = rt.heap[cell].to_u32().to_u64()
+            if off >= end {
+                if end > from {
+                    if to != from { rt.wide.copy_within(to, from, end - from) }
+                    to += end - from
+                }
+                from = off
+                end = off
+            }
+            if off + len > end { end = off + len }
+            if to != from {
+                rt.heap[cell + 1] = (rt.heap[cell + 1] & 0xFFFF_FFFF_0000_0000) | (to + (off - from))
+            }
+        }
+        if end > from {
+            if to != from { rt.wide.copy_within(to, from, end - from) }
+            to += end - from
+        }
+        rt.wide.truncate(to)
     }
-    rt.wide.truncate(to)
 }
 
 const NO_WORDS: [u64; 256] = [0; 256]
 
 priv fn grow_words(mut rt: Runtime, n: u64) {
     let len = rt.heap.len()
-    if len + n > rt.heap.cap() { rt.heap.reserve(std.num.max(n, len)) }
+    if len + n > rt.heap.cap() { rt.heap.reserve(std.num.max(n, if len >= 1_048_576 { len / 2 } else { len })) }
     let i: u64 = 0
     while i < n {
         std.buf.copy_from_slice<u64>(mut rt.heap.items, len + i, NO_WORDS, 0, std.num.min(256, n - i))

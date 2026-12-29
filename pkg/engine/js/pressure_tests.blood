@@ -127,3 +127,38 @@ test "linking a script is no reason to look for garbage, but much syntax is one 
     assert rt.gc_count == before + 1 && rt.metadata_bytes < much && !rt.units[0].tree.is_whole()
     assert rt.eval_script("f(2, 3)", "after")? == Value.int(5)
 }
+
+test "small free-list blocks are split and reused before growing the heap" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    // Build fragmented 6-word objects so dead runs land in small free lists (12, 18, 24... words).
+    let _ = rt.eval_script("globalThis.keep = []; for (let i = 0; i < 30000; i++) { let a = {x:i,y:1}, b = {x:i,y:2}, c = {x:i,y:3}; if ((i & 3) === 0) keep.push(a); else if ((i & 3) === 1) keep.push(c); }", "frag")?
+    rt.collect()
+    let cap_after_first = rt.heap.len()
+    // Allocate into the fragmented small free lists without growing rt.heap.
+    assert rt.eval_script("let s = 0; for (let i = 0; i < 15000; i++) { let o = {x:i,y:2}; s += o.y; } s", "reuse")? == Value.int(30000)
+    assert rt.heap.len() <= cap_after_first + 32768
+    let objs = rt.all_objects()
+    assert objs.len() >= 15000
+}
+
+test "trailing dense array grows in place across GC and retains integrity" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let v = rt.eval_script("let a = []; for (let i = 0; i < 300000; i += 2) a[i] = i; [a.length, a[0], a[65536], a[299998], 65537 in a].join('/')", "dense-grow")?
+    assert rt.to_utf8(v) == "299999/0/65536/299998/false"
+    // Growing a 300k-element array should not inflate rt.heap to multiple times its size.
+    assert rt.heap.len() < 1_000_000
+}
+
+test "full collection shrinks oversized heap and text buffers after temporary spikes" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let _ = rt.eval_script("globalThis.tmp = []; for (let i = 0; i < 150000; i++) tmp.push({a: i, b: 'payload_string_' + i, c: [i, i + 1]}); tmp = null;", "spike")?
+    let peak_heap_cap = rt.heap.cap()
+    let peak_latin_cap = rt.latin.cap()
+    rt.collect()
+    assert peak_heap_cap >= 2_097_152 && rt.heap.cap() < peak_heap_cap
+    assert peak_latin_cap >= 4_194_304 && rt.latin.cap() < peak_latin_cap
+    assert rt.eval_script("1 + 2", "after-shrink")? == Value.int(3)
+}

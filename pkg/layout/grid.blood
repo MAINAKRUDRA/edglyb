@@ -524,18 +524,20 @@ priv fn contribute_grid(mut v:Vec<Track>,i:u32,n:u32,gap:f32,automatic:f32,small
     let rem = automatic - gaps
     let count:f32 = 0.0
     let flex:f32 = 0.0
+    let flex_grow:f32 = 0.0
     for j in i..i + n {
         rem -= v[j].size
         if !v[j].fixed { count += 1.0 }
         flex += v[j].fraction
+        if !v[j].fixed { flex_grow += v[j].fraction }
     }
     // Spanning a flexible track suppresses the automatic content
-    // minimum, not the item's padding, border or explicit minimum.
+    // minimum, not the item's definite size, padding, border or explicit minimum.
     if flex > 0.0 { rem += floor - automatic }
-    if rem > 0.0 && count > 0.0 {
+    if rem > 0.0 && (if flex > 0.0 { flex_grow > 0.0 } else { count > 0.0 }) {
         for j in i..i + n {
             if v[j].fixed { continue }
-            let share = if flex > 0.0 { v[j].fraction / flex } else { 1.0 / count }
+            let share = if flex > 0.0 { v[j].fraction / flex_grow } else { 1.0 / count }
             v[j].size = fmin(v[j].ceiling,v[j].size + rem * share)
         }
     }
@@ -819,7 +821,7 @@ priv fn width_needs(mut c:Ctx,g:Grid,mut out:Vec<Need>) {
         let explicit = c.dim(item.min_width,0.0)
         // A width that follows from the column can't ask anything of it.
         let loose = item.width is .Auto | .Stretch | .FitContent || dim_pct(item.width)
-        let floor = if a.cols > 1 || loose || cyclic {
+        let floor = if loose || cyclic {
             let min = or_else(explicit,0.0)
             let bp = c.bp_x(a.b)
             (if item.border_box { fmax(bp,min) } else { bp + min }) + m.l + m.r
@@ -994,7 +996,7 @@ priv fn row_needs(mut c:Ctx,mut g:Grid,b:u32,h:f32,mut out:Vec<Need>) {
             minimum = fmax(minimum,g.y[a.row].ascent + g.y[a.row].descent - m.t - m.b)
         }
         let intrinsic = fmax(minimum,a.height) + m.t + m.b
-        let floor = if a.rows > 1 { c.height_limits(a.b,h).0 } else { minimum }
+        let floor = if a.rows > 1 && (loose || cyclic) { c.height_limits(a.b,h).0 } else { minimum }
         out.push(Need { at:a.row,n:a.rows,automatic:minimum + m.t + m.b,small:intrinsic,large:intrinsic,floor:floor + m.t + m.b })
     }
 }

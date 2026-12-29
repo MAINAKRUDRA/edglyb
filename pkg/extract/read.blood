@@ -34,6 +34,7 @@ priv struct Reader {
     prune: bool = false
     /// A sign was left out here.
     mark: bool = false
+    hidden_text: bool = false
 }
 
 priv fn read_event(mut r: Reader, d: dom.Document, st: Option<view css.Styles>, tags: [Tag], known: [ClassFlag]) -> Option<Event> {
@@ -55,6 +56,7 @@ priv fn read_event(mut r: Reader, d: dom.Document, st: Option<view css.Styles>, 
         let x: view dom.Node = d.nodes[n.ix]
         if x.kind is .Text | .CData {
             if r.stack.len() == 0 || !r.stack[r.stack.len() - 1].mute { return .Some(e) }
+            if !r.hidden_text && !x.text.trim_view().is_empty() { r.hidden_text = true }
             continue
         }
         if x.kind is .Element {
@@ -120,6 +122,11 @@ priv fn collapse(s: str) -> str {
 }
 
 priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.NodeId, tags: [Tag], known: [ClassFlag], prune: bool, alt: bool) -> str {
+    let (value, _) = read_text(d, st, top, tags, known, prune, alt)
+    move value
+}
+
+priv fn read_text(d: dom.Document, st: Option<view css.Styles>, top: base.NodeId, tags: [Tag], known: [ClassFlag], prune: bool, alt: bool) -> (str, bool) {
     let r = Reader { at: top, prune }
     let p = Plain { bytes: std.bytes.Bytes.new() }
     let modes: Vec<(css.WhiteSpace, css.TextTransform)> = [(.Normal, .None)]
@@ -169,7 +176,7 @@ priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.Nod
             if count > p.lines { p.lines = count }
         }
     }
-    p.bytes.into_str_lossy()
+    (p.bytes.into_str_lossy(), r.hidden_text)
 }
 
 pub fn text(doc: dom.Document, styles: Option<view css.Styles>, o: Options) -> str {
@@ -177,7 +184,13 @@ pub fn text(doc: dom.Document, styles: Option<view css.Styles>, o: Options) -> s
 }
 
 pub fn text_at(d: dom.Document, st: Option<view css.Styles>, o: Options, root: base.NodeId) -> str {
-    if root.ix.to_u64() >= d.nodes.len() { return "" }
+    let (value, _) = text_with_visibility_at(d, st, o, root)
+    move value
+}
+
+/// Visible text and whether CSS visibility suppressed any non-blank text in the same traversal.
+pub fn text_with_visibility_at(d: dom.Document, st: Option<view css.Styles>, o: Options, root: base.NodeId) -> (str, bool) {
+    if root.ix.to_u64() >= d.nodes.len() { return ("", false) }
     let lookup = TextLookup {}
     text_with_lookup(d, st, o, root, mut lookup)
 }
@@ -186,16 +199,16 @@ pub fn text_at(d: dom.Document, st: Option<view css.Styles>, o: Options, root: b
 // A selector pass can reuse both tables, but not the visibility of a subtree.
 priv struct TextLookup { tags: Vec<Tag> = [], known: Vec<ClassFlag> = [] }
 
-priv fn text_with_lookup(d: dom.Document, st: Option<view css.Styles>, o: Options, root: base.NodeId, mut lookup: TextLookup) -> str {
+priv fn text_with_lookup(d: dom.Document, st: Option<view css.Styles>, o: Options, root: base.NodeId, mut lookup: TextLookup) -> (str, bool) {
     if lookup.tags.is_empty() {
         lookup.tags = tag_table(d, st.is_some())
         lookup.known = class_flags(d)
     }
     let tags: [Tag] = lookup.tags
     let known: [ClassFlag] = lookup.known
-    if root != d.root && excluded(d, st, root, tags, known) { return "" }
+    if root != d.root && excluded(d, st, root, tags, known) { return ("", false) }
     let top = if o.main_only { main_node(d, st, root, tags, known) } else { root }
-    visible_text(d, st, top, tags, known, top != root, false)
+    read_text(d, st, top, tags, known, top != root, false)
 }
 
 pub fn links(d: dom.Document, st: Option<view css.Styles>, o: Options) -> Vec<Link> {

@@ -242,6 +242,28 @@ test "render text and links from the styled document" {
     }
 }
 
+test "empty text reports hidden text only when CSS visibility suppressed words" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let j = Job { what: .Text, html: .Some("<p style=visibility:hidden>hello</p>") }
+        let hidden = render(j)
+        assert hidden.ok() && hidden.body.is_empty()
+        assert hidden.notes.len() == 1 && hidden.notes[0] == "no visible text found (text hidden by CSS visibility)"
+        let json = output_json(hidden, "1")
+        let output = std.json.decode_value_bytes(json, 8)?
+        assert output.get("content")?.as_str() == .Some("")
+        assert output.get("notes")?.at(0)?.as_str() == .Some(hidden.notes[0].clone())
+        assert !json.into_str_lossy().contains("hello")
+        let bundle = render(Job { what: .Render, outputs: [.Text], html: .Some("<p style=visibility:hidden>hello</p>") })
+        assert bundle.ok() && bundle.notes.len() == 1 && bundle.notes[0] == hidden.notes[0]
+        j.html = .Some("<p style=visibility:hidden>hello<span style=visibility:visible>world</span></p>")
+        let visible = render(j)
+        assert visible.ok() && std.text.from_utf8(visible.body)? == "world" && visible.notes.is_empty()
+        j.html = .Some("<p style=visibility:hidden>   </p>")
+        let blank = render(j)
+        assert blank.ok() && blank.body.is_empty() && blank.notes.is_empty()
+    }
+}
+
 test "screen media, import order, disabled sheets and selector pixels" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let j = Job {

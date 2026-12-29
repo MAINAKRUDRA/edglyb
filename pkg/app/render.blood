@@ -271,8 +271,9 @@ priv fn one_output(mut page: web.Page, job: Job, what: What, until: u64) -> Outp
                 page.host.clock.mark("links")
                 text_output("application/json", std.json.encode<Vec<extract.Link>>(links))
             } else if what is .Text {
-                let text = extract.text_at(page.host.doc, .Some(page.host.view.styles), o, root)
+                let (text, hidden) = extract.text_with_visibility_at(page.host.doc, .Some(page.host.view.styles), o, root)
                 page.host.clock.mark("text")
+                if text.is_empty() && hidden { page.host.note("no visible text found (text hidden by CSS visibility)") }
                 text_output("text/plain; charset=utf-8", text)
             } else {
                 let text = extract.markdown_at(page.host.doc, .Some(page.host.view.styles), o, root)

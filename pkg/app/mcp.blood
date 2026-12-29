@@ -14,6 +14,7 @@ blood-browser serve --mcp [--host IP] [--port N] [--max-clients N] [--tools LIST
   Streamable HTTP at /mcp (127.0.0.1:9222, 256 connections). Alias: mcp --http.
   Prefer BLOOD_BROWSER_TOKEN for service authentication. Non-loopback requires a token.
 Both: --allow-origin URL (repeat to restrict browser network origins);
+  --protect-fingerprinting to hide installed fonts and block canvas and WebGL pixel reads;
   --allow-private-networks for trusted private sites; --search-url HTTPS_PREFIX;
   --window-size WIDTHxHEIGHT (800x600); --download-dir DIR to enable saving downloads.
 Without --tools all tools are available. Local files and private networks are off by default.
@@ -37,6 +38,7 @@ priv fn tool_config(args:Vec<str>) -> CdpConfig needs { std.sys.Host } fails { A
         i += 1
         if a is "--mcp" | "--http" { continue }
         if a == "--allow-private-networks" { private_networks = true; continue }
+        if a == "--protect-fingerprinting" { params.push(a); continue }
         let eq = a.find("=") ?? a.len()
         let k = base.own(a[..eq])
         if !(k is "--port" | "--host" | "--token" | "--max-clients" | "--tools" | "--secret" | "--secret-service" | "--allow-origin" | "--download-dir" | "--search-url" | "--window-size") { fail bad("unknown mcp flag; see mcp --help") }

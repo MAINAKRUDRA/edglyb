@@ -122,6 +122,7 @@ priv fn page_spec_with_intro(move intro: str) -> cli.Spec {
     option(mut s, "no-proxy", "", "Comma-separated hosts to bypass proxy")
     flag(mut s, "insecure", "Skip TLS certificate verification")
     flag(mut s, "no-javascript", "Disable page scripts")
+    flag(mut s, "protect-fingerprinting", "Hide installed fonts and block canvas and WebGL pixel reads")
     flag(mut s, "dark", "Prefer dark mode")
     option(mut s, "block-hosts", "", "Hosts not to contact, subdomains included: ads.example,stats.example (repeatable)")
     option(mut s, "block", "", "image,font,style,script,media (repeatable)")
@@ -242,6 +243,7 @@ priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs, std.sys.S
     r.job.links = !has(m, "no-links")
     r.job.images = !has(m, "no-images")
     r.job.scripts = !has(m, "no-javascript")
+    r.job.protect_fingerprinting = has(m, "protect-fingerprinting")
     let urls: Vec<str> = []
     let operands = values(m, "url")
     if operands.len() >= 2 {
@@ -336,6 +338,7 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
     if what_of(first).is_some() || first is "serve" | "help" | "doctor" | "version" | "reference" { return .None }
     let output: Option<str> = .None
     let header = true
+    let protect = false
     let flag = "--print-to-pdf="
     let budget_flag = "--virtual-time-budget="
     let budget: str = ""
@@ -368,6 +371,7 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
             output = .Some(base.own(a[flag.len()..]))
         }
         if a == "--no-pdf-header-footer" { header = false }
+        if a == "--protect-fingerprinting" { protect = true }
         if a.starts_with(budget_flag) { budget = base.own(a[budget_flag.len()..]) }
     }
     let .Some(path) = output else { return .None }
@@ -378,6 +382,7 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
     }
     for url in urls { out.push(url.clone()) }
     if header { out.push("--header-footer") }
+    if protect { out.push("--protect-fingerprinting") }
     out.push("--print-background")
     .Some(out)
 }

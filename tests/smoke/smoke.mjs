@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { decode } from '../lab/png.mjs';
 import { depth } from './depth.mjs';
+import { fingerprint } from './fingerprint.mjs';
 
 const bin = path.resolve(process.argv[2] ?? 'out/blood-browser');
 const PAGE = `<!doctype html><html><head><meta charset=utf-8><title>Smoke</title><link rel=stylesheet href="s/style.css"></head>
@@ -119,6 +120,7 @@ const missing = await run('markdown', `${base}/nowhere`), refused = await run('m
 check('a 404 page still renders', missing.code === 0 && /^no$/m.test(missing.out.toString()), missing.out + missing.err);
 check('a refused connection is an error', refused.code > 0 && refused.err.length > 0, refused.code);
 if (process.argv.includes('--js')) {
+  await fingerprint(run, check, base, dir);
   const t = (await run('markdown', `${base}/js`)).out.toString();
   check('js: innerHTML from a promise', /^## Scripted$/m.test(t) && t.includes('item 2') && !t.includes('loading'), t);
   check('js: timer before networkidle', (await run('markdown', `${base}/js`, '--wait-until', 'networkidle')).out.toString().includes('from a timer'));

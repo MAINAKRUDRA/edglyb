@@ -70,6 +70,7 @@ pub struct Job {
     pub fixed_font: str = ""
     pub print_media: bool = false
     pub scripts: bool = true
+    pub protect_fingerprinting: bool = false
 
     pub format: ImageFormat = .Png
     /// JPEG quality, 1 to 100.

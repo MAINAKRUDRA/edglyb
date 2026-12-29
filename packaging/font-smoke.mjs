@@ -56,6 +56,14 @@ try {
     if (!counts[0] || !counts[1]) throw Error('missing color glyphs');
     if (!fs.statSync(path.join(tmp, 'blood-browser', 'fonts.idx')).size) throw Error('empty font index');
   }
+  const protectedPng = execFileSync(process.argv[2],
+    ['screenshot', '--protect-fingerprinting', '--viewport', '90x90', '--html', html], {env, timeout: 30000});
+  const {data} = decode(protectedPng);
+  for (let i=0; i<data.length; i+=4) {
+    if (data[i+3] && (data[i] !== data[i+1] || data[i] !== data[i+2]))
+      throw Error('protected page used an installed color glyph from the warm index');
+  }
+  console.log('protected: no installed color glyphs');
 } finally {
   fs.rmSync(tmp, {recursive:true, force:true});
 }

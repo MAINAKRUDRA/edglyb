@@ -95,6 +95,7 @@ pub struct FontSource { pub url: str, pub local: str }
 /// Ask what fonts the system has on first demand.
 pub fn Host.start_fonts(mut h: Host) {
     if !(h.font.phase is .Off) { return }
+    if h.o.protect_fingerprinting { h.font.phase = .Ready; return }
     h.font.phase = .Listing
     h.font.started = now()
     let id = h.io.local_id()

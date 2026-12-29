@@ -128,6 +128,17 @@ questions, tool observations and answers can miss details; read the
 page again when it matters. Adjust the trigger with `--context-bytes`.
 `/clear` discards both the chat and the summary.
 
+## Limit fingerprinting
+
+Start `blood-browser agent --protect-fingerprinting` to keep pages from
+using installed fonts or reading back canvas and WebGL pixels. The same
+flag works with `run`, `mcp`, page commands and `serve`. Pass it again
+when replaying a saved script.
+
+Browser screenshots still work. Text can look different, and image editors
+or export buttons may fail with `SecurityError`. This doesn't hide automation,
+clear cookies or bypass bot checks.
+
 ## What was tested
 
 **llama.cpp and Ollama** ran a local Qwen3-1.7B model. Check answers

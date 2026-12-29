@@ -69,6 +69,29 @@ broken until you add them. With `--allow-actions` on a page you don't
 fully trust, use it: allowed JavaScript could otherwise send what the
 page shows anywhere.
 
+## Limit fingerprinting
+
+```sh
+blood-browser agent --no-llm --protect-fingerprinting
+blood-browser run saved.js --protect-fingerprinting
+blood-browser mcp --protect-fingerprinting
+```
+
+Pass `--protect-fingerprinting` at launch, including when replaying a
+saved script. It's off by default. Page commands and `serve` (HTTP,
+`--mcp`, `--cdp` or `--webdriver`) accept the same flag. On a server it
+applies to every client, not just the first tab.
+
+- Pages use the built-in fallback and web fonts instead of fonts installed
+  on the host. This can change line breaks and leave some glyphs missing.
+- Pages can draw, but `getImageData`, `toDataURL`, `toBlob`, offscreen
+  `convertToBlob` and WebGL `readPixels` fail with `SecurityError`.
+  This includes frames, workers and scripts sent through `evaluate`.
+  Browser screenshots still work. Image editors and export buttons may not.
+
+The restrictions themselves are observable. They don't hide automation,
+change the IP address, clear cookies or get past bot checks.
+
 ## Drive a page
 
 Use `/goto https://example.org` and then `/tree` or `/elements`. Try

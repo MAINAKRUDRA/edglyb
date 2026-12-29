@@ -1,0 +1,20 @@
+namespace app
+
+test "fingerprint protection is opt-in and survives automation page dispatch" {
+    let defaults = cdp_config(["serve", "--cdp"], "")?
+    assert !page_options_of(defaults.page).protect_fingerprinting
+    let c = cdp_config(["serve", "--cdp", "--protect-fingerprinting"], "")?
+    let restored = std.json.decode<CdpPageConfig>(std.json.encode(c.page))?
+    assert page_options_of(restored).protect_fingerprinting
+    let d = driver_config(["serve", "--webdriver", "--protect-fingerprinting"], "")?
+    assert page_options_of(d.page).protect_fingerprinting
+    provide { std.sys.Host, std.os.Libc } {
+        let local = tool_config(["mcp", "--protect-fingerprinting"])?
+        let http = tool_config(["serve", "--mcp", "--protect-fingerprinting"])?
+        assert local.pipe && !http.pipe
+        assert page_options_of(local.page).protect_fingerprinting && page_options_of(http.page).protect_fingerprinting
+        let service = config(cli.matches(service_spec(), ["--protect-fingerprinting"])?)?
+        assert service.protect_fingerprinting
+        assert (try read_request(.Html, "", "url=example.com&protect_fingerprinting=false")).is_err()
+    }
+}

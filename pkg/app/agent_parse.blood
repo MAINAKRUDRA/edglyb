@@ -24,6 +24,7 @@ blood-browser agent [--no-llm] [--url URL] [--task TEXT] [--save [FILE.js]]
   --download-dir DIR   permit leaf files here for /load, /save and screenshots
   --allow-origin URL   Restrict browser requests to this exact origin (repeatable)
   --allow-private-networks   allow trusted sites on the private network
+  --protect-fingerprinting   Hide installed fonts and block canvas and WebGL pixel reads
   --secret NAME=https://site   grant an environment variable for fill
   --tools LIST   comma-separated tool allowlist
   --trace   write argument-free step JSON to stderr
@@ -78,7 +79,7 @@ priv fn agent_options(args:Vec<str>,start:u64) -> AgentOptions fails { ApiError 
             "--list-models" => { o.list = true; continue }
             "--stream" => { o.stream = "on"; continue }
             "--no-stream" => { o.stream = "off"; continue }
-            "--allow-private-networks" => { o.flags.push(s); continue }
+            "--allow-private-networks" | "--protect-fingerprinting" => { o.flags.push(s); continue }
             "--save" if i >= args.len() || args[i].starts_with("--") => { o.save = "-"; continue }
             _ => {}
         }

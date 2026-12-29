@@ -1,0 +1,29 @@
+namespace web
+
+test "fingerprint protection skips installed font discovery even with a worker index" {
+    let h = Host.offline()?
+    defer h.close()
+    h.o.protect_fingerprinting = true
+    let cache = WorkerFonts.new(true)
+    cache.previous.push(Installed { db: fonts.FontDb.new(), files: [], watch: [] })
+    h.borrow_fonts(mut cache)
+    let before = h.io.next_id
+    h.start_fonts()
+    assert h.font.phase is .Ready && h.io.next_id == before && h.font.files.is_empty()
+}
+
+test "fingerprint protection applies to OffscreenCanvas in workers" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts:true, visuals:false, protect_fingerprinting:true })
+    defer p.close()
+    let _ = p.set_content("<p>Owner</p>", "https://example.test/")
+    let _ = p.evaluate("""
+        var report, worker = new Worker(URL.createObjectURL(new Blob([`
+          const c = new OffscreenCanvas(2, 2);
+          const ctx = c.getContext("2d");
+          ctx.fillRect(0, 0, 1, 1);
+          try { ctx.getImageData(0, 0, 1, 1) } catch (e) { postMessage(e.name) }
+        `], {type:"text/javascript"})));
+        worker.onmessage = e => report = e.data;
+        """)?
+    assert worker_wait(mut p,"report === 'SecurityError'")
+}

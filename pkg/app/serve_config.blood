@@ -3,6 +3,7 @@ namespace app
 priv struct ServerConfig {
     host: str, port: u16, token: str
     private_networks: bool
+    protect_fingerprinting: bool
     pool: PoolConfig
     in_flight:u64
     queue: u64, connections: u64, body_limit: u64
@@ -28,6 +29,7 @@ priv fn service_spec() -> cli.Spec {
     option(mut s, "token", "", "Bearer token (prefer BLOOD_BROWSER_TOKEN or --token-file)")
     option(mut s, "token-file", "", "Read bearer token from file")
     flag(mut s, "allow-private-networks", "Allow private destinations even with authentication")
+    flag(mut s, "protect-fingerprinting", "Hide installed fonts and block canvas and WebGL pixel reads")
     s
 }
 
@@ -59,6 +61,7 @@ priv fn config(m: cli.Matches) -> ServerConfig needs { std.sys.Host, std.os.Libc
     let in_flight = number(m,"in-flight",if elastic { 3*resident } else { resident },resident,64)?
     ServerConfig {
         in_flight, host, port: number(m, "port", 9222, 1, 65535)?.to_u16(), token, private_networks
+        protect_fingerprinting: has(m, "protect-fingerprinting")
         pool: PoolConfig {
             size: resident, warm, max_pages: number(m, "max-pages", 200, 1, 1_000_000)?
             memory: number(m, "memory-mb", 1024, 1, 65_536)? * 1_048_576

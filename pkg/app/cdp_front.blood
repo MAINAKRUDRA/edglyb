@@ -134,6 +134,7 @@ priv struct CdpPageConfig {
     model_context:bool = false
     standalone:bool = false
     history_cache: bool = false
+    protect_fingerprinting: bool = false
     host_rules: str = ""
     block_requests: Vec<net.RequestBlock> = []
     /// Frames of another site than the one around them are targets of their own.

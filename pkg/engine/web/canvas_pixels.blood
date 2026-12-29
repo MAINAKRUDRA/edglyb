@@ -127,8 +127,15 @@ priv fn cv_readback(surface: raster.Canvas, x: i64, y: i64, w: u32, h: u32, mut 
     }
 }
 
+priv fn cv_check_readback(mut rt: js.Runtime) fails { js.Throw } {
+    if rt.host.o.protect_fingerprinting {
+        fail dom_error(mut rt, "SecurityError", "Fingerprint protection blocks reading canvas pixels.")
+    }
+}
+
 pub fn CanvasImageData_get_image_data(mut rt: js.Runtime, this: Ref, sx: i32, sy: i32, sw: i32, sh: i32, options: ImageDataSettings) -> Handle fails { js.Throw } {
     if !cv(rt,this).layers.is_empty() { fail cv_error(mut rt,"InvalidStateError") }
+    cv_check_readback(mut rt)?
     if cv(rt,this).tainted { fail dom_error(mut rt, "SecurityError", "The canvas has been tainted by cross-origin data.") }
     if sw == 0 || sh == 0 { fail dom_error(mut rt, "IndexSizeError", "The source ${if sw == 0 { "width" } else { "height" }} is 0.") }
     let data = CanvasImageData_create_image_data(mut rt, this, sw, sh, options)?

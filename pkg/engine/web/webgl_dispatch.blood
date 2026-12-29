@@ -119,6 +119,7 @@ priv fn gl_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails { j
     if id < GL_METHOD_VALUES.len() && a.argc < GL_METHOD_VALUES[id] {
         fail rt.type_error("Not enough arguments to WebGL method")
     }
+    if name == "readPixels" { cv_check_readback(mut rt)? }
     let settings = gl_of(rt,r).state.settings
     let lost = gl_of(rt,r).state.lost
     if name == "loseContext" || name == "restoreContext" {

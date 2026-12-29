@@ -70,6 +70,9 @@ provider. The tests use a local search endpoint, not a live provider.
   the browser makes, including redirects, frames, `fetch`, WebSockets and
   pop-ups, to exactly those origins. It's the strongest protection when a
   model may act on pages you don't control.
+- Add [`--protect-fingerprinting`](AGENT.md#limit-fingerprinting) to either
+  transport to hide installed fonts and block page scripts from reading
+  canvas and WebGL pixels. The screenshot tool still works.
 - Local paths and `file:` are disabled. Private network destinations are
   blocked unless the operator chooses `--allow-private-networks`. The
   upload tool takes a filename and base64 bytes, never a path. Downloads

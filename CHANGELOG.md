@@ -4,6 +4,10 @@ All notable changes to Blood Browser are documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- A popup keeps its `Window` for its first same-origin page, so properties, listeners and timers the opener set right after `window.open` are no longer lost.
+
 ### Changed
 
 - Sped up case-insensitive attribute selector matching by comparing without

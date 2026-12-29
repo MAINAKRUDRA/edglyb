@@ -650,6 +650,30 @@ t('HAR recording', async ({ browser, base, ok }) => { const c = await browser.ne
 // Worlds, windows and workers.
 t('isolated worlds: the page cannot disturb a library', async ({ page, base, eq }) => { await page.goto(base + '/'); await page.evaluate(() => { Array.prototype.map = () => { throw new Error('page'); }; Element.prototype.matches = () => false; JSON.stringify = () => 'page'; window.Promise = null; document.body.innerHTML = '<button>One</button><button>Two</button>'; }); eq(await page.locator('button').count(), 2); await page.getByRole('button', { name: 'Two' }).click(); eq(await page.locator('button:has-text("One")').count(), 1); });
 t('popup: opener, writing into it, closing it', async ({ page, base, eq }) => { await page.goto(base + '/'); const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.w = open('', 'side', 'width=320,height=240'); w.document.body.innerHTML = '<h1>Hi</h1>'; w.fromOpener = 5; })]); eq(await p.locator('h1').textContent(), 'Hi'); eq(await p.evaluate(() => [window.fromOpener, name, opener !== null, innerWidth]), [5, 'side', true, 320]); eq(await p.opener() === page, true); const gone = p.waitForEvent('close'); await page.evaluate(() => w.close()); await gone; eq(await page.evaluate(() => w.closed), true); });
+t('popup: what the opener left on the window survives its first same-origin page', async ({ page, base, eq }) => {
+  await page.goto(base + '/');
+  const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => {
+    window.w = open('/slow?ms=200');
+    w.kept = 7;
+    w.setTimeout(() => { w.fired = true; }, 600);
+    w.addEventListener('ping', () => { w.heard = true; });
+    w.document.body.innerHTML = '<p id="old">Loading</p>';
+  })]);
+  await p.waitForURL('**/slow?ms=200');
+  await p.waitForLoadState();
+  await p.waitForFunction(() => window.fired, null, { timeout: 3000 });
+  eq(await page.evaluate(() => { w.dispatchEvent(new w.Event('ping')); return [w.kept, w.heard, !!w.document.querySelector('#old'), w.document.readyState]; }), [7, true, false, 'complete']);
+  await page.evaluate(() => { w.location.href = '/second'; });
+  await p.waitForURL('**/second');
+  eq(await page.evaluate(() => w.kept), undefined);
+});
+t('popup: a page of another origin gets a window of its own', async ({ page, base, other, eq }) => {
+  await page.goto(base + '/');
+  const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(u => { window.w = open(u); w.kept = 7; }, other + '/second')]);
+  await p.waitForURL('**/second');
+  await p.waitForLoadState();
+  eq(await p.evaluate(() => window.kept), undefined);
+});
 t('popup: messages both ways, and it survives its opener navigating', async ({ page, base, eq }) => { await page.goto(base + '/'); const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(u => { window.got = new Promise(r => onmessage = e => r(e.data)); window.w = open(u); }, base + '/form')]); await p.waitForLoadState(); await p.evaluate(() => opener.postMessage({ n: 7 }, '*')); eq(await page.evaluate(() => got), { n: 7 }); await page.goto(base + '/second'); eq(await p.evaluate(() => 1 + 1), 2); eq(await p.locator('#name').count(), 1); });
 t('worker: evaluate, console, and its end', async ({ page, base, eq }) => { await page.goto(base + '/'); const said = page.waitForEvent('console', m => m.text() === 'from worker'); const [w] = await Promise.all([page.waitForEvent('worker'), page.evaluate(() => { window.k = new Worker(URL.createObjectURL(new Blob(['self.n = 40; console.log("from worker")']))); })]); eq((await said).text(), 'from worker'); eq(await w.evaluate(() => self.n + 2), 42); eq(page.workers().length, 1); const gone = w.waitForEvent('close'); await page.evaluate(() => k.terminate()); await gone; eq(page.workers().length, 0); });
 t('frames: a hundred navigations of one frame', async ({ page, base, eq }) => { await page.goto(base + '/'); eq(await page.evaluate(async () => { const f = document.createElement('iframe'); document.body.append(f); for (let i = 0; i < 100; i++) await new Promise(r => { f.onload = r; f.srcdoc = `<script>var n = ${i}<\/script>`; }); return f.contentWindow.n; }), 99); eq(page.frames().length, 2); });

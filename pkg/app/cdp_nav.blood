@@ -161,7 +161,7 @@ priv fn replace_document(mut c: Cdp, mut p: web.Page, url: str, loader: str) {
     if c.restoring {
         let saved = p.restore_history(old, keep)
         if !saved { c.restoring = false; p.fresh_document(url) }
-    } else if !keep || !p.park_history(old, url) { p.fresh_document(url) }
+    } else if !p.keep_window(url) && (!keep || !p.park_history(old, url)) { p.fresh_document(url) }
     c.parkable = c.restoring
     p.top = p.host.at
     // The top frame survives navigation. A fresh document starts at zero;

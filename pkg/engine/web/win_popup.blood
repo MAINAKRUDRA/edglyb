@@ -369,6 +369,35 @@ pub fn Page.close_window(mut p: Page, context: u32) {
     tell_leaving(mut p)
 }
 
+/// Let the document at `url` take the place of a popup's initial blank one in the same `Window`, as the HTML
+/// standard has it when both are of one origin. What the opener left on that window since `window.open`
+/// (properties, listeners, timers) stays. False when the document needs a window of its own.
+pub fn Page.keep_window(mut p: Page, url: str) -> bool {
+    let doc = p.host.at
+    let context = p.host.window_of(doc)
+    if !p.host.view.blank || p.host.view.scripts.opens != 0 || p.host.view.scripts.realm == NO_SLOT { return false }
+    if p.host.view.creator == NO_SLOT || p.host.view.opaque_origin || p.host.window_doc(context) != doc { return false }
+    let to = std.url.parse(url) catch { std.Malformed { .. } => return false }
+    if frame_origin(p.host, doc) != to.origin() { return false }
+    let how = p.host.view.arrival
+    let from = p.host.doc.url.clone()
+    let creator = p.host.view.initiator
+    if creator != NO_SLOT && frame_view(p.host, creator).retired { creator = NO_SLOT }
+    reopen(mut p.host)
+    p.host.view.parser.clear()
+    p.host.view.scripts.opened = false
+    p.host.view.phase = .Empty
+    p.host.view.head = .None
+    p.host.view.blank = false
+    p.host.view.load_over = false
+    p.host.view.arrival = .Auto
+    p.host.view.creator = creator
+    p.host.view.initiator = NO_SLOT
+    p.host.doc.base_url = ""
+    journal_arrive(mut p.host, doc, how, from, true, url, .None)
+    true
+}
+
 /// Make room for the next document of the window that shows the current one, and enter it. A window
 /// alone in its process starts from scratch.
 pub fn Page.fresh_document(mut p: Page, url: str) {

@@ -24,6 +24,9 @@ export function flows({site,add,api,cli}) {
     worker:['',`const w=new Worker('/sum.js'); w.onmessage=e=>{done(e.data);w.terminate()};w.postMessage([2,30,40])`,'72'],
     websocket:['',`const ws=new WebSocket('ws://'+location.host+'/ws/echo');
       ws.onopen=()=>ws.send('bid:72'); ws.onmessage=e=>{done(e.data);ws.close()}`,'bid:72'],
+    badframe:['',`const list=[],ws=new WebSocket('ws://'+location.host+'/ws/bad');
+      ws.onopen=()=>list.push('open');ws.onmessage=e=>list.push(e.data);ws.onerror=()=>list.push('error');
+      ws.onclose=e=>done(list.join(' ')+' '+e.code)`,'open first error 1006'],
     events:['',`const feed=new EventSource('/x/sse?n=3');const list=[];
       feed.onmessage=e=>{list.push(e.data);if(list.length===3){feed.close();done(list.join(' '))}}`,'0 1 2'],
     stream:['',`fetch('/feed/'+location.search.slice(1)).then(async response=>{

@@ -98,10 +98,12 @@ const xs = Object.entries(X).map(([k, [about, f]]) => ({ k, about, f, re: new Re
 
 function wsAccept(req, socket) {
   const key = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  const bad = req.url.startsWith('/ws/bad'); if (bad) socket.cork(); // the client gets all of it in one read
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n${req.headers['sec-websocket-protocol'] ? `Sec-WebSocket-Protocol: ${req.headers['sec-websocket-protocol'].split(',')[0].trim()}\r\n` : ''}\r\n`);
   let buf = Buffer.alloc(0); socket.on('error', () => {});
   const frame = (op, d) => { const h = d.length < 126 ? Buffer.from([0x80 | op, d.length]) : d.length < 65536 ? Buffer.from([0x80 | op, 126, d.length >> 8, d.length & 255]) : (() => { const b = Buffer.alloc(10); b[0] = 0x80 | op; b[1] = 127; b.writeBigUInt64BE(BigInt(d.length), 2); return b; })(); socket.write(Buffer.concat([h, d])); };
   if (req.url.startsWith('/ws/close')) { frame(8, Buffer.from([0x0f, 0xa1, ...Buffer.from('bye')])); return socket.end(); }
+  if (bad) { frame(1, Buffer.from('first')); socket.write(Buffer.from([0xc1, 1, 0x78])); return socket.uncork(); }
   if (req.url.startsWith('/ws/ping')) frame(9, Buffer.from('p'));
   const parts = [];
   socket.on('data', (d) => {
@@ -130,7 +132,7 @@ async function handle(req, res, o) {
   if (name.endsWith('.localhost') && name.includes('.', name.indexOf('.')) && await replay(req, res, u, name)) return;
   const p = u.pathname;
   if (p.startsWith('/api/')) return api(req, res, u);
-  if (p === '/x/' || p === '/x') return send(res, 200, `<title>Failure modes</title><ul>${xs.map((x) => `<li><code>/x/${x.k}</code> ${x.about}`).join('')}<li><code>/ws/echo</code>, <code>/ws/close</code>, <code>/ws/ping</code> WebSockets</ul>`, { 'content-type': 'text/html' });
+  if (p === '/x/' || p === '/x') return send(res, 200, `<title>Failure modes</title><ul>${xs.map((x) => `<li><code>/x/${x.k}</code> ${x.about}`).join('')}<li><code>/ws/echo</code>, <code>/ws/close</code>, <code>/ws/bad</code>, <code>/ws/ping</code> WebSockets</ul>`, { 'content-type': 'text/html' });
   if (p.startsWith('/x/')) { for (const x of xs) { const m = x.re.exec(p); if (m) return x.f({ req, res, u }, ...m.slice(1)); } return send(res, 404, 'unknown mode'); }
   const get = (root, sub) => { const f = inside(root, sub); return f && file(res, f, p.startsWith('/gen/encoding/') ? { 'content-type': 'text/html' } : {}, req.method === 'HEAD'); };
   if (p.startsWith('/gen/_assets/')) { if (get(path.join(REPO, 'tests/corpus/assets'), p.slice(13))) return; }

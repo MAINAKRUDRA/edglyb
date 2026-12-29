@@ -29,6 +29,7 @@ priv struct DlSt { after_dt: bool = false }
 
 priv struct Walk {
     w: Out
+    encodings: Vec<html.LegacyIndex> = []
     tags: Vec<Tag>
     known: Vec<ClassFlag>
     frames: Vec<Frame> = []
@@ -808,7 +809,7 @@ priv fn plainly_shown(k: Walk, doc: dom.Document, styles: Option<view css.Styles
 /// What is written until `pop_want` is the label of link `n`: text `t`, which can be a part of the link's name.
 priv fn open_link(mut k: Walk, doc: dom.Document, n: base.NodeId, t: base.NodeId) {
     let buf = std.bytes.Bytes.new()
-    let kind = resolve(mut buf, k.w.base, attr_or(doc, n, base.atom.HREF))
+    let kind = resolve_link(mut buf, k.w.base, attr_or(doc, n, base.atom.HREF), doc.encoding, mut k.encodings)
     let id = k.w.links.len().to_u32()
     let name = attr_or(doc, n, base.atom.ARIA_LABEL).trim()
     if name == doc.at(t).text.trim() { name = "" }
@@ -835,7 +836,7 @@ priv fn enter_link(mut k: Walk, doc: dom.Document, styles: Option<view css.Style
         if k.ix.backs.contains(n.ix) { return false }
     }
     let buf = std.bytes.Bytes.new()
-    let kind = resolve(mut buf, k.w.base, href)
+    let kind = resolve_link(mut buf, k.w.base, href, doc.encoding, mut k.encodings)
     if kind is .Inert | .Empty { return true }
     let title: view str = attr_or(doc, n, base.atom.TITLE)
     // A link that is only an icon still has a name.

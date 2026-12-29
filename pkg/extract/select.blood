@@ -30,6 +30,7 @@ priv fn enabled(v: std.json.Value, key: str) -> bool {
 priv struct Selection {
     budget: u64 = 100_000
     text: TextLookup = TextLookup {}
+    encodings: Vec<html.LegacyIndex> = []
     pattern: str = ""
     matcher: Option<regex.Matcher> = .None
 }
@@ -112,7 +113,7 @@ priv fn field_value(d: dom.Document, styles: Option<view css.Styles>, n: base.No
         if enabled(v, "absolute") {
             // A missing attribute returned null above. An empty reference still names the document.
             let out = std.bytes.Bytes.new()
-            if resolve(mut out, base_of(d, ""), s) is .Inert { s = "" }
+            if resolve_link(mut out, base_of(d, ""), s, d.encoding, mut state.encodings) is .Inert { s = "" }
             else { s = out.into_str_lossy() }
         }
     } else if kind == "html" || kind == "outer_html" {

@@ -58,3 +58,35 @@ test "a single slash after the base scheme keeps the authority" {
     assert absolute("https://other.test/tea", b) == "https://other.test/tea"
     assert absolute("http:/other.test/tea", b) == "http://other.test/tea"
 }
+
+test "links, Markdown and absolute fields use the document encoding for queries" {
+    let d = html.parse(b"<meta charset=gbk><a href='/s?q=\xD6\xD0\xCE\xC4'>Search</a>", html.Options {})
+    d.url = "http://example.org/index"
+    let got = links(d, .None, Options {})
+    assert got.len() == 1 && got[0].url == "http://example.org/s?q=%D6%D0%CE%C4"
+    assert markdown(d, .None, Options {}) == "[Search](http://example.org/s?q=%D6%D0%CE%C4)\n"
+    let spec = r#"{"url":{"selector":"a","attr":"href","absolute":true},"raw":{"selector":"a","attr":"href"}}"#
+    let fields = std.json.Value.parse(select(d, spec))?
+    assert option(fields, "url") == "http://example.org/s?q=%D6%D0%CE%C4"
+    assert option(fields, "raw") == "/s?q=中文"
+}
+
+test "legacy queries preserve escapes and encode unrepresentable characters as references" {
+    let d = html.parse(b"<a href='/\x82\xA0?q=\x82\xA0&#9;%e9&#128578;#\x82\xA0'>Search</a>", html.Options { charset: "Shift_JIS" })
+    d.url = "https://example.org/"
+    let got = links(d, .None, Options {})
+    assert got.len() == 1
+    assert got[0].url == "https://example.org/%E3%81%82?q=%82%A0%e9%26%23128578%3B#%E3%81%82"
+}
+
+test "only special URLs other than WebSockets use the document encoding" {
+    let d = html.parse(b"<a href='?\x80'>A</a><a href='//cdn.test/?\x80'>B</a><a href='http://x.test/?\x80'>C</a><a href='wss://x.test/?\x80'>D</a><a href='mailto:a@b?\x80'>E</a>", html.Options { charset: "windows-1252" })
+    d.url = "https://example.org/index"
+    let got = links(d, .None, Options {})
+    assert got.len() == 5
+    assert got[0].url == "https://example.org/index?%80"
+    assert got[1].url == "https://cdn.test/?%80"
+    assert got[2].url == "http://x.test/?%80"
+    assert got[3].url == "wss://x.test/?%E2%82%AC"
+    assert got[4].url == "mailto:a@b?%E2%82%AC"
+}

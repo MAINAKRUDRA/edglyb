@@ -210,6 +210,7 @@ pub fn links_at(d: dom.Document, st: Option<view css.Styles>, o: Options, root: 
     let top = if o.main_only { main_node(d, st, root, tags, known) } else { root }
     let r = Reader { at: top, prune: top != root }
     let b = base_of(d, o.base_url)
+    let encodings: Vec<html.LegacyIndex> = []
     let page = parse_base(d.url)
     let seen: Set<str> = Set.new()
     let out: Vec<Link> = []
@@ -219,7 +220,7 @@ pub fn links_at(d: dom.Document, st: Option<view css.Styles>, o: Options, root: 
         if !(e.tag is .A) && d.nodes[n.ix].name != base.atom.AREA { continue }
         let href: view str = attr_or(d, n, base.atom.HREF)
         let buf = std.bytes.Bytes.new()
-        if resolve(mut buf, b, href) is .Inert | .Empty { continue }
+        if resolve_link(mut buf, b, href, d.encoding, mut encodings) is .Inert | .Empty { continue }
         let url = buf.into_str_lossy()
         if !seen.insert(url.clone()) { continue }
         let dest = parse_base(url)

@@ -156,8 +156,30 @@ priv fn push_path(mut out: std.bytes.Bytes, root: u64, s: [u8], back: bool) {
     }
 }
 
+/// An extraction shares one reverse index. Don't build it for UTF-8 pages or
+/// for queries whose bytes already have the same meaning in both encodings.
+priv fn resolve_link(mut out: std.bytes.Bytes, b: Base, href: str, label: str, mut encodings: Vec<html.LegacyIndex>) -> Href {
+    if label != "UTF-8" {
+        let s: [u8] = href
+        let q = find_any(s, 0, b"?#")
+        if q == s.len() || s[q] == '#' { return resolve(mut out, b, href) }
+        let end = find_any(s, q + 1, b"#")
+        for j in q + 1..end {
+            let c = s[j]
+            // ISO-2022-JP reserves three ASCII controls for encoding state.
+            if c >= 128 || c is 14 | 15 | 27 {
+                if html.legacy_index(mut encodings, label) is .Some(i) {
+                    return resolve(mut out, b, href, .Some(encodings[i]))
+                }
+                break
+            }
+        }
+    }
+    resolve(mut out, b, href)
+}
+
 /// Appends `href` made absolute against `b`, and says what kind of address it is.
-priv fn resolve(mut out: std.bytes.Bytes, b: Base, href: str) -> Href {
+priv fn resolve(mut out: std.bytes.Bytes, b: Base, href: str, index: Option<view html.LegacyIndex> = .None) -> Href {
     let s: [u8] = href
     let i: u64 = 0
     let n = s.len()
@@ -173,7 +195,7 @@ priv fn resolve(mut out: std.bytes.Bytes, b: Base, href: str) -> Href {
         if s[j] == '\n' || s[j] == '\r' || s[j] == '\t' {
             let clean = std.bytes.Bytes.with_capacity(n-i)
             for c in s[i..n] { if c != '\n' && c != '\r' && c != '\t' { clean.push_byte(c) } }
-            return resolve(mut out, b, clean.into_str_lossy())
+            return resolve(mut out, b, clean.into_str_lossy(), index)
         }
         if s[j] == ':' || s[j] == '/' || s[j] == '?' || s[j] == '#' { break }
     }
@@ -197,19 +219,19 @@ priv fn resolve(mut out: std.bytes.Bytes, b: Base, href: str) -> Href {
             }
             if (slashes == 0 || (slashes == 1 && name != b"file")) && b.ok && b.scheme == text_of(name) {
                 // Keep the slash: https:/page starts at the root, https:page in the base directory.
-                return resolve_rel(mut out, b, s[i + sl + 1..n])
+                return resolve_rel(mut out, b, s[i + sl + 1..n], index)
             }
             out.push_bytes(name)
             out.push_str("://")
             if name == b"file" { at = if slashes >= 3 { at - 1 } else { at } }
-            push_rest(mut out, s[at..n], name)
+            push_rest(mut out, s[at..n], name, index)
             return .Web
         }
         for k in 0..sl { out.push_byte(lower(s[i + k])) }
         encode(mut out, s[i + sl..n], ENC_FRAG)
         return .Other
     }
-    resolve_rel(mut out, b, s[from..n])
+    resolve_rel(mut out, b, s[from..n], index)
 }
 
 priv fn push_doc(mut out: std.bytes.Bytes, b: Base) {
@@ -222,7 +244,7 @@ priv fn push_doc(mut out: std.bytes.Bytes, b: Base) {
 }
 
 /// Host, path, query and fragment, after `scheme://`.
-priv fn push_rest(mut out: std.bytes.Bytes, s: [u8], scheme: [u8]) {
+priv fn push_rest(mut out: std.bytes.Bytes, s: [u8], scheme: [u8], index: Option<view html.LegacyIndex>) {
     let h = find_any(s, 0, b"/\\?#")
     let host = s[0..h]
     let cut = host.len()
@@ -274,20 +296,25 @@ priv fn push_rest(mut out: std.bytes.Bytes, s: [u8], scheme: [u8]) {
     out.push_byte('/')
     let q = find_any(s, h, b"?#")
     if q > h { push_path(mut out, root, s[h + 1..q], true) }
-    push_query(mut out, s[q..])
+    push_query(mut out, s[q..], scheme, index)
 }
 
 /// `?query#fragment`, either or both missing.
-priv fn push_query(mut out: std.bytes.Bytes, s: [u8]) {
+priv fn push_query(mut out: std.bytes.Bytes, s: [u8], scheme: [u8], index: Option<view html.LegacyIndex>) {
     let f = find_any(s, 0, b"#")
-    encode(mut out, s[0..f], ENC_QUERY)
+    if f > 0 && index is .Some(e) && (scheme == b"http" || scheme == b"https" || scheme == b"ftp" || scheme == b"file") {
+        out.push_byte('?')
+        out.push_str(html.legacy_encode(e, text_of(s[1..f]), false))
+    } else {
+        encode(mut out, s[0..f], ENC_QUERY)
+    }
     if f < s.len() {
         out.push_byte('#')
         encode(mut out, s[f + 1..], ENC_FRAG)
     }
 }
 
-priv fn resolve_rel(mut out: std.bytes.Bytes, b: Base, s: [u8]) -> Href {
+priv fn resolve_rel(mut out: std.bytes.Bytes, b: Base, s: [u8], index: Option<view html.LegacyIndex>) -> Href {
     if s.len() == 0 {
         push_doc(mut out, b)
         return .Empty
@@ -295,23 +322,23 @@ priv fn resolve_rel(mut out: std.bytes.Bytes, b: Base, s: [u8]) -> Href {
     let slash = s[0] == '/' || s[0] == '\\'
     if !b.ok {
         if s[0] == '#' || s[0] == '?' {
-            push_query(mut out, s)
+            push_query(mut out, s, b.scheme, index)
         } else {
             let q = find_any(s, 0, b"?#")
             encode(mut out, s[0..q], ENC_PATH)
-            push_query(mut out, s[q..])
+            push_query(mut out, s[q..], b.scheme, index)
         }
         return if s[0] == '#' { .Fragment } else { .Web }
     }
     if s[0] == '#' {
         push_doc(mut out, b)
-        push_query(mut out, s)
+        push_query(mut out, s, b.scheme, index)
         return .Fragment
     }
     out.push_str(b.scheme)
     if slash && s.len() > 1 && (s[1] == '/' || s[1] == '\\') {
         out.push_str("://")
-        push_rest(mut out, s[2..], b.scheme)
+        push_rest(mut out, s[2..], b.scheme, index)
         return .Web
     }
     out.push_str("://")
@@ -319,7 +346,7 @@ priv fn resolve_rel(mut out: std.bytes.Bytes, b: Base, s: [u8]) -> Href {
     let root = out.len()
     if s[0] == '?' {
         out.push_str(b.path)
-        push_query(mut out, s)
+        push_query(mut out, s, b.scheme, index)
         return .Web
     }
     let q = find_any(s, 0, b"?#")
@@ -330,7 +357,7 @@ priv fn resolve_rel(mut out: std.bytes.Bytes, b: Base, s: [u8]) -> Href {
         out.push_str(b.dir)
         push_path(mut out, root, s[0..q], true)
     }
-    push_query(mut out, s[q..])
+    push_query(mut out, s[q..], b.scheme, index)
     .Web
 }
 

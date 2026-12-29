@@ -69,6 +69,7 @@ priv fn history_textarea_value(h: Host, n: base.NodeId) -> str {
 priv fn history_set_value(mut h: Host, n: base.NodeId, value: str) {
     let v = if html_tag(h.doc, n) == "textarea" { html_lf(value) } else { input_clean(h.doc, n, input_type(h.doc, n), value) }
     field_set(mut h, n, move v, false)
+    if !h.view.tree.boxes.is_empty() { h.doc.note_state(n) }
 }
 
 /// Keep only a small, safe subset of form state in a same-origin history entry.

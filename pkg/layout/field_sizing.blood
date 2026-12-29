@@ -1,0 +1,339 @@
+/// `field-sizing: content`: a text field or a textarea is as large as what it shows.
+namespace layout
+
+/// Whether style `id` asks form controls to take the size of their contents.
+pub fn fits_content(s: css.Styles, id: u32) -> bool {
+    if id >= s.resolved.len() { return false }
+    if s.resolved[id].props.get_view(css.prop.FIELD_SIZING) is .Some(css.Val.Kw(k)) { return k == css.kw.CONTENT }
+    false
+}
+
+/// What stands between two places where a line of a textarea may break.
+@derive(Copy)
+priv struct FieldPiece {
+    /// The letters, and the white space after them that hangs at the end of a line.
+    w: f32
+    gap: f32
+    /// Its clusters in `FieldText.clusters`.
+    from: u32
+    to: u32
+}
+
+@derive(Copy)
+priv struct FieldRow { from: u32, to: u32, w: f32, h: f32 }
+
+/// The measured contents of a control with `field-sizing: content`.
+priv struct FieldText {
+    /// The narrowest and the widest the content box goes.
+    lo: f32 = 0.0
+    hi: f32 = 0.0
+    /// The height at `hi`.
+    high: f32 = 0.0
+    indent: f32 = 0.0
+    /// Lines break to fit, and words too long for a line break anywhere.
+    wraps: bool = false
+    anywhere: bool = false
+    rows: Vec<FieldRow> = []
+    pieces: Vec<FieldPiece> = []
+    clusters: Vec<f32> = []
+}
+
+/// Room that rounding may take from a line before it breaks.
+priv const FIELD_SLACK: f32 = 0.02
+/// More text than this isn't measured.
+priv const FIELD_BUDGET: u64 = 262144
+
+priv fn field_kind(doc: dom.Document, n: base.NodeId) -> str {
+    if doc.is_element(n, base.atom.TEXTAREA) { return "textarea" }
+    if !doc.is_element(n, base.atom.INPUT) { return "" }
+    let k = std.text.ascii_lower_str(base.own(doc.attr(n, base.atom.TYPE) ?? ""))
+    match k {
+        "search" | "tel" | "url" | "email" | "password" | "number" => k
+        "hidden" | "date" | "month" | "week" | "time" | "datetime-local" | "range" | "color" | "checkbox" | "radio" |
+            "file" | "submit" | "image" | "reset" | "button" => ""
+        _ => "text"
+    }
+}
+
+priv fn field_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// A valid floating-point number, as a number field takes it.
+priv fn field_number(s: str) -> bool {
+    let n = s.len()
+    let i: u64 = if n > 0 && s.byte(0) == '-' { 1 } else { 0 }
+    let first = i
+    while i < n && field_digit(s.byte(i)) { i += 1 }
+    if i < n && s.byte(i) == '.' {
+        i += 1
+        let dot = i
+        while i < n && field_digit(s.byte(i)) { i += 1 }
+        if i == dot { return false }
+    }
+    if i == first { return false }
+    if i < n && (s.byte(i) == 'e' || s.byte(i) == 'E') {
+        i += 1
+        if i < n && (s.byte(i) == '-' || s.byte(i) == '+') { i += 1 }
+        let exp = i
+        while i < n && field_digit(s.byte(i)) { i += 1 }
+        if i == exp { return false }
+    }
+    i == n && (std.num.parse_f64(s) ?? std.f64.NAN).is_finite()
+}
+
+priv fn field_blank(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 12 }
+
+priv fn one_line(s: str) -> str {
+    if !s.contains("\n") && !s.contains("\r") { return base.own(s) }
+    base.own(s.replace("\r", "").replace("\n", ""))
+}
+
+priv fn line_feeds(s: str) -> str {
+    if !s.contains("\r") { return base.own(s) }
+    base.own(s.replace("\r\n", "\n").replace("\r", "\n"))
+}
+
+/// The text a control shows: its value, or its placeholder while that is empty (and then `true`).
+priv fn field_text(c: Ctx, doc: dom.Document, n: base.NodeId, kind: str) -> (str, bool) {
+    let area = kind == "textarea"
+    let value = if c.values.get_view(n.ix) is .Some(v) { v.to_owned() }
+        else if area { doc.text_content(n) } else { base.own(doc.attr(n, base.atom.VALUE) ?? "") }
+    if area { value = line_feeds(value) } else {
+        value = one_line(value)
+        if kind == "url" || kind == "email" {
+            let a: u64 = 0
+            let z = value.len()
+            while a < z && field_blank(value.byte(a)) { a += 1 }
+            while z > a && field_blank(value.byte(z - 1)) { z -= 1 }
+            value = base.own(value[a..z])
+        }
+        if kind == "number" && !field_number(value) { value = "" }
+        if kind == "password" {
+            let masked: str = ""
+            for _ in value.chars() {
+                masked.push("•")
+                if masked.len() > FIELD_BUDGET { break }
+            }
+            value = move masked
+        }
+    }
+    let hinted = value.is_empty()
+    if hinted {
+        let hint: view str = doc.attr(n, base.atom.PLACEHOLDER) ?? ""
+        value = if area { line_feeds(hint) } else { one_line(hint) }
+    }
+    if value.len() > FIELD_BUDGET { value = base.own(value[..value.floor_char_boundary(FIELD_BUDGET)]) }
+    (move value, hinted)
+}
+
+/// The room beside the text for the buttons of number and search fields.
+priv fn field_extra(kind: str, size: f32, zoom: f32) -> f32 {
+    let z = if zoom > 0.0 && zoom.is_finite() { zoom } else { 1.0 }
+    if kind == "number" { return 15.0 * z }
+    if kind == "search" { return fmin(fmax((size / z * 0.7).round() + 4.0, 9.0), 25.0) * z }
+    0.0
+}
+
+/// As `Ctx.tab_width`.
+priv fn field_tab(at: f32, stop: f32, zero: f32) -> f32 {
+    if stop <= 0.0 { return 0.0 }
+    let w = stop - (at - (at / stop).floor() * stop)
+    if w < zero * 0.5 { w + stop } else { w }
+}
+
+priv fn field_width_of(w: f32) -> f32 { up64(fmax(sane(w), 0.0)) }
+
+/// Measure `b` by its contents. `line` is the height of a single-line field.
+priv fn measure_field(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Styles, mut db: fonts.FontDb, b: u32, kind: str, line: f32) {
+    let n = c.t.boxes[b].node
+    let ix = c.t.boxes[b].style
+    let tx = c.st(b).text
+    let t = c.ts[tx]
+    let (raw, hinted) = field_text(c, doc, n, kind)
+    let shown = label_case(text_at(c, s, tx), raw)
+    preflight_label(mut db, text_at(c, s, tx), shown)
+    let indent = fmax(sane(c.len(t.indent, 0.0)), 0.0)
+    let contain = c.st(b).contain
+    let f = FieldText { indent }
+    if kind == "textarea" {
+        c.w[b].flags &= ~W_SCROLLER_TEXT
+        let off = std.text.eq_ignore_ascii_case(doc.attr(n, base.atom.WRAP) ?? "", "off")
+        f.wraps = !off && !(t.ws is .Pre | .NoWrap)
+        let least = f.wraps && (t.overflow_wrap is .Anywhere || t.word_break is .BreakWord)
+        f.anywhere = f.wraps && (least || t.overflow_wrap is .BreakWord)
+        let mode: fonts.WordBreak = match t.word_break {
+            .BreakAll => .BreakAll
+            .KeepAll => .KeepAll
+            _ => .Normal
+        }
+        let every = t.ws is .BreakSpaces
+        let space = if shown.contains("\t") { fmax(sane(label_width(mut c, mut p, s, mut db, tx, " ")), 0.0) } else { 0.0 }
+        let stop = fmax(sane(if t.tab_px { t.tab } else { t.tab * space }), 0.0)
+        let from: u64 = 0
+        while true {
+            let end = from
+            while end < shown.len() && shown.byte(end) != '\n' { end += 1 }
+            let row: view str = shown[from..end]
+            let adv: Vec<f32> = Vec.filled(row.len(), 0.0)
+            let (_, high) = label_advances(mut c, mut p, s, mut db, tx, row, mut adv, true)
+            let h = if t.normal_lh { fmax(t.line_height, high) } else { t.line_height }
+            let lead = if f.rows.is_empty() { indent } else { 0.0 }
+            let pen = lead
+            for i in 0..row.len() {
+                if row.byte(i) == '\t' { adv[i] = field_tab(pen, stop, t.zero) }
+                pen += adv[i]
+            }
+            let whole = fmax(pen - lead, 0.0)
+            let first = f.pieces.len().to_u32()
+            if f.wraps && !row.is_empty() {
+                let ops = fonts.line_breaks_with(row, fonts.LineBreakOptions { word_break: mode, every_space: every })
+                let marks: Vec<u64> = if f.anywhere { fonts.grapheme_breaks(row) } else { [] }
+                let mark: u64 = 1
+                let a: u64 = 0
+                while a < row.len() {
+                    let z = a + 1
+                    while z < row.len() && (ops[z] == 0 || !row.is_char_boundary(z)) { z += 1 }
+                    let cut = z
+                    if !every { while cut > a && (row.byte(cut - 1) == ' ' || row.byte(cut - 1) == '\t') { cut -= 1 } }
+                    let w: f32 = 0.0
+                    let gap: f32 = 0.0
+                    for i in a..cut { w += adv[i] }
+                    for i in cut..z { gap += adv[i] }
+                    let c0 = f.clusters.len().to_u32()
+                    if f.anywhere {
+                        while mark < marks.len() && marks[mark] <= a { mark += 1 }
+                        let at = a
+                        while at < cut {
+                            let next = std.num.min(marks[mark], cut)
+                            let one: f32 = 0.0
+                            for i in at..next { one += adv[i] }
+                            f.clusters.push(one)
+                            if least { f.lo = fmax(f.lo, one + if at == 0 { lead } else { 0.0 }) }
+                            at = next
+                            if next == marks[mark] { mark += 1 }
+                        }
+                    }
+                    if !least { f.lo = fmax(f.lo, w + if a == 0 { lead } else { 0.0 }) }
+                    f.pieces.push(FieldPiece { w, gap, from: c0, to: f.clusters.len().to_u32() })
+                    a = z
+                }
+            }
+            f.rows.push(FieldRow { from: first, to: f.pieces.len().to_u32(), w: whole, h })
+            f.hi = fmax(f.hi, whole + lead)
+            f.high += h
+            if end == shown.len() { break }
+            from = end + 1
+        }
+        f.hi = fmax(field_width_of(f.hi), 1.0)
+        f.lo = if f.wraps { fmin(fmax(field_width_of(f.lo), 1.0), f.hi) } else { f.hi }
+    } else {
+        let (wide, high) = label_size(mut c, mut p, s, mut db, tx, shown)
+        let width = wide
+        if shown.contains("\t") {
+            let stop = fmax(sane(if t.tab_px { t.tab } else { t.tab * label_width(mut c, mut p, s, mut db, tx, " ") }), 0.0)
+            width = 0.0
+            let parts = shown.split("\t")
+            for i in 0..parts.len() {
+                if i > 0 { width += field_tab(width + indent, stop, t.zero) }
+                width += label_width(mut c, mut p, s, mut db, tx, parts[i])
+            }
+        }
+        let text = fmax(field_width_of(width + indent), 1.0)
+        let extra = field_extra(kind, t.size, text_at(c, s, tx).zoom)
+        // A placeholder lies over the room for those buttons.
+        f.hi = if hinted { fmax(text, 1.0 + extra) } else { text + extra }
+        f.lo = f.hi
+        f.high = if t.normal_lh { fmax(line, high) } else { line }
+    }
+    // Size containment hides the contents.
+    if contain & 17 != 0 {
+        let room = css.contained_size(s, ix)
+        f.lo = fmax(sane(room.w), 0.0)
+        f.hi = f.lo
+        if contain & 1 != 0 {
+            f.high = fmax(sane(room.h), 0.0)
+            f.wraps = false
+        }
+    }
+    c.w[b].nat = Replaced { w: f.hi, h: f.high, ratio: 0.0 }
+    c.w[b].sign = FITTED
+    c.fields.insert(b, move f)
+}
+
+/// How high the lines of `f` are in a content box `width` wide.
+priv fn field_height(f: FieldText, width: f32) -> f32 {
+    if !f.wraps { return f.high }
+    let limit = width + FIELD_SLACK
+    let total: f32 = 0.0
+    for r in 0..f.rows.len() {
+        let row = f.rows[r]
+        let used = if r == 0 { f.indent } else { 0.0 }
+        let lines: u32 = 1
+        if row.w + used > limit {
+            let fresh = true
+            for i in row.from..row.to {
+                let q = f.pieces[i]
+                if !fresh && used + q.w > limit {
+                    lines += 1
+                    used = 0.0
+                }
+                if f.anywhere && used + q.w > limit && q.to - q.from > 1 {
+                    let begun = used > 0.0 && !fresh
+                    for k in q.from..q.to {
+                        let one = f.clusters[k]
+                        if begun && used + one > limit {
+                            lines += 1
+                            used = 0.0
+                        }
+                        used += one
+                        begun = true
+                    }
+                } else { used += q.w }
+                used += q.gap
+                fresh = false
+            }
+        }
+        total += lines.to_f32() * row.h
+    }
+    total
+}
+
+/// The content height of `b` at border box width `w`.
+priv fn field_high(c: Ctx, b: u32, w: f32) -> f32 {
+    let .Some(f) = c.fields.get_view(b) else { return c.w[b].nat.h }
+    field_height(f, fmax(w - c.bp_x(b), 0.0))
+}
+
+/// The border box height `b` takes at border box width `w` when its container leaves it open.
+priv fn field_outer(c: Ctx, b: u32, w: f32, ch: f32) -> f32 {
+    let h = c.height_of(b, c.st(b).height, ch)
+    let lim = c.height_limits(b, if c.quirks && past_auto(c, b) { std.f32.NAN } else { ch })
+    within(if h.is_nan() { field_high(c, b, w) + c.bp_y(b) } else { h }, lim)
+}
+
+/// The border box size of a control that fits its contents: as wide as they want, no wider than there is room
+/// for unless a word needs it, and as high as the lines come out at that width.
+priv fn field_size(mut c: Ctx, b: u32, cw: f32, ch: f32, avail: f32, own: bool) -> (f32, f32) {
+    let i = c.w[b].ls
+    let bx = c.bp_x(b)
+    let by = c.bp_y(b)
+    let w = if own { std.f32.NAN } else { c.width_of(b, c.ls[i].width, cw, avail) }
+    let h = c.height_of(b, c.ls[i].height, ch)
+    let lim = c.height_limits(b, if c.quirks && past_auto(c, b) { std.f32.NAN } else { ch })
+    let shaped = c.ls[i].aspect > 0.0
+    if !h.is_nan() { h = within(h, lim) }
+    if w.is_nan() {
+        if shaped && !h.is_nan() { w = c.ratio_w(b, h) } else {
+            let hi = c.w[b].nat.w
+            let lo = if c.fields.get_view(b) is .Some(f) { f.lo } else { hi }
+            w = (if avail.is_nan() { hi } else { fmin(fmax(lo, avail - bx), hi) }) + bx
+        }
+    }
+    w = c.clamp_w(b, w, cw, avail)
+    if h.is_nan() { h = within(if shaped { c.ratio_h(b, w) } else { field_high(c, b, w) + by }, lim) }
+    (w, h)
+}
+
+/// `Work.sign` of a control measured by its contents.
+priv const FITTED: u8 = 6
+
+priv fn is_fitted(w: Work) -> bool { w.sign == FITTED && w.flags & W_FIELD != 0 }

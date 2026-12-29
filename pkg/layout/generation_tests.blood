@@ -8,6 +8,7 @@ priv const MIXED:str = """
     .p::first-letter{font-size:2em}.q{position:sticky;top:0}.r{column-count:2}.s{text-align:justify}.t{display:none}.u{display:contents}
     .v{direction:rtl}.w{writing-mode:vertical-rl}.x{font-size-adjust:.6}.y{-webkit-line-clamp:2;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
     .z{color:blue;background:#eee;border-collapse:collapse}.z td,.z tr{border:3px solid}td,.n{vertical-align:middle;padding:1px}
+    input.b,textarea.b,input.m,textarea.m{field-sizing:content}
     """
 
 /// A first line with type of its own keeps the whole page from being continued.
@@ -188,8 +189,8 @@ test "resumed solves give the boxes of a cold layout" (seed:u64) {
         d.append(if i % 4 == 1 { p } else { n },d.create_text(words[draw(mut rng,words.len())]))
     }
     let props = ["width","height","min-width","max-width","min-height","max-height","padding","margin","margin-top","left","top","right","bottom",
-        "border-width","flex-grow","order","color","opacity","transform","align-self","justify-content","gap","font-size","line-height","visibility","flex-direction","aspect-ratio","flex","align-items","display","position","float","box-sizing","text-align","vertical-align","overflow","text-box","unicode-bidi","direction","appearance","text-transform","font-kerning","font-variant-numeric","background","border-style","flex-shrink","min-inline-size"]
-    let values = ["37px","50%","0","auto","3px","120px","1","2","red","translate(3px,4px)","none","center","space-between","border-box","18px","-4px","hidden","min(40%,70px)","fit-content","3ch","calc(2ex + 1px)","1cap","2lh","trim-both cap alphabetic","block","inline","inline-block","flex","absolute","relative","left","column","row","flex-start","1 1 0","plaintext","rtl","capitalize","solid","stretch","proportional-nums"]
+        "border-width","flex-grow","order","color","opacity","transform","align-self","justify-content","gap","font-size","line-height","visibility","flex-direction","aspect-ratio","flex","align-items","display","position","float","box-sizing","text-align","vertical-align","overflow","text-box","unicode-bidi","direction","appearance","text-transform","font-kerning","font-variant-numeric","background","border-style","flex-shrink","min-inline-size","field-sizing"]
+    let values = ["37px","50%","0","auto","3px","120px","1","2","red","translate(3px,4px)","none","center","space-between","border-box","18px","-4px","hidden","min(40%,70px)","fit-content","3ch","calc(2ex + 1px)","1cap","2lh","trim-both cap alphabetic","block","inline","inline-block","flex","absolute","relative","left","column","row","flex-start","1 1 0","plaintext","rtl","capitalize","solid","stretch","proportional-nums","content","fixed"]
     d.log_mutations = true
     d.changes.clear()
     let extra:Vec<base.NodeId> = []
@@ -224,7 +225,7 @@ test "resumed solves give the boxes of a cold layout" (seed:u64) {
         }
         if draw(mut rng,6) == 0 {
             let n = nodes[1 + draw(mut rng,nodes.len()-1)]
-            let name = [base.atom.MIN,base.atom.MAX,base.atom.STEP,base.atom.TYPE,base.atom.VALUE,base.atom.COLS][draw(mut rng,6)]
+            let name = [base.atom.MIN,base.atom.MAX,base.atom.STEP,base.atom.TYPE,base.atom.VALUE,base.atom.COLS,base.atom.PLACEHOLDER][draw(mut rng,7)]
             if draw(mut rng,4) == 0 { d.remove_attr(n,name,.None) }
             else { d.set_attr(n,name,if name == base.atom.TYPE { ["number","text","checkbox"][draw(mut rng,3)] } else { ["1","0.25","1000","7"][draw(mut rng,4)] }) }
         }

@@ -233,7 +233,8 @@ priv fn flex_item(mut c:Ctx,p:u32,b:u32,w:f32,h:f32,row:bool,rev:bool,flip:bool)
         // The zero cyclic contribution of a percentage width or max-width applies
         // while measuring the container, not once its width is definite.
         // Recover the natural suggestion, then clamp to the resolved max.
-        let resolved_max = replaced && !w.is_nan() && if dim_pct(c.ls[i].width) { c.w[b].sign != YIELDS } else { dim_pct(c.ls[i].max_width) }
+        let fitted = replaced && !c.fields.is_empty() && c.fields.contains(b)
+        let resolved_max = replaced && !fitted && !w.is_nan() && if dim_pct(c.ls[i].width) { c.w[b].sign != YIELDS } else { dim_pct(c.ls[i].max_width) }
         // A contained image has a fallback for intrinsic sizing, but no
         // natural size to protect against flex shrink.
         let contained = replaced && c.has(b,W_IMAGE) && c.ls[i].contain & 1 != 0 && c.w[b].nat.ratio == 0.0
@@ -269,6 +270,7 @@ priv fn flex_item(mut c:Ctx,p:u32,b:u32,w:f32,h:f32,row:bool,rev:bool,flip:bool)
                 let by = c.bp_y(b)
                 main = bp + within(nat.w,(fmax(limits.0 - by,0.0) * nat.ratio,fmax(limits.1 - by,0.0) * nat.ratio))
             }
+            else if fitted { main = c.replaced_size(b,w,h,std.f32.NAN).0 }
             else if replaced { main = c.replaced_size(b,w,h,avail).0 }
             else { main = size.1 + bp }
         }

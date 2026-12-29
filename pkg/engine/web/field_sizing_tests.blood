@@ -1,0 +1,24 @@
+namespace web
+
+test "fields with field-sizing: content follow what scripts put into them" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.o.check_layout = true
+    lab(mut rt,"""
+        <!doctype html><style>body{margin:0}input,textarea{field-sizing:content;font:16px/20px Arial;padding:0;border:0;display:block}</style>
+        <form id=f><input id=a value=ab placeholder="a longer hint"><textarea id=b>one</textarea><input id=c style="field-sizing:fixed" value=ab></form>
+        <p id=z>after</p>
+        """)
+    rt.host.doc.log_mutations = true
+    assert run(mut rt,"var w=a.offsetWidth, y=z.offsetTop, k=c.offsetWidth; w>5 && w<60 && b.offsetHeight") == "20"
+    assert run(mut rt,"a.value='abcdefghij'; a.offsetWidth>w*3") == "true"
+    assert run(mut rt,"b.value='one\\ntwo\\nthree'; b.offsetHeight==60 && z.offsetTop==y+40") == "true"
+    assert run(mut rt,"z.style.paddingLeft='3px'; b.offsetHeight") == "60"
+    assert run(mut rt,"c.value='abcdefghij'; c.offsetWidth==k") == "true"
+    assert run(mut rt,"a.value=''; a.offsetWidth>w*3") == "true"
+    assert run(mut rt,"f.reset(); a.offsetWidth==w && b.offsetHeight==20 && z.offsetTop==y") == "true"
+    assert run(mut rt,"b.firstChild.data='1\\n2'; b.offsetHeight") == "40"
+    assert run(mut rt,"a.setAttribute('value','abcdefgh'); a.offsetWidth>w*2") == "true"
+    assert run(mut rt,"c.style.fieldSizing='content'; c.offsetWidth<k") == "true"
+    assert run(mut rt,"var n=document.createElement('textarea'); n.value='x\\ny\\nz'; f.appendChild(n); n.offsetHeight") == "60"
+}

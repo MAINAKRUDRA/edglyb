@@ -296,6 +296,8 @@ priv fn same_inputs(mut c:Ctx,s:css.Styles,db:fonts.FontDb,now:Shared) -> bool {
         held.shapes || now.shapes || c.t.generated.len() != c.old[0].generated.len() ||
         c.exprs.exprs.len() < held.exprs.len() { return false }
     for i in 0..held.exprs.len() { if held.exprs[i] != c.exprs.exprs[i] { return false } }
+    // Where the lines of a fitted field break isn't kept.
+    if !c.fields.is_empty() { return false }
     for k in c.t.generated.keys_view() { if c.t.generated.lookup(k) != c.old[0].generated.lookup(k) { return false } }
     let pairs:Vec<u32> = Vec.filled(c.ls.len(),NONE)
     for i in 0..n {

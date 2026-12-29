@@ -26,6 +26,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Added
 
+- `field-sizing: content` sizes textareas and text inputs to their value or
+  placeholder.
 - `--disable-frame-rate-limit` for the DevTools server: pages run up to 1000 frames a
   second instead of 60, so tests that wait for frames wait less.
 - `--urls-file` for page commands reads URLs from a text file, one per line, or

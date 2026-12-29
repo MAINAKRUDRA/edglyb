@@ -276,6 +276,13 @@ priv fn measure_control(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Style
     let ix = c.t.boxes[b].style
     // A text field that asks for a share of a height measures its letters where there is none to share.
     let h = if dim_pct(s.pool[ix].height) { letters } else { line }
+    if t.mode is .HorizontalTb && fits_content(s,ix) {
+        let kind = field_kind(doc,n)
+        if !kind.is_empty() {
+            measure_field(mut c,mut p,doc,s,mut db,b,kind,line)
+            return
+        }
+    }
     let cols = positive(doc,n,base.atom.SIZE,20).to_f32()
     let fallback = t.size * 0.58
     let w = db.field_width(t.face,t.size,t.zero,cols) ?? (cols*fmax(fallback,fallback.round())+t.size*1.25).round()

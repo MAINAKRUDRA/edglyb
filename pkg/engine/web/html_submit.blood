@@ -17,6 +17,9 @@ pub fn HTMLFormElement_reset(mut rt: js.Runtime, this: base.NodeId) {
                 let s = std.mem.take(mut rt.host.html_api.data[k].value)
                 html_text(mut rt.host.doc, n, s)
             }
+            // A field that fits its contents has to be measured again.
+            if rt.host.html_api.data[k].dirty && n.ix < rt.host.view.styles.of_node.len() &&
+                layout.fits_content(rt.host.view.styles,rt.host.view.styles.of_node[n.ix]) { rt.host.doc.note_state(n) }
             rt.host.html_api.data[k].dirty = false
             rt.host.html_api.data[k].user_edited = false
             rt.host.html_api.data[k].bad_input = false

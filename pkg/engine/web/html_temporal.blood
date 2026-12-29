@@ -179,13 +179,21 @@ priv fn html_step(mut rt: js.Runtime, n: base.NodeId, count: f64) fails { js.Thr
     let old = HTMLInputElement_value_as_number(rt, n)
     let x = if old.is_finite() { old } else { 0.0 }
     let k = (x - origin) / step
+    // A value on the grid moves by the whole count. A value off it first moves to the
+    // next tick in the step's direction, as the HTML step algorithms do, and still
+    // moves by the whole count from there.
     if (k - k.round()).abs() < 0.00000001 { k = k.round() + count }
-    else { k = if count >= 0.0 { k.ceil() } else { k.floor() } }
-    x = origin + k * step
-    if x > hi { x = origin + ((hi - origin) / step).floor() * step }
-    if x < lo { x = origin + ((lo - origin) / step).ceil() * step }
+    else {
+        if count >= 0.0 { k = k.floor() } else { k = k.ceil() }
+        k += count
+    }
+    // Round to the decimal scale of the step before the bounds compare, so that three
+    // steps of 0.1 from 0 equal a maximum of 0.3 instead of exceeding it.
+    x = decimal_step(origin + k * step, origin, step)
+    if x > hi { x = decimal_step(origin + ((hi - origin) / step).floor() * step, origin, step) }
+    if x < lo { x = decimal_step(origin + ((lo - origin) / step).ceil() * step, origin, step) }
     if !x.is_finite() || x > hi || x < lo || (count > 0.0 && x < old) || (count < 0.0 && x > old) { return }
-    HTMLInputElement_set_value_as_number(mut rt, n, decimal_step(x, origin, step))?
+    HTMLInputElement_set_value_as_number(mut rt, n, x)?
 }
 pub fn HTMLInputElement_step_up(mut rt: js.Runtime, this: base.NodeId, n: i32) fails { js.Throw } { html_step(mut rt, this, n.to_f64())? }
 pub fn HTMLInputElement_step_down(mut rt: js.Runtime, this: base.NodeId, n: i32) fails { js.Throw } { html_step(mut rt, this, -n.to_f64())? }

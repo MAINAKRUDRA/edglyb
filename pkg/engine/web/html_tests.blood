@@ -219,6 +219,19 @@ test "HTML: dialog close, popover toggles and exclusive details" {
     check_html(mut rt, "s.click(); n.open && !m.open")?
 }
 
+test "HTML: steps keep their count and land on a decimal maximum" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<input id=x type=number min=0 step=0.1 max=0.3 value=0.2><input id=r type=range min=0 step=0.1 max=0.3><input id=n type=number min=0 step=2>")
+    check_html(mut rt, "x.stepUp(); x.value === '0.3'")?
+    check_html(mut rt, "x.stepUp(); x.value === '0.3'")?
+    check_html(mut rt, "r.value = '0.3'; r.value === '0.3'")?
+    check_html(mut rt, "r.stepUp(); r.value === '0.3'")?
+    check_html(mut rt, "n.value = '1'; n.stepUp(3); n.value === '6'")?
+    check_html(mut rt, "n.value = '9'; n.stepDown(3); n.value === '4'")?
+    check_html(mut rt, "n.value = '5'; n.stepDown(); n.value === '4'")?
+}
+
 test "HTML: decimal steps, wrapping times, CSS colours, IDN and autocomplete" {
     let rt = js.Runtime.new()?
     defer rt.close()

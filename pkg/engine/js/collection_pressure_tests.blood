@@ -62,24 +62,42 @@ test "partial collections under a large CDP heap limit do not ratchet gc_at or s
     assert rt.live_bytes < baseline_live + 1_000_000
 }
 
+test "partial collections preserve a pending full_due request until a full collection runs" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.collect()
+    // Simulate weigh() flagging high native/process RSS while JS live_bytes stay low.
+    rt.full_due = true
+    rt.no_gc += 1
+    let before = enter(mut rt)
+    rt.collect_young()
+    assert rt.full_due
+    leave(mut rt, before)
+    rt.no_gc -= 1
+    let before_count = rt.gc_count
+    rt.safepoint()
+    assert !rt.full_due
+    assert rt.gc_count > before_count
+}
+
 test "alloc_slow reuses earlier retired runs beyond the last 8 instead of growing the heap" {
     let rt = Runtime.new()?
     defer rt.close()
     rt.collect()
-    // Allocate a large array followed by 12 small separated runs, then drop all of them.
-    let _ = rt.eval_script("""
-        let keep = [];
-        for (let round = 0; round < 12; round++) {
-            let big = new Array(20000).fill(round);
-            let smalls = [];
-            for (let i = 0; i < 16; i++) {
-                smalls.push(new Array(80).fill(i));
-                keep.push({ r: round, i });
-            }
-            if (keep.length > 64) keep.length = 64;
-            big[0] + smalls.length;
-        }
-    """, "reuse.js")?
+    // Place one large dead array ahead of >8 smaller dead arrays, separated by rooted
+    // sentinels so sweep() retires each into its own entry in `rt.runs` and cannot
+    // truncate the trailing run.
+    let _ = rt.new_array_sized(4000)
+    let _ = rt.root(rt.new_array_sized(2))
+    for _ in 0..10 {
+        let _ = rt.new_array_sized(200)
+        let _ = rt.root(rt.new_array_sized(2))
+    }
     rt.collect()
-    assert rt.heap.len() * 8 < 16_000_000
+    assert rt.runs.len() >= 11
+    let heap_before = rt.heap.len()
+    // Only the earliest retired run (>=4000 words) can satisfy this request;
+    // the last 8 retired runs are ~200 words each.
+    let _ = rt.new_array_sized(3000)
+    assert rt.heap.len() == heap_before
 }

@@ -692,7 +692,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     // collection can clear that provisional failure. Never resume the
     // interrupted task: only set_deadline can clear terminated.
     if !partial && rt.full_due && rt.live_bytes <= rt.heap_limit { rt.out_of_memory = false }
-    rt.full_due = partial && (heap_pressure(rt) || rt.live_bytes > rt.gc_at.saturating_mul(2))
+    rt.full_due = partial && (rt.full_due || heap_pressure(rt) || rt.live_bytes > rt.gc_at.saturating_mul(2))
     if rt.live_bytes > rt.heap_limit { rt.out_of_memory = true }
 }
 

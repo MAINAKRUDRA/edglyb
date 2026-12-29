@@ -117,6 +117,9 @@ priv fn long_text(s: Styles, id: u32, prop_id: u16) -> str {
         prop.TEXT_SHADOW => return shadow_text(t.shadows, false)
         prop.TRANSFORM => if matrix_text(s, id) is .Some(m) { return base.own(m) }
         prop.OPACITY => return num_text(b.opacity.to_f64())
+        prop.TRANSLATE | prop.ROTATE | prop.SCALE => if id < s.resolved.len() && inherited(s, id, p) is .Some(v) && key(v) != kw.NONE {
+            return val_text(shortest(p, v))
+        }
         _ => {}
     }
     if p is prop.MIN_WIDTH | prop.MIN_HEIGHT && id < s.resolved.len() {
@@ -222,6 +225,26 @@ priv fn shadow_text(items: [Shadow], box: bool) -> str {
 }
 priv fn radians(v: f32) -> f64 { v.to_f64() * std.f64.PI / 180.0 }
 
+/// `translate`, `rotate` or `scale` without the parts that say nothing, and percentages of `scale` as numbers.
+priv fn shortest(p: u16, v: Val) -> Val {
+    if p == prop.SCALE { return shortened(p, parts_of(p, v)) }
+    let .Seq(xs) = v else { return v.clone() }
+    if p == prop.TRANSLATE { return shortened(p, xs.clone()) }
+    if xs.len() == 2 && xs[0] is .Kw(kw.Z) { return xs[1].clone() }
+    // Three numbers for one of the axes, either way round.
+    if xs.len() != 4 { return v.clone() }
+    let .Dim { v: angle, u } = xs[3] else { return v.clone() }
+    let at: u64 = 3
+    for i in 0..3 {
+        if scalar(xs[i]) == 0.0 { continue }
+        if at != 3 { return v.clone() }
+        at = i
+    }
+    if at == 3 { return v.clone() }
+    let turn = Val.Dim { v: if scalar(xs[at]) < 0.0 { -angle } else { angle }, u }
+    if at == 2 { turn } else { .Seq([Val.Kw(if at == 0 { kw.X } else { kw.Y }), move turn]) }
+}
+
 /// Combine transform functions in list order before the transform-origin
 /// translation. Percentages use the border box, not the overflow rectangle.
 pub fn transform_matrix(s: Styles, ops: [TransformOp], width: f32, height: f32) -> base.Affine {
@@ -252,26 +275,37 @@ priv fn affine_step(s: Styles, op: TransformOp, width: f32, height: f32) -> base
     step
 }
 
-/// Resolve the transform list only if all translations are absolute. Individual
-/// translates, rotates and scales precede the list in the layout representation.
-priv fn matrix_text(s: Styles, id: u32) -> Option<str> {
-    let ops = s.pool[id].transform
-    if ops.is_empty() || id >= s.resolved.len() { return .None }
-    let skip: u64 = 0
+/// How many functions at the start of a style's list come from `translate`, `rotate` and `scale`,
+/// which precede those of `transform` in the layout representation.
+pub fn separate_transforms(s: Styles, id: u32) -> u64 {
+    if id >= s.resolved.len() { return 0 }
+    let n: u64 = 0
     for p in [prop.TRANSLATE, prop.ROTATE, prop.SCALE] {
-        if read_field(s.resolved[id].props, p) is .Some(v) && key(v) != kw.NONE { skip += 1 }
+        if read_field(s.resolved[id].props, p) is .Some(v) && key(v) != kw.NONE { n += 1 }
     }
-    if skip >= ops.len() { return .None }
+    std.num.min(n,s.pool[id].transform.len())
+}
+
+pub fn matrix3d_text(m: [f32;16]) -> str {
+    let fields: Vec<str> = []
+    for x in m { fields.push(num_text(x.to_f64())) }
+    let text = std.text.join(fields,", ")
+    "matrix3d(${text})"
+}
+
+/// Resolve the transform list only if all translations are absolute.
+priv fn matrix_text(s: Styles, id: u32) -> Option<str> {
+    if id >= s.resolved.len() { return .None }
+    let ops = s.pool[id].transform
+    let skip = separate_transforms(s,id)
+    if skip == ops.len() { return .None }
     for i in skip..ops.len() {
         if ops[i] is .Translate(x,y) && (!(x is .Px(_)) || !(y is .Px(_))) { return .None }
     }
     let list = ops.view_of()[skip..ops.len()]
     if spatial(list) {
         let v = spatial_matrix(s,list,0.0,0.0)
-        let fields: Vec<str> = []
-        for x in v { fields.push(num_text(x.to_f64())) }
-        let text = std.text.join(fields,", ")
-        return .Some("matrix3d(${text})")
+        if !in_plane(v) { return .Some(matrix3d_text(v)) }
     }
     let m = transform_matrix(s,list,0.0,0.0)
     let parts: Vec<str> = []

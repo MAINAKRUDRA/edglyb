@@ -64,3 +64,18 @@ test "tree operations reject nodes in a different document without detaching the
         local.parentNode === body
         """)? == "true"
 }
+
+test "parent getComputedStyle resolves a root element adopted into an iframe" {
+    let p = input_page("<p>x</p>")?
+    defer p.close()
+    assert p.evaluate("""
+        const i = document.createElement('iframe');
+        document.body.append(i);
+        const d = i.contentDocument;
+        d.open();
+        d.write('<!DOCTYPE html><html></html>');
+        d.replaceChild(d.adoptNode(document.documentElement.cloneNode(true)), d.documentElement);
+        d.close();
+        getComputedStyle(d.documentElement).backgroundColor + '|' + i.contentWindow.getComputedStyle(d.documentElement).backgroundColor + '|' + document.contains(d.documentElement)
+        """)? == "\"rgba(0, 0, 0, 0)|rgba(0, 0, 0, 0)|false\""
+}

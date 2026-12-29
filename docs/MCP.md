@@ -52,8 +52,16 @@ a page-specific condition; load does not imply the application is ready.
 
 Use `markdown`, `html` or `links` for reading, `structured_data` for metadata
 and JSON-LD, and `extract` with a [selector schema](extract.md) for precise
-fields. A clipped result starts with `nextOffset`; repeat with that byte
-offset and the same inputs. Reads are live, not a frozen snapshot.
+fields. When more bytes are available, the result starts with `nextOffset`.
+Repeat with that byte offset and the same inputs. Reads are live, not a
+frozen snapshot.
+
+`tree`, `elements`, `forms` and `find` scan up to 200,000 DOM nodes and
+return up to 10,000 matches per frame. A line such as
+`[Frame 0 truncated at 10,000 matches.]` means the scan was incomplete.
+Offsets only page through the returned text. To reach a control beyond
+the match limit, use `find` with a more specific selector.
+
 Repeating `evaluate` re-executes the expression, including its side effects.
 `search` navigates to DuckDuckGo by default. Choose a search URL prefix
 ending in the query assignment with `--search-url`. Queries go to that

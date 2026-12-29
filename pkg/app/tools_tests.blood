@@ -77,6 +77,44 @@ test "controls are found by name on a page that was never laid out" {
     }
 }
 
+test "element scans distinguish an omitted match from byte pagination and an exact fit" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "0123456789abcdef0123456789abcdef", loader: "abcdef0123456789abcdef0123456789" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let html = "<!doctype html>"
+    for _i in 0..10000 { html.push("<span role=button></span>") }
+    html.push("<a id=tail href=/end>End</a>")
+    let _ = p.set_content(html, "https://scan.test/")
+
+    let args = std.json.Value.parse(r#"{"frame":0}"#)?
+    let offset: u64 = 0
+    loop {
+        let window = args_with(args, offset)
+        let page = tool_slice(tool_tree(mut c, mut p, "elements", window)?, window)
+        let next = agent_next(page)
+        if next == 0 {
+            assert offset > 0 && page.ends_with("[Frame 0 truncated at 10,000 matches.]\n")
+            break
+        }
+        assert next == offset + 64000 && !page.contains("truncated")
+        offset = next
+    }
+    assert c.tools.refs.len() == 10000
+    let tree = tool_scan(p.host, args, "tree")?
+    assert tree.nodes.len() == 10000 && tree.truncated == "10,000 matches"
+
+    let exact = tool_scan(p.host, std.json.Value.parse(r#"{"selector":"span"}"#)?, "find")?
+    assert exact.nodes.len() == 10000 && exact.truncated == ""
+    let tail = tool_tree(mut c, mut p, "find", std.json.Value.parse(r##"{"selector":"#tail"}"##)?)?
+    assert tail.contains("id=\"tail\"") && !tail.contains("truncated")
+    assert tool_tree(mut c, mut p, "find", std.json.Value.parse(r#"{"ref":"e10001"}"#)?)? == tail
+}
+
 test "fill sets dates, sliders and colors, and refuses what they can't hold" {
     // The control, the value given, and what it holds after; "!" when the call is to fail.
     let cases = [

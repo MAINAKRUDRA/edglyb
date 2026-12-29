@@ -1,6 +1,8 @@
 /// Styles, layout and paint of the current document, computed when something asks for them.
 namespace web
 
+pub const LAYOUT_CUT_NOTE: str = "the page is too large to lay out: the end of it was left out"
+
 /// Add a style pass to `--timings`, by what it was about: `why CAUSE #us`, `#n` and how many elements were matched.
 pub fn note_pass(mut h: Host, us: u64) {
     let (cause,tally) = h.view.css.explain(mut h.view.styles)
@@ -269,7 +271,7 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
     }
     if h.view.tree.cut && !h.view.cut_noted {
         h.view.cut_noted = true
-        h.note("the page is too large to lay out: the end of it was left out")
+        h.note(LAYOUT_CUT_NOTE)
     }
     h.view.layout_dirty = false
     restore_scroll(mut h)

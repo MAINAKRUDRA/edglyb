@@ -83,6 +83,13 @@ def check_cli(tmp):
         assert b"Hello" in cli("markdown", "--html", "<p>Hello</p>")
         assert b"<p>Hello</p>" in cli("html", "--html", "<p>Hello</p>", "--selector", "p")
         assert cli("screenshot", "--html", "<p>Hello</p>", "--viewport", "24x16").startswith(b"\x89PNG")
+        # Exercise the text budget without allocating a huge bitmap. The spaces collapse.
+        long_page = '<p id=p></p><script>p.textContent="start"+" ".repeat(4000000)+"finish"</script>'
+        warning = b"the page is too large to lay out: the end of it was left out"
+        for command, signature in [(("pdf",), b"%PDF"), (("screenshot", "--full-page"), b"\x89PNG")]:
+            run = subprocess.run([binary, *command, "--html", long_page], capture_output=True,
+                                 check=True, timeout=8, env=env)
+            assert run.stdout.startswith(signature) and run.stderr.count(warning) == 1, command
         assert b"Hello" in cli("text", "--html", "<p>Hello</p>")
         links = json.loads(cli("links", "--html", '<a href="https://example.test/a">title</a>'))
         assert links[0]["url"] == "https://example.test/a"

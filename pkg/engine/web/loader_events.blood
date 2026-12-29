@@ -306,6 +306,11 @@ priv fn on_done(mut h: Host, move p: Pending, move bytes: Vec<u8>) {
                     h.images[ix].sprite_ok = fetch_origin(hd.url) == fetch_origin(h.images[ix].url)
                 }
             }
+            if h.images[ix].plugin == "object" {
+                // With an error status it shows its own content, whatever came.
+                if status >= 400 { image_arrived(mut h, ix, .None, ""); return }
+                h.images[ix].page = shape_of(essence(kind)) is .Some(shape) && !(shape is .Image)
+            }
             // Whatever the status: many servers send a placeholder with their 404, and browsers show it.
             image_arrived(mut h, ix, .Some(move bytes), kind)
         }

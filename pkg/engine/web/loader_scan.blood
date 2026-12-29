@@ -131,7 +131,7 @@ pub fn Host.attr_changed(mut h: Host, n: base.NodeId, name: base.Atom) {
     }
     if holds_document(h.doc, n) && (name == base.atom.DATA || name == base.atom.SRC || name == base.atom.TYPE) {
         if h.view.frames.contains(n.ix) { retire_frame(mut h, n) }
-        add_object(mut h, n)
+        add_object(mut h, n, true)
         if !h.view.frames.contains(n.ix) { maybe_complete(mut h) }
         return
     }

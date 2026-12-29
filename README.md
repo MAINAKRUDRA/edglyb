@@ -9,6 +9,7 @@
   <a href="LICENSE"><img alt="MIT License" src="https://shieldcn.dev/badge/license-MIT.svg?size=xs&amp;variant=secondary"></a>
   <a href="#quickstart"><img alt="Linux and macOS" src="https://shieldcn.dev/badge/platform-Linux_%26_macOS.svg?size=xs&amp;variant=secondary"></a>
   <a href="https://blood-lang.org"><img alt="Written in Blood" src="https://shieldcn.dev/badge/written_in-Blood.svg?size=xs&amp;variant=secondary"></a>
+  <a href="https://ngmisl.github.io/awesome-blood/"><img alt="Listed on Awesome Blood" src="https://shieldcn.dev/badge/listed_on-Awesome_Blood.svg?size=xs&amp;variant=secondary"></a>
 </p>
 
 <p align="center">

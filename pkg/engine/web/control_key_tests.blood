@@ -22,3 +22,50 @@ test "single select navigation skips hidden and disabled entries without wrappin
     p.press("ArrowDown")?
     assert p.evaluate("sel.selectedIndex")? == "0"
 }
+
+test "Home, End and the page keys move a range input as in Chromium" {
+    let p = input_page("<input id=x type=range>")?
+    defer p.close()
+    let _ = p.evaluate("""
+    var x=document.getElementById('x'),seen='';
+    x.focus();
+    x.oninput=()=>seen+='i';
+    x.onchange=()=>seen+='c';
+    function range(min,max,step,value){x.min=min;x.max=max;x.step=step;x.value=value;seen=''}
+    """)?
+    let keys = ["Home", "End", "PageUp", "PageDown"]
+    // Each row: min, max, step and value, then what the four keys make of it.
+    for (setup, wants) in [
+        ("0,10,1,5", ["0", "10", "6", "4"]),
+        ("0,100,1,50", ["0", "100", "60", "40"]),
+        ("0,100,20,40", ["0", "100", "60", "20"]),
+        ("0,100,7,49", ["0", "98", "56", "42"]),
+        ("0,100,15,45", ["0", "90", "60", "30"]),
+        ("0,250,10,100", ["0", "250", "130", "80"]),
+        ("3,20,4,7", ["3", "19", "11", "3"]),
+        ("-50,50,1,0", ["-50", "50", "10", "-10"]),
+        ("0,1,'any',.5", ["0", "1", "0.6", "0.4"]),
+    ] {
+        for i in 0..keys.len() {
+            let _ = p.evaluate("range($setup)")?
+            p.press(keys[i])?
+            assert p.evaluate("x.value+' '+seen")? == "\"${wants[i]} ic\""
+        }
+    }
+    // Nothing left to move: no events.
+    let _ = p.evaluate("range(0,100,1,100)")?
+    p.press("End")?
+    p.press("PageUp")?
+    assert p.evaluate("x.value+' '+seen")? == "\"100 \""
+}
+
+test "Home, End and the page keys leave a readonly range and a cancelled key alone" {
+    let p = input_page("<input id=x type=range value=50>")?
+    defer p.close()
+    let _ = p.evaluate("var x=document.getElementById('x');x.focus();x.setAttribute('readonly','')")?
+    for key in ["Home", "End", "PageUp", "PageDown"] { p.press(key)? }
+    assert p.evaluate("x.value")? == "\"50\""
+    let _ = p.evaluate("x.removeAttribute('readonly');x.onkeydown=e=>e.preventDefault()")?
+    for key in ["Home", "End", "PageUp", "PageDown"] { p.press(key)? }
+    assert p.evaluate("x.value")? == "\"50\""
+}

@@ -334,7 +334,7 @@ priv fn rich_key(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {
     let _ = edit_apply(mut rt, n, kind, data)
 }
 
-/// Arrow keys on controls that aren't text: another option, another radio button, a step of a range.
+/// Keys on controls that aren't text: another option, another radio button, a step or a jump of a range.
 priv fn control_key(mut rt: js.Runtime, n: base.NodeId, typ: str, k: KeyStroke) {
     if k.ctrl || k.alt || k.meta || control_disabled(rt.host.doc, n) { return }
     let on = k.key is "ArrowDown" | "ArrowRight"
@@ -363,6 +363,24 @@ priv fn control_key(mut rt: js.Runtime, n: base.NodeId, typ: str, k: KeyStroke) 
             return
         }
     } else if typ == "range" && (on || back) { step_input(mut rt, n, k.key is "ArrowUp" | "ArrowRight") }
+    else if typ == "range" && k.key is "Home" | "End" | "PageUp" | "PageDown" { range_jump(mut rt, n, k.key) }
+}
+
+/// Home and End take a range to its ends, PageUp and PageDown a tenth of the way, but at least one step.
+priv fn range_jump(mut rt: js.Runtime, n: base.NodeId, key: str) {
+    if has_html(rt.host.doc, n, "readonly") { return }
+    let lo = input_parse("range", ha(rt.host.doc, n, "min"))
+    let hi = input_parse("range", ha(rt.host.doc, n, "max"))
+    if !lo.is_finite() { lo = 0.0 }
+    if !hi.is_finite() { hi = 100.0 }
+    if hi <= lo { return }
+    let old = HTMLInputElement_value(rt, n)
+    let now_at = HTMLInputElement_value_as_number(rt, n)
+    let far = std.f64.max((hi - lo) / 10.0, input_step(rt.host.doc, n, "range"))
+    let x = if key == "Home" { lo } else if key == "End" { hi } else if key == "PageUp" { now_at + far } else { now_at - far }
+    // Setting the value keeps it inside the range and on a step.
+    HTMLInputElement_set_value_as_number(mut rt, n, x) catch { js.Throw { .. } => return }
+    if HTMLInputElement_value(rt, n) != old { input_changed(mut rt, n) }
 }
 
 priv fn step_input(mut rt: js.Runtime, n: base.NodeId, up: bool) {

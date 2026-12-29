@@ -172,8 +172,16 @@ priv fn ic_persian(mut p: js.date.Parts, ms: i64) {
     p.day = (cycle+1-(if m < 6 { m*31 } else { 186+(m-6)*30 })).to_u8()
 }
 
-priv fn ic_date_parts(c: IC, t: i64) -> Vec<ICPart> {
-    let offset = ic_offset(ic_num(c,"_zone"),t)
+// A relocated zoneinfo tree may carry different transitions than the bundled
+// Intl data. For the configured zone use the same parsed rules as Date.
+priv fn ic_page_offset(rt: Runtime, c: IC, t: i64) -> i64 {
+    if ic(c,"_plainWall") != "1" && !rt.host.o.zoneinfo_dir.is_empty() && ic_zone_target(ic(c,"timeZone")) == rt.date_zone.name {
+        return rt.date_zone.offset_at((t.to_f64() / 1000.0).floor().to_i64()).to_i64() / 60
+    }
+    ic_offset(ic_num(c,"_zone"),t)
+}
+
+priv fn ic_date_parts(c: IC, t: i64, offset: i64) -> Vec<ICPart> {
     let local = t+offset*60000
     let d = js.date.parts(local)
     let cal = ic(c,"calendar")
@@ -331,7 +339,7 @@ priv fn ic_temporal_pattern(mut rt: Runtime, c: IC, k: u32) -> IC fails { Throw 
     let result = IC { id:c.id }
     for key in ["calendar","numberingSystem","timeZone","_zone"] { ic_put(mut result,key,ic(c,key)) }
     // Plain values already contain wall fields, including skipped local dates.
-    if k != 0 { ic_put(mut result,"_zone","0") }
+    if k != 0 { ic_put(mut result,"_zone","0"); ic_put(mut result,"_plainWall","1") }
     let date = k != 2
     let time = k == 0 || k == 2 || k == 3
     let ds = if date { ic(c,"dateStyle") } else { "" }
@@ -394,12 +402,13 @@ priv fn ic_format_date(mut rt: Runtime, c: IC, x: Value, y: Value, op: u32) -> V
 
 priv fn ic_render_date(mut rt: Runtime, c: IC, left: i64, right: i64, op: u32) -> Value fails { Throw } {
     let range = op == 5 || op == 6
-    let parts = ic_date_parts(c,left)
+    let lo_offset = ic_page_offset(rt,c,left)
+    let parts = ic_date_parts(c,left,lo_offset)
     if range {
-        let end = ic_date_parts(c,right)
-        let zone = ic_num(c,"_zone")
-        let first = js.date.parts(left+ic_offset(zone,left)*60000)
-        let last = js.date.parts(right+ic_offset(zone,right)*60000)
+        let hi_offset = ic_page_offset(rt,c,right)
+        let end = ic_date_parts(c,right,hi_offset)
+        let first = js.date.parts(left+lo_offset*60000)
+        let last = js.date.parts(right+hi_offset*60000)
         let different = first.day != last.day || first.year != last.year || first.month != last.month
         let interval = c.clone()
         let spec = ic(c,"_pattern")
@@ -415,8 +424,8 @@ priv fn ic_render_date(mut rt: Runtime, c: IC, left: i64, right: i64, op: u32) -
         }
         if spec != ic(c,"_pattern") {
             ic_put(mut interval,"_pattern",spec)
-            parts = ic_date_parts(interval,left)
-            end = ic_date_parts(interval,right)
+            parts = ic_date_parts(interval,left,lo_offset)
+            end = ic_date_parts(interval,right,hi_offset)
         }
         parts = ic_date_range(interval,parts,end)
     }

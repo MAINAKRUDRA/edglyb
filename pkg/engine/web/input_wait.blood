@@ -102,8 +102,13 @@ priv fn input_scroll_to(mut v: View, x: f32, y: f32) {
 
 /// Retry the selector (not a stale node) after every frame. Require two
 /// identical bounds and the element or a descendant at the visible midpoint.
-priv fn input_ready(mut p: Page, selector: str, timeout_ms: u64) -> (base.NodeId, base.Point) fails { LoadError } {
-    let until = std.num.min(p.action_deadline, deadline_in(timeout_ms))
+priv fn input_ready(mut p: Page, selector: str, timeout_ms: Option<u64> = .None) -> (base.NodeId, base.Point) fails { LoadError } {
+    // Jobs share one deadline across actions. Standalone input still needs a bound.
+    let until = match timeout_ms {
+        .Some(ms) => std.num.min(p.action_deadline, deadline_in(ms))
+        .None if p.action_deadline != std.u64.MAX => p.action_deadline
+        .None => deadline_in(INPUT_TIMEOUT)
+    }
     p.host.deadline = until
     let previous = base.NO_NODE
     let before = base.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }

@@ -15,9 +15,32 @@ test "input: visible and hidden, stable center, overlays and text" {
     p.wait_for_function("() => true", 500)?
     p.wait_for_text("visible text", 100)?
     assert (try p.wait_for_text("hidden text", 1)).is_err()
-    assert (try input_ready(mut p, "#target", 40)).is_err()
+    assert (try input_ready(mut p, "#target", .Some(40))).is_err()
     let cover = p.find("#cover")?
     p.host.doc.remove(cover)
-    let (n, pt) = input_ready(mut p, "#target", 500)?
+    let (n, pt) = input_ready(mut p, "#target", .Some(500))?
     assert n == p.find("#target")? && pt.x == 85.0 && pt.y == 40.0
+}
+
+test "input: actionability uses the remaining job deadline unless a shorter timeout was requested" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false })
+    defer p.close()
+    let _ = p.set_content("<input>", "https://events.test/")
+
+    // Empty text waits for the field without dispatching a key, so the wait's deadline is still visible.
+    let earliest = deadline_in(INPUT_TIMEOUT)
+    p.type_text("input", "")?
+    assert p.host.deadline >= earliest && p.host.deadline <= deadline_in(INPUT_TIMEOUT)
+
+    p.action_deadline = deadline_in(30_000)
+    p.type_text("input", "")?
+    assert p.host.deadline == p.action_deadline
+    assert (try p.click_timed("input", 0)).is_err()
+    assert p.host.deadline <= now()
+
+    p.action_deadline = now()
+    assert (try p.hover("input")).is_err()
+    assert p.host.deadline == p.action_deadline
+    assert (try p.click_timed("input", 1000)).is_err()
+    assert p.host.deadline == p.action_deadline
 }

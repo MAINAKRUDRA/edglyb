@@ -20,11 +20,11 @@ The [MIT licence](LICENSE) covers our own code. What comes from others keeps its
 
 The font code is ours. Its fitting and shaping rules follow the behaviour of FreeType and HarfBuzz.
 
-**On the website and in the tests**
+**On the website, in the local GUI, and in the tests**
 
 | What | Where | Terms |
 |---|---|---|
-| Doto, Rethink Sans, IBM Plex Mono | `apps/web/public/fonts` | SIL Open Font License 1.1, texts beside the fonts |
+| Doto, Rethink Sans, IBM Plex Mono | `apps/web/public/fonts` (reused at runtime by `apps/gui`) | SIL Open Font License 1.1, texts beside the fonts |
 | A renamed subset of Lato | `tests/corpus/assets/web*` | [SIL Open Font License 1.1](tests/corpus/Lato-OFL.txt) |
 | The globe in the banner, after Natural Earth | `docs/assets` | Public domain |
 

@@ -38,6 +38,16 @@ Page commands include HTML, text, Markdown, JavaScript evaluation, screenshots a
 
 A fresh Windows installation may have only a few cached trusted roots. On an unknown issuer during a direct handshake, the CLI asks Windows to resolve the chain under its automatic root update policy. The browser then repeats its normal certificate checks against the updated store. If an organization restricts root updates, ask the administrator to provision the required trusted roots. Use `blood-browser doctor` to inspect the count.
 
+## Local GUI
+
+For an interactive browser window and inspector workbench on top of the Windows CLI executable (requiring Node.js 22+ and no extra npm packages), see [apps/gui/README.md](../apps/gui/README.md):
+
+```powershell
+node apps\gui\bin\blood-browser-gui.mjs --bin .\blood-browser.exe
+```
+
+On Windows native builds, the GUI automatically uses **CLI Interactive** mode (action replay and per-tab cookie jars). Inside WSL with the Linux binary, it switches to **Live CDP** mode.
+
 ## Scripts and JSON from files
 
 Windows PowerShell 5.1 removes the double quotes inside an argument when it starts a program, which breaks JSON. Put the JSON or script in a UTF-8 file and pass its name after `@`. Keep the quotes around `@`, which has its own meaning in PowerShell.

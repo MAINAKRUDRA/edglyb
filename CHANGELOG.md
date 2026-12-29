@@ -24,6 +24,9 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Added
 
+- Local zero-dependency GUI and inspector workbench in `apps/gui` (Node.js 22+),
+  with interactive CLI action replay on Windows, macOS, and Linux, and live CDP
+  mode when `serve --cdp` is available.
 - `--urls-file` for page commands reads URLs from a text file, one per line, or
   from standard input with `-`.
 - GitHub community files: issue forms for bugs, features, and site

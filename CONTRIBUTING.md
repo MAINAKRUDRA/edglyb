@@ -1,7 +1,6 @@
 # Contributing
 
-Thanks for wanting to help. Bug reports, reduced test cases and pull requests
-are all welcome.
+Thanks for wanting to help. Bug reports, reduced test cases and pull requests are all welcome.
 
 ## Reporting a bug
 
@@ -30,6 +29,14 @@ and the tests next to the code you changed (most directories under `tests/`
 have a README that says how to run them). [docs/CONFORMANCE.md](docs/CONFORMANCE.md)
 explains the public suites (web-platform-tests, test262, Playwright, Puppeteer,
 Selenium).
+
+The optional local GUI in [apps/gui](apps/gui/README.md) needs Node.js 22 or
+newer and no Blood build. Run its tests with:
+
+```sh
+cd apps/gui
+BLOOD_BROWSER_BIN=/path/to/blood-browser npm test
+```
 
 ## Pull requests
 

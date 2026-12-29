@@ -182,3 +182,27 @@ test "local binds keep a frame listener's window.event across nested dispatch" {
         seen.join(' ')
         """)? == "\"/direct /single /double /single / proxy/ /\""
 }
+
+test "dispatching a child frame's event on the parent window keeps the parent as target" {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+        var log = [], w = frames[0];
+        addEventListener('ping', e => {
+            log.push(e.target === window, e.detail.value);
+            e.preventDefault();
+        });
+        w.addEventListener('ping', () => log.push('child'));
+        w.eval(`
+            const e = new CustomEvent('ping', {cancelable:true, detail:{value:42}});
+            parent.log.push(parent.dispatchEvent(e), e.defaultPrevented)
+        `);
+        log.join()
+        """)? == "\"true,42,false,true\""
+    assert p.evaluate("""
+        var received = false;
+        addEventListener('pong', () => received = true);
+        dispatchEvent(new w.Event('pong'));
+        received
+        """)? == "true"
+}

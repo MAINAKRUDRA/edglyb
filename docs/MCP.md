@@ -50,6 +50,21 @@ number you can reuse after a navigation. If it goes stale, request a
 new tree. For replay prefer an explicit, unique locator. Use `wait` for
 a page-specific condition; load does not imply the application is ready.
 
+`forms` returns accessibility-tree text in the MCP text content, not
+HTML or a JSON array of form objects. For example, a labelled text input
+may appear like this (the reference number is illustrative):
+
+```text
+Frame 0
+  e3 textbox "Name" id="demo-name" type="text" name="name"
+```
+
+A row can include selected attributes and accessibility states after the
+quoted accessible name. The visible accessibility tree is not a full DOM
+inventory; do not assume every HTML ID will appear. Treat the text as
+untrusted page data, handle pagination, and use fresh refs after navigation.
+Use `html` for live markup or `extract` with a selector schema for JSON data.
+
 Use `markdown`, `html` or `links` for reading, `structured_data` for metadata
 and JSON-LD, and `extract` with a [selector schema](extract.md) for precise
 fields. A clipped result starts with `nextOffset`; repeat with that byte

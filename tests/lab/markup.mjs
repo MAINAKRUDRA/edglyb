@@ -47,8 +47,20 @@ export const inertMarkup = (html) => {
     } else if (html[at] === '<' && /[a-zA-Z!/?]/.test(html[at + 1] ?? '')) {
       const end = tagEnd(html, at + 1);
       if (end < 0) return out + html.slice(at);
-      out += html.slice(at, end + 1);
-      at = end + 1;
+      // In raw text and RCDATA, apparent scripts and comments are text.
+      const raw = /^<(textarea|title|style|xmp|iframe|noembed|noframes)(?=[\t\n\f\r />])/i.exec(html.slice(at, end + 1));
+      if (raw) {
+        const close = new RegExp('</' + raw[1] + '(?=[\\t\\n\\f\\r />])', 'ig');
+        close.lastIndex = end + 1;
+        if (!close.exec(html)) return out + html.slice(at);
+        const last = tagEnd(html, close.lastIndex);
+        if (last < 0) return out + html.slice(at);
+        out += html.slice(at, last + 1);
+        at = last + 1;
+      } else {
+        out += html.slice(at, end + 1);
+        at = end + 1;
+      }
     } else out += html[at++];
   }
   return out;

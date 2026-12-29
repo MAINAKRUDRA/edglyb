@@ -74,3 +74,9 @@ assert.equal(inertMarkup('<script>ignored</script data-x=">"><main>Visible</main
 assert.equal(inertMarkup('1 < 2<script>hidden()</script>3'), '1 < 2 3');
 assert.equal(inertMarkup('a <3<!-- hidden -->b'), 'a <3 b');
 assert.equal(inertMarkup('<<script>hidden()</script>'), '< ');
+
+for (const tag of ['textarea', 'title', 'style']) {
+  const raw = '<' + tag + ' data-x=">"><script>example</script><!-- literal --></' + tag.toUpperCase() + '>';
+  assert.equal(inertMarkup(raw + '<script>remove()</script>'), raw + ' ');
+}
+assert.equal(inertMarkup('<textarea></textarea-extra><script>x</script>'), '<textarea></textarea-extra><script>x</script>');

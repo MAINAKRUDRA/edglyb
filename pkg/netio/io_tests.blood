@@ -37,3 +37,107 @@ test "closing with queued requests joins without waiting for a peer" {
         assert n == 10 && std.perf.now_ns() - start < 5000000000
     }
 }
+
+// No host files, wall clock or real sockets. The worker is driven one DNS event at a time.
+priv layer DnsTestHost = {
+    std.sim.SimClockStore, std.sim.SimTapeStore, std.sim.SimNetStore,
+    std.sim.NetEnv, std.sim.SimRandom, std.sys.MemFs, std.sys.Process.Test
+}
+
+priv fn dns_test_io() -> Io needs { std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let events: std.sync.Channel<net.Event> = std.sync.Channel.unbounded()
+    defer events.release()
+    let sink = events.sink()
+    defer sink.release()
+    let boot: std.sync.Channel<net.Boot> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.close_drain(move boot, { move b => b.release() })
+    io_open(net.Config { allow_private: true }, sink, boot)?
+}
+
+/// Answer AAAA, leaving the A query with the test to answer later or drop.
+priv fn dns_reply_v6(dns: std.os.Fd) -> (std.sys.SocketAddr, Vec<u8>) needs { std.sys.Net } fails { std.sys.IoError } {
+    let a = std.bytes.Bytes.new()
+    let aaaa = std.bytes.Bytes.new()
+    let client = std.sys.Net.recv_from(dns, mut a, 512)?.addr
+    let _ = std.sys.Net.recv_from(dns, mut aaaa, 512)?
+    let _ = std.sys.Net.send_to(dns, client, dns_aaaa_answer(aaaa.into_vec()))?
+    (client, a.into_vec())
+}
+
+test "a late A resumes a failed IPv6 dial while a joining connection uses AAAA" {
+    if std.os.target() is .Windows { return }
+    provide { DnsTestHost } {
+        std.sim.Env.seed(1)
+        let io = dns_test_io()?
+        defer io.close()
+        let dns = std.sys.bind_udp(std.sys.SocketAddr.localhost(53))?
+        defer std.sys.Net.close_quiet(move dns)
+
+        let first = io.conn_open(NONE, "late.test", 80, false, NONE).to_u64()
+        let (client, a) = dns_reply_v6(dns)?
+        dns_event(mut io, 0, 0)
+        assert io.conns[first].live && io.conns[first].stage == .Dialing
+        assert io.conns[first].next_addr == 1 && !io.conns[first].why.is_empty()
+
+        // IPv6 starts accepting only after the first connection got a refusal.
+        // A second connection should use the answer already in flight.
+        let v6 = std.sys.Net.listen(std.sys.SocketAddr.unspecified_v6(80), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move v6)
+        let second = io.conn_open(NONE, "late.test", 80, false, NONE).to_u64()
+        assert io.lookups.len_linear() == 1 && io.lookups[0].live
+        assert io.conns[second].stage == .Ready && io.conns[second].asking.is_empty()
+        let peer6 = std.sys.Net.accept_nonblocking(v6)?
+        defer std.sys.Net.close_quiet(move peer6)
+
+        // Redialing IPv6 would now succeed, so require an actual IPv4 accept.
+        let v4 = std.sys.Net.listen(std.sys.SocketAddr.unspecified(80), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move v4)
+        std.sim.Env.advance_ns(200_000_000)
+        io.now = std.sys.Clock.now()
+        let _ = std.sys.Net.send_to(dns, client, dns_a_answer(a))?
+        dns_event(mut io, 0, 0)
+        assert io.conns[first].stage == .Ready && io.conns[first].asking.is_empty()
+        assert io.conns[first].addrs.len() == 1 && io.conns[first].addrs[0] is .V4(_)
+        assert io.conns[second].stage == .Ready
+        let peer4 = std.sys.Net.accept_nonblocking(v4)?
+        defer std.sys.Net.close_quiet(move peer4)
+        assert io.dns.answer("late.test", io.now) is .Known(v) && v.len() == 2
+    }
+}
+
+test "a missing A reply leaves no IPv6-only cache entry after expiry" {
+    if std.os.target() is .Windows { return }
+    provide { DnsTestHost } {
+        std.sim.Env.seed(1)
+        let io = dns_test_io()?
+        defer io.close()
+        let dns = std.sys.bind_udp(std.sys.SocketAddr.localhost(53))?
+        defer std.sys.Net.close_quiet(move dns)
+
+        let first = io.conn_open(NONE, "lost.test", 80, false, NONE).to_u64()
+        let (client, a) = dns_reply_v6(dns)?
+        let deadline = io.lookups[0].look.deadline_ns
+        dns_event(mut io, 0, 0)
+        assert io.dns.answer("lost.test", io.now) is .Ask
+
+        // Drop both the original A answer and the one retry.
+        std.sim.Env.advance_ns(750_000_000)
+        io.now = std.sys.Clock.now()
+        dns_tick(mut io, 0)
+        let retry = std.bytes.Bytes.new()
+        assert std.sys.Net.recv_from(dns, mut retry, 512)?.addr == client
+        assert retry.view_of() == a.view_of()
+        std.sim.Env.advance_ns(deadline - io.now)
+        io.now = std.sys.Clock.now()
+        dns_tick(mut io, 0)
+        assert !io.lookups[0].live && !io.conns[first].live
+        assert io.dns.answer("lost.test", io.now) is .Ask
+
+        // No TTL wait: the next connection must ask again.
+        let _ = io.conn_open(NONE, "lost.test", 80, false, NONE)
+        assert io.lookups[0].live
+        let query = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_from(dns, mut query, 512)?
+        assert query.len() == a.len()
+    }
+}

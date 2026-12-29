@@ -5,13 +5,16 @@ test "young gc mark_older preserves old graphs and skips immovable strings safel
     defer rt.close()
     rt.collect()
 
-    // Create old latin and wide strings (> 1 MiB total so compact_text runs during sweep)
-    // and ensure a string sits at the exact end of rt.latin and rt.wide before enter().
+    // Create old latin and wide strings (> 1 MiB total so compact_text runs during sweep),
+    // allocate suffixes and other objects first, then place tail strings at the exact end of
+    // rt.latin and rt.wide right before enter().
     let big_latin = rt.eval_script("'a'.repeat(600000)", "big_latin")?
-    let tail_latin = rt.eval_script("'L'.repeat(16)", "tail_latin")?
     let big_wide = rt.eval_script("'\\u2603'.repeat(300000)", "big_wide")?
-    let tail_wide = rt.eval_script("'\\u2605'.repeat(16)", "tail_wide")?
     let old_chain = rt.eval_script("({ a: { b: { c: 42 } } })", "old_chain")?
+    let suffix_latin = rt.str("_tail_latin")
+    let suffix_wide = rt.str("_tail_wide")
+    let tail_latin = rt.str("LLLLLLLLLLLLLLLL")
+    let tail_wide = rt.str("\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}\u{2605}")
 
     // Keep only root_tail_latin/wide via bare Blood locals (simulating a suspended native).
     rt.no_gc += 1
@@ -19,8 +22,14 @@ test "young gc mark_older preserves old graphs and skips immovable strings safel
 
     // Append in-place to the exact end of pre-entry latin and wide buffers so the new flat
     // strings have off < rt.entry.latin/wide and off + len > rt.entry.latin/wide.
-    let spanned_latin = rt.concat(tail_latin, rt.str("_tail_latin"))?
-    let spanned_wide = rt.concat(tail_wide, rt.str("_tail_wide"))?
+    let spanned_latin = rt.concat(tail_latin, suffix_latin)?
+    let spanned_wide = rt.concat(tail_wide, suffix_wide)?
+    let sl_off = rt.heap[spanned_latin.ix() + 1].to_u32()
+    let sl_len = rt.heap[spanned_latin.ix()].to_u32()
+    assert sl_off < rt.entry.latin && sl_off + sl_len > rt.entry.latin
+    let sw_off = rt.heap[spanned_wide.ix() + 1].to_u32()
+    let sw_len = rt.heap[spanned_wide.ix()].to_u32()
+    assert sw_off < rt.entry.wide && sw_off + sw_len > rt.entry.wide
     let root_sl = rt.root(spanned_latin)
     let root_sw = rt.root(spanned_wide)
 

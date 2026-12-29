@@ -12,15 +12,16 @@ test "mixed content: HTTP targets from HTTPS pages, except trustworthy loopback"
     assert !mixed_http("http://a.test/page", std.url.parse("http://cdn.test/x")?)
 }
 
-test "mixed content: a form on an HTTPS page refuses an insecure action" {
-    let p = input_page("<form id=f action='http://other.test/x'><button id=b>go</button></form>")?
+test "mixed content: top-level HTTPS form submits to HTTP while subframe form is blocked" {
+    let p = input_page("<form id=f method=post action='http://other.test/x'><input name=q value=1><button id=b>go</button></form>")?
     defer p.close()
     let _ = p.evaluate("b.click(); 1")?
-    assert p.host.notes.any({ n => n.contains("Mixed Content") })
-    let q = input_page("<form id=f action='http://127.0.0.1:9/x'><button id=b>go</button></form>")?
-    defer q.close()
-    let _ = q.evaluate("b.click(); 1")?
-    assert !q.host.notes.any({ n => n.contains("Mixed Content") })
+    assert !p.host.notes.any({ n => n.contains("Mixed Content") })
+    assert p.host.html_api.navigation is .Some(req) && req.url == "http://other.test/x" && req.method == "POST"
+    let s = input_page("<iframe name=sub></iframe><form id=f target=sub action='http://other.test/x'><button id=b>go</button></form>")?
+    defer s.close()
+    let _ = s.evaluate("b.click(); 1")?
+    assert s.host.notes.any({ n => n.contains("Mixed Content") })
 }
 
 test "mixed content: opaque embedded clients keep HTTPS without inheriting CORS access" {
@@ -39,7 +40,7 @@ test "mixed content: opaque embedded clients keep HTTPS without inheriting CORS 
     }
 }
 
-test "mixed content: a blank popup inherits its opener for form actions" {
+test "mixed content: a blank popup can submit a top-level form to HTTP" {
     let p = input_page("<p>opener</p>")?
     defer p.close()
     let size = p.host.view.size
@@ -47,8 +48,8 @@ test "mixed content: a blank popup inherits its opener for form actions" {
     p.host.enter(popup)
     assert p.host.doc.url == "about:blank"
     let _ = p.evaluate("document.body.innerHTML='<form action=http://other.test/x></form>';document.forms[0].submit();1")?
-    assert p.host.notes.any({ n => n.contains("Mixed Content") })
-    assert p.host.html_api.navigation.is_none()
+    assert !p.host.notes.any({ n => n.contains("Mixed Content") })
+    assert p.host.html_api.navigation.is_some()
 }
 
 test "mixed content: nested inherited HTTPS frame navigation keeps its restriction" {

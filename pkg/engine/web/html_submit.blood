@@ -214,7 +214,10 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
     if is_script_url(action) { submit_script(mut rt, form, button, action); return }
     let .Ok(url) = try std.url.parse(action) else { return }
     if !(url.scheme is "http" | "https") && !(url.scheme == "file" && rt.host.doc.url.starts_with("file:")) { return }
-    if mixed_http(mixed_client(rt.host), url) {
+    let target_frame = form_frame(rt.host, form, button)
+    let target_name = submit_setting(rt.host.doc, form, button, "target")
+    let subframe = target_frame != NO_SLOT || (rt.host.view.parent != NO_SLOT && target_name != "_blank")
+    if subframe && mixed_http(mixed_client(rt.host), url) {
         rt.host.note("Mixed Content: the page at '${rt.host.doc.url}' was loaded over HTTPS, but requested an insecure form action '${action}'. This request has been blocked; the content must be served over HTTPS.")
         return
     }

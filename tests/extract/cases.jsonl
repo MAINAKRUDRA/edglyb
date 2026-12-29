@@ -382,3 +382,7 @@
 {"html":"A <br> B","expected":"A\nB","mode":"text","roundtrip":false}
 {"html":"<pre>x<span style='visibility:hidden'>Secret</span>y</pre>","expected":"```\nxy\n```\n","mode":"md","roundtrip":true}
 {"html":"A<span style='content-visibility:hidden'>Secret</span>B","expected":"AB\n","mode":"md","roundtrip":true}
+{"html":"<p>See www.example.edu/~smith for more.</p><p>Open http://localhost/<b>name</b> first.</p>","expected":"See www.example.edu/~smith for more.\n\nOpen http://localhost/<!---->**name** first.\n","mode":"md","roundtrip":true}
+{"html":"<p>www.example.edu/~smith<i>name</i> https://example.org/x<code>id</code></p>","expected":"www.example.edu/~smith<!---->*name* https://example.org/x<!---->`id`\n","mode":"md","roundtrip":true}
+{"html":"<p>https://example.org/ <b>name</b> <a href='/'>www.example.edu</a><i>next</i></p>","expected":"https://example.org/ **name** [www.example.edu](https://example.org/)*next*\n","mode":"md","roundtrip":true}
+{"html":"<p>notwww.example.edu/~smith in text</p>","expected":"notwww.example.edu/\\~smith in text\n","mode":"md","roundtrip":true}

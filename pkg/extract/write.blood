@@ -80,6 +80,8 @@ priv struct Out {
     /// Where the current line's content starts, and where the last marker or raw text ended.
     line_at: u64 = 0
     seg: u64 = 0
+    /// End of a bare web address, if one reaches the end of a text run.
+    address_end: u64 = std.u64.MAX
     /// The line so far is a number: a dot after it would make a list.
     digits: bool = false
     /// Content right here stays on this line, whatever block it's in.
@@ -106,7 +108,7 @@ priv const TEXT_CLASS: [u8; 256] = text_class()
 priv fn text_class() -> [u8; 256] {
     let t: [u8; 256] = [0; 256]
     for i in 0..33 { t[i] = K_SPACE }
-    for c in b"\\`*_[]<&~|(:" { t[c] = K_SPECIAL }
+    for c in b"\\`*_[]<&~|(:." { t[c] = K_SPECIAL }
     t[0x7F] = K_SPACE
     // First bytes of the no-break space, soft hyphen, zero-width space and byte order mark.
     t[0xC2] = K_SPECIAL
@@ -506,6 +508,9 @@ priv fn missing(w: Out, keep: u64, gap: bool, mut fresh: Vec<Want>) -> bool {
 
 priv fn open_all(mut w: Out, mut fresh: Vec<Want>, next: Cls) {
     if fresh.len() == 0 { return }
+    // GFM takes markers such as ** and backticks into a bare URL. A '<'
+    // ends the address without putting a visible space before the marker.
+    if w.address_end == w.out.len() { w.out.push_str("<!---->") }
     // `foo**[bar](u)**` wouldn't open, `foo[**bar**](u)` does.
     if is_star(fresh[0].mark) && is_word(last_cls(w, w.out.len())) {
         for i in 1..fresh.len() {
@@ -862,14 +867,17 @@ priv fn put_run(mut w: Out, s: [u8], from: u64, to: u64) {
             continue
         }
         let c = s[i]
+        // An address in the text: escapes would break it.
+        let http = c == ':' && i + 3 < to && s[i + 1] == '/' && s[i + 2] == '/' && is_http(s, from, i)
+        let www = c == '.' && !link && i + 1 < to && is_wordish(s[i + 1]) && is_www(s, from, i)
+        if http || www {
+            let e = if http { i + 3 } else { i + 1 }
+            while e < to && s[e] > ' ' && s[e] != '<' && s[e] != '|' && s[e] != '`' && s[e] != '\\' && s[e] != ']' && s[e] != '*' { e += 1 }
+            if e == to && !link { w.address_end = w.out.len() + (to - mark) }
+            i = e
+            continue
+        }
         if c == ':' {
-            // An address in the text: escapes would break it.
-            if i + 3 < to && s[i + 1] == '/' && s[i + 2] == '/' && is_http(s, from, i) {
-                let e = i + 3
-                while e < to && s[e] > ' ' && s[e] != '<' && s[e] != '|' && s[e] != '`' && s[e] != '\\' && s[e] != ']' && s[e] != '*' { e += 1 }
-                i = e
-                continue
-            }
             // `[a]: b` would define a link.
             let close = if i > from { s[i - 1] == ']' } else { w.out.len() > w.seg && w.out.byte(w.out.len() - 1) == ']' }
             if !close || (w.line_at >= w.out.len() || w.out.byte(w.line_at) != '[') && !(mark == from && s[from] == '[') {
@@ -886,6 +894,11 @@ priv fn put_run(mut w: Out, s: [u8], from: u64, to: u64) {
         i += 1
     }
     w.out.push_bytes(s[mark..to])
+}
+
+priv fn is_www(s: [u8], from: u64, dot: u64) -> bool {
+    if dot < from + 3 || s[dot - 3..dot] != b"www" { return false }
+    dot == from + 3 || !(cls_at(s, dot - 4) is .Word)
 }
 
 /// Whether `s[..colon]` ends in `http` or `https` as a word of its own.

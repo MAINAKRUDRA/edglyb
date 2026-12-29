@@ -11,6 +11,17 @@ test "page options and parallel URLs" {
     }
 }
 
+test "blocked hosts mean the same as over HTTP" {
+    provide { std.sys.Host } {
+        let b = batch(.Markdown, cli.matches(page_spec(), ["example.test", "--block-hosts", "Ads.example, stats.example,", "--block", "image", "--block-hosts", "*.cdn.example"])?)?
+        assert b.job.block_hosts == ["Ads.example", "stats.example", "*.cdn.example"] && b.job.block == ["image"]
+        let r = read_request(.Markdown, r#"{"url":"example.test","block_hosts":["Ads.example","stats.example","*.cdn.example"]}"#, "")?
+        assert r.job.block_hosts == b.job.block_hosts && net_config(b.job)?.block_hosts == b.job.block_hosts
+        let plain = batch(.Markdown, cli.matches(page_spec(), ["example.test", "--block", "image"])?)?
+        assert plain.job.block_hosts.is_empty()
+    }
+}
+
 test "cookie files" {
     let r = ApiRequest { job: Job {} }
     cookies_from(mut r, "a=b\n#HttpOnly_example.com\tTRUE\t/\tTRUE\t0\tx\ty")?
@@ -129,6 +140,14 @@ test "CLI passes timezone to the job" {
     provide { std.sys.Host } {
         let b = batch(.Evaluate, cli.matches(page_spec(), ["--html","<p>x","--script","1","--timezone","Asia/Tokyo"])?)?
         assert b.job.timezone == "Asia/Tokyo"
+    }
+}
+
+test "pdf text tagging is opt-in on the command line" {
+    provide { std.sys.Host } {
+        let plain = batch(.Pdf, cli.matches(page_spec(), ["example.com"])?)?
+        let tagged = batch(.Pdf, cli.matches(page_spec(), ["--tagged-pdf", "example.com"])?)?
+        assert !plain.job.tagged_pdf && tagged.job.tagged_pdf
     }
 }
 

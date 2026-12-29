@@ -427,6 +427,23 @@ pub fn user_key_down(mut rt: js.Runtime, k: Key, raw: bool = false) {
     if s.character == 0 { key_default(mut rt, now, s) } else { user_char(mut rt, k) }
 }
 
+/// Which element has to have the focus for keys sent to `n`: that one, the one its shadow root hands the focus to, or the
+/// editor it is part of. None when `n` can't get keys.
+pub fn user_keys_to(mut h: Host, n: base.NodeId) -> base.NodeId {
+    let target = focus_target(mut h, n)
+    if target.is_none() && ElementContentEditable_is_content_editable(h.doc, n) {
+        let editor = editing_host(h.doc, n)
+        if editor.is_some() && input_focusable(mut h, editor) { target = editor }
+    }
+    if target.is_some() && modal_focusable(h, active_modal(h.doc), target) { target } else { base.NO_NODE }
+}
+
+/// Keys go to the page itself, `n` being its body or root, when nothing in it has the focus.
+pub fn user_focus_page(mut rt: js.Runtime, n: base.NodeId) {
+    let now = input_focused(rt.host)
+    if now.is_some() && now != n { focus_lost(mut rt) }
+}
+
 /// The `char` step on its own.
 pub fn user_char(mut rt: js.Runtime, k: Key) {
     rt.host.events.input.pointer_focus = false

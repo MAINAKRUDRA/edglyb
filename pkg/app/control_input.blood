@@ -61,12 +61,18 @@ priv fn send_keys(mut rt: js.Runtime, text: str) {
     let mods: u64 = 0
     for ch in text.chars() {
         let mask = wd_modifier(ch)
-        if ch == 0xe000 { mods = 0; continue }
+        if ch == 0xe000 { release_modifiers(mut rt, mods); mods = 0; continue }
         mods ^= mask
         let key = wd_key(ch, mods)
         if mask == 0 || mask & mods != 0 { web.user_key_down(mut rt, key) }
         if mask == 0 || mask & mods == 0 { web.user_key_up(mut rt, key) }
     }
+    release_modifiers(mut rt, mods)
+}
+
+/// Let go of the modifier keys in `held`.
+priv fn release_modifiers(mut rt: js.Runtime, held: u64) {
+    let mods = held
     for ch in [0xe008u32, 0xe009, 0xe00a, 0xe03d] {
         let mask = wd_modifier(ch)
         if mask & mods != 0 { mods ^= mask; web.user_key_up(mut rt, wd_key(ch, mods)) }
@@ -215,6 +221,15 @@ priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: st
     }
     let _ = element_center(mut p, a)?
     if disabled { fail inactive() }
+    // Without the focus the keys would go to whatever has it now. Only the page itself takes them without.
+    let page = tag is "body" | "html"
+    let target = n
+    if action == "value" && !page && !(tag == "input" && kind == "color") {
+        p.host.enter(a.doc)
+        target = web.user_keys_to(mut p.host, n)
+        p.host.enter(p.top)
+        if target.is_none() { fail inactive() }
+    }
     let text = if action == "value" { wd_string(v, "text")? } else { "" }
     follow_focus(mut p, a.doc)
     let h = p.open_heap(a.doc) ?? fail no_window()
@@ -234,7 +249,13 @@ priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: st
         // No key types a color. The standard has its value set as it is.
         c.touched = true
         let _ = try web.HTMLInputElement_set_value(mut p.runtimes[h.ix], n, text)
-    } else { c.touched = true; send_keys(mut p.runtimes[h.ix], text) }
+    } else {
+        c.touched = true
+        // Text inside an editor has no focus of its own.
+        if target != n { web.user_focus(mut p.runtimes[h.ix], target) }
+        if page { web.user_focus_page(mut p.runtimes[h.ix], n) }
+        send_keys(mut p.runtimes[h.ix], text)
+    }
     p.close_heap(h)
     "null"
 }

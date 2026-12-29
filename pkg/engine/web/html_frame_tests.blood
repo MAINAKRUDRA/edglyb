@@ -242,3 +242,44 @@ test "HTML: an answer for a frame that is long gone doesn't find its lists empty
     assert !p.host.loads.contains(900001) && !p.host.loads.contains(900002)
     assert p.evaluate("loads")? == "120"
 }
+
+test "HTML: inserting a blank iframe fires one load before append returns" {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        var log = [], last;
+        for (let src of [null, '', 'about:blank']) {
+            let frame = document.createElement('iframe');
+            if (src !== null) frame.src = src;
+            frame.onload = () => log.push(frame.contentDocument.readyState);
+            document.body.append(frame);
+            log.push('returned');
+            frame.addEventListener('load', () => log.push('late'));
+            last = frame;
+        }
+        log.join()
+        """)? == "\"complete,returned,complete,returned,complete,returned\""
+    let _ = p.evaluate("last.srcdoc='<p>next</p>'; 1")?
+    p.wait(.Function("last.contentDocument.body?.textContent==='next' && log.includes('late')"), 1000)?
+    assert p.evaluate("log.join()")? == "\"complete,returned,complete,returned,complete,returned,complete,late\""
+}
+
+test "HTML: a blank iframe load can remove its owner or navigate it before append returns" {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        var parentBox = document.createElement('div');
+        parentBox.innerHTML = '<iframe></iframe><iframe></iframe>';
+        var [first, second] = parentBox.children, events = [];
+        first.onload = () => { events.push('first'); first.remove() };
+        second.onload = () => {
+            events.push(second.contentDocument.URL);
+            if (second.contentDocument.URL === 'about:blank') second.srcdoc = 'new';
+        };
+        document.body.append(parentBox);
+        events.push('returned');
+        events.join()
+        """)? == "\"first,about:blank,returned\""
+    p.wait(.Function("events.length===4"), 1000)?
+    assert p.evaluate("events[3]")? == "\"about:srcdoc\""
+}

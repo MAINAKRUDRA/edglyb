@@ -147,7 +147,9 @@ priv fn insert_all(mut rt: js.Runtime, parent: base.NodeId, list: [base.NodeId],
 /// "Post-connection steps": loads and scripts. A script may have moved the node since.
 priv fn after_connect(mut rt: js.Runtime, n: base.NodeId) {
     let from = rt.host.view.scripts.items.len()
+    let first = rt.host.documents()
     rt.host.inserted(n)
+    load_blank_frames(mut rt, first)
     queue_images(mut rt)
     run_inserted(mut rt, from)
 }

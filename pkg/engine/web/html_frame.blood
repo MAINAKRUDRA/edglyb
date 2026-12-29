@@ -138,6 +138,31 @@ pub fn Window_frame_element(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
     peer_import(mut rt, ref)?
 }
 
+priv fn complete_blank(mut v: View) {
+    v.phase = .Complete
+    v.scripts.dom_ready = true
+    v.scripts.interactive = true
+    v.scripts.loaded = true
+    v.load_over = true
+    v.blank = true
+}
+
+priv fn load_blank_frames(mut rt: js.Runtime, first: u32) {
+    let end = rt.host.documents()
+    for id in first..end {
+        let v: view View = rt.host.parked[id].view
+        if v.parent != rt.host.at || v.retired || !v.blank || v.asleep || v.scripts.loaded { continue }
+        let owner = v.owner
+        if !rt.host.doc.is_element(owner, base.atom.IFRAME) || !connected(rt.host.doc, owner) { continue }
+        let src: view str = attr_or_empty(rt.host.doc, owner, base.atom.SRC).trim_view()
+        if !src.is_empty() && src != "about:blank" { continue }
+        complete_blank(mut rt.host.parked[id].view)
+        rt.host.view.layout_dirty = true
+        let _ = fire_event(mut rt, node_target(rt.host.doc, owner), "load", false, false, false)
+        load_ended(mut rt.host)
+    }
+}
+
 priv fn retire_frame(mut h: Host, n: base.NodeId) {
     let .Some(child) = h.view.frames.remove(n.ix) else { return }
     will_tell(mut h, child, connected(h.doc, n))

@@ -450,3 +450,14 @@ test "getComputedStyle says transform without the individual transforms, and in 
     assert run(mut rt,"getComputedStyle(d).transform") == "matrix(1, 0, 0, 1, -50, 0)"
     assert run(mut rt,"getComputedStyle(e).transform") == "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.01, 25, 0, 20, 0.8)"
 }
+
+test "CSSOM: app-region is inherited by children and pseudo-elements" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><style>#b::before{content:'x'}</style><div id=a style='app-region:drag'><span id=b>x</span><div style='-webkit-app-region:no-drag'><span id=c>button</span></div></div>")
+    assert run(mut rt, "getComputedStyle(b).appRegion") == "drag"
+    assert run(mut rt, "getComputedStyle(b, '::before').appRegion") == "drag"
+    assert run(mut rt, "getComputedStyle(c).appRegion") == "no-drag"
+    assert run(mut rt, "a.style.appRegion='no-drag'; getComputedStyle(b).appRegion") == "no-drag"
+    assert run(mut rt, "b.style.appRegion='initial'; getComputedStyle(b).appRegion") == "none"
+}

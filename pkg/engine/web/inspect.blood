@@ -329,13 +329,26 @@ pub fn zone_roots(zoneinfo_dir: str) -> Vec<str> {
 }
 
 /// Minimal installations may ship IANA links only in the source index.
-/// Resolve a single link, never a path supplied by a remote client.
+/// One root answers the whole question, the name, its link, then its alternate
+/// names, before the next root is tried: a relocated tree keeps ruling a zone it
+/// spells differently, instead of the standard tree winning by spelling.
 priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
     let roots = zone_roots(p.host.o.zoneinfo_dir)
-    for r in roots { if p.read_file("$r/$name") is .Some(data) { return .Some(data.clone()) } }
-    let index: Option<Vec<u8>> = .None
-    for r in roots { if index is .None { index = p.read_file("$r/tzdata.zi") } }
-    let index = index ?? return .None
+    let spellings = js.zone_spellings(name)
+    for r in roots {
+        if p.read_file("$r/$name") is .Some(data) { return .Some(data.clone()) }
+        if zone_link(mut p, r, name) is .Some(data) { return .Some(data.clone()) }
+        for other in spellings {
+            if p.read_file("$r/$other") is .Some(data) { return .Some(data.clone()) }
+        }
+    }
+    .None
+}
+
+/// Resolve an IANA link through the index of one root, never a path supplied by
+/// a remote client: the target must be the plain name that root itself carries.
+priv fn zone_link(mut p: Page, root: str, name: str) -> Option<Vec<u8>> {
+    let index = p.read_file("$root/tzdata.zi") ?? return .None
     if index.len() > 1048576 { return .None }
     let text = std.text.from_utf8_lossy(index)
     let suffix = " $name"
@@ -344,7 +357,7 @@ priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
             let fields = line.split(" ")
             if fields.len() != 3 || fields[1].contains(".") || fields[1].starts_with("/") { return .None }
             let target = fields[1].clone()
-            for r in roots { if p.read_file("$r/$target") is .Some(data) { return .Some(data.clone()) } }
+            if p.read_file("$root/$target") is .Some(data) { return .Some(data.clone()) }
             return .None
         }
     }
@@ -364,14 +377,7 @@ pub fn Page.set_zone(mut p: Page, name: str) -> bool {
             label = "${if m < 0 { "-" } else { "+" }}${far / 600}${far / 60 % 10}:${far % 60 / 10}${far % 10}"
             zone = js.date.Zone.fixed(label, m)
         } else {
-            let found = zone_file(mut p, name)
-            if found is .None {
-                let roots = zone_roots(p.host.o.zoneinfo_dir)
-                for other in js.zone_spellings(name) {
-                    if found is .None { for r in roots { if found is .None { found = p.read_file("$r/$other") } } }
-                }
-            }
-            let bytes = found ?? return false
+            let bytes = zone_file(mut p, name) ?? return false
             let .Some(z) = js.date.Zone.parse(name, bytes) else { return false }
             zone = z.clone()
         }

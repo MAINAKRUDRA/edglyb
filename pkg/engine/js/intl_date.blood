@@ -174,8 +174,10 @@ priv fn ic_persian(mut p: js.date.Parts, ms: i64) {
 
 // A relocated zoneinfo tree may carry different transitions than the bundled
 // Intl data. For the configured zone use the same parsed rules as Date.
+// Both names resolve first, so a page set through an alternate name matches a
+// formatter that spells the zone differently.
 priv fn ic_page_offset(rt: Runtime, c: IC, t: i64) -> i64 {
-    if ic(c,"_plainWall") != "1" && !rt.host.o.zoneinfo_dir.is_empty() && ic_zone_target(ic(c,"timeZone")) == rt.date_zone.name {
+    if ic(c,"_plainWall") != "1" && !rt.host.o.zoneinfo_dir.is_empty() && ic_zone_target(ic(c,"timeZone")) == ic_zone_target(rt.date_zone.name) {
         return rt.date_zone.offset_at((t.to_f64() / 1000.0).floor().to_i64()).to_i64() / 60
     }
     ic_offset(ic_num(c,"_zone"),t)

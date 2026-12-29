@@ -168,6 +168,13 @@ if (fs.existsSync(zoneSrc)) {
   // London in its zone says 12:00 PM at that moment; a system New_York would say 7:00 AM.
   check('tz: named zone read from a relocated TZDIR before the system tree',
     z.code === 0 && t.includes('12:00') && !t.includes('7:00'), `${t}${z.err}`);
+  // The alternate name reaches the same fixture by spelling resolution, not by
+  // falling back to the system tree: the fixture has no US/Eastern at all.
+  const za = await tzRun(['eval', 'data:text/html,x', '--timezone', 'US/Eastern', '--script',
+    "Intl.DateTimeFormat('en-US', { timeZone: 'US/Eastern', hour: 'numeric', minute: 'numeric' }).format(1768478400000)"]);
+  const ta = za.out.toString();
+  check('tz: an alternate name keeps reading from the relocated TZDIR',
+    za.code === 0 && ta.includes('12:00') && !ta.includes('7:00'), `${ta}${za.err}`);
 } else {
   console.log('skip tz: no /usr/share/zoneinfo/Europe/London to build the fixture from');
 }

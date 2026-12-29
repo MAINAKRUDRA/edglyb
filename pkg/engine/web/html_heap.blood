@@ -132,13 +132,19 @@ priv fn peer_enter(mut rt: js.Runtime, target: u32) -> ReturnTo fails { js.Throw
     let doc = rt.host.at
     let nav_from = rt.host.nav_from
     rt.host.nav_from = doc
+    // A same-page crossing trades Runtime fields, including deadline_ns. Keep the
+    // active caller limit: host.deadline is the outer request limit and can be
+    // later (or zero/unlimited) while recovery is deliberately shorter.
+    let caller_deadline = rt.deadline_ns
     rt.host.html_api.bridge.depth += 1
     let depth = rt.depth
     peer_switch(mut rt, target, pos)
     let own = std.mem.replace(mut rt.depth, depth + CROSSING)
     rt.no_gc += 1
     if fresh { initialize_realm(mut rt) }
-    rt.set_deadline(rt.host.deadline)
+    let host_deadline = rt.host.deadline
+    let deadline = if caller_deadline == 0 { host_deadline } else if host_deadline == 0 { caller_deadline } else { std.num.min(caller_deadline, host_deadline) }
+    rt.set_deadline(deadline)
     ReturnTo { doc, pos, depth: own, nav_from }
 }
 priv fn peer_leave(mut rt: js.Runtime, back: ReturnTo) {
@@ -150,6 +156,21 @@ priv fn peer_leave(mut rt: js.Runtime, back: ReturnTo) {
     peer_switch(mut rt, back.doc, back.pos)
     rt.host.nav_from = back.nav_from
     rt.host.html_api.bridge.depth -= 1
+}
+
+/// Make `event` the `window.event` of the page that `listener` comes from. Returns its document, and what it was there.
+priv fn peer_event(mut rt: js.Runtime, listener: js.Value, event: js.Value) -> Option<(u32, js.Value)> {
+    let .Some(ix) = rt.host.html_api.bridge.wrappers.lookup(peer_key(rt.host.at, listener.ix())) else { return .None }
+    let r = rt.host.html_api.bridge.refs[ix]
+    let doc = if r.ix == 0 { frame_current(rt.host, r.doc) } else { r.doc }
+    if !frame_access(rt.host, rt.host.at, doc) { return .None }
+    let x = peer_export(mut rt, event)
+    let back = peer_enter(mut rt, doc) catch { js.Throw { .. } => return .None }
+    // Its own dispatch keeps it, as it does here.
+    let was = rt.host.events.current
+    rt.host.events.current = peer_import(mut rt, x) catch { js.Throw { .. } => js.UNDEFINED }
+    peer_leave(mut rt, back)
+    .Some((doc, was))
 }
 
 /// Runtime contains native function pointers; Blood's std.mem.swap requires

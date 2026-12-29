@@ -164,6 +164,9 @@ priv fn replace_document(mut c: Cdp, mut p: web.Page, url: str, loader: str) {
     } else if !keep || !p.park_history(old, url) { p.fresh_document(url) }
     c.parkable = c.restoring
     p.top = p.host.at
+    // The top frame survives navigation. A fresh document starts at zero;
+    // a restored document may already have been opened before it was parked.
+    c.frames[0].opens = p.host.view.scripts.opens
     c.frames[0].doc = p.top
     c.window = p.host.window_of(p.top)
     p.host.tools.names.insert(c.window, c.id.clone())
@@ -374,7 +377,12 @@ priv fn sync_phases(mut c: Cdp, mut p: web.Page) {
         if !c.frames[i].seen.commit { continue }
         if f == 0 && stopped { continue }
         // `document.open` starts a finished document again.
-        if opens != c.frames[i].opens { c.frames[i].opens = opens; c.frames[i].seen = Steps { commit: true }; c.start_loading(f) }
+        if opens != c.frames[i].opens {
+            c.frames[i].opens = opens
+            c.frames[i].seen = Steps { commit: true }
+            c.start_loading(f)
+            c.lifecycle(f, "init")
+        }
         if (dom_ready || phase is .Failed) && !c.frames[i].seen.dom {
             c.frames[i].seen.dom = true
             addon_content(mut c,mut p,f)
@@ -495,6 +503,10 @@ priv fn history_to(mut c: Cdp, mut p: web.Page, n: u64) fails { CdpError } {
 priv fn redirect_status(code: u16) -> bool { code is 301 | 302 | 303 | 307 | 308 }
 
 priv fn take_body(mut to: net.Request, from: net.Request) {
+    // A navigation controlled by DevTools rebuilds the request, including
+    // for an embedded frame. Preserve the initiating client's restrictions.
+    to.chain.secure_context = from.chain.secure_context
+    to.chain.form_submission = from.chain.form_submission
     to.body = from.body.clone()
     to.blob_upload = from.blob_upload
     to.disk_parts = from.disk_parts.clone()
@@ -502,6 +514,9 @@ priv fn take_body(mut to: net.Request, from: net.Request) {
 
 priv fn redirect_upload(mut next: net.Request, old: net.Request, status: u16) {
     next.cache = old.cache
+    // A redirect may drop the body without changing who submitted it.
+    next.chain.secure_context = old.chain.secure_context
+    next.chain.form_submission = old.chain.form_submission
     next.chain.dropped_body = old.chain.dropped_body
     if status == 303 && old.method != "HEAD" || ((status == 301 || status == 302) && old.method == "POST") {
         next.chain.dropped_body = next.chain.dropped_body || old.method != "GET"

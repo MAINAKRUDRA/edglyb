@@ -74,6 +74,23 @@ test "number field: another type forgets the typed text, however it is set" {
     check_html(mut rt, "same(()=>{x.type='number'}) && same(()=>x.setAttributeNS('urn:x','type','text'))")?
 }
 
+test "number field: undo and redo leave alone what was typed into another type" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<input id=x value=word>")
+    check_html(mut rt, """
+    var put=s=>document.execCommand('insertText',false,s), undo=()=>document.execCommand('undo'), redo=()=>document.execCommand('redo');
+    var shown=()=>{x.select();return x.value+'|'+getSelection().toString()+'|'+x.validity.badInput};
+    x.focus(); x.select(); put('12'); x.value==='12'
+    """)?
+    check_html(mut rt, "x.type='number'; undo(); shown()==='12|12|false'")?
+    check_html(mut rt, "redo(); shown()==='12|12|false'")?
+    check_html(mut rt, "x.value=''; put('1'); put('e'); x.type='text'; x.value='kept'; undo(); x.value==='kept'")?
+    check_html(mut rt, "x.value='a'; x.select(); put('b'); undo(); x.value==='a'")?
+    check_html(mut rt, "redo(); x.value==='b'")?
+    check_html(mut rt, "x.value='word'; x.select(); put('7'); x.addEventListener('beforeinput',()=>{x.type='number'},{once:true}); undo(); shown()==='7|7|false'")?
+}
+
 test "number field: input events see the value after each edit" {
     let rt = js.Runtime.new()?
     defer rt.close()

@@ -54,7 +54,9 @@ function binaryHash(bin) {
   for(const file of paths) {
     try {
       fs.accessSync(file,fs.constants.X_OK);
-      if(fs.statSync(file).isFile()) return sha(fs.readFileSync(file));
+      if(!fs.statSync(file).isFile()) continue;
+      try { return sha(fs.readFileSync(file)); }
+      catch { return null; }
     } catch { /* An unknown build cannot reuse a prior result. */ }
   }
   return null;
@@ -100,7 +102,6 @@ if(process.argv[1]===new URL(import.meta.url).pathname) {
   // The shared driver controls launch flags (notably LCD rendering).
   const version=[fontHash(),execFileSync(CHROME,['--version'],{encoding:'utf8'}).trim(),
     ...['../lab/cdp.mjs','./chrome.mjs'].map(p=>sha(fs.readFileSync(new URL(p,import.meta.url))))];
-  const binary=opt.refs?null:binaryHash(opt.bin);
   const rows=[], start=performance.now(), browsers=[];
   let made=0;
   const hosts=fs.readdirSync(root+'/pages').filter(id=>(!opt.only||id.includes(opt.only))&&id!==opt.exclude).sort();
@@ -127,9 +128,13 @@ if(process.argv[1]===new URL(import.meta.url).pathname) {
         rows.push({id,key,failure:ref.failure,settled:ref.settled}); return;
       }
       const dir=mkdir(out+'/'+id);
+      const binary=binaryHash(opt.bin);
       let result=opt.reuse&&readJson(dir+'/result.json',null);
       if(!result||!binary||result.binary!==binary||result.key!==key||(result.budget||0)!==budget) {
-        try {result={id,key,budget,binary,...await candidate(opt.bin,dir,entry,refdir,budget)};}
+        try {
+          result={id,key,budget,binary,...await candidate(opt.bin,dir,entry,refdir,budget)};
+          if(binary && binaryHash(opt.bin)!==binary) result.binary=null;
+        }
         catch(e) {result={id,key,failure:String(e)};}
         writeJson(dir+'/result.json',result);
       }

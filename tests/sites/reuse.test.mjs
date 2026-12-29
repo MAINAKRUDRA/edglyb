@@ -36,3 +36,34 @@ test('rebuilding the candidate at the same path invalidates --reuse', {skip:proc
   assert.equal(rebuilt.key, original.key);
   assert.notEqual(rebuilt.binary, original.binary);
 });
+
+test('unreadable first executable and a changed build cannot leave reusable results', {skip:process.platform !== 'linux'}, t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'bb-recheck-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const cli=fileURLToPath(new URL('./compare.mjs',import.meta.url));
+  const stub=path.join(dir,'stub.mjs');
+  fs.writeFileSync(stub,`import { Browser } from '${new URL('../lab/cdp.mjs', import.meta.url)}';
+    Browser.launch=async()=>({close:async()=>{},page:async()=>{throw Error('fixture')}});
+  `);
+  const page=path.join(dir,'sites/pages/sample');
+  fs.mkdirSync(page,{recursive:true});
+  fs.writeFileSync(path.join(page,'index.json'),JSON.stringify({document:true,url:'https://example.org/',resources:[]}));
+  const first=path.join(dir,'one'),second=path.join(dir,'two');
+  fs.mkdirSync(first);fs.mkdirSync(second);
+  const bin=path.join(first,'fixture');
+  const run=()=>{
+    execFileSync(process.execPath,['--import',stub,cli,'--bin','fixture','--out','trial','--reuse'],{
+      env:{...process.env,PATH:first+':'+second+':'+process.env.PATH,BB_LAB:dir,CHROME:'/bin/true'},timeout:15000,stdio:'pipe'});
+    return JSON.parse(fs.readFileSync(path.join(dir,'sites/trial/sample/result.json')));
+  };
+  fs.writeFileSync(bin,'#!/bin/sh\nexit 1\n',{mode:0o111});
+  fs.writeFileSync(path.join(second,'fixture'),'#!/bin/sh\nexit 2\n',{mode:0o755});
+  const hidden=run();
+  fs.chmodSync(bin,0o700);
+  fs.writeFileSync(bin,'#!/bin/sh\nprintf "#!/bin/sh\\nexit 3\\n" > "$0.new"\nchmod 700 "$0.new"\nmv "$0.new" "$0"\nexit 1\n');
+  const changed=run();
+  assert.match(changed.failure,/exit 1/);
+  assert.match(fs.readFileSync(bin,'utf8'),/exit 3/);
+  assert.deepEqual([hidden.binary,changed.binary],[null,null]);
+  assert.match(run().failure,/exit 3/);
+});

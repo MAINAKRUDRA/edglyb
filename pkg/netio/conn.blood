@@ -198,15 +198,17 @@ priv fn Io.conn_ask(mut io: Io, ci: u32, host: str) needs { std.sys.Net, std.sys
                 return
             }
             io.conns[ci.to_u64()].asking = net.own(host)
-            io.dns_ask(host)
+            io.dns_ask(host, ci)
         }
     }
 }
 
-pub fn Io.conn_resolved(mut io: Io, ci: u32, addrs: Vec<std.sys.IpAddr>) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
+pub fn Io.conn_resolved(mut io: Io, ci: u32, addrs: Vec<std.sys.IpAddr>, partial: bool = false) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     let c = ci.to_u64()
-    io.conns[c].resolved_ns = io.now
-    io.conns[c].asking = ""
+    // A proxy target needs the full answer for policy checks and SOCKS.
+    // Only the name we actually dial can use an early family.
+    if partial && io.conns[c].stage != .AskHost { return }
+    if !partial { io.conns[c].asking = "" }
     if io.conns[c].stage == .AskTarget {
         if !io.config.allow_private {
             for a in addrs {
@@ -220,20 +222,25 @@ pub fn Io.conn_resolved(mut io: Io, ci: u32, addrs: Vec<std.sys.IpAddr>) needs {
         io.conn_ask(ci, next)
         return
     }
-    if io.conns[c].stage != .AskHost { return }
+    let dialing = io.conns[c].stage == .Dialing
+    if !dialing && io.conns[c].stage != .AskHost { return }
     if addrs.is_empty() {
         let host = io.dial_host(ci)
         io.conn_fail(ci, if io.conns[c].via == .Direct { .Dns } else { .Proxy }, "no address found for $host")
         return
     }
-    let list = dial_order(addrs)
-    if io.conns[c].via == .Direct && !io.config.allow_private {
-        let open: Vec<std.sys.IpAddr> = []
-        for a in list { if is_public(a) { open.push(a) } }
-        if open.is_empty() { io.conn_fail(ci, .Blocked, "${io.conns[c].host} is on a private network (${addrs[0].text()})"); return }
-        list = move open
+    // Keep live sockets and the next stagger time. If all IPv6 attempts
+    // already failed, resume immediately with the new candidates.
+    let public_only = io.conns[c].via == .Direct && !io.config.allow_private
+    let list = dial_order(addrs, io.conns[c].next_addr, public_only)
+    if !dialing && list.is_empty() {
+        if !partial { io.conn_fail(ci, .Blocked, "${io.conns[c].host} is on a private network (${addrs[0].text()})") }
+        return
     }
     io.conns[c].addrs = move list
+    io.conns[c].next_addr = 0
+    if dialing && io.conns[c].stagger_ns != std.u64.MAX && io.now < io.conns[c].stagger_ns { return }
+    if !dialing { io.conns[c].resolved_ns = io.now }
     io.conns[c].stage = .Dialing
     io.conn_dial(ci)
 }
@@ -265,6 +272,8 @@ priv fn Io.conn_dial(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std
     }
     io.conns[c].stagger_ns = std.u64.MAX
     for i in 0..io.conns[c].dials.len_linear() { if !io.conns[c].dials[i].is_empty_linear() { return } }
+    // No IPv6 route is common. A can still supply a usable address.
+    if !io.conns[c].asking.is_empty() { return }
     let host = io.dial_host(ci)
     let why = io.conns[c].why.clone()
     io.conn_fail(ci, if io.conns[c].via == .Direct { .Connect } else { .Proxy }, "could not connect to $host:$port: $why")
@@ -299,6 +308,7 @@ pub fn Io.conn_event(mut io: Io, ci: u32, attempt: u32, gen: u32, readable: bool
 priv fn Io.conn_connected(mut io: Io, ci: u32, move fd: std.os.Fd, known: bool)
     needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     let c = ci.to_u64()
+    io.conns[c].asking = ""
     io.conns[c].connected_ns = io.now
     let token = conn_token(ci, io.conns[c].gen, MAIN_ATTEMPT)
     let want = std.sys.Interest.of(.Readable)

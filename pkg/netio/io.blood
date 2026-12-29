@@ -50,6 +50,7 @@ priv struct Job {
     issuer: bool = false
     /// Opaque response blocking applies, but the page asked with `fetch`: it gets the answer without its body.
     hollow: bool = false
+    attachment: bool = false
     status: u16 = 0
     decoding: Vec<Decoding> = []
     body: Vec<u8> = []

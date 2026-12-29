@@ -1,6 +1,6 @@
 // The comparison appears only for clean, finished runs, with every browser's wait beside its number.
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -22,6 +22,16 @@ test('sample figures never reach an ordinary build', () => {
   process.env.BENCH_SAMPLE = '1';
   assert.equal(bench(d).sample, true);
 });
+test('formatting sample metadata cannot make it publishable', () => {
+  for (const [build, file] of [[pages, 'pages/meta.json'], [speed, 'speed/totals.json'], [demo, 'demo/raw.jsonl'], [full, 'full/raw.jsonl']]) {
+    const d = build(dir()), f = path.join(d, file);
+    writeFileSync(f, readFileSync(f, 'utf8').replace('"sample":true', '"sample" : true'));
+    assert.equal(bench(d).sample, true);
+    delete process.env.BENCH_SAMPLE;
+    try { assert.throws(() => bench(d), /sample figures/); }
+    finally { process.env.BENCH_SAMPLE = '1'; }
+  }
+});
 test('test pages: medians per engine, then over pages', () => {
   const b = bench(full(dir())), g = b.groups[0];
   assert.equal(b.rivals, 'against headless Chromium.');
@@ -35,6 +45,14 @@ test('quick, contended and incomplete runs are refused', () => {
   assert.throws(() => bench(full(dir(), { steal: 0.02 })), /finished full run/);
   assert.throws(() => bench(full(dir(), { drop: 'shell' })), /incomplete for shell/);
   assert.throws(() => bench(full(dir(), { wait: '' })), /what did the browsers wait for/);
+});
+test('a duplicate or out-of-range round cannot stand in for a missing measurement', () => {
+  for (const index of [0, 3]) {
+    const d = demo(dir(), { row: (r) => r.name === 'shell' && r.kind === 'crawl' && r.round === 2 ? { ...r, round: index } : r });
+    assert.throws(() => bench(d), /crawl is incomplete for shell/);
+    const f = full(dir(), { row: (r) => r.name === 'blood' && r.cell === 'screenshot gen/a' && r.i === 2 ? { ...r, i: index } : r });
+    assert.throws(() => bench(f), /screenshot gen\/a is incomplete for blood/);
+  }
 });
 test('the public demo: Blood Browser and headless Chromium only, and a failure is shown, not dropped', () => {
   const b = bench(demo(dir(), { row: (r) => (r.name === 'shell' && r.kind === 'automation' && r.round === 1 ? { ...r, ok: false, reason: 'client failed' } : r) })), g = b.groups[0];
@@ -81,3 +99,30 @@ test('the page can carry all of it: nothing in it is undefined', () => {
   assert.deepEqual(b.groups.map((g) => g.id), ['demo', 'pages', 'speed', 'full']);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(b)), b);
 });
+
+test('a missing sample cannot be hidden by the other rounds in a median', () => {
+  const missingCpu = full(dir(), { row: (r) => r.cell === 'cold small' && r.name === 'blood' && r.i === 0 ? { ...r, perPageCpuSec: undefined } : r });
+  assert.throws(() => bench(missingCpu), /missing measurement/);
+  const missingTime = demo(dir(), { row: (r) => r.kind === 'crawl' && r.name === 'shell' && r.round === 0 ? { ...r, ms: null } : r });
+  assert.throws(() => bench(missingTime), /missing measurement/);
+});
+
+for (const [fixture, file, select, field] of [
+  [demo, 'demo/raw.jsonl', (r) => r.kind === 'crawl', 'cpuSec'],
+  [demo, 'demo/raw.jsonl', (r) => r.kind === 'automation' && r.count === 100, 'duration'],
+  [pages, 'pages/scripts.jsonl', (r) => r.browser === 'blood-browser', 'cpuPerPage'],
+  [full, 'full/raw.jsonl', (r) => r.cell === 'cold small', 'perPageCpuSec'],
+]) {
+  test(`${file} rejects invalid ${field} before conversion`, () => {
+    const d = fixture(dir()), raw = path.join(d, file);
+    const rows = readFileSync(raw, 'utf8').trim().split('\n');
+    const index = rows.findIndex((line) => select(JSON.parse(line)));
+    const sample = JSON.parse(rows[index]);
+    // Use a literal exponent because JSON.stringify would turn Infinity into null.
+    for (const token of ['null', '"1"', '1e999']) {
+      rows[index] = JSON.stringify({ ...sample, [field]: 'INVALID' }).replace('"INVALID"', token);
+      writeFileSync(raw, rows.join('\n') + '\n');
+      assert.throws(() => bench(d), /missing measurement/, `${field} accepted ${token}`);
+    }
+  });
+}

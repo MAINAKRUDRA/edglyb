@@ -76,11 +76,14 @@ elements. These are browser actions, not desktop input.
 |---|---|
 | `{"click":"#save"}` | Wait for an actionable element and click it. |
 | `{"type":"#name","text":"Ada"}` | Focus the target and type through keyboard events. It does not first clear the field. |
+| `{"fill":"#name","value":"Ada"}` | Replace what a text field, text area or editable element holds: focus it, select everything and type. An empty value clears it. As with `type`, `change` fires when the field loses the focus. A number is put in as a whole, without key events. Other kinds of input, such as dates and sliders, are an error. |
 | `{"press":"Enter"}` | Send a key to the focused control. |
 | `{"select":"#size","value":"m"}` | Choose an enabled option by value, not by label or index. |
+| `{"check":"#agree"}` | Click a checkbox or radio button unless it is checked already. Add `"checked":false` to uncheck a checkbox. A radio button can't be unchecked: check another one in its group. |
 | `{"hover":".menu"}` | Move the pointer to the element. |
 | `{"scroll":{"x":0,"y":400}}` | Wheel by CSS-pixel deltas at the viewport center. Add `"selector":".pane"` inside `scroll` to target a scroller. |
 | `{"wait_for":".done"}` | Wait for a matching element to exist. `wait-for` is also accepted. |
+| `{"wait_function":"window.ready"}` | Wait until a JavaScript expression is truthy, like `--wait-function`, with the same [limits](#pages-that-never-settle). |
 | `{"delay_ms":100}` | Run the event loop for 100 ms. |
 | `{"evaluate":"document.title = 'Updated'"}` | Execute JS in the current page; requires JavaScript enabled. |
 
@@ -149,6 +152,29 @@ CLI: `--wait-until settled`; HTTP JSON: `"wait_until":"settled"`.
   These use [Puppeteer's thresholds](https://pptr.dev/api/puppeteer.puppeteerlifecycleevent),
   not an additional fixed delay after load. Persistent WebSockets do not
   count. Prefer a selector or function when polling never stops.
+
+### When a page returns empty text
+
+A page can finish loading with an empty caption and fill it later. Waiting for
+the element with `--wait-for` succeeds as soon as it exists. Raising
+`--settle-ms` alone does not keep a quiet page open until the text arrives.
+
+Wait for visible text in the element you want, then read it from the same
+page. This example runs offline.
+
+```sh
+PAGE='<main><p id="caption"></p></main><script>setTimeout(() => { document.querySelector("#caption").textContent = "Evening walk" }, 700)</script>'
+blood-browser text --json --html "$PAGE" --selector '#caption' \
+  --wait-function 'document.querySelector("#caption")?.innerText.trim().length > 0'
+```
+
+The result contains `"content":"Evening walk"`. For a URL, replace
+`--html "$PAGE"` with the URL and change both selectors. Checking the
+whole body's text can match a menu or loading message too early. If the
+element starts with a placeholder, test for the expected text or a state
+that marks it ready. Check `content` and `notes` before accepting a result.
+A [soft cutoff](#pages-that-never-settle) can return partial content with
+a successful exit even if the wait never finished.
 
 ## Session boundaries
 

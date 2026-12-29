@@ -150,10 +150,14 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
         refuse_frame(mut h, id, head.url, why)
         return
     }
+    let (kind, charset) = document_mime(head)
+    if object_refused(mut h, head, kind) {
+        refuse_frame(mut h, id, head.url, "Failed to load '${head.url}' as a plugin: the server answered ${head.status.to_u32()}.")
+        return
+    }
     csp_document(mut h, head)
     key_cluster(mut h, head)
     if h.at == 0 { h.clock.mark("first byte") }
-    let (kind, charset) = document_mime(head)
     let changed: view str = header(head, "last-modified")
     let stamp = if changed == "" { 0.0 } else { js.date.parse(changed) }
     h.doc.modified = if stamp.is_finite() { stamp } else { 0.0 }
@@ -172,6 +176,10 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
                 h.view.referer_policy = move rule
             }
         }
+    }
+    // The header asks for the same as `<meta http-equiv=refresh>`, and comes before one.
+    if !attached && parse_refresh(header(head, "refresh")) is .Some(r) {
+        declare_refresh(mut h, r)
     }
     h.view.head = .Some(move head)
     if attached {
@@ -212,7 +220,7 @@ priv fn take_type(mut h: Host, kind: str, charset: str) {
 }
 
 priv fn on_data(mut h: Host, bytes: [u8]) {
-    if h.view.phase is .Failed { return }
+    if h.view.phase is .Failed || h.view.barred { return }
     if h.view.sniffing {
         h.view.body.push_bytes(bytes)
         if h.view.body.len() < 1445 { return }
@@ -258,6 +266,7 @@ priv fn sheet_came(mut h: Host, ix: u32, head: Option<net.Head>, kind: str, stat
     if h.o.scripts && h.view.sheets[ix].depth == 0 && !h.view.sheets[ix].dead {
         h.view.scripts.resources.push((h.view.sheets[ix].owner, h.view.sheets[ix].state is .Done))
     }
+    import_ended(mut h, ix)
     load_ended(mut h)
 }
 
@@ -268,6 +277,7 @@ priv fn sheet_lost(mut h: Host, ix: u32, message: str) {
     if h.o.scripts && h.view.sheets[ix].depth == 0 && !h.view.sheets[ix].dead {
         h.view.scripts.resources.push((h.view.sheets[ix].owner, h.view.sheets[ix].state is .Done))
     }
+    import_ended(mut h, ix)
     load_ended(mut h)
 }
 
@@ -279,7 +289,7 @@ priv fn on_done(mut h: Host, move p: Pending, move bytes: Vec<u8>) {
             if h.view.phase is .Failed { return }
             if bytes.len() > 0 { on_data(mut h, bytes) }
             if h.view.sniffing { sniffed(mut h) }
-            if h.view.phase is .Failed { return }
+            if h.view.phase is .Failed || h.view.barred { return }
             match h.view.shape {
                 .Html => end_input(mut h)
                 _ => build_document(mut h)
@@ -381,6 +391,8 @@ priv fn on_failed(mut h: Host, move p: Pending, kind: net.ErrorKind, message: st
 priv fn fail_document(mut h: Host, kind: LoadFail, message: str) {
     h.view.parser.clear()
     if h.view.parent != NO_SLOT && !h.view.retired {
+        // Objects and embeds report failed loads, including an unsupported sniffed type.
+        if object_owner(h).is_some() { h.view.barred = true }
         h.view.opaque_origin = true
         h.doc.base_url = ""
         h.set_content("", "chrome-error://chromewebdata/")
@@ -407,9 +419,18 @@ priv fn document_parsed(mut h: Host) {
     maybe_complete(mut h)
 }
 
+/// The delay counts from the end of the load, as in Chrome: nothing of the page is cut off.
+priv fn declare_refresh(mut h: Host, r: Refresh) {
+    let .Some(u) = h.resolve(r.url) else { return }
+    if h.view.phase is .Complete { h.view.refresh = .Some((r.seconds, u.clone())) } else { h.view.declared = .Some((r.seconds, u.clone())) }
+    h.view.arrival = .Replace
+}
+
 priv fn maybe_complete(mut h: Host) {
     if !(h.view.phase is .Interactive) || !h.view.scripts.dom_ready || h.view.pending > 0 { return }
     h.view.phase = .Complete
+    let declared = std.mem.take(mut h.view.declared)
+    if h.view.refresh.is_none() { h.view.refresh = move declared }
     h.platform.realm.timing.complete = elapsed_ms(h)
     if !h.o.scripts { reload_scroll(mut h) }
     // With scripts the child window and frame element receive load before
@@ -589,6 +610,7 @@ pub fn Window_stop(mut rt: js.Runtime) {
 
 priv fn stop_document(mut h: Host) {
     h.view.refresh = .None
+    h.view.declared = .None
     if h.view.phase is .Complete | .Failed | .Empty { return }
     let doc = h.at
     let ids: Vec<u64> = []

@@ -60,33 +60,89 @@ priv fn word_in_fold(s: str, word: str) -> bool {
 
 priv fn nth_ok(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId, depth: u32, mut budget: Work) -> bool {
     let k = t.k
-    let type_only = k is kw.FIRST_OF_TYPE | kw.LAST_OF_TYPE | kw.ONLY_OF_TYPE | kw.NTH_OF_TYPE | kw.NTH_LAST_OF_TYPE
+    let typed = k is kw.FIRST_OF_TYPE | kw.LAST_OF_TYPE | kw.ONLY_OF_TYPE | kw.NTH_OF_TYPE | kw.NTH_LAST_OF_TYPE
     let reverse = k is kw.LAST_CHILD | kw.LAST_OF_TYPE | kw.NTH_LAST_CHILD | kw.NTH_LAST_OF_TYPE
-    let only = k is kw.ONLY_OF_TYPE | kw.ONLY_CHILD
-    let count: i64 = 1
     let steps: u32 = 0
     if !t.sub.items.is_empty() && !any_sel(d, n, t.sub, scope, depth, mut budget) { return false }
-    for pass in 0..2 {
-        if pass == 1 && !only { break }
-        let back = reverse || pass == 1
-        let j = n
-        loop {
-            j = if back { d.at(j).next } else { d.at(j).prev }
-            if j.is_none() { break }
-            // Far cheaper than a match, but there can be one for each pair of siblings.
-            steps += 1
-            if steps & 3 == 0 {
-                if budget.left == 0 { return false }
-                budget.left -= 1
-            }
-            let el = d.at(j)
-            if !(el.kind is .Element) || (type_only && (el.name != d.at(n).name || el.ns != d.at(n).ns)) { continue }
-            if !t.sub.items.is_empty() && !any_sel(d, j, t.sub, scope, depth, mut budget) { continue }
-            if t.a == 0 && count >= t.b { return false }
-            count += 1
-        }
+    if k is kw.ONLY_OF_TYPE | kw.ONLY_CHILD {
+        return beside(d, n, t, scope, depth, mut budget, typed, false, 1, std.u32.MAX, Past {}, mut steps) == 0 &&
+            beside(d, n, t, scope, depth, mut budget, typed, true, 1, std.u32.MAX, Past {}, mut steps) == 0
     }
-    nth_index(t, count)
+    let stop = if t.a == 0 { t.b } else { std.i64.MAX }
+    // In most lists a look around is enough.
+    let near = beside(d, n, t, scope, depth, mut budget, typed, reverse, stop, LONG, Past {}, mut steps)
+    if near >= 0 { return nth_index(t, near + 1) }
+    if steps < LONG { return false }
+    let key = ListSpot { list:d.at(n).parent }
+    if typed { key.what = d.at(n).name.ix.to_u64(); key.ns = d.at(n).ns; key.at = 1 }
+    else if !t.sub.items.is_empty() {
+        if t.uid == 0 {
+            let all = beside(d, n, t, scope, depth, mut budget, typed, reverse, stop, std.u32.MAX, Past {}, mut steps)
+            return all >= 0 && nth_index(t, all + 1)
+        }
+        key.what = t.uid
+        key.at = depth * 16384
+        key.scope = scope
+    }
+    let past = recall(budget, key)
+    let before: i64 = past.count - 1
+    if n != past.upto {
+        before = beside(d, n, t, scope, depth, mut budget, typed, false, std.i64.MAX, std.u32.MAX, past, mut steps)
+        if before < 0 { return false }
+    }
+    // The place from the end follows from the size of the list. Only the first to ask walks to the end.
+    let total = past.total
+    if reverse && total == 0 {
+        let after = beside(d, n, t, scope, depth, mut budget, typed, true, std.i64.MAX, std.u32.MAX, Past {}, mut steps)
+        if after < 0 { return false }
+        total = before + 1 + after
+    }
+    if before >= past.count || total != past.total { remember(mut budget, key, Past { upto:n, count:before + 1, total }) }
+    nth_index(t, if reverse { total - before } else { before + 1 })
+}
+/// How many siblings before `n`, or after it, count for `t`. -1 as soon as there are `stop`, when `steps` gets to
+/// `most` with siblings left, or without work left.
+priv fn beside(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId, depth: u32, mut budget: Work, typed: bool, after: bool, stop: i64, most: u32, past: Past, mut steps: u32) -> i64 {
+    let count: i64 = 0
+    let j = n
+    loop {
+        j = if after { d.at(j).next } else { d.at(j).prev }
+        if j.is_none() { return count }
+        if !after && j == past.upto { return count + past.count }
+        if steps >= most { return -1 }
+        // Far cheaper than a match, but there can be one for each pair of siblings.
+        steps += 1
+        if steps & 3 == 0 {
+            if budget.left == 0 { return -1 }
+            budget.left -= 1
+        }
+        let el = d.at(j)
+        if !(el.kind is .Element) || (typed && (el.name != d.at(n).name || el.ns != d.at(n).ns)) { continue }
+        if !t.sub.items.is_empty() && !any_sel(d, j, t.sub, scope, depth, mut budget) { continue }
+        count += 1
+        if count >= stop { return -1 }
+    }
+}
+/// Whether a sibling before `n` matches `s` up to the compound in front of the `~` at `ix`.
+priv fn follows(d: dom.Document, n: base.NodeId, s: Selector, ix: u64, scope: base.NodeId, depth: u32, mut budget: Work) -> bool {
+    let key = ListSpot { what:s.uid, at:(depth * 128 + ix.to_u32()) * 128 + s.parts.len().to_u32(), list:d.at(n).parent, scope }
+    let past = recall(budget, key)
+    let first = d.at(n).prev
+    let j = first
+    let steps: u32 = 0
+    let found = false
+    let met = false
+    while j.is_some() && budget.left > 0 {
+        if j == past.upto { met = true; found = past.count != 0; break }
+        steps += 1
+        if d.at(j).kind is .Element && right(d, j, s, ix - 1, scope, depth + 1, mut budget) { found = true; break }
+        j = d.at(j).prev
+    }
+    // An older answer moves along, so that the way to it stays short.
+    if steps >= LONG || (steps != 0 && (met || found && past.upto.is_some())) {
+        remember(mut budget, key, Past { upto:first, count:if found { 1 } else { 0 } })
+    }
+    found
 }
 priv fn nth_index(t: TestSel, count: i64) -> bool {
     let delta = count - t.b
@@ -98,6 +154,44 @@ priv struct Work {
     /// The tree that `has` is about, or none to keep nothing. It holds while the document stands still.
     tree:base.NodeId = base.NO_NODE
     has:Map<u64,Answers> = Map.new()
+    /// What was found out about long lists of siblings, so that the next one in the list needn't walk back
+    /// to the start. It holds as long as `has`: a `Work` never outlives a change of the document.
+    past:Map<ListSpot,Past> = Map.new()
+}
+/// A question about the siblings in one list.
+@derive(Copy, Eq, Hash)
+priv struct ListSpot {
+    /// The selector asked about (`uid`), the name for `of-type`, or 0 for every element.
+    what:u64 = 0
+    /// Where in the selector, and how deep. Tells the kinds of question apart, too.
+    at:u32 = 0
+    ns:dom.Ns = .None
+    list:base.NodeId
+    scope:base.NodeId = base.NO_NODE
+}
+/// The answer for the siblings up to `upto`, itself included.
+@derive(Copy)
+priv struct Past {
+    upto:base.NodeId = base.NO_NODE
+    /// How many count. For `~` 1 if there is any.
+    count:i64 = 0
+    /// How many count in the whole list, once somebody had to know. 0 before.
+    total:i64 = 0
+}
+/// Shorter walks than this aren't worth remembering.
+const LONG: u32 = 16
+const MOST_PAST: u64 = 4096
+
+priv fn recall(budget: Work, key: ListSpot) -> Past {
+    if budget.past.is_empty() { return Past {} }
+    if budget.past.get_view(key) is .Some(p) { return Past { upto:p.upto, count:p.count, total:p.total } }
+    Past {}
+}
+priv fn remember(mut budget: Work, key: ListSpot, past: Past) {
+    // Running out of work looks like no match, so what came of that isn't an answer.
+    if budget.left == 0 { return }
+    if budget.past.len() >= MOST_PAST { budget.past.clear() }
+    budget.past.insert(key, past)
 }
 /// Where one argument of `:has()` is true. Made when looking below every asker has cost as much as
 /// looking through the tree once.
@@ -318,6 +412,7 @@ priv fn right_at(d: dom.Document, n: base.NodeId, s: Selector, ix: u64, scope: b
         } else if !test_ok(d, n, t, scope, depth + 1, mut budget) { return false }
     }
     if ix == 0 { return true }
+    if c.comb == '~' && s.uid != 0 { return follows(d, n, s, ix, scope, depth, mut budget) }
     let j = n
     while budget.left > 0 {
         j = if c.comb is '+' | '~' { d.at(j).prev } else { d.at(j).parent }
@@ -342,7 +437,7 @@ priv fn any_sel(d: dom.Document, n: base.NodeId, list: SelectorList, scope: base
     false
 }
 /// Compounds that may be tried for one selector on one element, and for all of them in one pass over the
-/// tree. A sheet that needs more, like a hundred `a ~ b` in a list of thousands, loses its far matches:
+/// tree. A sheet that needs more, in spite of what `past` remembers, loses its far matches:
 /// each still gets `LEAST`, enough for any chain of ancestors the parser makes. With thousands of such rules on
 /// thousands of elements that is no bound either, so when `EXTRA` is gone too there is only `BARE`.
 const EACH: u32 = 200_000

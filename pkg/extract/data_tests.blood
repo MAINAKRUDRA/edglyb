@@ -12,6 +12,12 @@ test "selector fields are scoped to each match, with captures and replacements" 
     assert select(d, spec) == "{\"rows\":[{\"id\":1,\"label\":\"Buy\",\"url\":\"https://example.org/b\",\"price\":23},{\"id\":2,\"label\":null,\"url\":null,\"price\":40}],\"prices\":[\"23\",\"40\"],\"missing\":null}"
 }
 
+test "repeated fields query each scope with their own first or all setting" {
+    let d = page("<section><b>one</b><b>two</b></section><section><div><b>deep</b></div></section><section><b>three</b></section>")
+    let spec = r#"{"rows":{"selector":"section","all":true,"fields":{"first":":scope > b","each":{"selector":":scope > b","all":true},"bad":{"selector":"[","all":true}}}}"#
+    assert select(d, spec) == r#"{"rows":[{"first":"one","each":["one","two"],"bad":null},{"first":null,"each":[],"bad":null},{"first":"three","each":["three"],"bad":null}]}"#
+}
+
 test "text fields keep their own visibility and styles across nested rows" {
     let d = page(r#"<article><b class=up>one</b><i>2</i></article>
         <article class=sr-only><b>skip</b><i>3</i></article>

@@ -36,7 +36,7 @@ function check(platform, arch, want, file = launcher) {
 for (const args of cases) check(...args);
 
 // A direct invocation can find the package even when its executable is missing or lost its mode.
-if (process.platform !== 'win32' && typeof process.execve === 'function') {
+{
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blood-browser-launcher-'));
   try {
     const file = path.join(dir, 'launcher.cjs');
@@ -44,13 +44,15 @@ if (process.platform !== 'win32' && typeof process.execve === 'function') {
     fs.mkdirSync(path.join(pkg, 'bin'), { recursive: true });
     fs.copyFileSync(launcher, file);
     for (const dest of [dir, pkg]) fs.writeFileSync(path.join(dest, 'package.json'), '{"version":"1.0.0"}');
-    check('darwin', 'arm64', /^blood-browser: .* is missing\. Reinstall /, file);
-    fs.writeFileSync(path.join(pkg, 'bin', 'blood-browser'), '', { mode: 0o644 });
-    check('darwin', 'arm64', /^blood-browser: .* is not executable\./, file);
+    if (process.platform !== 'win32' && typeof process.execve === 'function') {
+      check('darwin', 'arm64', /^blood-browser: .* is missing\. Reinstall /, file);
+      fs.writeFileSync(path.join(pkg, 'bin', 'blood-browser'), '', { mode: 0o644 });
+      check('darwin', 'arm64', /^blood-browser: .* is not executable\./, file);
+    }
     fs.writeFileSync(path.join(pkg, 'package.json'), 'null');
-    check('darwin', 'arm64', /^blood-browser: .*package.json.*Reinstall /, file);
+    check('darwin', 'arm64', /^blood-browser: @context-dot-dev\/blood-browser-darwin-arm64\/package\.json (?:is invalid|has no version)\. Reinstall @context-dot-dev\/blood-browser\.$/, file);
     fs.writeFileSync(path.join(pkg, 'package.json'), '{"version":');
-    check('darwin', 'arm64', /^blood-browser: .*Reinstall /, file);
+    check('darwin', 'arm64', /^blood-browser: @context-dot-dev\/blood-browser-darwin-arm64\/package\.json (?:is invalid|could not be read)\. Reinstall @context-dot-dev\/blood-browser\.$/, file);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

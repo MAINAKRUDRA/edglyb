@@ -42,6 +42,13 @@ try:
     assert time.monotonic()-start<2
     send('ping',6)
     assert read()=={'jsonrpc':'2.0','id':6,'result':{}}
+    # Too long for one request: an error with its id, first or last in the line, and the server goes on.
+    big={'name':'evaluate','arguments':{'expression':'"id":3 }]'+'x'*2200000,'id':4}}
+    for long in [dict(jsonrpc='2.0',id=11,method='tools/call',params=big),dict(method='tools/call',params=big,jsonrpc='2.0',id='z')]:
+        p.stdin.write(json.dumps(long).encode()+b'\n')
+        r=read()
+        assert r['id']==long['id'] and r['error']['code']==-32600 and '2 MiB' in r['error']['message'],r
+    assert '88' in call(12,'evaluate',expression='survives')['result']['content'][0]['text']
     p.stdin.close()
     assert p.wait(timeout=4)==0
     assert not p.stdout.read()

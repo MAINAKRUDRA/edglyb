@@ -22,6 +22,8 @@ priv struct Peer {
     sent: u64 = 0
     writable: bool = false
     parts: WsParts
+    /// A line of the MCP pipe that is too long, while the rest of it is skipped.
+    long: Option<Outline> = .None
     /// The session of messages without a `sessionId`.
     root: u32 = 0
     /// Close once everything is written.

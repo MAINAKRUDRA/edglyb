@@ -35,6 +35,8 @@ All notable changes to Blood Browser are documented in this file.
 
 - The `fill` tool sets date, time, month, week, range and color inputs, and fails
   without touching the field when a control can't hold the value.
+- Focused elements that match `:focus-visible` get Chrome's default outline, which
+  page styles can still replace or remove.
 
 The repository's earlier history does not provide a maintained changelog. See
 [GitHub releases](https://github.com/context-dot-dev/blood-browser/releases)

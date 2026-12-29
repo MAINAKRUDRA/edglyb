@@ -83,7 +83,7 @@ priv fn same_making(s:css.Styles,old:u32,now:u32) -> bool {
         a.content_visibility_hidden == z.content_visibility_hidden && a.appearance_none == z.appearance_none &&
         a.unicode_bidi == z.unicode_bidi && a.column_count == z.column_count && a.column_width == z.column_width &&
         (a.align_content is .Normal | .Auto) == (z.align_content is .Normal | .Auto) && stacks(a) == stacks(z) &&
-        !(a.line_clamp > 0 && a.display is .Flex | .InlineFlex) && s.same_fields(old,now,[css.prop.SCROLLBAR_GUTTER,css.prop.SCROLLBAR_WIDTH])
+        !(a.line_clamp > 0 && a.display is .Flex | .InlineFlex) && s.same_fields(old,now,[css.prop.SCROLLBAR_GUTTER,css.prop.SCROLLBAR_WIDTH,css.prop.FIELD_SIZING])
 }
 
 /// The system's buttons aren't as high as those that the page gives a border or a background.
@@ -173,8 +173,9 @@ pub fn Tree.try_restyle(mut t:Tree,d:dom.Document,s:css.Styles,mut db:fonts.Font
     let known = c.ls.len()
     let now:Vec<u32> = Vec.with_capacity(c.w.len())
     let dirty:Vec<(u32,LStyle)> = []
-    let ok = true
-    if !plan.homes.is_empty() {
+    let ok = refit(mut c,d,s,mut db,o)
+    if !ok { c.unsure = true; c.why = "field contents" }
+    if ok && !plan.homes.is_empty() {
         ok = splice(mut c,mut plan,d,s,mut db,replaced,o,mut dirty)
         if !ok { c.unsure = true; c.why = "new boxes" }
         c.shared.made = []
@@ -282,6 +283,7 @@ priv fn refusal(t:Tree,d:dom.Document,s:css.Styles,mut db:fonts.FontDb,replaced:
     let not = joined(t,k,d,o)
     let apart = not.is_empty()
     for x in touched {
+        if x.at.ix < t.of_node.len() && t.of_node[x.at.ix] != NONE && is_fitted(k.solved.w[t.of_node[x.at.ix]]) { return "field contents" }
         if boxless(t,d,s,k.shared.style_ids,x) { continue }
         if !apart || !remake(mut plan,t,k,d,x.node,if x.node == x.at { d.at(x.at).parent } else { x.at }) { return if apart { "document, no home" } else { "document, $not" } }
     }
@@ -304,6 +306,7 @@ priv fn refusal(t:Tree,d:dom.Document,s:css.Styles,mut db:fonts.FontDb,replaced:
             let field = t.boxes[t.of_node[i]].kind is .Replaced
             // What stands in for a missing image depends on which sizes are set.
             let missing = field && d.is_element(n,base.atom.IMG) && !replaced.contains(n.ix)
+            if field && is_fitted(k.solved.w[t.of_node[i]]) && d.is_connected(n) { return "field contents" }
             if old < s.pool.len() && now < s.pool.len() && same_making(s,old,now) && !missing &&
                 !(field && (dim_pct(s.pool[old].height) != dim_pct(s.pool[now].height) || reframed(s,old,now))) &&
                 !(t.boxes[t.of_node[i]].kind is .Inline && (tight(s.pool[old],3) != tight(s.pool[now],3) || tight(s.pool[old],1) != tight(s.pool[now],1))) || !d.is_connected(n) { continue }

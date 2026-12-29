@@ -1016,6 +1016,12 @@ priv fn label_width(mut c:Ctx,mut p:Prep,s:css.Styles,mut db:fonts.FontDb,tx:u32
 /// The width of a label and the height of a `normal` line with it: as in other text, a font that stands in for
 /// letters that the first one hasn't got makes the line as high as it needs, so a button in Japanese is higher.
 priv fn label_size(mut c:Ctx,mut p:Prep,s:css.Styles,mut db:fonts.FontDb,tx:u32,label:str) -> (f32,f32) {
+    let none:Vec<f32> = []
+    label_advances(mut c,mut p,s,mut db,tx,label,mut none,false)
+}
+
+/// `label_size`, and with `each` what every cluster adds at its first byte in `adv`.
+priv fn label_advances(mut c:Ctx,mut p:Prep,s:css.Styles,mut db:fonts.FontDb,tx:u32,label:str,mut adv:Vec<f32>,each:bool) -> (f32,f32) {
     let width:f32 = 0.0
     let strut = fallback_strut(db.metrics(c.ts[tx].face,c.ts[tx].size))
     let at:u64 = 0
@@ -1036,7 +1042,14 @@ priv fn label_size(mut c:Ctx,mut p:Prep,s:css.Styles,mut db:fonts.FontDb,tx:u32,
         }
         let part:view str = label[start..at]
         let size = run_size(c,s,mut db,tx,face)
-        width += db.shape(part,face,options(text_at(c,s,tx),size,c.ts[tx].rtl)).width
+        let run = db.shape(part,face,options(text_at(c,s,tx),size,c.ts[tx].rtl))
+        width += run.width
+        if each {
+            for g in run.glyphs {
+                let k = start + g.cluster.to_u64()
+                if k < adv.len() { adv[k] += g.advance }
+            }
+        }
         if face != c.ts[tx].face {
             let more = fallback_strut(db.metrics(face,size))
             strut = (fmax(strut.0,more.0),fmax(strut.1,more.1))
@@ -1081,4 +1094,19 @@ priv fn preflight_label(mut db: fonts.FontDb, t: css.TextStyle, value: str) {
             break
         }
     }
+}
+
+/// Measure the fitted controls of a continued solve again: their text and styles are those of the last one.
+/// False if one comes out otherwise.
+priv fn refit(mut c: Ctx, doc: dom.Document, s: css.Styles, mut db: fonts.FontDb, o: Options) -> bool {
+    let p = Prep.new()
+    for b in 0..c.w.len().to_u32() {
+        if !is_fitted(c.w[b]) { continue }
+        if c.fields.is_empty() && !o.values.is_empty() { c.values = o.values.clone() }
+        let was = c.w[b].nat
+        c.ready_with(mut p, s, mut db, c.ls[c.w[b].ls].text)
+        measure_control(mut c, mut p, doc, s, mut db, b)
+        if c.w[b].nat != was || !c.fields.contains(b) { return false }
+    }
+    true
 }

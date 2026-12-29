@@ -97,6 +97,7 @@ priv fn bury(mut c:Ctx,b:u32) {
     let _ = c.wide_tables.remove(b)
     let _ = c.placed_heights.remove(b)
     let _ = c.subgrid.remove(b)
+    if !c.fields.is_empty() { let _ = c.fields.remove(b) }
     c.w[b] = Work { ls:c.w[b].ls }
     if b < c.leaves.index.len() { c.leaves.index[b] = NONE }
     c.dead += 1

@@ -298,6 +298,19 @@ priv fn layout_options(h:Host) -> layout.Options {
             }
         }
     }
+    // Only fields that take the size of their contents need what was typed into them.
+    for key in h.html_api.fields.keys_view() {
+        if key >> 32 != h.at { continue }
+        let n = base.NodeId { ix:key.to_u32() }
+        if n.ix >= h.view.styles.of_node.len() || !layout.fits_content(h.view.styles,h.view.styles.of_node[n.ix]) { continue }
+        let .Some(ix) = h.html_api.fields.lookup(key) else { continue }
+        if !h.html_api.data[ix].dirty { continue }
+        if h.doc.is_element(n,base.atom.TEXTAREA) { opts.values.insert(n.ix,h.html_api.data[ix].value.clone()) }
+        else if h.doc.is_element(n,base.atom.INPUT) {
+            let kind = input_type(h.doc,n)
+            if !input_default_mode(kind) && kind != "file" { opts.values.insert(n.ix,input_clean(h.doc,n,kind,h.html_api.data[ix].value)) }
+        }
+    }
     opts
 }
 

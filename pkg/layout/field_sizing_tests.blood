@@ -1,0 +1,187 @@
+namespace layout
+
+priv const PLAIN_FIELD: str = "font:16px/20px Arial;padding:0;border:0;margin:0;"
+
+/// A control with `value` and `style` in a container styled by `around`, and below it the same text on one line.
+priv fn fitted_with(tag: str, value: str, style: str, around: str, attr: base.Atom, given: str) -> (base.Rect, base.Rect) {
+    let d = dom.Document.new()
+    let root = d.create_element("html")
+    d.append(d.root, root)
+    let holder = d.create_element("div")
+    d.append(root, holder)
+    d.set_attr(holder, base.atom.STYLE, around)
+    let n = d.create_element(tag)
+    d.append(holder, n)
+    if tag == "textarea" { d.append(n, d.create_text(value)) } else { d.set_attr(n, base.atom.VALUE, value) }
+    d.set_attr(n, base.atom.STYLE, "${PLAIN_FIELD}field-sizing:content;$style")
+    if !given.is_empty() { d.set_attr(n, attr, given) }
+    let other = d.create_element("div")
+    d.append(root, other)
+    let like = add_label(mut d, other, "span", value)
+    d.set_attr(like, base.atom.STYLE, "${PLAIN_FIELD}display:inline-block;white-space:pre")
+    let e = css.Engine.new(css.Media {})
+    let st = e.style_all(mut d)
+    let db = fonts.FontDb.new()
+    let t = run(d, st, mut db, Map.new(), Options { viewport: base.Size { w: 600.0, h: 400.0 } })
+    (rect(t, n.ix), rect(t, like.ix))
+}
+
+priv fn fitted(tag: str, value: str, style: str, around: str = "") -> (base.Rect, base.Rect) { fitted_with(tag, value, style, around, base.atom.TYPE, "") }
+
+priv fn fits(a: f32, b: f32) -> bool { (a - b).abs() < 0.05 }
+
+test "fields with field-sizing: content are as wide as their text" {
+    for tag in ["input", "textarea"] {
+        let (f, like) = fitted(tag, "hello world", "")
+        assert fits(f.w, like.w) && f.h == 20.0
+        let (block, _) = fitted(tag, "hello world", "display:block")
+        assert fits(block.w, like.w) && block.h == 20.0
+        let (spaced, wide) = fitted(tag, "hello   ", "")
+        assert fits(spaced.w, wide.w) && spaced.w > fitted(tag, "hello", "").0.w
+        let (empty, _) = fitted(tag, "", "")
+        assert empty.w == 1.0 && empty.h == 20.0
+        let (indented, _) = fitted(tag, "hello world", "text-indent:10px")
+        assert fits(indented.w, like.w + 10.0)
+        let (framed, _) = fitted(tag, "hello world", "padding:3px;border:2px solid")
+        assert fits(framed.w, like.w + 10.0) && framed.h == 30.0
+    }
+    let (f, like) = fitted_with("textarea", "a\nhello\n", "", "", base.atom.ROWS, "9")
+    assert fits(f.w, like.w) && f.h == 60.0
+    let (g, same) = fitted_with("input", "abc", "", "", base.atom.SIZE, "50")
+    assert fits(g.w, same.w)
+}
+
+test "field-sizing: an empty field takes the size of its placeholder" {
+    for tag in ["input", "textarea"] {
+        let like = fitted(tag, "your name", "").1
+        assert fits(fitted_with(tag, "", "", "", base.atom.PLACEHOLDER, "your name").0.w, like.w)
+        let (f, own) = fitted_with(tag, "x", "", "", base.atom.PLACEHOLDER, "your name")
+        assert fits(f.w, own.w)
+    }
+    assert fitted_with("textarea", "", "", "", base.atom.PLACEHOLDER, "one\ntwo").0.h == 40.0
+    // Line breaks leave the placeholder of a single line.
+    assert fits(fitted_with("input", "", "", "", base.atom.PLACEHOLDER, "one\ntwo").0.w, fitted("input", "onetwo", "").1.w)
+}
+
+test "field-sizing: sizes and limits of the page still hold" {
+    for tag in ["input", "textarea"] {
+        let (f, _) = fitted(tag, "hello", "width:100px;height:50px")
+        assert f.w == 100.0 && f.h == 50.0
+        let (g, _) = fitted(tag, "hello", "min-width:120px;min-height:70px")
+        assert g.w == 120.0 && g.h == 70.0
+        let (h, _) = fitted(tag, "hello world again", "max-width:30px;max-height:10px")
+        assert h.w == 30.0 && h.h == 10.0
+        let (k, _) = fitted(tag, "hello", "box-sizing:border-box;padding:5px;width:100px")
+        assert k.w == 100.0 && k.h == 30.0
+        let (m, like) = fitted(tag, "hello", "height:44px")
+        assert fits(m.w, like.w) && m.h == 44.0
+        let (z, _) = fitted(tag, "hello", "contain:size;contain-intrinsic-size:30px 40px")
+        assert z.w == 30.0 && z.h == 40.0
+    }
+}
+
+test "field-sizing: a textarea wraps where there is no room" {
+    let word = fitted("textarea", "hello", "").1.w
+    let all = fitted("textarea", "hello hello hello", "").1.w
+    let room = (word + 5.0).ceil()
+    let (f, _) = fitted("textarea", "hello hello hello", "width:min-content")
+    assert fits(f.w, word) && f.h == 60.0
+    assert fitted("textarea", "hello hello hello", "max-width:${room}px").0.h == 60.0
+    for style in ["", "display:block", "float:left", "position:absolute"] {
+        let (h, _) = fitted("textarea", "hello hello hello", style, "position:relative;width:${room}px")
+        assert fits(h.w, room) && h.h == 60.0
+    }
+    for around in ["display:flex", "display:flex;flex-direction:column", "display:grid"] {
+        let (h, _) = fitted("textarea", "hello hello hello", "", "$around;width:${room}px")
+        assert fits(h.w, room) && h.h == 60.0
+    }
+    assert fits(fitted("textarea", "hello hello hello", "", "width:min-content").0.w, word)
+    assert fits(fitted("textarea", "hello hello hello", "width:100%", "width:min-content").0.w, word)
+    // A word isn't broken unless the width is given.
+    let (long, _) = fitted("textarea", "hello", "", "width:5px")
+    assert fits(long.w, word) && long.h == 20.0
+    assert fitted("textarea", "hello", "width:5px").0.h == 100.0
+    assert fitted("textarea", "hello", "width:5px;overflow-wrap:normal").0.h == 20.0
+    assert fitted_with("textarea", "hello hello", "width:5px", "", base.atom.WRAP, "off").0.h == 20.0
+    assert fitted("textarea", "hello hello", "width:5px;white-space:pre").0.h == 20.0
+    // A single line stays one.
+    let (line, _) = fitted("input", "hello hello hello", "", "width:20px")
+    assert fits(line.w, all) && line.h == 20.0
+}
+
+test "field-sizing: only fields for text fit their contents" {
+    let (fixed, _) = fitted("textarea", "a", "field-sizing:fixed")
+    let (unset, _) = fitted("textarea", "a", "field-sizing:initial")
+    assert fixed.w == unset.w && fixed.w > 100.0 && fixed.h == 40.0
+    assert fitted("input", "a", "field-sizing:fixed").0.w > 100.0
+    for kind in ["checkbox", "range", "date", "submit", "color"] {
+        let (a, _) = fitted_with("input", "abc", "", "", base.atom.TYPE, kind)
+        let (z, _) = fitted_with("input", "abc", "field-sizing:fixed", "", base.atom.TYPE, kind)
+        assert a.w == z.w && a.h == z.h
+    }
+    for kind in ["email", "url", "tel", "unknown"] {
+        let (a, like) = fitted_with("input", "abc", "", "", base.atom.TYPE, kind)
+        assert fits(a.w, like.w)
+    }
+    let (n, digits) = fitted_with("input", "123", "", "", base.atom.TYPE, "number")
+    assert fits(n.w, digits.w + 15.0)
+    assert fitted_with("input", "many", "", "", base.atom.TYPE, "number").0.w == 16.0
+    assert fits(fitted_with("input", "abc", "", "", base.atom.TYPE, "password").0.w, fitted("input", "•••", "").1.w)
+    let (inherited, like) = fitted("input", "abc", "field-sizing:inherit", "field-sizing:content")
+    assert fits(inherited.w, like.w)
+}
+
+test "field-sizing: fields follow their values in later solves" {
+    let d = dom.Document.new()
+    let root = d.create_element("div")
+    d.append(d.root, root)
+    let _ = add_label(mut d, root, "p", "before")
+    let field = d.create_element("input")
+    d.append(root, field)
+    d.set_attr(field, base.atom.VALUE, "a")
+    let area = add_label(mut d, root, "textarea", "one two")
+    let below = add_label(mut d, root, "p", "after")
+    for n in [field, area] { d.set_attr(n, base.atom.STYLE, "${PLAIN_FIELD}field-sizing:content;display:block") }
+    let e = css.Engine.new(css.Media {})
+    let db = fonts.FontDb.new()
+    let o = Options { viewport: base.Size { w: 400.0, h: 300.0 }, retain: true }
+    d.log_mutations = true
+    let s = e.style_all(mut d)
+    let t = run(d, s, mut db, Map.new(), o)
+    let small = rect(t, field.ix).w
+    // Something else changes: the solve goes on.
+    d.set_attr(below, base.atom.STYLE, "padding-left:4px")
+    e.restyle(mut d, mut s)
+    assert t.try_restyle(d, s, mut db, Map.new(), o, [])
+    assert t.same_result(run(d, s, mut db, Map.new(), o))
+    o.values.insert(field.ix, "a much longer value")
+    o.values.insert(area.ix, "one\ntwo\nthree")
+    d.note_state(field)
+    e.restyle(mut d, mut s)
+    assert !t.try_restyle(d, s, mut db, Map.new(), o, [Touched { node: field, at: field }])
+    t.relayout(d, s, mut db, Map.new(), o)
+    assert rect(t, field.ix).w > small && rect(t, area.ix).h == 60.0
+    assert t.same_result(run(d, s, mut db, Map.new(), o))
+    o.values.clear()
+    t.relayout(d, s, mut db, Map.new(), o)
+    assert rect(t, field.ix).w == small && rect(t, area.ix).h == 20.0
+    let round: u64 = 0
+    for mode in ["fixed", "content", "fixed", "content", "fixed", "content"] {
+        round += 1
+        let was = s.of_node.clone()
+        let pseudos = s.pseudos.clone()
+        d.set_attr(field, base.atom.STYLE, "${PLAIN_FIELD}field-sizing:$mode;display:block")
+        e.restyle(mut d, mut s)
+        if round % 3 == 0 && t.try_attributes(d, s, was, pseudos) || round % 3 == 1 && t.try_styles(d, s, was, pseudos) {}
+        else if !t.try_restyle(d, s, mut db, Map.new(), o, []) { t.relayout(d, s, mut db, Map.new(), o) }
+        assert t.same_result(run(d, s, mut db, Map.new(), o))
+        assert (rect(t, field.ix).w == small) == (mode == "content")
+    }
+    let more = add_label(mut d, root, "textarea", "new")
+    d.set_attr(more, base.atom.STYLE, "${PLAIN_FIELD}field-sizing:content")
+    o.values.insert(more.ix, "x\ny")
+    e.restyle(mut d, mut s)
+    if !t.try_restyle(d, s, mut db, Map.new(), o, [Touched { node: more, at: root }]) { t.relayout(d, s, mut db, Map.new(), o) }
+    assert rect(t, more.ix).h == 40.0
+    assert t.same_result(run(d, s, mut db, Map.new(), o))
+}

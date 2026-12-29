@@ -102,7 +102,11 @@ pub fn Ctx.intrinsic(mut c: Ctx, b: u32) -> (f32, f32) {
         .Replaced => {
             let s = c.replaced_size(b, std.f32.NAN, replaced_basis(c,b), std.f32.NAN, true)
             let v = fmax(s.0 - c.bp_x(b), 0.0)
-            (if c.alts.get_view(b) is .Some(a) { fmin(alt_widths(a).0, v) } else { v }, v)
+            if c.fields.get_view(b) is .Some(f) {
+                let l = c.ls[c.w[b].ls]
+                let by_ratio = l.aspect > 0.0 && !c.height_of(b, l.height, replaced_basis(c,b)).is_nan()
+                (if by_ratio { v } else { fmin(f.lo, v) }, v)
+            } else { (if c.alts.get_view(b) is .Some(a) { fmin(alt_widths(a).0, v) } else { v }, v) }
         }
         .Marker => {
             let v = marker_width(c, b)
@@ -167,6 +171,7 @@ pub fn Ctx.intrinsic(mut c: Ctx, b: u32) -> (f32, f32) {
 /// pictures and frames, not for form controls.
 priv fn squeezes(c: Ctx, b: u32) -> bool {
     let l = c.st(b)
+    if !c.fields.is_empty() && c.fields.contains(b) { return false }
     dim_pct(l.width) || dim_pct(l.max_width) && c.w[b].sign != SOLID && !c.has(b,W_FIELD) && (!c.has(b,W_FALLBACK) || c.has(b,W_IMAGE))
 }
 
@@ -187,7 +192,10 @@ pub fn Ctx.contribution(mut c: Ctx, b: u32) -> (f32, f32) {
         let narrow = if squeezes(c,b) { bp } else { s.0 }
         // Words that stand for a picture break: no share of a container makes them narrower than the longest.
         if c.alts.get_view(b) is .Some(a) && (w.is_nan() || c.ls[i].display is .Inline) { narrow = fmin(alt_widths(a).0 + bp, s.0) }
-        r = (narrow, s.0)
+        if c.fields.contains(b) && (w.is_nan() || c.ls[i].width is .FitContent | .Stretch) {
+            let n = c.intrinsic(b)
+            r = (c.clamp_w(b, n.0 + bp, nan, nan), c.clamp_w(b, n.1 + bp, nan, nan))
+        } else { r = (narrow, s.0) }
     } else if !w.is_nan() {
         r = if c.ls[i].width is .FitContent | .Stretch {
             let n = c.intrinsic(b)

@@ -575,6 +575,7 @@ pub fn Ctx.replaced_size(mut c: Ctx, b: u32, cw: f32, ch: f32, avail: f32, own: 
     let by = c.bp_y(b)
     let n = c.w[b].nat
     if c.has(b,W_ALT) { return c.missing_size(b, cw, ch, avail) }
+    if !c.fields.is_empty() && c.fields.contains(b) { return field_size(mut c, b, cw, ch, avail, own) }
     // Without a label only the inline box ignores the replaced dimensions.
     if c.has(b,W_FALLBACK) && c.ls[i].display is .Inline { return (n.w + bx,n.h + by) }
     let ratio = n.ratio
@@ -802,6 +803,7 @@ pub fn Ctx.layout_box(mut c: Ctx, b: u32, w: f32, h: f32, def: bool, cw: f32, ch
         .Replaced => fmax(if h.is_nan() {
             // A control may be stretched to a width it wouldn't take by itself.
             if c.has(b,W_FIELD) && c.ls[i].aspect > 0.0 && c.height_of(b,c.ls[i].height,ch).is_nan() { within(c.ratio_h(b,w),c.height_limits(b,ch)) }
+            else if !c.fields.is_empty() && c.fields.contains(b) { field_outer(c, b, w, ch) }
             else { c.replaced_size(b, cw, ch, w).1 }
         } else { h } - bp, 0.0)
         .Flex => c.layout_flex(b, iw, ih, ph, lo, hi)

@@ -170,6 +170,25 @@ test "input: inserted text fires textInput before the value changes" {
     assert p.evaluate("seen.join(' ')")? == "\"beforeinput:InputEvent:cd: textInput:TextEvent:cd: input:InputEvent:cd:cd\""
 }
 
+test "input: Backspace takes an empty first line of a block and nothing else" {
+    let p = input_page("<div id=e contenteditable></div>")?
+    defer p.close()
+    // The markup, the text the caret is at the end of, and what Enter, Backspace and typing give. As in Chrome.
+    for (html, first, split, joined, typed) in [
+        ("one<br>two", "one", "one<div><br>two</div>", "one<div>two</div>", "oneX<div>two</div>"),
+        ("<p>one<br>two</p>", "one", "<p>one</p><p><br>two</p>", "<p>one</p><p>two</p>", "<p>oneX</p><p>two</p>"),
+        ("<p><b>one<br>two</b></p>", "one", "<p><b>one</b></p><p><b><br>two</b></p>", "<p><b>one</b></p><p><b>two</b></p>", "<p><b>oneX</b></p><p><b>two</b></p>"),
+        ("one<br><br>two", "one", "one<div><br><br>two</div>", "one<div><br>two</div>", "oneX<div><br>two</div>")] {
+        let _ = p.evaluate("e.innerHTML='$html';e.focus();var w=document.createTreeWalker(e,4),t;while((t=w.nextNode())&&t.data!='$first');getSelection().collapse(t,3)")?
+        p.press("Enter")?
+        assert p.evaluate("e.innerHTML")? == "\"$split\""
+        p.press("Backspace")?
+        assert p.evaluate("e.innerHTML")? == "\"$joined\""
+        p.press("X")?
+        assert p.evaluate("e.innerHTML")? == "\"$typed\""
+    }
+}
+
 test "input: canceling textInput stops inserted text" {
     let p = input_page("<input id=x>")?
     defer p.close()

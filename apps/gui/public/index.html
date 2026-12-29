@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="bb-token" content="__BB_GUI_TOKEN__">
+  <title>Blood Browser by Context.dev</title>
+  <link rel="icon" type="image/svg+xml" href="/brand/app-icon.svg">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top tab strip -->
+    <header class="tabbar" role="banner">
+      <div class="tabbar-brand" title="Blood Browser by Context.dev">
+        <img class="brand-mark brand-mark-light" src="/brand/logomark-red.svg" alt="" width="24" height="17">
+        <img class="brand-mark brand-mark-dark" src="/brand/logomark-white.svg" alt="" width="24" height="17">
+        <span class="brand-label">Blood Browser</span>
+      </div>
+
+      <div id="tab-list" class="tab-list" role="tablist" aria-label="Browser tabs"></div>
+
+      <button id="btn-new-tab" class="icon-btn tab-add" type="button" title="New tab (Ctrl+T)" aria-label="New tab">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+
+      <div class="tabbar-actions">
+        <button id="engine-pill" class="engine-pill" type="button" title="Engine mode and host info">
+          <span class="dot-indicator dot-solid" aria-hidden="true"></span>
+          <span id="engine-pill-text">Connecting</span>
+        </button>
+
+        <button id="btn-theme" class="icon-btn" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">
+          <svg class="icon-sun" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <svg class="icon-moon" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M12.7 9.9A5.4 5.4 0 0 1 6.1 3.3a5.5 5.5 0 1 0 6.6 6.6Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        </button>
+
+        <button id="btn-settings" class="icon-btn" type="button" title="Request and rendering settings" aria-label="Settings">
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.5 4.2h7M12 4.2h1.5M2.5 8h2M7 8h6.5M2.5 11.8h6M11 11.8h2.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><circle cx="10.7" cy="4.2" r="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="5.7" cy="8" r="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="9.7" cy="11.8" r="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+        </button>
+
+        <button id="btn-export" class="pill-btn pill-secondary pill-sm" type="button" title="Export screenshot, PDF, Markdown, HTML (Ctrl+S)">Export</button>
+
+        <button id="btn-toggle-drawer" class="pill-btn pill-outline pill-sm" type="button" title="Toggle inspector drawer (F12)" aria-expanded="true" aria-controls="inspector-drawer">Inspector</button>
+      </div>
+    </header>
+
+    <!-- Navigation & options bar -->
+    <nav class="toolbar" aria-label="Navigation">
+      <div class="nav-group">
+        <button id="btn-back" class="icon-btn" type="button" title="Back (Alt+Left)" aria-label="Back" disabled>
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M9.8 3.5 5.2 8l4.6 4.5M5.4 8H13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btn-forward" class="icon-btn" type="button" title="Forward (Alt+Right)" aria-label="Forward" disabled>
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M6.2 3.5 10.8 8l-4.6 4.5M10.6 8H3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btn-reload" class="icon-btn" type="button" title="Reload (Ctrl+R)" aria-label="Reload">
+          <svg class="icon-reload" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M12.8 8a4.8 4.8 0 1 1-1.3-3.3M12.8 2.8v2.5h-2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <svg class="icon-stop" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/></svg>
+        </button>
+        <button id="btn-home" class="icon-btn" type="button" title="Start page" aria-label="Start page">
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.5 7.2 8 2.6l5.5 4.6v6a.8.8 0 0 1-.8.8H3.3a.8.8 0 0 1-.8-.8v-6Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+
+      <form id="omnibox-form" class="omnibox" autocomplete="off">
+        <button id="btn-html-mode" class="omnibox-mode" type="button" title="Open literal HTML sandbox">URL</button>
+        <span id="status-dot" class="dot-indicator dot-hollow" aria-hidden="true"></span>
+        <input id="url-input" type="text" placeholder="Enter URL (e.g. example.com) or paste HTML via HTML button" aria-label="Address bar" spellcheck="false">
+        <button id="btn-bookmark" class="icon-btn omnibox-star" type="button" title="Bookmark this page" aria-label="Bookmark page" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m8 2.2 1.8 3.6 4 .6-2.9 2.8.7 4L8 11.3l-3.6 1.9.7-4-2.9-2.8 4-.6L8 2.2Z" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="btn-go" class="pill-btn pill-primary pill-go" type="submit">Go</button>
+      </form>
+
+      <div class="controls-group">
+        <label class="sr-only" for="viewport-select">Viewport preset</label>
+        <select id="viewport-select" class="compact-select" title="Viewport size">
+          <option value="1280x720">1280×720</option>
+          <option value="1440x900">1440×900</option>
+          <option value="1024x768">1024×768</option>
+          <option value="768x1024">768×1024</option>
+          <option value="390x844">390×844</option>
+        </select>
+
+        <button id="btn-page-dark" class="chip-toggle" type="button" title="Emulate prefers-color-scheme: dark on page" aria-pressed="false">Dark</button>
+        <button id="btn-page-js" class="chip-toggle is-active" type="button" title="Enable or disable page JavaScript" aria-pressed="true">JS</button>
+        <button id="btn-inspect-overlay" class="chip-toggle" type="button" title="Highlight interactive elements and selectors on viewport" aria-pressed="false">Targets</button>
+      </div>
+    </nav>
+
+    <!-- Main workspace -->
+    <main class="workspace">
+      <section class="viewport-pane" aria-label="Browser viewport">
+        <div id="progress-bar" class="progress-bar" aria-hidden="true"></div>
+
+        <div id="banner" class="banner" role="alert" hidden>
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 4.8v3.8M8 11.2h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span id="banner-text" class="banner-text"></span>
+          <button id="banner-dismiss" class="banner-close" type="button" aria-label="Dismiss message">×</button>
+        </div>
+
+        <div id="viewport-scroll" class="viewport-scroll">
+          <!-- Start page -->
+          <div id="start-page" class="start-page">
+            <div class="hero-panel dot-bg-red">
+              <div class="hero-inner">
+                <img class="hero-mark" src="/brand/logomark-white.svg" alt="Context.dev mark" width="44" height="30">
+                <h1 class="hero-title">Blood Browser</h1>
+                <p class="hero-sub">Fast, Chromium-free rendering with live extraction and automation.</p>
+                <form id="start-form" class="hero-card" autocomplete="off">
+                  <div class="hero-input-row">
+                    <span class="dot-indicator dot-hollow hero-dot" aria-hidden="true"></span>
+                    <input id="start-url-input" type="text" placeholder="Type a URL to visit (example.com, localhost:3000)…" aria-label="Start page URL" spellcheck="false">
+                    <button class="pill-btn pill-primary" type="submit">Open</button>
+                  </div>
+                  <div class="hero-quick-row">
+                    <button class="sample-pill" type="button" data-url="https://example.com">example.com</button>
+                    <button class="sample-pill" type="button" data-url="https://news.ycombinator.com">Hacker News</button>
+                    <button class="sample-pill" type="button" data-url="https://en.wikipedia.org/wiki/Main_Page">Wikipedia</button>
+                    <button class="sample-pill sample-pill-blood" type="button" id="btn-start-html">Open HTML Sandbox</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <div class="start-grid">
+              <div class="grid-cell">
+                <span class="cross-dot cross-tl" aria-hidden="true"></span>
+                <span class="cross-dot cross-tr" aria-hidden="true"></span>
+                <span class="cross-dot cross-bl" aria-hidden="true"></span>
+                <span class="cross-dot cross-br" aria-hidden="true"></span>
+                <h2 class="section-label">Bookmarks</h2>
+                <ul id="bookmark-list" class="link-list"></ul>
+              </div>
+              <div class="grid-cell">
+                <span class="cross-dot cross-tr" aria-hidden="true"></span>
+                <span class="cross-dot cross-br" aria-hidden="true"></span>
+                <h2 class="section-label">Recent history</h2>
+                <ul id="history-list" class="link-list"></ul>
+              </div>
+              <div class="grid-cell">
+                <span class="cross-dot cross-bl" aria-hidden="true"></span>
+                <span class="cross-dot cross-br" aria-hidden="true"></span>
+                <h2 class="section-label">Host diagnostics</h2>
+                <div id="doctor-cards" class="stat-row"></div>
+                <p id="doctor-note" class="cell-note"></p>
+              </div>
+              <div class="grid-cell">
+                <span class="cross-dot cross-br" aria-hidden="true"></span>
+                <h2 class="section-label">Keyboard shortcuts</h2>
+                <dl class="shortcut-list">
+                  <div><dt><kbd>Ctrl</kbd>+<kbd>L</kbd></dt><dd>Focus address bar</dd></div>
+                  <div><dt><kbd>Ctrl</kbd>+<kbd>T</kbd></dt><dd>New tab</dd></div>
+                  <div><dt><kbd>Ctrl</kbd>+<kbd>W</kbd></dt><dd>Close active tab</dd></div>
+                  <div><dt><kbd>Ctrl</kbd>+<kbd>R</kbd></dt><dd>Reload page</dd></div>
+                  <div><dt><kbd>Alt</kbd>+<kbd>←/→</kbd></dt><dd>Back / Forward</dd></div>
+                  <div><dt><kbd>F12</kbd></dt><dd>Toggle inspector</dd></div>
+                  <div><dt><kbd>Ctrl</kbd>+<kbd>S</kbd></dt><dd>Export menu</dd></div>
+                </dl>
+              </div>
+            </div>
+          </div>
+
+          <!-- Rendered browser frame -->
+          <div id="page-stage" class="page-stage" hidden>
+            <div class="stage-toolbar">
+              <div class="stage-meta">
+                <span id="stage-dims" class="mono-dim">1280×720</span>
+                <span id="stage-action-badge" class="badge" hidden>0 actions</span>
+              </div>
+              <div class="stage-zoom">
+                <label class="sr-only" for="zoom-select">Zoom level</label>
+                <select id="zoom-select" class="compact-select compact-select-sm" title="Display scale">
+                  <option value="fit">Fit width</option>
+                  <option value="0.75">75%</option>
+                  <option value="1">100%</option>
+                  <option value="1.25">125%</option>
+                </select>
+                <button id="btn-scroll-up" class="pill-btn pill-outline pill-xs" type="button" title="Scroll page up" hidden>↑</button>
+                <button id="btn-scroll-down" class="pill-btn pill-outline pill-xs" type="button" title="Scroll page down" hidden>↓</button>
+                <button id="btn-reset-actions" class="pill-btn pill-outline pill-xs" type="button" title="Reset recorded interactive actions" hidden>Reset state</button>
+              </div>
+            </div>
+
+            <div class="page-frame-outer">
+              <div id="page-frame" class="page-frame" tabindex="0" aria-label="Rendered web page">
+                <img id="page-image" class="page-image" alt="Rendered page viewport" draggable="false">
+                <div id="hit-layer" class="hit-layer" aria-label="Interactive page elements"></div>
+                <div id="inline-editor" class="inline-editor" hidden></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="statusbar">
+          <span id="status-left" class="status-left mono-dim">Ready</span>
+          <div class="status-right">
+            <button id="status-notes" class="status-notes-btn" type="button" hidden></button>
+            <span id="status-http" class="status-chip" hidden></span>
+            <span id="status-scroll" class="mono-dim">0, 0</span>
+            <span id="status-time" class="doto-stat">—</span>
+          </div>
+        </footer>
+      </section>
+
+      <div id="drawer-resizer" class="drawer-resizer" role="separator" aria-orientation="vertical" aria-label="Resize inspector drawer" tabindex="0"></div>
+
+      <!-- Inspector / DevTools drawer -->
+      <aside id="inspector-drawer" class="inspector-drawer" aria-label="Inspector drawer">
+        <div class="inspector-tabs" role="tablist" aria-label="Inspector panels">
+          <button class="itab is-active" type="button" role="tab" data-panel="markdown" aria-selected="true">Markdown</button>
+          <button class="itab" type="button" role="tab" data-panel="html" aria-selected="false">HTML</button>
+          <button class="itab" type="button" role="tab" data-panel="text" aria-selected="false">Text</button>
+          <button class="itab" type="button" role="tab" data-panel="links" aria-selected="false">Links</button>
+          <button class="itab" type="button" role="tab" data-panel="metadata" aria-selected="false">Meta</button>
+          <button class="itab" type="button" role="tab" data-panel="tables" aria-selected="false">Tables</button>
+          <button class="itab" type="button" role="tab" data-panel="extract" aria-selected="false">Extract</button>
+          <button class="itab" type="button" role="tab" data-panel="console" aria-selected="false">Console</button>
+          <button class="itab" type="button" role="tab" data-panel="actions" aria-selected="false">Actions</button>
+          <button class="itab" type="button" role="tab" data-panel="network" aria-selected="false">Network</button>
+          <button class="itab" type="button" role="tab" data-panel="timings" aria-selected="false">Timings</button>
+        </div>
+
+        <div id="inspector-body" class="inspector-body"></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- HTML Sandbox Modal -->
+  <dialog id="modal-html" class="modal">
+    <form method="dialog" class="modal-card">
+      <div class="modal-head">
+        <h2>Literal HTML Sandbox</h2>
+        <button class="icon-btn" type="button" data-close-modal="modal-html" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">Render HTML directly with Blood Browser, offline. Ideal for testing layouts, scripts, tables, and actions.</p>
+        <div class="sample-row">
+          <button class="sample-pill" type="button" data-html-template="form">Interactive form</button>
+          <button class="sample-pill" type="button" data-html-template="table">Table &amp; links</button>
+          <button class="sample-pill" type="button" data-html-template="article">Article layout</button>
+        </div>
+        <label class="field-label" for="html-base-input">Base URL (optional)</label>
+        <input id="html-base-input" class="text-input mono" type="text" placeholder="about:blank">
+        <label class="field-label" for="html-source-input">HTML source</label>
+        <textarea id="html-source-input" class="code-textarea" rows="12" spellcheck="false" placeholder="<h1>Hello Blood Browser</h1>"></textarea>
+      </div>
+      <div class="modal-foot">
+        <button class="pill-btn pill-outline pill-sm" type="button" data-close-modal="modal-html">Cancel</button>
+        <button id="btn-render-html" class="pill-btn pill-primary pill-sm" type="button">Render HTML</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Export Modal -->
+  <dialog id="modal-export" class="modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Export &amp; Share</h2>
+        <button class="icon-btn" type="button" data-close-modal="modal-export" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body export-grid">
+        <section class="export-section">
+          <h3>Screenshot</h3>
+          <div class="form-row-2">
+            <label class="field-label">Format
+              <select id="exp-img-format" class="text-input">
+                <option value="png">PNG</option>
+                <option value="jpeg">JPEG</option>
+              </select>
+            </label>
+            <label class="field-label">JPEG quality
+              <input id="exp-img-quality" class="text-input" type="number" min="1" max="100" value="85">
+            </label>
+          </div>
+          <label class="field-label">CSS selector (optional)
+            <input id="exp-img-selector" class="text-input mono" type="text" placeholder="e.g. main">
+          </label>
+          <div class="check-row">
+            <label class="check-label"><input id="exp-img-full" type="checkbox"> Full page</label>
+            <label class="check-label"><input id="exp-img-transparent" type="checkbox"> Transparent (PNG)</label>
+          </div>
+          <button class="pill-btn pill-primary pill-sm" type="button" id="btn-exp-shot">Download Screenshot</button>
+        </section>
+
+        <section class="export-section">
+          <h3>Print to PDF</h3>
+          <div class="form-row-2">
+            <label class="field-label">Paper
+              <select id="exp-pdf-paper" class="text-input">
+                <option value="letter">Letter</option>
+                <option value="A4">A4</option>
+                <option value="legal">Legal</option>
+                <option value="A3">A3</option>
+              </select>
+            </label>
+            <label class="field-label">Margin
+              <input id="exp-pdf-margin" class="text-input mono" type="text" value="28pt">
+            </label>
+          </div>
+          <label class="field-label">Page ranges (optional)
+            <input id="exp-pdf-ranges" class="text-input mono" type="text" placeholder="e.g. 1,3-5">
+          </label>
+          <div class="check-row">
+            <label class="check-label"><input id="exp-pdf-landscape" type="checkbox"> Landscape</label>
+            <label class="check-label"><input id="exp-pdf-bg" type="checkbox" checked> Backgrounds</label>
+            <label class="check-label"><input id="exp-pdf-hf" type="checkbox"> Header/footer</label>
+            <label class="check-label" id="exp-pdf-tagged-wrap"><input id="exp-pdf-tagged" type="checkbox"> Tagged PDF</label>
+          </div>
+          <button class="pill-btn pill-primary pill-sm" type="button" id="btn-exp-pdf">Download PDF</button>
+        </section>
+
+        <section class="export-section export-full">
+          <h3>Data &amp; Snippets</h3>
+          <div class="export-btn-row">
+            <button class="pill-btn pill-secondary pill-sm" type="button" data-export-format="markdown">Markdown (.md)</button>
+            <button class="pill-btn pill-secondary pill-sm" type="button" data-export-format="html">HTML (.html)</button>
+            <button class="pill-btn pill-secondary pill-sm" type="button" data-export-format="text">Plain Text (.txt)</button>
+            <button class="pill-btn pill-secondary pill-sm" type="button" data-export-format="json">Render Bundle (.json)</button>
+            <button class="pill-btn pill-outline pill-sm" type="button" id="btn-copy-cli">Copy CLI command</button>
+            <button class="pill-btn pill-outline pill-sm" type="button" id="btn-copy-curl">Copy HTTP curl</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Settings Modal -->
+  <dialog id="modal-settings" class="modal">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2>Page &amp; Request Settings</h2>
+        <button class="icon-btn" type="button" data-close-modal="modal-settings" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body settings-grid">
+        <div class="form-row-2">
+          <label class="field-label">Wait until
+            <select id="set-wait-until" class="text-input">
+              <option value="settled">settled (default)</option>
+              <option value="load">load</option>
+              <option value="domcontentloaded">domcontentloaded</option>
+              <option value="networkidle0">networkidle0</option>
+              <option value="networkidle2">networkidle2</option>
+            </select>
+          </label>
+          <label class="field-label">Animations
+            <select id="set-animations" class="text-input">
+              <option value="finish">finish (default)</option>
+              <option value="run">run</option>
+              <option value="freeze">freeze</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row-3">
+          <label class="field-label">Scale (DPR)
+            <input id="set-scale" class="text-input" type="number" step="0.25" min="0.5" max="4" value="1">
+          </label>
+          <label class="field-label">Settle limit (ms)
+            <input id="set-settle" class="text-input" type="number" min="1" max="60000" value="5000">
+          </label>
+          <label class="field-label">Timeout (ms)
+            <input id="set-timeout" class="text-input" type="number" min="500" max="300000" value="30000">
+          </label>
+        </div>
+        <div class="form-row-2">
+          <label class="field-label">Wait for selector
+            <input id="set-wait-for" class="text-input mono" type="text" placeholder="e.g. #results li">
+          </label>
+          <label class="field-label">Extra delay / Advance (ms)
+            <div class="form-row-2 compact-gap">
+              <input id="set-delay" class="text-input" type="number" min="0" max="60000" value="0" title="Extra delay_ms">
+              <input id="set-advance" class="text-input" type="number" min="0" max="60000" value="0" title="Virtual advance_ms">
+            </div>
+          </label>
+        </div>
+        <label class="field-label">Wait function (JS expression)
+          <input id="set-wait-fn" class="text-input mono" type="text" placeholder="e.g. document.body.innerText.length > 50">
+        </label>
+        <div class="field-block">
+          <span class="field-label">Block resources</span>
+          <div class="check-row">
+            <label class="check-label"><input type="checkbox" name="set-block" value="image"> Images</label>
+            <label class="check-label"><input type="checkbox" name="set-block" value="font"> Fonts</label>
+            <label class="check-label"><input type="checkbox" name="set-block" value="style"> Styles</label>
+            <label class="check-label"><input type="checkbox" name="set-block" value="script"> Scripts</label>
+            <label class="check-label"><input type="checkbox" name="set-block" value="media"> Media</label>
+          </div>
+        </div>
+        <div class="form-row-2">
+          <label class="field-label">User-Agent override
+            <input id="set-ua" class="text-input mono" type="text" placeholder="Default Blood Browser UA">
+          </label>
+          <label class="field-label">Accept-Language
+            <input id="set-lang" class="text-input mono" type="text" placeholder="e.g. en-US,en;q=0.9">
+          </label>
+        </div>
+        <div class="form-row-2">
+          <label class="field-label">Proxy URL
+            <input id="set-proxy" class="text-input mono" type="text" placeholder="http://127.0.0.1:8080">
+          </label>
+          <label class="field-label">No-proxy hosts
+            <input id="set-no-proxy" class="text-input mono" type="text" placeholder="localhost,127.0.0.1">
+          </label>
+        </div>
+        <div class="form-row-3">
+          <label class="field-label">Clock (Unix ms)
+            <input id="set-clock" class="text-input mono" type="text" placeholder="Real clock">
+          </label>
+          <label class="field-label">Math.random seed
+            <input id="set-seed" class="text-input mono" type="text" placeholder="Unseeded">
+          </label>
+          <label class="field-label">Timezone
+            <input id="set-tz" class="text-input mono" type="text" placeholder="Host / UTC">
+          </label>
+        </div>
+        <label class="field-label">Custom headers (one <code>Name: value</code> per line)
+          <textarea id="set-headers" class="code-textarea" rows="3" placeholder="X-Custom: 1"></textarea>
+        </label>
+        <label class="check-label"><input id="set-insecure" type="checkbox"> Skip TLS certificate verification (<code>--insecure</code>)</label>
+      </div>
+      <div class="modal-foot">
+        <button class="pill-btn pill-outline pill-sm" type="button" data-close-modal="modal-settings">Cancel</button>
+        <button id="btn-save-settings" class="pill-btn pill-secondary pill-sm" type="button">Apply</button>
+        <button id="btn-save-reload-settings" class="pill-btn pill-primary pill-sm" type="button">Apply &amp; Reload</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- CDP JavaScript dialog modal -->
+  <dialog id="modal-dialog" class="modal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="js-dialog-title">Page message</h2>
+      </div>
+      <div class="modal-body">
+        <p id="js-dialog-msg" class="modal-desc"></p>
+        <input id="js-dialog-input" class="text-input" type="text" hidden>
+      </div>
+      <div class="modal-foot">
+        <button id="js-dialog-cancel" class="pill-btn pill-outline pill-sm" type="button">Cancel</button>
+        <button id="js-dialog-ok" class="pill-btn pill-primary pill-sm" type="button">OK</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

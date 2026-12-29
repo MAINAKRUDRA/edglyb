@@ -51,7 +51,11 @@ def language(shard, suite):
     i, n = map(int, shard.split('/'))
     assert 0 <= i < n and suite.is_dir()
     records, expected = [], []
-    for path in sorted(suite.rglob('*.js'))[i::n]:
+    files = sorted(suite.rglob('*.js'))
+    if not any(not path.name.endswith('_FIXTURE.js') for path in files):
+        raise ValueError(f'no language tests found in {suite}')
+    # Fixtures still occupy positions in the published shard partition.
+    for path in files[i::n]:
         if path.name.endswith('_FIXTURE.js'):
             continue
         data = path.read_bytes()

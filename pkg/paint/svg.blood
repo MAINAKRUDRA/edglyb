@@ -316,21 +316,27 @@ priv fn paint_inline_svg(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32, 
 
 // Embedded images have a fixed destination. Inline SVG viewports instead
 // follow the cascade, including the UA overflow:hidden for svg:not(:root).
-priv fn svg_viewport_clips(g: Svg, n: base.NodeId) -> bool {
-    if g.external && n == g.root { return true }
-    if node_style(g,n) is .Some(s) { return clips_overflow(s) }
-    true
+priv fn svg_viewport_clip(g: Svg, n: base.NodeId, area: base.Rect) -> Option<base.Rect> {
+    if g.external && n == g.root { return .Some(area) }
+    if node_style(g,n) is .Some(s) {
+        if !clips_overflow(s) { return .None }
+        if s.overflow_x is .Visible || s.overflow_y is .Visible {
+            return .Some(clip_axes(s,rect(0.0 - FAR,0.0 - FAR,2.0 * FAR,2.0 * FAR),area))
+        }
+    }
+    .Some(area)
 }
 
 priv const SVG_PAINT_BUDGET: u32 = 100_000
 
 priv fn svg_start(mut p: Painter, mut db: fonts.FontDb, g: Svg, area: base.Rect) {
-    let clipped = svg_viewport_clips(g,g.root)
-    if area.is_empty() || (clipped && !sees(p,area)) { return }
+    if area.is_empty() { return }
+    let clip = svg_viewport_clip(g,g.root,area)
+    if clip is .Some(r) && !sees(p,r) { return }
     let src = view_box(g.d,g.root) ?? rect(0.0,0.0,area.w,area.h)
     if src.is_empty() { return }
     save(mut p)
-    if clipped { clip_rect(mut p,area) }
+    if clip is .Some(r) { clip_rect(mut p,r) }
     let host = p.m
     concat(mut p,aspect(src,area,attr(g.d,g.root,"preserveAspectRatio")))
     let budget = SVG_PAINT_BUDGET
@@ -462,7 +468,7 @@ priv fn svg_node(mut p: Painter, mut db: fonts.FontDb, g: Svg, n: base.NodeId, o
         let dest = rect(length(svg_property(g,n,css.prop.X,"x"),w,0.0),length(svg_property(g,n,css.prop.Y,"y"),h,0.0),length(prop(d,n,"width"),w,w),length(prop(d,n,"height"),h,h))
         let src = view_box(d,n) ?? rect(0.0,0.0,dest.w,dest.h)
         if dest.is_empty() || src.is_empty() { restore(mut p); return }
-        if svg_viewport_clips(g,n) { clip_rect(mut p,dest) }
+        if svg_viewport_clip(g,n,dest) is .Some(r) { clip_rect(mut p,r) }
         concat(mut p,aspect(src,dest,attr(d,n,"preserveAspectRatio")))
         a.size = base.Size { w: src.w,h: src.h }
     }

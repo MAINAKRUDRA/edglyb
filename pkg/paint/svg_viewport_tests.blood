@@ -125,3 +125,43 @@ test "offscreen SVG switches measure only the selected branch with and without o
         assert pixel(bm,50,10) == base.WHITE
     }
 }
+
+test "mixed SVG overflow preserves offscreen ink only along the visible axis" {
+    for horizontal in [false,true] {
+        for faded in [false,true] {
+            let pg = page(60.0,60.0)
+            let area = if horizontal { rect(-100.0,10.0,20.0,20.0) } else { rect(10.0,-100.0,20.0,20.0) }
+            let b = add_box(mut pg,1,"svg",area,base.TRANSPARENT)
+            pg.t.boxes[b].kind = .Replaced
+            if horizontal {
+                pg.s.pool[b].overflow_x = .Visible
+                pg.s.pool[b].overflow_y = .Clip
+            } else {
+                pg.s.pool[b].overflow_x = .Clip
+                pg.s.pool[b].overflow_y = .Visible
+            }
+            if faded { pg.s.pool[b].opacity = 0.5 }
+            let root = pg.t.boxes[b].node
+            pg.d.nodes[root.ix].ns = .Svg
+            if horizontal {
+                let _ = element(mut pg.d,root,"rect",[("x","110"),("y","-10"),("width","30"),("height","50")])
+            } else {
+                let _ = element(mut pg.d,root,"rect",[("x","-10"),("y","110"),("width","50"),("height","30")])
+            }
+            let sc = build_with_fonts(pg.t,pg.d,pg.s,mut pg.db)
+            if horizontal { assert sc.ink[b].right() >= 40.0 }
+            else { assert sc.ink[b].bottom() >= 40.0 }
+            let bm = shot(mut pg)
+            let c = pixel(bm,20,20)
+            if faded { assert c.r >= 120 && c.r <= 135 }
+            else { assert c == base.BLACK }
+            if horizontal {
+                assert pixel(bm,20,5) == base.WHITE
+                assert pixel(bm,20,35) == base.WHITE
+            } else {
+                assert pixel(bm,5,20) == base.WHITE
+                assert pixel(bm,35,20) == base.WHITE
+            }
+        }
+    }
+}

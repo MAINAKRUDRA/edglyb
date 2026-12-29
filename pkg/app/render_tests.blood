@@ -671,3 +671,31 @@ test "timezone reaches an iframe before its first dispatched task" {
         assert std.bytes.to_str(o.body)? == "[9,\"Asia/Tokyo\"]"
     }
 }
+
+test "nested SVG viewports clip only the requested overflow axis" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for horizontal in [false,true] {
+            let rule = if horizontal { "overflow-x:visible;overflow-y:clip" } else { "overflow-x:clip;overflow-y:visible" }
+            let o = render(Job { what:.Screenshot, width:60, height:60, html:.Some("""
+                <!doctype html><style>body{margin:0;background:white} svg svg { $rule }</style>
+                <svg width="60" height="60" style="display:block">
+                  <svg x="20" y="20" width="20" height="20">
+                    <rect x="-15" y="-15" width="50" height="50" fill="blue"/>
+                  </svg>
+                </svg>
+                """) })
+            assert o.ok()
+            let png = image.decode(o.body, image.Caps.default())?
+            assert png.pixels[(30*60+30)*4] == 0
+            assert png.pixels[(30*60+30)*4+2] == 255
+            let xred = if horizontal { 0u8 } else { 255u8 }
+            let yred = if horizontal { 255u8 } else { 0u8 }
+            assert png.pixels[(30*60+10)*4] == xred
+            assert png.pixels[(30*60+50)*4] == xred
+            assert png.pixels[(10*60+30)*4] == yred
+            assert png.pixels[(50*60+30)*4] == yred
+            assert png.pixels[(10*60+10)*4] == 255
+            assert png.pixels[(50*60+50)*4] == 255
+        }
+    }
+}

@@ -564,6 +564,7 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
         if known == "" {
             p.host.tools.windows += 1
             win = p.host.tools.windows
+            p.host.tops[i].number = win
         }
         let c = Cdp {
             id: if known == "" { reserved_window(mut tabs[by], context) } else { known.clone() }, ctx: tabs[by].ctx.clone(), config: tabs[by].config.clone(), objects: Map.new(), functions: Map.new()

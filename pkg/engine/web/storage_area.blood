@@ -5,6 +5,8 @@ priv const STORAGE_BYTES: u64 = 5 * 1024 * 1024
 /// One area per origin and kind. Never persist data in a process-wide cache.
 pub struct Storage { pub area: u32 = 0 }
 priv struct StorageData {
+    /// Upper bound on the prefix containing front-confirmed insertions.
+    priv confirmed: u64 = 0
     priv items: Map<str, str> = Map.new()
     priv bytes: u64 = 0
 }
@@ -75,7 +77,7 @@ pub fn Storage_named_set(mut rt: js.Runtime, this: Handle, key: str, v: js.Value
     used += storage_size(value)
     if used > STORAGE_BYTES { fail win_error(mut rt, "QuotaExceededError", "Storage quota exceeded") }
     let index = rt.host.slots.storage.at[this.ix].area
-    if rt.host.documents() > 1 || rt.host.platform.observe_storage {
+    if rt.host.documents() > 1 || rt.host.platform.observe_storage || rt.host.tools.on {
         let old = rt.host.platform.areas[index].data.items.lookup(key)
         storage_changed(mut rt.host, index, .Some(base.own(key)), old, .Some(value.clone()))
     } else { storage_dirty(mut rt.host, index) }
@@ -96,12 +98,9 @@ pub fn Storage_clear(mut rt: js.Runtime, this: Handle) {
     storage_changed(mut rt.host, index, .None, .None, .None)
 }
 
-/// Pages of one browser context share `localStorage` though each is a process: note what to tell.
+/// Mark the area for optional profile persistence.
 priv fn storage_dirty(mut h: Host, area: u32) {
     h.platform.areas[area].dirty = true
-    if !h.tools.on || h.platform.areas[area].session { return }
-    let origin = h.platform.areas[area].origin.clone()
-    if !h.tools.storage_dirty.contains(origin) { h.tools.storage_dirty.push(origin) }
 }
 
 /// The `localStorage` of an origin, and its replacement by what another page made of it.
@@ -135,9 +134,7 @@ priv fn cookies(mut h: Host, line: str) -> str {
     h.io.send(.Cookie { id, url: h.doc.url.clone(), set: base.own(line), top, above })
     let stop = std.num.min(h.deadline, now() + 2_000_000_000)
     loop {
-        let t = now()
-        if t >= stop { return "" }
-        let .Some(e) = h.io.next(stop - t) else { return "" }
+        let .Some(e) = h.io.next_until(stop) else { return "" }
         if e is .Cookies { id: req, text } && req.raw == id.raw { return text.clone() }
         h.backlog.push(move e)
     }
@@ -145,9 +142,13 @@ priv fn cookies(mut h: Host, line: str) -> str {
 pub fn Document_cookie(mut rt: js.Runtime) -> str { if rt.host.tools.no_cookies { "" } else { cookies(mut rt.host, "") } }
 pub fn Document_set_cookie(mut rt: js.Runtime, value: str) {
     if rt.host.tools.no_cookies { return }
-    let heard = rt.host.bindings.singletons.lookup(CLS_COOKIE_STORE)
-    let before = if heard.is_some() { cookies(mut rt.host, "") } else { "" }
+    let heard = cookies_heard(rt)
+    let before = if heard { cookies(mut rt.host, "") } else { "" }
     let _ = cookies(mut rt.host, value)
     rt.host.tools.cookies_dirty = true
-    if heard is .Some(store) { let after = cookies(mut rt.host, ""); cookies_changed(mut rt, store, before, after) }
+    if heard {
+        let after = cookies(mut rt.host, "")
+        let store = win_object(mut rt, CLS_COOKIE_STORE)
+        cookies_changed(mut rt, store, before, after)
+    }
 }

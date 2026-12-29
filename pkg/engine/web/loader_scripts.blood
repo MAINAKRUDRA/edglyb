@@ -43,6 +43,18 @@ pub struct Scripts {
     /// child-list observers. Binding handles live in the parked script heap.
     pub watch_parser: bool = false
     pub parser_edits: Vec<dom.Change> = []
+    /// `<details open>` from markup, by node, until their `toggle` has been.
+    pub unfolded: Vec<u32> = []
+    /// Open details in template contents have no task until connected.
+    pub template_details: Set<u32> = Set.new()
+    /// `<svg>` elements inside others that the parser made, until their `load` has been.
+    pub drawings: Vec<base.NodeId> = []
+    /// The parser made some, and their first nodes haven't been told yet.
+    pub slots: bool = false
+    /// SVG animations that wait for the document to load.
+    pub timed: Vec<base.NodeId> = []
+    /// Where those of a loaded document are: svg_events.blood.
+    pub timing: Map<u32, Timing> = Map.new()
     pub write_depth: u32 = 0
     pub suspended: bool = false
     /// The parser stopped at the end of this script, and observers hear of it before anyone decides what it is.
@@ -281,6 +293,8 @@ priv fn script_tasks(mut p: Page) -> bool {
             changed = true
         }
         if p.host.view.scripts.opens != opens { continue }
+        if load_inner_drawings(mut p) { changed = true }
+        if p.host.view.scripts.opens != opens { continue }
         if p.host.view.phase is .Interactive && !p.host.view.scripts.dom_ready {
             let root = p.host.doc.root
             if !p.host.view.scripts.interactive {
@@ -296,6 +310,12 @@ priv fn script_tasks(mut p: Page) -> bool {
             }
             if p.host.view.scripts.opens != opens { changed = true; continue }
             if p.host.view.scripts.next == p.host.view.scripts.deferred.len() {
+                toggle_parsed(mut p)
+                if p.host.view.scripts.opens != opens { changed = true; continue }
+                if std.mem.take(mut p.host.view.scripts.slots) && (p.host.view.scripts.realm != NO_SLOT || p.host.doc.atoms.find("onslotchange").is_some()) {
+                    let _ = dispatch(mut p, .Slots)
+                    if p.host.view.scripts.opens != opens { changed = true; continue }
+                }
                 p.host.view.scripts.dom_ready = true
                 p.host.view.ready_at = now()
                 p.host.platform.realm.timing.content_start = elapsed_ms(p.host)
@@ -316,11 +336,17 @@ priv fn script_tasks(mut p: Page) -> bool {
                 if p.host.view.pending != 0 { p.host.view.phase = .Interactive; continue }
             }
             p.host.view.scripts.loaded = true
+            reload_scroll(mut p.host)
             let root = p.host.doc.root
             fire(mut p, "readystatechange", root)
+            // A listener opened the document again: the new one loads by itself.
+            if p.host.view.scripts.opens != opens { changed = true; continue }
+            load_drawings(mut p)
+            if p.host.view.scripts.opens != opens { changed = true; continue }
             p.host.platform.realm.timing.load_start = elapsed_ms(p.host)
             fire(mut p, "load", base.NO_NODE)
             if p.host.view.scripts.opens == opens {
+                start_timers(mut p.host)
                 p.host.view.load_over = true
                 p.host.platform.realm.timing.load_end = elapsed_ms(p.host)
                 if p.host.platform.realm.timing.largest_wanted { p.host.request_frame(0.0) }
@@ -330,8 +356,9 @@ priv fn script_tasks(mut p: Page) -> bool {
                 let child = p.host.at
                 let owner = p.host.view.owner
                 let asleep = p.host.view.asleep
+                let barred = p.host.view.barred
                 p.host.enter(p.host.view.parent)
-                if !asleep { fire(mut p, "load", owner) }
+                if !asleep { fire(mut p, if barred && holds_document(p.host.doc, owner) { "error" } else { "load" }, owner) }
                 p.host.enter(child)
             }
             // Initial page transition: after the window load checkpoint
@@ -340,6 +367,10 @@ priv fn script_tasks(mut p: Page) -> bool {
                 fire(mut p, "pageshow", base.NO_NODE)
             }
             if p.host.view.parent != NO_SLOT { left_frame(mut p.host) }
+            if p.host.view.print_pending {
+                p.host.view.print_pending = false
+                let _ = dispatch(mut p, .Print)
+            }
             changed = true
         }
     }

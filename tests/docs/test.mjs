@@ -69,14 +69,17 @@ const checks = {
   'guides/extraction': [json({title:'Menu',items:[
     {id:6,name:'Tea',url:'https://cafe.test/tea',price:4},
     {id:7,name:'Coffee',url:'https://cafe.test/coffee',price:null}
-  ]}),json({amount:19.5}),(_,cwd)=>assert.equal(file(cwd,'prices.csv'),'Item,USD\r\nTea,4\r\n')],
+  ]}),json({amount:19.5}),
+    json({heading:'Menu',note:'',subtitle:null}),
+    out=>assert.equal(JSON.parse(out).title,'River Cafe'),
+    (_,cwd)=>assert.equal(file(cwd,'prices.csv'),'Item,USD\r\nTea,4\r\n')],
   'guides/screenshots': [png('page.png',320,600),png('card.png',96,48),async (_,cwd)=>{
     const text = await command('pdftotext',['walk.pdf','-'],{cwd,timeout:5000});
     assert.match(text,/Field notes/);
     assert.match(text,/Meet at noon/);
   }],
   'guides/waiting': ['Done','Ready','North','Saved'],
-  'guides/forms': ['Welcome, Ada','"m"'],
+  'guides/forms': ['Welcome, Ada','"m"',json(['Kyoto',true])],
   'guides/sessions': ['"theme=dark"','theme=dark\n'],
   'guides/interception': ['200 Local guide\n','Final\n'],
   'guides/files': ['notes.txt: Meet at noon\n',(out,cwd)=>{
@@ -98,10 +101,11 @@ const checks = {
     assert.match(file(cwd,'metrics.txt'),/blood_browser_queue 0\n/);
   }],
   'guides/parallel': [out=>assert.deepEqual(out.trim().split('\n').map(s=>JSON.parse(s).content),['North','South']),
-    (_,cwd)=>assert.deepEqual([1,2].map(n=>file(cwd,'stop-'+n+'.txt')),['North','South'])],
+    (_,cwd)=>assert.deepEqual([1,2].map(n=>file(cwd,'stop-'+n+'.txt')),['North','South']),
+    out=>assert.deepEqual(out.trim().split('\n').map(s=>JSON.parse(s).content),['North','South'])],
   'about/troubleshooting': [out=>assert.equal(JSON.parse(out.slice(out.indexOf('{'))).content,'Local check')],
   install: [/prerequisites/, /system font files: [1-9]/],
-  cli: ['Final', 'Draft', '# Field notes\n\nTake **care**.\n', png('notes.png',640,360), '2'],
+  cli: ['Final', 'Draft', '# Field notes\n\nTake **care**.\n', png('notes.png',640,360), '2', json({drinks:['Tea','Coffee']})],
   playwright: ['cdp-server', 'Saved\n'],
   migrate: ['cdp-server','1\n1\n'],
   puppeteer: ['cdp-server', '["Tea","Coffee"]\n'],

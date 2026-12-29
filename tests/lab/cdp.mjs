@@ -43,7 +43,12 @@ export class Connection {
   send(method, params = {}, sessionId) {
     if (this.closed) return Promise.reject(new Error('connection closed'));
     const id = this.next++;
-    return new Promise((ok, no) => { this.waiting.set(id, { ok, no, method }); this.ws.send(JSON.stringify({ id, method, params, sessionId })); });
+    return new Promise((ok, no) => {
+      const message = JSON.stringify({ id, method, params, sessionId });
+      this.waiting.set(id, { ok, no, method });
+      try { this.ws.send(message); }
+      catch (error) { this.waiting.delete(id); no(error); }
+    });
   }
 }
 
@@ -75,9 +80,15 @@ export class Browser {
   async page({ width, height }) {
     const c = this.conn;
     const { browserContextId } = await c.send('Target.createBrowserContext', { disposeOnDetach: true });
-    const { targetId } = await c.send('Target.createTarget', { url: 'about:blank', browserContextId, width, height });
-    const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
-    return new Page(c, sessionId, targetId, browserContextId);
+    try {
+      const { targetId } = await c.send('Target.createTarget', { url: 'about:blank', browserContextId, width, height });
+      const { sessionId } = await c.send('Target.attachToTarget', { targetId, flatten: true });
+      return new Page(c, sessionId, targetId, browserContextId);
+    } catch (error) {
+      // No Page was returned for the caller to close. Preserve the setup error if cleanup also fails.
+      try { await c.send('Target.disposeBrowserContext', { browserContextId }); } catch {}
+      throw error;
+    }
   }
   async close() {
     if (this.proc.pid && this.proc.exitCode === null && !this.proc.signalCode) {

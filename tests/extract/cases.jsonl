@@ -186,6 +186,12 @@
 {"html": "<ol start=4><li value=7>seven<li>eight</ol>", "expected": "7. seven\n8. eight\n", "mode": "md", "roundtrip": true}
 {"html": "<ul><li>outer<ul><li>inner</ul></ul>", "expected": "- outer\n  - inner\n", "mode": "md", "roundtrip": true}
 {"html": "<ol start=10><li>outer<ul><li>inner</ul></ol>", "expected": "10. outer\n    - inner\n", "mode": "md", "roundtrip": true}
+{"html": "<ul><li>First part<ol start=\"3\"><li>Mix</li><li>Bake</li></ol></li></ul>", "expected": "- First part\n\n  3. Mix\n  4. Bake\n", "mode": "md", "roundtrip": true}
+{"html": "<ol><li>Outer<ol><li value=7>Seven<li>Eight</ol></ol>", "expected": "1. Outer\n\n   7. Seven\n   8. Eight\n", "mode": "md", "roundtrip": true}
+{"html": "<ul><li>Outer<ol reversed><li>Two<li>One</ol></ul>", "expected": "- Outer\n\n  2. Two\n  1. One\n", "mode": "md", "roundtrip": true}
+{"html": "<ul><li>Outer<ol start=0><li>Zero</ol></ul>", "expected": "- Outer\n\n  0. Zero\n", "mode": "md", "roundtrip": true}
+{"html": "<ul><li>Outer<ol start=3><li value=1>One<li>Two</ol></ul>", "expected": "- Outer\n  1. One\n  2. Two\n", "mode": "md", "roundtrip": true}
+{"html": "<ul><li>Outer<ol><li>One<li>Two</ol></ul>", "expected": "- Outer\n  1. One\n  2. Two\n", "mode": "md", "roundtrip": true}
 {"html": "<ul><li><input type=checkbox checked> Go<li><input type=checkbox> Stop</ul>", "expected": "- [x] Go\n- [ ] Stop\n", "mode": "md", "roundtrip": true}
 {"html": "<ul><li><b>one</b><li><i>two</i></ul>", "expected": "- **one**\n- *two*\n", "mode": "md", "roundtrip": true}
 {"html": "<menu><li>item</menu>", "expected": "- item\n", "mode": "md", "roundtrip": true}

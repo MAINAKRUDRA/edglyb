@@ -537,8 +537,10 @@ priv fn enter_item(mut k: Walk, doc: dom.Document, mut f: Frame) {
     let ordered = false
     let num: i64 = 0
     let mark: u8 = '-'
+    let first = false
     if k.lists.len() > 0 {
         let i = k.lists.len() - 1
+        first = !k.lists[i].some
         if doc.has_attr(n, base.atom.VALUE) && k.lists[i].ordered { k.lists[i].num = int_attr(doc, n, base.atom.VALUE, k.lists[i].num) }
         ordered = k.lists[i].ordered
         num = k.lists[i].num
@@ -569,6 +571,9 @@ priv fn enter_item(mut k: Walk, doc: dom.Document, mut f: Frame) {
         if k.w.flat is .Cell { k.w.bullet = if ordered { num + 1 } else { 0 } }
         return
     }
+    // Only an ordered list starting at 1 may interrupt a paragraph in GFM.
+    // Use the actual first marker, including a li value override or a reversed list.
+    if first && ordered && num != 1 && in_item(k.w) { brk(mut k.w, BR_BLANK) }
     if k.w.mid || k.w.pending == BR_NONE { brk(mut k.w, BR_LINE) }
     k.w.list_end = std.u64.MAX
     open_box(mut k.w, Pre { kind: .Item, width, mark, ordered, num: num.to_u64() })

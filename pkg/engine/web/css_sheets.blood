@@ -656,7 +656,10 @@ pub fn LinkStyle_sheet(mut rt: js.Runtime, this: base.NodeId) -> Handle {
 pub fn DocumentOrShadowRoot_adopted_style_sheets(mut rt: js.Runtime, this: base.NodeId) -> js.Value fails { js.Throw } {
     let key = (rt.host.at, this.ix)
     if rt.host.cssom.adopted.get_view(key) is .Some(a) { return rt.rooted(a.root) }
-    let m = rt.add_mod(js.NativeMod { f: adopted_call })
+    if rt.host.platform.realm.adopted_mod == NO_SLOT {
+        rt.host.platform.realm.adopted_mod = rt.add_mod(js.NativeMod { f: adopted_call })
+    }
+    let m = rt.host.platform.realm.adopted_mod
     let target = rt.new_array([])
     let node = js.Value.raw(this.ix.to_u64())
     let handler = rt.new_object()

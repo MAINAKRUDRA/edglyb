@@ -9,6 +9,7 @@ pub struct Func {
     pub generator: bool, pub async_fn: bool
     /// Initial contiguous ARG instructions that frame setup can copy directly.
     pub prefix: u8 = 0
+    pub callback: bool = false
     pub leaf: u32 = 0
     pub expression: InlineExpr = InlineExpr {}
     pub first_site: u32 = 0
@@ -16,6 +17,8 @@ pub struct Func {
     pub self_name: u32 = 0
     /// Of a field initializer: its value takes the field's name, being a function without one.
     pub names_value: bool = false
+    /// Names the function sets on `this`: how many properties its instances will have room for.
+    pub slots: u8 = 0
     /// Name of the captured `this` of a derived constructor, or NIL.
     pub this_name: u32 = NIL
 }
@@ -34,7 +37,9 @@ pub struct Unit {
     pub referrer: Option<str> = .None
     pub first: u32
     pub names: Vec<Value>
+    /// Empty until a key is needed, except for module linking.
     pub keys: Vec<Key>
+    /// Empty until a top-level lookup can be cached.
     pub bindings: Vec<NameIC>
     /// Byte where each line starts, made when the first error needs a position.
     pub lines: Vec<u32> = []
@@ -116,17 +121,26 @@ pub fn Runtime.call(mut rt: Runtime, f: Value, this: Value, args: [Value]) -> Va
     apply(mut rt, f, this, args, UNDEFINED)?
 }
 
-/// A native looping over callbacks already protects its inputs. For a proven numeric leaf there are no
-/// allocations, coercions or handlers. EMPTY when `f` isn't one, or not for these arguments.
+/// Only for bodies that need no allocations, coercions or handlers.
+/// EMPTY means to run the original body with a frame.
 @inline
-priv fn call_leaf(mut rt: Runtime, f: Value, args: [Value]) -> Value {
+priv fn call_leaf(mut rt: Runtime, f: Value, args: [Value], receiver: Value = EMPTY) -> Value {
     if rt.no_gc != 0 && rt.depth != 0 && rt.class_of(f) == CLASS_FUNCTION && rt.fuel > 0 &&
         !rt.terminated && !rt.out_of_memory && rt.depth < rt.max_depth && rt.frames.len() < 16384 {
         let n = rt.hidden(f, 0).ix()
         let leaf = rt.funcs[n].leaf
-        if leaf != 0 && rt.top.to_u64() + args.len() + 2 + rt.funcs[n].regs.to_u64() <= rt.max_stack {
+        if leaf == 0 && !rt.funcs[n].callback { return EMPTY }
+        if rt.top.to_u64() + args.len() + 2 + rt.funcs[n].regs.to_u64() > rt.max_stack { return EMPTY }
+        if leaf != 0 {
             let v = leaf_value(leaf, args)
             if !v.is_empty() { record_hit(mut rt, n); rt.fuel -= 1; return v }
+        } else if (receiver.is_nullish() || receiver.is_object()) && rt.units[rt.funcs[n].unit].realm == rt.realm &&
+            (!rt.recursion_guard || (rt.depth < rt.native_limit && rt.frames.len() < 16000)) &&
+            rt.fuel > 8 && rt.live_bytes + rt.debt <= rt.heap_limit && !rt.gc_due && !rt.full_due && !rt.gc_stress && !rt.open {
+            // Rooted callbacks only. Match both ticks (apply and execute);
+            // leave realm changes, boxing and safepoints to ordinary entry.
+            let v = callback_value(rt, n, f, args)
+            if !v.is_empty() { record_hit(mut rt, n); rt.fuel -= 8; return v }
         }
     }
     EMPTY
@@ -144,12 +158,16 @@ pub fn Runtime.call_open(mut rt: Runtime, f: Value, this: Value, args: [Value]) 
 /// runtime's stack or in objects there. Garbage of one turn can then go during the next. Without effect
 /// when somebody else is waiting between the native and the script before it.
 pub fn Runtime.call_rooted(mut rt: Runtime, f: Value, this: Value, args: [Value]) -> Value fails { Throw } {
-    let v = call_leaf(mut rt, f, args)
+    let v = call_leaf(mut rt, f, args, this)
     if !v.is_empty() { return v }
     if rt.no_gc != rt.entry.level + 1 { return apply(mut rt, f, this, args, UNDEFINED)? }
+    // `apply` publishes the callback arguments before entering `execute`.
+    // Tell it this rooted native is the one boundary where a pending request
+    // may be serviced; it keeps the normal stack-limit check and all values live.
     rt.no_gc -= 1
     defer { rt.no_gc += 1 }
-    rt.call_open(f, this, args)?
+    rt.open = true
+    apply(mut rt, f, this, args, UNDEFINED, true)?
 }
 
 pub fn Runtime.construct(mut rt: Runtime, f: Value, args: [Value]) -> Value fails { Throw } {
@@ -171,7 +189,9 @@ pub fn Runtime.set_heap_limit(mut rt: Runtime, bytes: u64) {
     rt.out_of_memory = false
 }
 
-pub fn Runtime.poll(mut rt: Runtime) fails { Throw } {
+/// A caller finishing a long operation can ask for a clock read without
+/// also forcing a second RSS sample before a pending collection can run.
+pub fn Runtime.poll(mut rt: Runtime, force_clock: bool = false) fails { Throw } {
     let limit = if rt.asked { rt.read_heap } else { rt.heap_limit }
     if (rt.out_of_memory && !rt.asked) || rt.live_bytes + rt.debt > limit {
         rt.terminated = true
@@ -181,7 +201,7 @@ pub fn Runtime.poll(mut rt: Runtime) fails { Throw } {
     let heavy = rt.unweighed == 0 || made.wrapping_sub(rt.weighed) >= WEIGH_STEP
     // The time limit is seconds and a poll covers microseconds; reading the clock at each was 1% of a page's CPU. Weighing
     // starts the count again, so it has to look at the clock too, or a script that allocates fast enough would never end.
-    if rt.terminated || (rt.deadline_ns != 0 && (heavy || rt.unweighed & 15 == 0) && std.perf.now_ns() >= rt.deadline_ns) {
+    if rt.terminated || (rt.deadline_ns != 0 && (force_clock || heavy || rt.unweighed & 15 == 0) && std.perf.now_ns() >= rt.deadline_ns) {
         rt.terminated = true
         fail rt.range_error("Script execution timed out")
     }
@@ -299,7 +319,7 @@ priv fn weigh(mut rt: Runtime) fails { Throw } {
     fail rt.range_error("Page memory limit exceeded")
 }
 
-priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Value) -> Value fails { Throw } {
+priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Value, rooted_callback: bool = false) -> Value fails { Throw } {
     let open = std.mem.replace(mut rt.open, false)
     // Scripts count their own steps. What a native costs can't be known, so ask the clock before one.
     if rt.class_of(f) == CLASS_FUNCTION { rt.tick()? } else { rt.poll()?; if rt.fuel <= 0 { rt.refuel() } }
@@ -320,9 +340,14 @@ priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Val
         rt.depth -= 1
         if !open { rt.no_gc -= 1 }
     }
-    let _ = rt.push(f)
-    let _ = rt.push(this)
-    for x in args { let _ = rt.push(x) }
+    // Reserve the whole checked argument window once. Publish all its
+    // roots before realm handling or a callback safepoint can run.
+    let end = top + 2 + args.len().to_u32()
+    rt.reserve_stack(end)
+    rt.stack[top] = f
+    rt.stack[top + 1] = this
+    for i in 0..args.len() { rt.stack[top.to_u64() + 2 + i] = args[i] }
+    rt.top = end
     if rt.worlds {
         let realm = target_realm(mut rt, f)?
         if realm != rt.realm && web.crosses(rt, realm) { return web.world_call(mut rt, f, this, args, target, realm)? }
@@ -338,9 +363,14 @@ priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Val
         let all_args = elements(mut rt, list)?
         for x in args { all_args.push(x) }
         rt.open = open
-        return apply(mut rt, callee, receiver, all_args, if target == f { callee } else { target })?
+        return apply(mut rt, callee, receiver, all_args, if target == f { callee } else { target }, rooted_callback)?
     }
-    if rt.class_of(f) == CLASS_FUNCTION { return execute(mut rt, top, args.len().to_u32(), target)? }
+    if rt.class_of(f) == CLASS_FUNCTION {
+        // Open rooted callbacks have already published f, this and args above.
+        // Service allocation pressure only here, never while bare native locals exist.
+        if rooted_callback && rt.no_gc == rt.entry.level && (rt.gc_due || rt.full_due || rt.gc_stress) { rt.safepoint() }
+        return execute(mut rt, top, args.len().to_u32(), target)?
+    }
     if rt.class_of(f) != CLASS_NATIVE { fail rt.type_error("${value_text(mut rt, f)} is not a function") }
     native_window(mut rt, f, top + 2, args.len().to_u32(), target, false)?
 }
@@ -394,13 +424,14 @@ priv fn native_window(mut rt: Runtime, f: Value, base: u32, argc: u32, target: V
         }
     }
     if !ok { fail Throw { v: rt.exc } }
-    // Amortize the clock like JS call edges. Native calls cost more
-    // fuel. Check resource failures immediately, and always poll at
-    // the boundary back to the host.
+    // Native allocation can request a collection by emptying fuel. Preserve
+    // that request for the next script loop edge or call, where temporary
+    // native values are no longer rooted. Ordinary native calls still refill
+    // their amortized clock budget after polling.
     if window { rt.fuel -= 4 }
     if !window || rt.fuel <= 0 || rt.terminated || rt.out_of_memory || rt.live_bytes + rt.debt > rt.heap_limit {
         rt.poll()?
-        if window { rt.refuel() }
+        if window && !rt.gc_due && !rt.full_due { rt.refuel() }
     }
     let result = rt.ret
     rt.ret = UNDEFINED

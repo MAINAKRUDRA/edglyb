@@ -72,6 +72,7 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     h.parked[ix].view.context = ix
     h.tops.push(Top { context: ix, doc: ix, opener: by, name: base.own(name) })
     if opener {
+        copy_session_storage(mut h, by, ix)
         for i in 0..h.tools.preload.len() {
             let script = h.tools.preload[i].clone()
             if !script.inherit || script.window != by { continue }
@@ -405,6 +406,10 @@ priv fn restart_window(mut p: Page, url: str) {
     let from = p.host.doc.url.clone()
     let blank = p.host.view.blank
     let sheet = take_sheet(mut p.host)
+    // Reset gives the surviving window context 0. Discard closed windows'
+    // session areas before their document numbers can be reused.
+    p.host.platform.areas.retain { a => !a.session || a.window == window }
+    for area in mut p.host.platform.areas { if area.session { area.window = 0 } }
     reset_page(mut p)
     p.host.view.css.borrow_ua(mut sheet)
     journal_reset(mut p.host, window, 0)

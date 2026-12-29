@@ -28,9 +28,12 @@ test -n "$prefix" || usage
 case "$prefix" in /*) ;; *) prefix=$PWD/$prefix ;; esac
 case "$from" in ''|/*) ;; *) from=$PWD/$from ;; esac
 dest=$prefix/bin/blood-browser
+receipt=$prefix/bin/.blood-browser-installer
 work=
 stage=
-trap 'test -z "$work" || rm -rf "$work"; test -z "$stage" || rm -f "$stage"' EXIT
+receipt_stage=
+receipt_digest=
+trap 'test -z "$work" || rm -rf "$work"; test -z "$stage" || rm -f "$stage"; test -z "$receipt_stage" || rm -f "$receipt_stage"' EXIT
 
 place() { # FILE: into the prefix, in one step
     mkdir -p "$prefix/bin"
@@ -40,20 +43,30 @@ place() { # FILE: into the prefix, in one step
     chmod 755 "$stage"
     "$stage" version >/dev/null || { echo "The program doesn't start on this machine." >&2; exit 1; }
     mv -f "$stage" "$dest"
+    if test -n "$receipt_digest"; then
+        receipt_stage=$(mktemp "$prefix/bin/.blood-browser-installer.XXXXXXXX")
+        printf '%s\n' "$receipt_digest" >"$receipt_stage"
+        chmod 644 "$receipt_stage"
+        mv -f "$receipt_stage" "$receipt"
+        receipt_stage=
+        receipt_digest=
+    fi
     stage=
     echo "Installed $("$dest" version): $dest"
 }
 on_path() { # new terminals find it; this one needs the printed line
     case ":$PATH:" in *":$prefix/bin:"*) return ;; esac
-    line="export PATH=\"$prefix/bin:\$PATH\""
+    # Keep the directory literal when the next shell reads the command.
+    quoted=$(printf '%s\n' "$prefix/bin" | sed "s/'/'\\\\''/g")
+    line="export PATH='$quoted':\"\$PATH\""
     case ${SHELL:-} in */zsh) rc=$HOME/.zshrc ;; */bash) rc=$HOME/.bashrc ;; *) rc= ;; esac
-    if test -n "$rc" && test "$prefix" = "$HOME/.local" && ! grep -qsF "$prefix/bin" "$rc"; then
+    if test -n "$rc" && test "$prefix" = "$HOME/.local" && ! grep -qsF -e "$prefix/bin" -e "$line" "$rc"; then
         printf '\n# Blood Browser\n%s\n' "$line" >>"$rc"
         echo "Added $prefix/bin to PATH in $rc. For this terminal, run:"
     else
         echo "To find it, run:"
     fi
-    echo "  $line"
+    printf '  %s\n' "$line"
 }
 
 finished() {
@@ -89,6 +102,8 @@ finished() {
     (cd "$work" && grep " $asset\$" SHA256SUMS >sum && $sum -c sum >/dev/null 2>&1) ||
         { echo "$asset doesn't match its SHA-256. Nothing was installed." >&2; exit 1; }
     gunzip -c "$work/$asset" >"$work/blood-browser"
+    # Hash staged verified bytes; place publishes the receipt only after moving the binary.
+    if command -v sha256sum >/dev/null; then receipt_digest=$(sha256sum "$work/blood-browser" | awk '{print $1}'); else receipt_digest=$(shasum -a 256 "$work/blood-browser" | awk '{print $1}'); fi
     place "$work/blood-browser"
     on_path
     if test "$(uname -s)" = Linux && test -z "$(find /usr/share/fonts /usr/local/share/fonts "${HOME:-/nonexistent}/.fonts" "${HOME:-/nonexistent}/.local/share/fonts" \
@@ -99,7 +114,7 @@ finished() {
 
 case $action in
     uninstall)
-        rm -f "$dest"
+        rm -f "$dest" "$receipt"
         echo "Removed $dest; Blood and user data were not touched."
         exit ;;
     install) finished; exit ;;
@@ -228,5 +243,6 @@ if test "$os" = Linux && test -r /proc/meminfo && test -z "${BUILD_ANYWAY:-}"; t
     fi
 fi
 bounded 1800 blood build app.main -o "$work/blood-browser"
+rm -f "$receipt"
 place "$work/blood-browser"
 on_path

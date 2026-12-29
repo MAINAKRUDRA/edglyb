@@ -1386,9 +1386,8 @@ priv fn call_html_block_2(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             688 => html_688(mut rt, a)?
             // HTMLEmbedElement.getSVGDocument
             695 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_EMBED_ELEMENT, web.CLS_HTML_EMBED_ELEMENT)?
-                let r = web.HTMLEmbedElement_get_svg_document()
-                rt.ret = web.wrap_node(mut rt, r)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_EMBED_ELEMENT, web.CLS_HTML_EMBED_ELEMENT)?
+                rt.ret = web.HTMLEmbedElement_get_svg_document(mut rt, this)?
             }
             // HTMLFieldSetElement.form
             706 => {
@@ -1927,20 +1926,18 @@ priv fn call_html_block_4(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> 
             }
             // HTMLObjectElement.contentDocument
             1205 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
-                let r = web.HTMLObjectElement_content_document()
-                rt.ret = web.wrap_node(mut rt, r)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
+                rt.ret = web.HTMLObjectElement_content_document(mut rt, this)?
             }
             // HTMLObjectElement.contentWindow
             1207 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
-                rt.ret = web.HTMLObjectElement_content_window()
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
+                rt.ret = web.HTMLObjectElement_content_window(mut rt, this)?
             }
             // HTMLObjectElement.getSVGDocument
             1209 => {
-                let _ = web.bind.this_ref(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
-                let r = web.HTMLObjectElement_get_svg_document()
-                rt.ret = web.wrap_node(mut rt, r)
+                let this = web.bind.this_node(mut rt, a, web.CLS_HTML_OBJECT_ELEMENT, web.CLS_HTML_OBJECT_ELEMENT)?
+                rt.ret = web.HTMLObjectElement_get_svg_document(mut rt, this)?
             }
             // HTMLObjectElement.willValidate
             1210 => {
@@ -7272,7 +7269,7 @@ priv fn html_1454(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn html_1456(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_TABLE_ELEMENT, web.CLS_HTML_TABLE_ELEMENT)?
     let ce = web.bind.ce_enter(mut rt)
-    web.HTMLTableElement_delete_caption(mut rt.host.doc, this)
+    web.HTMLTableElement_delete_caption(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
     rt.ret = js.UNDEFINED
 }
@@ -7296,7 +7293,7 @@ priv fn html_1458(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn html_1460(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_TABLE_ELEMENT, web.CLS_HTML_TABLE_ELEMENT)?
     let ce = web.bind.ce_enter(mut rt)
-    web.HTMLTableElement_delete_t_head(mut rt.host.doc, this)
+    web.HTMLTableElement_delete_t_head(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
     rt.ret = js.UNDEFINED
 }
@@ -7320,7 +7317,7 @@ priv fn html_1462(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
 priv fn html_1464(mut rt: js.Runtime, a: js.Args) fails { js.Throw } {
     let this = web.bind.this_node(mut rt, a, web.CLS_HTML_TABLE_ELEMENT, web.CLS_HTML_TABLE_ELEMENT)?
     let ce = web.bind.ce_enter(mut rt)
-    web.HTMLTableElement_delete_t_foot(mut rt.host.doc, this)
+    web.HTMLTableElement_delete_t_foot(mut rt, this)
     web.bind.ce_leave(mut rt, ce)
     rt.ret = js.UNDEFINED
 }

@@ -89,8 +89,15 @@ test "Manual SOCKS configuration and incompatible upstreams" {
     assert proxy_name(io,false) == "socks5://d.test" && proxy_name(io,true) == "http://c.test"
     set_proxies(mut io,"http=a.test:80;https=direct://")?
     assert proxy_name(io,false) == "http://a.test" && proxy_name(io,true) == ""
+    set_proxies(mut io,"http = http://a.test:3128; https=direct://")?
+    assert proxy_name(io,false) == "http://a.test" && proxy_name(io,true) == ""
     set_proxies(mut io,"http=direct://;socks=s.test:1080")?
     assert proxy_name(io,false) == "" && proxy_name(io,true) == "socks5://s.test"
+    set_proxies(mut io,"http://user:dG9rZW4=@proxy.test:3128")?
+    assert proxy_name(io,false) == "http://proxy.test" && !io.split_proxy
+    assert io.proxy.clone().get()?.password == "dG9rZW4="
+    set_proxies(mut io,"http://user:alpha;http=beta@proxy.test:3128")?
+    assert !io.split_proxy && io.proxy.clone().get()?.password == "alpha;http=beta"
     set_proxies(mut io,"direct://")?
     assert proxy_name(io,false) == "" && proxy_name(io,true) == "" && !io.split_proxy
 }
@@ -147,4 +154,27 @@ test "BiDi returns UTF-8 bytes as strings and other bytes in base64" {
     let binary = std.json.Value.parse(bytes_remote([255]))?
     assert j_str(text,"type") == "string" && j_str(text,"value") == "é"
     assert j_str(binary,"type") == "base64" && j_str(binary,"value") == "/w=="
+}
+
+test "WebDriver sets the value of a color input, which has no keys, and types into the others" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first", url: "https://example.test/" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    for v in [("color", "#ff0000", "#ff0000"), ("color", "no color", "#000000"), ("text", "abc", "abc")] {
+        let _ = p.set_content("<input type=${v.0}>", "https://example.test/")
+        p.wait(.Load, 2000)?
+        let node = p.host.doc.find(p.host.doc.root, base.atom.INPUT)
+        let sent = std.json.object()
+        sent.push("text", .Str(base.own(v.1)))
+        let at = NodeAt { doc: p.top, node }
+        let _ = p.evaluate("globalThis.keys = 0; for (let k of ['keydown', 'keypress', 'keyup']) document.addEventListener(k, () => keys++, true)")?
+        assert (try element_input(mut c, mut p, at, "value", std.json.ObjectBuilder.finish(move sent))).is_ok()
+        assert p.evaluate("keys > 0")? == (if v.0 == "color" { "false" } else { "true" })
+        assert p.evaluate("document.querySelector('input').value")? == "\"${v.2}\""
+    }
 }

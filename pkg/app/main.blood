@@ -21,13 +21,18 @@ pub fn main() -> u8 {
             return 1
         }
         try {
+            maybe_offer_update(args)
             if args.len() > 0 && args[0] is "run" | "agent" { return agent_command(args)? }
             if args.len() > 0 && (args[0] == "mcp" || args[0] == "serve" && args.contains("--mcp")) { return mcp_command(args)? }
             if args.len() > 0 && args[0] == "serve" && (args.contains("--help") || args.contains("-h")) {
                 if wants_driver(args) { std.sys.Stdio.write_out(DRIVER_HELP)?; return 0 }
                 if wants_cdp(args) { std.sys.Stdio.write_out(CDP_HELP)?; return 0 }
             }
-            if chrome_pdf_args(args)? is .Some(pdf) { return command(pdf, entered)? }
+            if chrome_pdf_args(args)? is .Some(pdf) {
+                let b = parse_batch(.Pdf, pdf)?
+                set_network(mut b.job, chrome_network(args)?)
+                return run_batch(b, entered)?
+            }
             if wants_driver(args) { return cdp_serve(driver_config(args, std.sys.Env.var("BLOOD_BROWSER_TOKEN") ?? "")?)? }
             if wants_cdp(args) { return cdp_serve(cdp_config(args, std.sys.Env.var("BLOOD_BROWSER_TOKEN") ?? "")?)? }
             command(args, entered)?

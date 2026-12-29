@@ -284,6 +284,7 @@ priv fn emit(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.o
         }
         let pending = pending_request_note(o.pending_requests)
         if pending != "" { std.sys.Stdio.eprintln("blood-browser: $pending") }
+        if cut_short(b.job, o) { std.sys.Stdio.eprintln("blood-browser: page $n: ${web.CUT_NOTE}") }
     }
     if code != 0 {
         std.sys.Stdio.eprintln("blood-browser: page $n: ${fail_code(o.fail)}: ${o.message}")
@@ -303,6 +304,17 @@ priv fn emit(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.o
         }
     }
     code
+}
+
+/// Whether the end of the page is missing from the result. Text, Markdown and the like are read from the document,
+/// so they are complete even if a script had such a page laid out.
+priv fn cut_short(job: Job, o: Output) -> bool {
+    let laid_out = match job.what {
+        .Screenshot | .Pdf | .Evaluate => true
+        .Render => job.outputs.is_empty() || job.outputs.contains(.Screenshot) || job.outputs.contains(.Evaluate)
+        _ => false
+    }
+    laid_out && o.notes.any({ note => note == web.CUT_NOTE })
 }
 
 /// A bare URL needs neither the option grammar nor a copy of the arguments.

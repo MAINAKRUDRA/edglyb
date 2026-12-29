@@ -34,7 +34,7 @@ for (const kind of ['ws', 'full', 'http']) {
   t(`chromium.connectOverCDP with the ${kind} address`, async () => { const s = await start(); const b = await chromium.connectOverCDP(s[kind]); eq(b.contexts().length, 1); eq(b.contexts()[0].pages().length, 1); await use(b.contexts()[0]); await use(b); await b.close(); s.stop(); });
 }
 for (const mode of ['pipe', 'serve']) {
-  t(`--allow-origin restricts new contexts and redirects over ${mode}`, async () => {
+  t(`--allow-origin checks redirects and WebSockets in new contexts over ${mode}`, async () => {
     const outside = await serve();
     let hops = 0;
     const redirect = createServer((req, res) => {
@@ -44,13 +44,15 @@ for (const mode of ['pipe', 'serve']) {
     });
     await new Promise(resolve => redirect.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${redirect.address().port}`;
+    const wsOrigin = outside.base.replace('http:', 'ws:');
+    const origins = [site.base, origin, wsOrigin];
     let server, browser;
     try {
       if (mode === 'serve') {
-        server = await start(['--allow-origin', site.base, '--allow-origin', origin]);
+        server = await start(origins.flatMap(url => ['--allow-origin', url]));
         browser = await chromium.connectOverCDP(server.ws);
       } else {
-        browser = await chromium.launch({ executablePath: exe, args: [`--allow-origin=${site.base}`, `--allow-origin=${origin}`] });
+        browser = await chromium.launch({ executablePath: exe, args: origins.map(url => `--allow-origin=${url}`) });
       }
       await use(browser);
       const page = await browser.newPage();
@@ -59,6 +61,15 @@ for (const mode of ['pipe', 'serve']) {
         const failed = await page.evaluate(url => fetch(url, { mode: 'no-cors' }).then(() => false, () => true), url);
         ok(failed, `Expected a blocked request for ${url}`);
       }
+
+      // Listing HTTP leaves WS blocked on the same port, and vice versa.
+      const connects = url => page.evaluate(url => new Promise(resolve => {
+        const socket = new WebSocket(url);
+        socket.onopen = () => { socket.close(); resolve(true); };
+        socket.onerror = () => resolve(false);
+      }), url);
+      eq(await connects(site.base.replace('http:', 'ws:') + '/ws'), false);
+      eq(await connects(wsOrigin + '/ws'), true);
       eq(hops, 1);
       eq(outside.seen.length, 0);
     } finally {

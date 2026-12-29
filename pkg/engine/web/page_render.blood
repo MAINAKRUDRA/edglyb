@@ -61,8 +61,9 @@ pub fn Host.ensure_style(mut h: Host) {
         let at = if h.o.timings { now() } else { 0 }
         h.view.css.explaining = h.o.timings
         let started = at
+        let incremental = false
         if whole {
-            rebuild_sheets(mut h)
+            incremental = rebuild_sheets(mut h)
             if h.o.timings {
                 h.clock.add("sheet index",(now()-at)/1000)
                 at = now()
@@ -102,7 +103,7 @@ pub fn Host.ensure_style(mut h: Host) {
         // Without a script there are no frames to move the clock.
         let alone = h.view.scripts.realm == NO_SLOT
         if alone { tick(mut h, true) }
-        let retained_pool = styles_changed(mut h, before, whole)
+        let retained_pool = styles_changed(mut h, before, whole && !incremental)
         if alone && !h.cssom.anims.is_empty() { begin_pending(mut h) }
         if quiet && h.view.styles.size_parents.is_empty() && h.view.styles.epoch == before.epoch &&
             rebind(mut h, before.of_node, before.pseudos) {

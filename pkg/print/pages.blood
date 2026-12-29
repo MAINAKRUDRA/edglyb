@@ -60,7 +60,7 @@ priv fn cuts(t: layout.Tree, st: css.Styles, repeated: [bool], sheet: f32) -> Cu
             let next = t.page_rect(b.next)
             // A full sheet cannot keep even one pixel of its next sibling.
             // Backing up a pixel here shifts every subsequent sheet boundary.
-            if r.h < sheet-0.01 && (avoid(after) || avoid(css.computed_text(st,t.boxes[b.next].node,.None,"break-before"))) {
+            if (r.h < sheet-0.01 || r.h > sheet+0.01) && (avoid(after) || avoid(css.computed_text(st,t.boxes[b.next].node,.None,"break-before"))) {
                 out.keeps.push(Band { top:std.num.max(r.y,r.bottom()-1.0),bottom:std.num.min(next.bottom(),next.y+1.0) })
             }
         }

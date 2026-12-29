@@ -163,7 +163,6 @@ pub fn metadata_at(d: dom.Document, root: base.NodeId) -> str {
         // Nested items in foreign content also use the order index.
         if d.has_attr(n, base.atom.ITEMREF) { has_refs = true }
         if x.ns != .Html { continue }
-        if x.id != base.NO_ATOM && !index.ids.contains(x.id.ix) { index.ids.insert(x.id.ix, n) }
         if d.has_attr(n, base.atom.ITEMSCOPE) && !d.has_attr(n, base.atom.ITEMPROP) { items.push(n) }
         let a = x.name
         if a == base.atom.HTML { m.language = base.own(attr_or(d, n, base.atom.LANG)) }
@@ -181,7 +180,12 @@ pub fn metadata_at(d: dom.Document, root: base.NodeId) -> str {
         index.order = Vec.filled(d.nodes.len(), 0)
         let rank: u32 = 0
         at = root
+        // Only itemref needs the ID map. Index it in tree order alongside the ranks.
         while at.is_some() {
+            let x: view dom.Node = d.nodes[at.ix]
+            if x.id != base.NO_ATOM && x.kind is .Element && x.ns == .Html && !index.ids.contains(x.id.ix) {
+                index.ids.insert(x.id.ix, at)
+            }
             index.order[at.ix] = rank
             rank += 1
             at = d.next_in(at, root)

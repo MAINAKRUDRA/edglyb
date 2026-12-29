@@ -82,6 +82,17 @@ test "microdata properties follow tree order across itemref and descendants" {
     assert after.get("recipeIngredient")?.encode() == r#"["peas","water","salt"]"#
 }
 
+test "itemref uses the first HTML id in the requested subtree" {
+    let d = page(r#"<p id=x itemprop=name>outside</p><main>
+        <svg><text id=x itemprop=name>foreign</text></svg>
+        <p id=x itemprop=name>first</p><article itemscope itemref=x></article>
+        <p id=x itemprop=name>second</p></main>"#)
+    let body = d.at(d.at(d.root).last).last
+    let m = std.json.Value.parse(metadata_at(d, d.at(body).last))?
+    let props = m.get("microdata")?.at(0)?.get("properties")?
+    assert props.get("name")?.encode() == r#"["first"]"#
+}
+
 test "microdata preserves foreign itemref behavior with HTML references" {
     // Only the foreign nested item has itemref. Its two HTML references are
     // deliberately reverse tree order, so this exercises the order index that

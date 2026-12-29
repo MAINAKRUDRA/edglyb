@@ -153,7 +153,7 @@ pub fn Selection_contains_node(rt: js.Runtime, this: Handle, n: base.NodeId, par
     let r = range_at(rt, h)
     compare_bounds(rt.host.doc, r.start, Bound { node: p, at: i }) <= 0 && compare_bounds(rt.host.doc, r.end, Bound { node: p, at: i + 1 }) >= 0
 }
-pub fn Selection_to_string(rt: js.Runtime, this: Handle) -> str {
+pub fn Selection_to_string(mut rt: js.Runtime, this: Handle) -> str {
     // In a text control that has the focus, it's what is selected there.
     let n = input_focused(rt.host)
     if n.is_some() && html_tag(rt.host.doc, n) is "input" | "textarea" {
@@ -169,5 +169,61 @@ pub fn Selection_to_string(rt: js.Runtime, this: Handle) -> str {
         }
     }
     let h = selected(rt)
-    if h.is_none() { "" } else { range_text(rt.host.doc, range_at(rt, h)) }
+    if h.is_none() { return "" }
+    let r = range_at(rt, h)
+    if r.start == r.end { return "" }
+    if r.start.node == r.end.node && rt.host.doc.at(r.start.node).kind is .Text | .CData {
+        return range_text(rt.host.doc, r)
+    }
+    rt.host.ensure_style()
+    selection_text(rt.host, r)
+}
+
+priv fn selection_block(h: Host, n: base.NodeId) -> base.NodeId {
+    let at = h.doc.at(n).parent
+    while at.is_some() {
+        let k = style_ix(h.view.styles, at)
+        if k != css.NO_STYLE {
+            let st: view css.ComputedStyle = h.view.styles.pool[k]
+            if starts_block(st.display) && st.float is .None && !(st.position is .Absolute | .Fixed) { return at }
+        }
+        at = h.doc.at(at).parent
+    }
+    base.NO_NODE
+}
+
+priv fn selection_text(h: Host, r: AbstractRange) -> str {
+    let d: view dom.Document = h.doc
+    let top = d.root_of(r.start.node)
+    let at = if d.at(r.start.node).kind is .Text | .CData { r.start.node } else { after_bound(d, r.start, top) }
+    let stop = after_bound(d, r.end, top)
+    let block = base.NO_NODE
+    let breaks: u32 = 0
+    let text = ""
+    while at.is_some() && at != stop {
+        let n = at
+        at = d.next_in(n, top)
+        let node: view dom.Node = d.at(n)
+        let k = style_ix(h.view.styles, if node.kind is .Element { n } else { node.parent })
+        if k == css.NO_STYLE || h.view.styles.pool[k].display is .None { continue }
+        let st: view css.TextStyle = h.view.styles.texts[h.view.styles.pool[k].text]
+        if !(st.visibility is .Visible) { continue }
+        if d.is_element(n, base.atom.BR) { breaks += 1; continue }
+        if !(node.kind is .Text | .CData) { continue }
+        let start = if n == r.start.node { r.start.at } else { 0 }
+        let end = if n == r.end.node { r.end.at } else { std.u32.MAX }
+        let part = units_slice(node.text, start, end)
+        if part.is_empty() { continue }
+        let here = selection_block(h, n)
+        if block.is_some() && here != block {
+            if part.trim_view().is_empty() && !(st.white_space is .Pre | .PreWrap | .BreakSpaces) { continue }
+            let paragraph = d.is_element(block, base.atom.P) || (here.is_some() && d.is_element(here, base.atom.P))
+            breaks = std.num.max(breaks, if paragraph { 2u32 } else { 1u32 })
+        }
+        for _i in 0..breaks { text.push("\n") }
+        breaks = 0
+        text.push(part)
+        block = here
+    }
+    text
 }

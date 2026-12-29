@@ -39,3 +39,22 @@ test "Range covers the form feed symbol and its following character separately" 
         symbol.width>0 && last.width>0 && Math.abs(symbol.right-last.left)<0.05
         """) == "true"
 }
+
+test "Selection.toString separates selected blocks without changing Range.toString" {
+    let p = input_page("<div id=a><p>one</p><p>two</p></div><div id=b>before<br>after</div><div id=c><span>ab</span><span style='display:block'>cd</span><span>ef</span></div>")?
+    defer p.close()
+    let _ = p.evaluate("var s=getSelection(), both=()=>[s.toString(),s.getRangeAt(0).toString()].join('|'); s.selectAllChildren(a)")?
+    assert p.evaluate("both()")? == "\"one\\n\\ntwo|onetwo\""
+    assert p.evaluate("s.setBaseAndExtent(a.lastChild.firstChild,2,a.firstChild.firstChild,1); both()")? == "\"ne\\n\\ntw|netw\""
+    assert p.evaluate("s.selectAllChildren(b); both()")? == "\"before\\nafter|beforeafter\""
+    assert p.evaluate("s.selectAllChildren(c); both()")? == "\"ab\\ncd\\nef|abcdef\""
+    assert p.evaluate("c.children[1].style.display='inline'; both()")? == "\"abcdef|abcdef\""
+}
+
+test "Selection.toString keeps positioned text inside the surrounding line" {
+    let p = input_page("<p id=p>A <span style='position:relative;display:inline-block;min-width:4em;height:1.3em'><span id=s style='position:absolute;inset:0'>xyz</span></span>.</p>")?
+    defer p.close()
+    assert p.evaluate("var selected=getSelection(); selected.selectAllChildren(p); selected.toString()")? == "\"A xyz.\""
+    assert p.evaluate("s.style.position='fixed'; selected.toString()")? == "\"A xyz.\""
+    assert p.evaluate("s.style.position='static'; s.style.cssFloat='left'; selected.toString()")? == "\"A xyz.\""
+}

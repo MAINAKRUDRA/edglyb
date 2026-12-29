@@ -4,17 +4,75 @@ namespace web
 @derive(Copy, Eq)
 pub struct Bound { pub node: base.NodeId = base.NO_NODE, pub at: u32 = 0 }
 
-/// State of `Range` and `StaticRange`. Live ones are looked through on every change of the tree, so
-/// `DomState.live_ranges` counts them.
+/// State of `Range` and `StaticRange`. Live ones have `active_pos != NO_SLOT` (their index in
+/// `DomState.active_ranges`), keep refcounts in `DomState.range_counts`, and retire on GC.
 @derive(Copy)
-pub struct AbstractRange { start: Bound = Bound {}, end: Bound = Bound {}, live: bool = false }
+pub struct AbstractRange { start: Bound = Bound {}, end: Bound = Bound {}, active_pos: u32 = NO_SLOT }
 
 priv fn range_at(rt: js.Runtime, h: Handle) -> AbstractRange { rt.host.slots.abstract_range.at[h.ix] }
 
+@inline
+priv fn has_range_node(h: Host, n: base.NodeId) -> bool {
+    n.ix.to_u64() < h.dom.range_counts.len() && h.dom.range_counts[n.ix] > 0
+}
+
+priv fn range_node_inc(mut h: Host, n: base.NodeId) {
+    if n.is_none() { return }
+    while h.dom.range_counts.len() <= n.ix.to_u64() { h.dom.range_counts.push(0) }
+    h.dom.range_counts[n.ix] += 1
+}
+
+priv fn range_node_dec(mut h: Host, n: base.NodeId) {
+    if n.is_none() || n.ix.to_u64() >= h.dom.range_counts.len() { return }
+    if h.dom.range_counts[n.ix] > 0 { h.dom.range_counts[n.ix] -= 1 }
+}
+
+priv fn register_live_range(mut h: Host, ix: u32) {
+    let pos = h.dom.active_ranges.len().to_u32()
+    h.dom.active_ranges.push(ix)
+    h.slots.abstract_range.at[ix].active_pos = pos
+    h.dom.live_ranges = h.dom.active_ranges.len().to_u32()
+    let r = h.slots.abstract_range.at[ix]
+    range_node_inc(mut h, r.start.node)
+    range_node_inc(mut h, r.end.node)
+}
+
+pub fn retire_live_range(mut h: Host, ix: u32) {
+    if ix >= h.slots.abstract_range.at.len() || h.slots.abstract_range.cls[ix] == 0 { return }
+    let r = h.slots.abstract_range.at[ix]
+    if r.active_pos == NO_SLOT { return }
+    range_node_dec(mut h, r.start.node)
+    range_node_dec(mut h, r.end.node)
+    let pos = r.active_pos
+    let last_ix = (try h.dom.active_ranges.pop()).ok() ?? NO_SLOT
+    if last_ix != NO_SLOT && pos.to_u64() < h.dom.active_ranges.len() {
+        h.dom.active_ranges[pos] = last_ix
+        h.slots.abstract_range.at[last_ix].active_pos = pos
+    }
+    h.slots.abstract_range.at[ix].active_pos = NO_SLOT
+    h.dom.live_ranges = h.dom.active_ranges.len().to_u32()
+}
+
+priv fn update_range_bounds(mut h: Host, ix: u32, s: Bound, e: Bound) {
+    let old = h.slots.abstract_range.at[ix]
+    if old.active_pos != NO_SLOT {
+        if old.start.node != s.node {
+            range_node_dec(mut h, old.start.node)
+            range_node_inc(mut h, s.node)
+        }
+        if old.end.node != e.node {
+            range_node_dec(mut h, old.end.node)
+            range_node_inc(mut h, e.node)
+        }
+    }
+    h.slots.abstract_range.at[ix].start = s
+    h.slots.abstract_range.at[ix].end = e
+}
+
 pub fn new_range(mut rt: js.Runtime, start: Bound, end: Bound) -> Handle {
-    let h = add_abstract_range(mut rt, AbstractRange { start, end, live: true })
+    let h = add_abstract_range(mut rt, AbstractRange { start, end })
     rt.host.slots.abstract_range.cls[h.ix] = CLS_RANGE
-    rt.host.dom.live_ranges = rt.host.slots.abstract_range.at.len().to_u32()
+    register_live_range(mut rt.host, h.ix)
     h
 }
 pub fn Range_new(mut rt: js.Runtime) -> Handle { let b = Bound { node: dom.PAGE }; new_range(mut rt, b, b) }
@@ -68,11 +126,13 @@ priv fn check_bound(mut rt: js.Runtime, n: base.NodeId, at: u32) fails { js.Thro
 
 /// Give a live range one end; the other follows when they'd be the wrong way round.
 priv fn set_bound(mut rt: js.Runtime, h: Handle, b: Bound, start: bool) {
-    let other = if start { range_at(rt, h).end } else { range_at(rt, h).start }
+    let old = range_at(rt, h)
+    let other = if start { old.end } else { old.start }
     let apart = rt.host.doc.root_of(b.node) != rt.host.doc.root_of(other.node)
     let cross = apart || (if start { compare_bounds(rt.host.doc, b, other) > 0 } else { compare_bounds(rt.host.doc, b, other) < 0 })
-    if start || cross { rt.host.slots.abstract_range.at[h.ix].start = b }
-    if !start || cross { rt.host.slots.abstract_range.at[h.ix].end = b }
+    let ns = if start || cross { b } else { old.start }
+    let ne = if !start || cross { b } else { old.end }
+    update_range_bounds(mut rt.host, h.ix, ns, ne)
     selection_range_changed(mut rt, h)
 }
 
@@ -91,8 +151,7 @@ pub fn Range_set_end_before(mut rt: js.Runtime, this: Handle, n: base.NodeId) fa
 pub fn Range_set_end_after(mut rt: js.Runtime, this: Handle, n: base.NodeId) fails { js.Throw } { let b = beside(mut rt, n, 1)?; set_bound(mut rt, this, b, false) }
 
 priv fn set_both(mut rt: js.Runtime, h: Handle, start: Bound, end: Bound) {
-    rt.host.slots.abstract_range.at[h.ix].start = start
-    rt.host.slots.abstract_range.at[h.ix].end = end
+    update_range_bounds(mut rt.host, h.ix, start, end)
     selection_range_changed(mut rt, h)
 }
 pub fn Range_collapse(mut rt: js.Runtime, this: Handle, to_start: bool) {
@@ -326,64 +385,136 @@ pub fn Range_create_contextual_fragment(mut rt: js.Runtime, this: Handle, text: 
 
 // Following changes
 
-/// Move the ends of every live range by `f`.
-priv fn each_bound(mut rt: js.Runtime, f: Bound -> Bound) {
-    for i in 0..rt.host.slots.abstract_range.at.len() {
-        if !rt.host.slots.abstract_range.at[i].live { continue }
-        let s = f(rt.host.slots.abstract_range.at[i].start)
-        let e = f(rt.host.slots.abstract_range.at[i].end)
-        rt.host.slots.abstract_range.at[i].start = s
-        rt.host.slots.abstract_range.at[i].end = e
+/// Every child of `n` is about to be removed at once: any live range endpoint on or inside `n`
+/// collapses to `(n, 0)` (equivalent to removing children first-to-last).
+priv fn ranges_clearing_children(mut rt: js.Runtime, n: base.NodeId) {
+    if rt.host.dom.live_ranges == 0 { return }
+    for idx in 0..rt.host.dom.active_ranges.len() {
+        let k = rt.host.dom.active_ranges[idx]
+        let r = rt.host.slots.abstract_range.at[k]
+        let s = if rt.host.doc.is_inclusive_ancestor(n, r.start.node) { Bound { node: n } } else { r.start }
+        let e = if rt.host.doc.is_inclusive_ancestor(n, r.end.node) { Bound { node: n } } else { r.end }
+        if s != r.start || e != r.end { update_range_bounds(mut rt.host, k, s, e) }
     }
 }
 
-/// Every child of `n` left at once.
+/// Every child of `n` left at once (for fragment insertion).
 priv fn ranges_children_gone(mut rt: js.Runtime, n: base.NodeId) {
-    let c = rt.host.doc.nodes[n.ix].first
-    while c.is_some() {
-        let next = rt.host.doc.nodes[c.ix].next
-        ranges_removing(mut rt, c)
-        iterators_removing(mut rt, c)
-        c = next
+    if rt.host.dom.live_iterators > 0 {
+        let c = rt.host.doc.nodes[n.ix].first
+        while c.is_some() {
+            let next = rt.host.doc.nodes[c.ix].next
+            iterators_removing(mut rt, c)
+            c = next
+        }
     }
-    each_bound(mut rt, { b => if b.node == n { Bound { node: n } } else { b } })
+    ranges_clearing_children(mut rt, n)
 }
+
 priv fn ranges_inserted(mut rt: js.Runtime, parent: base.NodeId, before: base.NodeId, count: u32) {
+    if !has_range_node(rt.host, parent) { return }
     let i = rt.host.doc.index_of(before)
-    each_bound(mut rt, { b => if b.node == parent && b.at > i { Bound { node: parent, at: b.at + count } } else { b } })
+    for idx in 0..rt.host.dom.active_ranges.len() {
+        let k = rt.host.dom.active_ranges[idx]
+        let r = rt.host.slots.abstract_range.at[k]
+        if r.start.node != parent && r.end.node != parent { continue }
+        if r.start.node == parent && r.start.at > i { rt.host.slots.abstract_range.at[k].start = Bound { node: parent, at: r.start.at + count } }
+        if r.end.node == parent && r.end.at > i { rt.host.slots.abstract_range.at[k].end = Bound { node: parent, at: r.end.at + count } }
+    }
 }
+
 priv fn ranges_removing(mut rt: js.Runtime, n: base.NodeId) {
     let parent = rt.host.doc.nodes[n.ix].parent
-    let i = rt.host.doc.index_of(n)
-    for k in 0..rt.host.slots.abstract_range.at.len() {
-        if !rt.host.slots.abstract_range.at[k].live { continue }
-        let s = pulled(rt.host.doc, rt.host.slots.abstract_range.at[k].start, n, parent, i)
-        let e = pulled(rt.host.doc, rt.host.slots.abstract_range.at[k].end, n, parent, i)
-        rt.host.slots.abstract_range.at[k].start = s
-        rt.host.slots.abstract_range.at[k].end = e
+    if rt.host.doc.nodes[n.ix].first.is_none()
+        && !has_range_node(rt.host, n)
+        && (parent.is_none() || !has_range_node(rt.host, parent)) {
+        return
+    }
+    let have_i = false
+    let i: u32 = 0
+    for idx in 0..rt.host.dom.active_ranges.len() {
+        let k = rt.host.dom.active_ranges[idx]
+        let r = rt.host.slots.abstract_range.at[k]
+        let s = r.start
+        if s.node == parent {
+            if !have_i { i = rt.host.doc.index_of(n); have_i = true }
+            if s.at > i { s = Bound { node: parent, at: s.at - 1 } }
+        } else if rt.host.doc.is_inclusive_ancestor(n, s.node) {
+            if !have_i { i = rt.host.doc.index_of(n); have_i = true }
+            s = Bound { node: parent, at: i }
+        }
+        let e = r.end
+        if e.node == parent {
+            if !have_i { i = rt.host.doc.index_of(n); have_i = true }
+            if e.at > i { e = Bound { node: parent, at: e.at - 1 } }
+        } else if rt.host.doc.is_inclusive_ancestor(n, e.node) {
+            if !have_i { i = rt.host.doc.index_of(n); have_i = true }
+            e = Bound { node: parent, at: i }
+        }
+        if s != r.start || e != r.end { update_range_bounds(mut rt.host, k, s, e) }
     }
 }
-priv fn pulled(d: dom.Document, b: Bound, n: base.NodeId, parent: base.NodeId, i: u32) -> Bound {
-    if b.node == parent { return if b.at > i { Bound { node: parent, at: b.at - 1 } } else { b } }
-    if d.is_inclusive_ancestor(n, b.node) { Bound { node: parent, at: i } } else { b }
+
+priv fn shift_data_bound(b: Bound, n: base.NodeId, offset: u32, removed: u32, added: u32) -> Bound {
+    if b.node != n || b.at <= offset { b } else if b.at <= offset + removed { Bound { node: n, at: offset } } else { Bound { node: n, at: b.at + added - removed } }
 }
+
 priv fn ranges_data(mut rt: js.Runtime, n: base.NodeId, offset: u32, removed: u32, added: u32) {
-    each_bound(mut rt, { b =>
-        if b.node != n || b.at <= offset { b } else if b.at <= offset + removed { Bound { node: n, at: offset } } else { Bound { node: n, at: b.at + added - removed } }
-    })
+    if !has_range_node(rt.host, n) { return }
+    for idx in 0..rt.host.dom.active_ranges.len() {
+        let k = rt.host.dom.active_ranges[idx]
+        let r = rt.host.slots.abstract_range.at[k]
+        if r.start.node != n && r.end.node != n { continue }
+        rt.host.slots.abstract_range.at[k].start = shift_data_bound(r.start, n, offset, removed, added)
+        rt.host.slots.abstract_range.at[k].end = shift_data_bound(r.end, n, offset, removed, added)
+    }
 }
+
 /// `normalize` joins `from` to the end of `to`, which had `len` units.
 priv fn ranges_merge(mut rt: js.Runtime, from: base.NodeId, to: base.NodeId, len: u32) {
     let parent = rt.host.doc.nodes[from.ix].parent
-    let i = rt.host.doc.index_of(from)
-    each_bound(mut rt, { b =>
-        if b.node == from { Bound { node: to, at: b.at + len } } else if b.node == parent && b.at == i { Bound { node: to, at: len } } else { b }
-    })
+    if !has_range_node(rt.host, from) && (parent.is_none() || !has_range_node(rt.host, parent)) { return }
+    let have_i = false
+    let i: u32 = 0
+    for idx in 0..rt.host.dom.active_ranges.len() {
+        let k = rt.host.dom.active_ranges[idx]
+        let r = rt.host.slots.abstract_range.at[k]
+        let s = r.start
+        if s.node == from { s = Bound { node: to, at: s.at + len } }
+        else if s.node == parent {
+            if !have_i { i = rt.host.doc.index_of(from); have_i = true }
+            if s.at == i { s = Bound { node: to, at: len } }
+        }
+        let e = r.end
+        if e.node == from { e = Bound { node: to, at: e.at + len } }
+        else if e.node == parent {
+            if !have_i { i = rt.host.doc.index_of(from); have_i = true }
+            if e.at == i { e = Bound { node: to, at: len } }
+        }
+        if s != r.start || e != r.end { update_range_bounds(mut rt.host, k, s, e) }
+    }
 }
+
 priv fn ranges_split(mut rt: js.Runtime, n: base.NodeId, made: base.NodeId, offset: u32) {
     let parent = rt.host.doc.nodes[n.ix].parent
-    let i = rt.host.doc.index_of(n)
-    each_bound(mut rt, { b =>
-        if b.node == n && b.at > offset { Bound { node: made, at: b.at - offset } } else if b.node == parent && b.at == i + 1 { Bound { node: parent, at: b.at + 1 } } else { b }
-    })
+    if !has_range_node(rt.host, n) && (parent.is_none() || !has_range_node(rt.host, parent)) { return }
+    let have_i = false
+    let i: u32 = 0
+    for idx in 0..rt.host.dom.active_ranges.len() {
+        let k = rt.host.dom.active_ranges[idx]
+        let r = rt.host.slots.abstract_range.at[k]
+        let s = r.start
+        if s.node == n && s.at > offset { s = Bound { node: made, at: s.at - offset } }
+        else if s.node == parent {
+            if !have_i { i = rt.host.doc.index_of(n); have_i = true }
+            if s.at == i + 1 { s = Bound { node: parent, at: s.at + 1 } }
+        }
+        let e = r.end
+        if e.node == n && e.at > offset { e = Bound { node: made, at: e.at - offset } }
+        else if e.node == parent {
+            if !have_i { i = rt.host.doc.index_of(n); have_i = true }
+            if e.at == i + 1 { e = Bound { node: parent, at: e.at + 1 } }
+        }
+        if s != r.start || e != r.end { update_range_bounds(mut rt.host, k, s, e) }
+    }
 }

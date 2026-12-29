@@ -258,6 +258,7 @@ priv fn finish_replace_all(mut rt: js.Runtime, parent: base.NodeId, node: base.N
     let watching = (rt.host.observe || rt.host.dom.watched.len() > 0)
     let added: Vec<base.NodeId> = []
     if node.is_some() && rt.host.doc.nodes[node.ix].kind is .Fragment {
+        if rt.host.dom.live_ranges > 0 || rt.host.dom.live_iterators > 0 { ranges_children_gone(mut rt, node) }
         added = took_children(mut rt, node)
         if watching && !added.is_empty() { record_children(mut rt, node, [], added, base.NO_NODE, base.NO_NODE) }
     }
@@ -273,8 +274,9 @@ priv fn finish_replace_all(mut rt: js.Runtime, parent: base.NodeId, node: base.N
 /// Remove every child without recording it. Quick when nothing has to hear of single nodes.
 priv fn remove_children(mut rt: js.Runtime, parent: base.NodeId) -> Vec<base.NodeId> {
     let s: view DomState = rt.host.dom
-    let slow = s.live_ranges > 0 || s.live_iterators > 0 || rt.host.doc.shadows > 0 || s.custom.active() || s.watched.len() > 0
+    let slow = s.live_iterators > 0 || rt.host.doc.shadows > 0 || s.custom.active() || s.watched.len() > 0
     if !slow {
+        if rt.host.dom.live_ranges > 0 { ranges_clearing_children(mut rt, parent) }
         let list = rt.host.doc.take_children(parent)
         clear_detached_modals(mut rt.host)
         rt.host.after_removal()
@@ -325,6 +327,7 @@ pub fn replace_node(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId, 
     if rt.host.doc.at(node).parent.is_some() { remove_node(mut rt, node) }
     let added: Vec<base.NodeId> = []
     if rt.host.doc.nodes[node.ix].kind is .Fragment {
+        if rt.host.dom.live_ranges > 0 || rt.host.dom.live_iterators > 0 { ranges_children_gone(mut rt, node) }
         added = took_children(mut rt, node)
         if watching && !added.is_empty() { record_children(mut rt, node, [], added, base.NO_NODE, base.NO_NODE) }
     } else {
@@ -515,7 +518,7 @@ pub fn replace_data(mut rt: js.Runtime, n: base.NodeId, offset: u32, count: u32,
 
 /// Set all the text of a text, comment or processing instruction.
 pub fn set_data(mut rt: js.Runtime, n: base.NodeId, data: str) {
-    if rt.host.dom.live_ranges > 0 { ranges_data(mut rt, n, 0, units(rt.host.doc.at(n).text), units(data)) }
+    if rt.host.dom.live_ranges > 0 && has_range_node(rt.host, n) { ranges_data(mut rt, n, 0, units(rt.host.doc.at(n).text), units(data)) }
     write_text(mut rt, n, data)
 }
 

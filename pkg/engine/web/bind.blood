@@ -152,6 +152,7 @@ pub fn trace_binding(mut rt: js.Runtime, o: u32) {
 pub fn free_binding(mut rt: js.Runtime, o: u32) {
     let r = unwrap(rt, js.Value.object(o))
     if r.cls == 0 { return }
+    if r.cls >= CLS_ABSTRACT_RANGE && r.cls <= CLS_ABSTRACT_RANGE_END { retire_live_range(mut rt.host, r.ix) }
     hook_target_free(mut rt.host, r)
     slot_free(mut rt.host, IFACES[r.cls].store, r.ix)
 }

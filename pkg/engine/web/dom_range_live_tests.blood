@@ -1,0 +1,188 @@
+namespace web
+
+priv fn count_nonzero_ranges(xs: [u32]) -> u64 {
+    let n: u64 = 0
+    for x in xs { if x > 0 { n += 1 } }
+    n
+}
+
+test "Range: GC retires live ranges cleanly and StaticRange never adds live range overhead" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc = html.parse_text("<!DOCTYPE html><html><head></head><body><p id=p>hello world</p><ul id=u><li>1</li><li>2</li></ul></body></html>", html.Options {})
+    rt.host.doc.url = "https://example.test/dir/page"
+    install_bindings(mut rt, false)
+    let doc = wrap_node(mut rt, dom.PAGE)
+    let k = rt.key("doc")
+    rt.define(rt.global(), k, doc)
+    rt.set_deadline(std.perf.now_ns() + 10_000_000_000)
+
+    assert rt.host.dom.live_ranges == 0
+    assert rt.host.dom.active_ranges.is_empty()
+    assert count_nonzero_ranges(rt.host.dom.range_counts) == 0
+
+    // StaticRanges must NOT touch live_ranges, active_ranges, or range_counts.
+    let _ = rt.eval_script("""
+        const p = doc.getElementById('p');
+        var statics = [];
+        for (let i = 0; i < 10; i++) statics.push(new StaticRange({ startContainer: p, startOffset: 0, endContainer: p, endOffset: 1 }));
+        """, "s1.js")?
+    assert rt.host.dom.live_ranges == 0
+    assert rt.host.dom.active_ranges.is_empty()
+    assert count_nonzero_ranges(rt.host.dom.range_counts) == 0
+
+    // Transient live ranges must retire completely upon GC.
+    let _ = rt.eval_script("""
+        (() => {
+            const p = doc.getElementById('p');
+            for (let i = 0; i < 25; i++) {
+                const r = doc.createRange();
+                r.selectNodeContents(p);
+                const c = r.cloneRange();
+                c.setStart(p.firstChild, 1);
+            }
+        })();
+        """, "s2.js")?
+    assert rt.host.dom.live_ranges > 0
+    rt.collect()
+    assert rt.host.dom.live_ranges == 0
+    assert rt.host.dom.active_ranges.is_empty()
+    assert count_nonzero_ranges(rt.host.dom.range_counts) == 0
+
+    // Partial GC + slot reuse: create 5 ranges, keep 2, GC 3, create 2 more, drop all, GC -> back to 0.
+    let _ = rt.eval_script("""
+        var kept = [];
+        for (let i = 0; i < 5; i++) {
+            const r = new Range();
+            r.setStart(p.firstChild, i);
+            r.setEnd(p.firstChild, i + 2);
+            if (i === 1 || i === 3) kept.push(r);
+        }
+        """, "s3.js")?
+    rt.collect()
+    assert rt.host.dom.live_ranges == 2
+    assert rt.host.dom.active_ranges.len() == 2
+    assert count_nonzero_ranges(rt.host.dom.range_counts) == 1
+    let texts = rt.eval_script("kept.map(r => r.toString()).join('|')", "s4.js")?
+    assert rt.to_utf8(texts) == "el|lo"
+
+    // Selection creates a live range rooted by Selection; removeAllRanges + GC brings live_ranges back to 0.
+    let _ = rt.eval_script("""
+        kept = null;
+        const s = getSelection();
+        const t = doc.getElementById('p').firstChild;
+        s.setBaseAndExtent(t, 0, t, 5);
+        """, "s5.js")?
+    rt.collect()
+    assert rt.host.dom.live_ranges == 1
+    let sel_str = rt.eval_script("const res = s.toString(); s.removeAllRanges(); res", "s6.js")?
+    assert rt.to_utf8(sel_str) == "hello"
+    rt.collect()
+    assert rt.host.dom.live_ranges == 0
+    assert rt.host.dom.active_ranges.is_empty()
+    assert count_nonzero_ranges(rt.host.dom.range_counts) == 0
+}
+
+test "Range: live updates stay exact under insertBefore, removeChild, innerHTML, fragment, replaceData, splitText, normalize, moveBefore and delete/extract" {
+    // insertBefore, removeChild, innerHTML = '', replaceChildren, DocumentFragment
+    assert in_page(
+        "<div id=other>keep</div><ul id=u><li>a</li><li>b</li><li>c</li><li>d</li></ul>",
+        """
+        const u = doc.getElementById('u');
+        const other = doc.getElementById('other');
+        const rOther = doc.createRange();
+        rOther.selectNodeContents(other);
+        const rSpan = doc.createRange();
+        rSpan.setStart(u, 1);
+        rSpan.setEnd(u, 3);
+        const rInside = doc.createRange();
+        rInside.setStart(u.children[1].firstChild, 0);
+        rInside.setEnd(u.children[2].firstChild, 1);
+
+        // insertBefore before start shifts both start and end
+        u.insertBefore(doc.createElement('li'), u.firstChild);
+        const s1 = J(rSpan.startOffset, rSpan.endOffset);
+
+        // insertBefore via fragment of 2 nodes between start and end
+        const frag = doc.createDocumentFragment();
+        const rFrag = doc.createRange();
+        const f1 = doc.createElement('li'); f1.textContent = 'f1';
+        const f2 = doc.createElement('li'); f2.textContent = 'f2';
+        frag.append(f1, f2);
+        rFrag.setStart(f1.firstChild, 1);
+        rFrag.setEnd(f2.firstChild, 1);
+        u.insertBefore(frag, u.children[3]);
+        const s2 = J(rSpan.startOffset, rSpan.endOffset, rFrag.startContainer === frag, rFrag.startOffset, rFrag.collapsed);
+
+        // removeChild containing rInside.start pulls it to (u, removedIndex)
+        u.children[2].remove();
+        const s3 = J(rInside.startContainer === u, rInside.startOffset, rSpan.startOffset, rSpan.endOffset);
+
+        // Bulk innerHTML = '' collapses ranges on/inside u to (u, 0), leaves rOther untouched
+        u.innerHTML = '';
+        const s4 = J(rSpan.startContainer === u, rSpan.startOffset, rSpan.endOffset, rInside.startContainer === u, rInside.startOffset, rInside.endOffset, rOther.toString());
+
+        [s1, s2, s3, s4].join('|')
+        """
+    )? == "2,4|2,6,true,0,true|true,2,2,5|true,0,0,true,0,0,keep"
+
+    // replaceData, splitText, normalize, deleteContents, extractContents, Selection
+    assert in_page(
+        "<p id=p>abcdef</p><p id=q>unrelated</p>",
+        """
+        const p = doc.getElementById('p');
+        const q = doc.getElementById('q');
+        const t = p.firstChild;
+        const r = doc.createRange();
+        r.setStart(t, 2);
+        r.setEnd(t, 5);
+        const rParent = doc.createRange();
+        rParent.setStart(p, 1);
+        rParent.setEnd(p, 1);
+
+        // Edit unrelated text first (must not affect r)
+        q.firstChild.replaceData(0, 2, 'XX');
+        // Replace inside r
+        t.replaceData(1, 2, '1234');
+        const a1 = J(r.startOffset, r.endOffset, r.toString());
+
+        // splitText splits right inside r
+        const t2 = t.splitText(4);
+        const a2 = J(r.startContainer === t, r.startOffset, r.endContainer === t2, r.endOffset, r.toString(), rParent.startOffset);
+
+        // normalize merges t2 back into t
+        p.normalize();
+        const a3 = J(r.startContainer === t, r.startOffset, r.endContainer === t, r.endOffset, r.toString());
+
+        // extractContents + deleteContents
+        const ext = r.extractContents();
+        const a4 = J(ext.textContent, p.textContent, r.collapsed, r.startOffset);
+
+        // Selection follows text mutation
+        const sel = getSelection();
+        sel.setBaseAndExtent(t, 1, t, 2);
+        t.insertData(0, 'Z');
+        const a5 = J(sel.anchorOffset, sel.focusOffset, sel.toString());
+
+        [a1, a2, a3, a4, a5].join('|')
+        """
+    )? == "1,7,1234de|true,1,true,3,1234de,2|true,1,true,7,1234de|1234de,af,true,1|2,3,f"
+}
+
+test "Range: moveBefore updates live ranges accurately" {
+    assert in_page(
+        "<ul id=u><li id=a>a</li><li id=b>b</li><li id=c>c</li></ul>",
+        """
+        const u = doc.getElementById('u');
+        const a = doc.getElementById('a');
+        const c = doc.getElementById('c');
+        const r = doc.createRange();
+        r.setStart(u, 1);
+        r.setEnd(u, 3);
+        const rIn = doc.createRange();
+        rIn.selectNodeContents(c);
+        u.moveBefore(c, a);
+        J(u.textContent, r.startOffset, r.endOffset, rIn.startContainer === u, rIn.startOffset, rIn.collapsed)
+        """
+    )? == "cab,2,3,true,3,true"
+}

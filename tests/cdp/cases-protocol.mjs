@@ -41,6 +41,27 @@ t('text that is not JSON', async ({ cdp, eq }) => { cdp.raw('{oops'); const m = 
 t('a command without an id', async ({ cdp, eq }) => { cdp.raw('{"method":"Browser.getVersion"}'); const m = await cdp.waitAny(m => m.error); eq(m.error.code, -32600); });
 t('missing parameters are errors', async ({ cdp, ok }) => { const p = await cdp.page(); for (const [m, a] of [['Runtime.getProperties', {}], ['DOM.describeNode', {}], ['Fetch.continueRequest', { requestId: 'x' }], ['Runtime.callFunctionOn', { functionDeclaration: '()=>1' }]]) { const e = await p.send(m, a).catch(e => e); ok(e instanceof Error, m); } });
 t('sessions attach and detach', async ({ cdp, eq, ok }) => { const p = await cdp.page(); const b = (await cdp.send('Target.attachToTarget', { targetId: p.targetId, flatten: true })).sessionId; ok(b !== p.sessionId); eq((await cdp.send('Runtime.evaluate', { expression: '1+1' }, b)).result.value, 2); await cdp.send('Target.detachFromTarget', { sessionId: b }); const e = await cdp.send('Page.enable', {}, b).catch(e => e); eq(e.code, -32001); eq((await p.send('Runtime.evaluate', { expression: '3' })).result.value, 3); });
+t('a screencast shows what is drawn on a canvas', async ({ cdp, ok }) => {
+  const p = await cdp.page(), pictures = [];
+  await p.send('Page.enable');
+  await p.send('Runtime.evaluate', { expression: `document.body.innerHTML = '<canvas id=c width=400 height=300></canvas>'; window.g = c.getContext('2d'); 1` });
+  await p.send('Page.startScreencast', { format: 'png' });
+  // A picture of one color compresses to far less than one of noise.
+  const next = async test => {
+    const end = Date.now() + 5000;
+    while (Date.now() < end) {
+      for (const e of cdp.events.splice(0)) if (e.method === 'Page.screencastFrame') { pictures.push(e.params.data.length); await p.send('Page.screencastFrameAck', { sessionId: e.params.sessionId }); }
+      if (pictures.length && test(pictures.at(-1))) return true;
+      await sleep(50);
+    }
+    return false;
+  };
+  ok(await next(n => n < 20000), 'an empty canvas');
+  await p.send('Runtime.evaluate', { expression: `{ const d = g.createImageData(400, 300); for (let i = 0; i < d.data.length; i++) d.data[i] = i % 4 === 3 ? 255 : Math.random() * 256; g.putImageData(d, 0, 0) } 1` });
+  ok(await next(n => n > 200000), 'noise drawn later: ' + pictures);
+  await p.send('Runtime.evaluate', { expression: `g.fillRect(0, 0, 400, 300); 1` });
+  ok(await next(n => n < 20000), 'and painted over: ' + pictures);
+});
 t('file chooser observation and interception are independent per session', async ({ cdp, eq }) => {
   const page = await cdp.page();
   const attach = async () => (await cdp.send('Target.attachToTarget',

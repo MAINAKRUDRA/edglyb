@@ -374,7 +374,7 @@ test "frames: a job that throws doesn't keep the ones behind it from their turn"
     assert p.evaluate("log.join(' ')")? == "\"next error job NaN last\""
 }
 
-test "frames: microtask errors between error listeners are reported separately" {
+test "frames: microtask errors between error listeners do not fire a nested error event" {
     let p = input_page("<button id=x onclick='if ('>x</button>")?
     defer p.close()
     let _ = p.evaluate("""
@@ -382,7 +382,7 @@ test "frames: microtask errors between error listeners are reported separately" 
         addEventListener('error', e=>{
             e.preventDefault();
             log.push('first:'+e.error.name);
-            if (e.error.name==='SyntaxError') queueMicrotask(()=>{throw new TypeError()});
+            if (e.error.name==='SyntaxError') queueMicrotask(()=>{log.push('job'); throw new TypeError()});
         });
         addEventListener('error', e=>{
             log.push('second:'+e.error.name);
@@ -390,7 +390,7 @@ test "frames: microtask errors between error listeners are reported separately" 
         }); 0
         """)?
     p.click("#x")?
-    assert p.evaluate("log.join(' ')")? == "\"first:SyntaxError first:TypeError second:TypeError second:SyntaxError\""
+    assert p.evaluate("log.join(' ')")? == "\"first:SyntaxError job second:SyntaxError\""
 }
 
 test "frames: throwing SyntaxError text still holds jobs until all error listeners have run" {

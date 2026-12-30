@@ -631,8 +631,8 @@ priv fn network_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, 
         "Network.setUserAgentOverride" | "Emulation.setUserAgentOverride" => {
             let agent = j_str(v, "userAgent")
             let language = j_str(v, "acceptLanguage")
-            // An override without a language, after one that had it, brings back the one from the start.
-            if language == "" && c.net.language != "" { set_locale(mut p, c.config.language) }
+            // Taking back an override that had a language brings back the one from the start.
+            if agent == "" && language == "" && c.net.language != "" { set_locale(mut p, c.config.language) }
             c.net.user_agent = move agent
             c.net.language = move language
             set_agent(mut p, c.agent(), c.net.language, j_str(v, "platform"))

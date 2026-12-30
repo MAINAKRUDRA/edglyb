@@ -207,10 +207,10 @@ test "navigator keeps to the language that servers are sent when overrides follo
     let none = std.json.Value.parse("{}")?
     let _ = emulation_command(mut c, mut p, 0, "Emulation.setLocaleOverride", none)?
     assert c.net.language == "de-DE,de" && p.evaluate(seen)? == "[\"Client/2\",\"de-DE\"]"
-    // The next override has no language, so the one from the start is back.
+    // The next override has no language and leaves what pages see alone: a locale may be set apart from it.
     let agent = std.json.Value.parse("{\"userAgent\":\"Client/3\"}")?
     let _ = network_command(mut c, mut p, 0, "Network.setUserAgentOverride", agent.clone())?
-    assert c.net.language == "" && p.evaluate(seen)? == "[\"Client/3\",\"fr-FR\"]"
+    assert c.net.language == "" && p.evaluate(seen)? == "[\"Client/3\",\"de-DE\"]"
     // BiDi has a command for each of the two, and neither undoes the other.
     let locale = std.json.Value.parse("{\"locale\":\"es-ES\"}")?
     let _ = page_emulate(mut c, mut p, "emulation.setLocaleOverride", locale)?

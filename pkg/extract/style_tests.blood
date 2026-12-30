@@ -224,3 +224,17 @@ test "flex items in a table cell separate text from image alt text" {
     let s = styled(mut d, "")
     assert tables(d, .Some(s), .Json) == r#"[[["Plan","Fee"],["Basic","19\n99"]]]"#
 }
+
+test "explicit breaks separate flex and grid items without extra blank lines" {
+    for display in ["flex", "grid"] {
+        for (body, want) in [("<span>Fork</span><br>21", "Fork\n21"),
+            ("Fork<br><span>21</span>", "Fork\n21"),
+            ("<span>Fork</span><br><br><span>21</span>", "Fork\n\n21"),
+            ("<span style='white-space:pre-line'>Fork\n</span><br>21", "Fork\n\n21")] {
+            let d = page("<div style='display:$display'>$body</div>")
+            let s = styled(mut d, "")
+            let got = text(d, .Some(s), Options {})
+            if got != want { assert "$display $body: $got" == want }
+        }
+    }
+}

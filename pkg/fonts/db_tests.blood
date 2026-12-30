@@ -353,3 +353,15 @@ test "a descent of the wrong sign is taken as it is written, so the font's lines
     assert a.descent == 20.0
     assert b.descent == -20.0
 }
+
+/// `Al Bayan` sorts first and has no GSUB, so its letters would stay apart.
+test "Arabic on a Mac falls back to a font whose letters join" {
+    if !(std.os.target() is .MacOs) { return }
+    let db = FontDb.new()
+    for name in ["Al Bayan", "Arial", ".SF Arabic"] {
+        db_add_entry(mut db,FaceInfo { families:[base.own(name)],postscript:base.own(name),coverage:[0x600,0x6FF] },0,0)
+    }
+    db.files.push(FontFile { path:"test" })
+    let id = db.select(Query { families:["Missing"] }, 0x62D)
+    assert db.info(id).families[0] == ".SF Arabic"
+}

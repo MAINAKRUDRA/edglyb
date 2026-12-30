@@ -653,7 +653,8 @@ priv fn ensure_order(mut db: FontDb, stack: u32, q: Query) {
     // breaker: otherwise Bold sorts before Regular even for normal text.
     let mac = std.os.target() is .MacOs
     if mac {
-        for family in ["helvetica", "apple symbols", "apple color emoji", "pingfang sc", "hiragino sans", "apple sd gothic neo"] {
+        // Geeza Pro and most other Mac Arabic fonts join letters with `morx`, which the shaper doesn't read. These two have GSUB.
+        for family in ["helvetica", "apple symbols", "apple color emoji", "pingfang sc", "hiragino sans", "apple sd gothic neo", ".sf arabic", "arial"] {
             if db.nearest(family, q.weight.to_f32(), q.slant, q.stretch) is .Some(e) { order.push(e) }
         }
     }

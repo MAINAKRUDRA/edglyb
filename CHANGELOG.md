@@ -6,6 +6,7 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Arabic text without a named font on macOS now uses a font whose letters join.
 - Sped up case-insensitive attribute selector matching by comparing without
   allocating lower-case copies of the element and selector values.
 - Reduced script memory use by allocating property-key and top-level name

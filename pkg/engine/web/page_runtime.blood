@@ -150,8 +150,10 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool {
     }
     // What a script that took too long failed with.
     let late: Option<js.Value> = .None
+    rt.unparsed = false
     let ok = run_task(mut rt) catch {
-        js.Throw { v, unparsed } => {
+        js.Throw { v } => {
+            let unparsed = rt.unparsed
             if rt.terminated { late = .Some(v) }
             let why = rt.format_uncaught(v)
             if !rt.terminated || (now() < cutoff && !capped) {

@@ -10,6 +10,7 @@ priv fn test_dns(conf: str, hosts: str) -> Dns {
 test "resolv.conf, hosts and names known without asking" {
     let d = test_dns("# x\nnameserver 10.0.0.2\nnameserver fe80::1%eth0\nsearch corp.example lan\noptions ndots:2 edns0\n", "127.0.0.1 localhost\n10.1.1.1  Box.lan box # me\n::5 box\n")
     assert d.servers.len() == 2
+    assert !d.use_system
     assert d.search == ["corp.example", "lan"]
     assert d.ndots == 2
     assert d.answer("box", 0) is .Known(v) && v.len() == 2
@@ -19,6 +20,15 @@ test "resolv.conf, hosts and names known without asking" {
     assert d.answer("example.com", 0) is .Ask
     let l = Lookup.new(d, "a.b", 0, [1, 2])
     assert l.names == ["a.b", "a.b.lan", "a.b.corp.example"]
+}
+
+test "only zone-scoped IPv6 nameservers fall back to system DNS" {
+    let scoped = test_dns("nameserver fe80::4c2e:b4ff:fede:a64%en0\n", "")
+    assert scoped.use_system
+    let mixed = test_dns("nameserver fe80::1%en0\nnameserver 1.1.1.1\n", "")
+    assert !mixed.use_system
+    let empty = test_dns("", "")
+    assert empty.use_system == (std.os.target() is .MacOs)
 }
 
 test "an answer with a compressed name and a CNAME" {

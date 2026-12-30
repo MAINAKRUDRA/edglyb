@@ -166,3 +166,55 @@ test "waiting writer blocks new readers; readers with compatible scopes may over
     rt.run_jobs()?
     assert win_eval(mut rt,"order.join()==='a,b,w,first'")? == js.TRUE
 }
+
+test "IndexedDB open returns distinct connections, isolates close(), and blocks upgrades and deletes until closed" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var a, b, second = 'works', same = true, errA = '';
+        var r1 = indexedDB.open('multi', 1);
+        r1.onupgradeneeded = () => r1.result.createObjectStore('s');
+        r1.onsuccess = () => {
+          a = r1.result;
+          var r2 = indexedDB.open('multi', 1);
+          r2.onsuccess = () => {
+            b = r2.result;
+            same = (a === b);
+            a.close();
+            try { a.transaction('s'); } catch (e) { errA = e.name; }
+            try { b.transaction('s'); } catch (e) { second = e.name; }
+          };
+        };
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "same === false && errA === 'InvalidStateError' && second === 'works'")? == js.TRUE
+
+    let _ = win_eval(mut rt, """
+        var log = [], up;
+        b.onversionchange = e => log.push('vc:' + e.oldVersion + '->' + e.newVersion);
+        up = indexedDB.open('multi', 2);
+        up.onblocked = e => log.push('blocked:' + e.oldVersion + '->' + e.newVersion);
+        up.onupgradeneeded = () => log.push('upgrade');
+        up.onsuccess = () => log.push('success');
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join(',') === 'vc:1->2,blocked:1->2'")? == js.TRUE
+    let _ = win_eval(mut rt, "log.push('close'); b.close();")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join(',') === 'vc:1->2,blocked:1->2,close,upgrade,success'")? == js.TRUE
+
+    let _ = win_eval(mut rt, """
+        var dlog = [], conn2 = up.result;
+        conn2.onversionchange = e => dlog.push('vc:' + e.oldVersion + '->' + e.newVersion);
+        var del = indexedDB.deleteDatabase('multi');
+        del.onblocked = () => dlog.push('blocked');
+        del.onsuccess = () => dlog.push('deleted');
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "dlog.join(',') === 'vc:2->null,blocked'")? == js.TRUE
+    let _ = win_eval(mut rt, "dlog.push('close'); conn2.close();")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "dlog.join(',') === 'vc:2->null,blocked,close,deleted'")? == js.TRUE
+}

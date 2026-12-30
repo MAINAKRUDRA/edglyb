@@ -26,6 +26,7 @@ while IFS= read -r line; do
   esac
 done < MANIFEST.txt
 "$trip-gcc" -c "$root/packaging/windows/stack-probe.S" -o "$obj/stack-probe.o"
+"$trip-gcc" -O2 -c "$root/packaging/windows/roots.c" -o "$obj/roots.o"
 "$trip-gcc" -c "$root/packaging/windows/fltused.c" -o "$obj/fltused.o"
 # blood0.res names the compiler and its version, but it also holds the manifest that turns on UTF-8 and long paths.
 # Link both files. LLD keeps the first of two equal resources, so version.res must stay before blood0.res.

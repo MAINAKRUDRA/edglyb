@@ -95,6 +95,9 @@ priv fn cell_words(h: u64) -> u32 {
 @inline
 @overflow(wrap)
 pub fn Runtime.alloc(mut rt: Runtime, words: u32) -> u32 {
+    // A callback may use only a few words of a large free run. Count
+    // the words it uses, including those taken from the current bump range.
+    if rt.entry.level != 0 { rt.handed += words.to_u64() }
     let at = rt.bump
     if rt.bump_end - at >= words {
         rt.bump = at + words
@@ -163,12 +166,49 @@ pub fn Runtime.alloc_slow(mut rt: Runtime, words: u32) -> u32 {
     at
 }
 
+/// Ensure `rt.bump_end - rt.bump >= words` (`words < 1024`) from `rt.runs` or heap growth (never `free_lists`).
+@inline(never)
+pub fn Runtime.ensure_bump(mut rt: Runtime, words: u32) {
+    if rt.bump_end - rt.bump >= words { return }
+    let n = rt.runs.len()
+    for back in 0u64..std.num.min(n, 8) {
+        let i = n - 1 - back
+        let run = rt.runs[i]
+        let len = (run >> 32).to_u32()
+        if len >= words {
+            let at = run.to_u32()
+            let _ = try rt.runs.swap_remove(i)
+            hand_out(mut rt, at, at + len)
+            rt.retire(rt.bump, rt.bump_end)
+            rt.bump = at
+            rt.bump_end = at + len
+            return
+        }
+    }
+    let end = rt.heap.len().to_u32()
+    if rt.bump_end != end {
+        rt.retire(rt.bump, rt.bump_end)
+        rt.bump = end
+    }
+    let have = end - rt.bump
+    let need = words - have
+    let grow = if need > REGION { need } else if end < REGION { std.num.max(8192u32, need) } else { REGION }
+    let left = grow
+    while left > 0 {
+        let m = std.num.min(left, REGION).to_u64()
+        grow_words(mut rt, m)
+        left -= m.to_u32()
+    }
+    rt.bump_end = end + grow
+    hand_out(mut rt, end, end + grow)
+    rt.charge(grow.to_u64() * 8)
+}
+
 /// Remember that what lies in `from..to` was allocated under the present `entry`.
 @inline
 priv fn hand_out(mut rt: Runtime, from: u32, to: u32) {
     if rt.entry.level != 0 {
         rt.young.push((from.to_u64() << 32) | to.to_u64())
-        rt.handed += (to - from).to_u64()
     }
 }
 
@@ -535,6 +575,7 @@ pub fn Runtime.restrict(mut rt: Runtime, held: u32) { rt.no_gc = held }
 pub fn Runtime.collect(mut rt: Runtime) {
     rt.entry = Entry {}
     rt.young.clear()
+    rt.handed = 0
     collection(mut rt, false)
 }
 
@@ -582,7 +623,7 @@ priv fn last_chance(mut rt: Runtime, result: Value) {
     // else begin again on the way out.
     let seen = rt.sifted_to.saturating_sub(std.num.max(rt.sifted_from, rt.entry.handed))
     let words = rt.handed - rt.entry.handed - seen
-    if words * 8 < LEFTOVER || words * 32 < rt.live_bytes { return }
+    if !worth_collecting(rt, words) { return }
     let top = rt.top
     let _ = rt.push(result)
     rt.collect_young()
@@ -591,10 +632,24 @@ priv fn last_chance(mut rt: Runtime, result: Value) {
 const LEFTOVER: u64 = 8_388_608
 
 @inline
+priv fn worth_collecting(rt: Runtime, words: u64) -> bool {
+    words * 8 >= LEFTOVER && words * 32 >= rt.live_bytes
+}
+
+@inline
 priv fn leave(mut rt: Runtime, before: Entry) {
     rt.entry = before
-    // The waiting script can collect all of it, or whoever is next begins anew.
-    if before.level == 0 { rt.young.clear() }
+    if before.level == 0 {
+        rt.young.clear()
+        // No entry refers to the old counts now. A young collection can
+        // reclaim only its own range, leaving earlier callbacks to a full one.
+        if rt.sifted_to != 0 {
+            rt.handed -= rt.sifted_to - rt.sifted_from
+            rt.sifted_from = 0
+            rt.sifted_to = 0
+        }
+        if worth_collecting(rt, rt.handed) { rt.full_due = true }
+    }
 }
 
 /// Collect while natives further down the stack hold values nobody can see. They were allocated before
@@ -681,6 +736,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     }
     sweep(mut rt, partial)
     rt.gc_count += 1
+    // I_JSON_* shape caches refer to append-only rt.shapes (permanently marked in mark_roots) and are epoch-guarded.
     rt.debt = 0
     rt.gc_due = false
     rt.sifted_from = if partial { rt.entry.handed } else { 0 }

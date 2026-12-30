@@ -17,11 +17,11 @@ function processes() {
   });
 }
 
-async function interrupt(bin, signal, code) {
-  // Leave both responses open so neither job can finish during the check.
-  const pending = new Set();
+async function interrupt(bin, signal, code, blocked) {
+  // Hold both jobs until we have observed their workers.
+  const pending = new Map();
   const server = createServer((req, res) => {
-    pending.add(req.url);
+    pending.set(req.url, res);
     res.on('close', () => pending.delete(req.url));
   });
   server.listen(0, '127.0.0.1');
@@ -30,24 +30,34 @@ async function interrupt(bin, signal, code) {
   let parent;
   const running = () => parent.exitCode === null && parent.signalCode === null;
   try {
-    parent = spawn(bin, ['text', '-j', '2', '--timeout-ms', '60000', base + '/one', base + '/two'],
-      { stdio: ['ignore', 'ignore', 'inherit'] });
+    parent = spawn(bin, ['html', '-j', '2', '--timeout-ms', '60000', base + '/one', base + '/two'],
+      { stdio: ['ignore', blocked ? 'pipe' : 'ignore', 'inherit'] });
     await once(parent, 'spawn');
     const readyBy = performance.now() + 15000;
     while (!pending.has('/one') || !pending.has('/two')) {
       assert(running(), `batch exited early: ${parent.exitCode ?? parent.signalCode}`);
-      assert(performance.now() < readyBy, `waiting for both requests; got ${[...pending]}`);
+      assert(performance.now() < readyBy, `waiting for both requests; got ${[...pending.keys()]}`);
       await delay(25);
     }
 
     // Snapshot the direct children first: leaked workers will be reparented.
     const workers = processes().filter(p => p.ppid === parent.pid && !p.zombie).map(p => p.pid);
     assert.equal(workers.length, 2, `expected two active workers, got ${workers}`);
+    if (blocked) {
+      // Much larger than the pipe buffer. Wait for output to start without
+      // draining it; the second worker is still waiting for its response.
+      const first = pending.get('/one');
+      first.writeHead(200, { 'Content-Type': 'text/html' });
+      first.end(`<div data-pad="${'x'.repeat(4 << 20)}">one</div>`);
+      await once(parent.stdout, 'readable', { signal: AbortSignal.timeout(15000) });
+      assert(parent.stdout.readableLength > 0, 'batch produced no output');
+    }
+
     const deadline = AbortSignal.timeout(5000);
     assert(parent.kill(signal));
     await once(parent, 'exit', { signal: deadline });
     for (;;) {
-      const left = processes().filter(p => workers.includes(p.pid) && !(signal === 'SIGKILL' && p.zombie));
+      const left = processes().filter(p => workers.includes(p.pid) && !(code === null && p.zombie));
       assert(!deadline.aborted, `worker cleanup timed out: ${left.map(p => p.pid)}`);
       if (!left.length) break;
       await delay(25);
@@ -55,6 +65,7 @@ async function interrupt(bin, signal, code) {
     assert.deepEqual([parent.exitCode, parent.signalCode], [code, code === null ? signal : null]);
   } finally {
     if (parent?.pid && running()) parent.kill('SIGKILL');
+    parent?.stdout?.destroy();
     server.close();
     server.closeAllConnections();
   }
@@ -62,10 +73,14 @@ async function interrupt(bin, signal, code) {
 
 export async function workerCleanup(bin, check) {
   if (process.platform === 'win32') return; // Windows processes URLs sequentially.
-  for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129], ['SIGKILL', null]]) {
-    const name = `multi-URL: ${signal} to parent stops all workers`;
+  // A null code means the OS terminated the parent directly, not the poll loop.
+  for (const [signal, code, blocked] of [
+    ['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129], ['SIGKILL', null],
+    ['SIGTERM', null, true],
+  ]) {
+    const name = `multi-URL: ${signal} to parent stops all workers${blocked ? ' with blocked stdout' : ''}`;
     try {
-      await interrupt(bin, signal, code);
+      await interrupt(bin, signal, code, blocked);
       check(name, true);
     } catch (e) { check(name, false, e); }
   }

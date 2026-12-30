@@ -42,12 +42,16 @@ pub struct FieldState {
     pub error: str = ""
     pub indeterminate: bool = false
     pub clicking: bool = false
+    /// Where the last click on an image button was, from its padding edge.
+    pub spot_x: i32 = 0
+    pub spot_y: i32 = 0
     pub constructing: bool = false
     pub files: Option<js.Root> = .None
     pub attached: bool = false
     pub validity_bits: u32 = 0
     pub form_value: Option<js.Root> = .None
     pub modal: bool = false
+    pub dialog_order: u64 = 0
     pub changing: bool = false
     pub toggle: HtmlToggle = HtmlToggle {}
     pub return_value: str = ""

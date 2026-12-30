@@ -255,9 +255,19 @@ pub fn user_down(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     if p.pen.is_some() && !rt.host.events.input.dragging { hold(mut rt, p); pointer_target(mut rt, n, p.at, false) } else { user_move(mut rt, n, p) }
     activate(mut rt.host)
     rt.host.events.input.pressed = n
+    rt.host.events.input.backdrop_press = base.NO_NODE
     rt.host.events.input.pop_light_primary = p.button == 0 && n.is_some()
     rt.host.events.input.pop_light_down = if rt.host.events.input.pop_light_primary { pop_light_target(rt, n) } else { base.NO_NODE }
     if n.is_none() { return }
+    // A modal backdrop is retargeted to the dialog after hit testing. Compare
+    // the original coordinates with its box before that retargeting result is
+    // used, so a press on dialog content never becomes light-dismissal.
+    if p.button == 0 && rt.host.doc.at(n).flags & dom.F_MODAL != 0 {
+        let r = bounding_rect(mut rt.host, n)
+        if p.at.x < r.x || p.at.x >= r.x + r.w || p.at.y < r.y || p.at.y >= r.y + r.h {
+            rt.host.events.input.backdrop_press = n
+        }
+    }
     rt.host.events.input.from = p.at
     rt.host.events.input.grabbed = if p.button == 0 { draggable(rt.host.doc, n) } else { base.NO_NODE }
     let (compat, go_on, preserve_selection) = input_down(mut rt, n, p.count)
@@ -272,6 +282,13 @@ pub fn user_down(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
             let i = field_ix(mut rt.host, n)
             let at = field_place(mut rt, n, p.at)
             rt.host.events.input.press = .Some((Bound { node: n, at: rt.host.html_api.data[i].start }, Bound { node: n, at: rt.host.html_api.data[i].end }))
+        } else if preserve_selection {
+            rt.host.events.input.styles.clear()
+            let h = selected(rt)
+            if h.is_some() {
+                let range = range_at(rt, h)
+                rt.host.events.input.press = .Some((range.start, range.end))
+            } else { rt.host.events.input.press = .None }
         } else { press_select(mut rt, n, p) }
     }
     if p.button == 2 { let _ = mouse_notify(mut rt, n, "contextmenu", 0, base.NO_NODE) }
@@ -290,6 +307,7 @@ pub fn user_cancel_press(mut rt: js.Runtime) {
     rt.host.events.input.pop_light_primary = false
     rt.host.events.input.pop_light_down = base.NO_NODE
     rt.host.events.input.pressed = base.NO_NODE
+    rt.host.events.input.backdrop_press = base.NO_NODE
     rt.host.events.input.captured = base.NO_NODE
     if from.is_some() { html_flag(mut rt.host.doc, from, dom.F_ACTIVE, false) }
     if !drop_drag(mut rt) { rt.host.events.input.grabbed = base.NO_NODE }
@@ -301,11 +319,13 @@ pub fn user_up(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     let still = input.dragging && input.over == n && input.point.x == p.at.x && input.point.y == p.at.y
     if !still { user_move(mut rt, n, p) }
     let from = rt.host.events.input.pressed
+    let backdrop = rt.host.events.input.backdrop_press
     let light_down = rt.host.events.input.pop_light_down
     let light_primary = rt.host.events.input.pop_light_primary
     rt.host.events.input.pop_light_primary = false
     rt.host.events.input.pop_light_down = base.NO_NODE
     rt.host.events.input.pressed = base.NO_NODE
+    rt.host.events.input.backdrop_press = base.NO_NODE
     rt.host.events.input.sizing = .None
     if n.is_none() && from.is_none() { return }
     let compat = rt.host.events.input.compat
@@ -320,6 +340,14 @@ pub fn user_up(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
     rt.host.events.input.press = .None
     if light_primary && p.button == 0 { pop_light_dismiss(mut rt, light_down, n) }
     input_up(mut rt, from, n, p.count, compat)
+    // Only a matching down/up on the same top modal's backdrop is a light
+    // dismiss request. Pointer capture, drags, and inside clicks do not match.
+    if p.button == 0 && n == backdrop && backdrop.is_some() && connected(rt.host.doc, backdrop) && rt.host.doc.at(backdrop).flags & dom.F_MODAL != 0 {
+        let r = bounding_rect(mut rt.host, backdrop)
+        if p.at.x < r.x || p.at.x >= r.x + r.w || p.at.y < r.y || p.at.y >= r.y + r.h {
+            dialog_light_dismiss(mut rt, backdrop)
+        }
+    }
     if slid.is_some() && connected(rt.host.doc, slid) && is_slider(rt.host.doc, slid) { input_commit(mut rt, slid) }
     // A click goes to what contains both ends of it.
     let on = from
@@ -432,15 +460,53 @@ pub fn user_key_up(mut rt: js.Runtime, k: Key) {
 }
 
 /// Text that no key makes, as an input method or a paste would put it in.
+/// Whether a control has its value picked, not typed: a date, a time, a slider or a color.
+pub fn user_picks(d: dom.Document, n: base.NodeId) -> bool {
+    if html_tag(d, n) != "input" { return false }
+    let t = input_type(d, n)
+    temporal(t) || t is "range" | "color"
+}
+
+/// Whether an input can hold `value` as it's given, and not something else or nothing in its place.
+pub fn user_takes(d: dom.Document, n: base.NodeId, value: str) -> bool {
+    if html_tag(d, n) != "input" { return true }
+    let t = input_type(d, n)
+    if t == "color" {
+        let color = cv_color(value) ?? return false
+        return color.a == 255 || has_html(d, n, "alpha")
+    }
+    if t == "range" { return input_num(value).is_finite() && input_num(range_value(d, n, value)) == input_num(value) }
+    !(temporal(t) || t == "number") || value == "" || input_parse(t, value).is_finite()
+}
+
+/// Pick a value `user_takes` allows. A picker tells `input` and `change` at once.
+pub fn user_pick(mut rt: js.Runtime, n: base.NodeId, value: str) -> bool {
+    user_focus(mut rt, n)
+    // A focus listener may have taken the control away or made another of it.
+    if !connected(rt.host.doc, n) || !user_picks(rt.host.doc, n) { return false }
+    if control_disabled(rt.host.doc, n) || has_html(rt.host.doc, n, "readonly") { return false }
+    if !user_takes(rt.host.doc, n, value) { return false }
+    HTMLInputElement_set_value(mut rt, n, value) catch { js.Throw { .. } => return false }
+    let target = node_target(rt.host.doc, n)
+    let _ = fire_event(mut rt, target, "input", true, false, true)
+    let _ = fire_event(mut rt, target, "change", true, false, false)
+    true
+}
+
 pub fn user_text(mut rt: js.Runtime, text: str) {
     if text.is_empty() { return }
     let n = edit_place(rt)
     if n.is_none() || !edit_notify(mut rt, n, "insertText", .Some(base.own(text)), true) { return }
+    if !connected(rt.host.doc, n) || !text_input(mut rt, n, text) { return }
     let _ = edit_apply(mut rt, n, "insertText", .Some(base.own(text)))
 }
 
 /// A person did something. What only they may start is allowed for a while.
-priv fn activate(mut h: Host) { h.html_api.activated = now(); h.html_api.ever_active = true }
+priv fn activate(mut h: Host) {
+    dialog_gesture(mut h)
+    h.html_api.activated = now()
+    h.html_api.ever_active = true
+}
 pub fn Page.user_gesture(mut p: Page) { activate(mut p.host) }
 priv fn user_active(h: Host) -> bool { h.html_api.activated != 0 && now() - h.html_api.activated < 5_000_000_000 }
 /// Use the activation up, if there is one.

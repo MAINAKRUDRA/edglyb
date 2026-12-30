@@ -49,6 +49,9 @@ pub fn Host.inserted(mut h: Host, top: base.NodeId) {
                 if !h.view.csp.is_empty() && h.doc.has_attr(at, base.atom.STYLE) { csp_style_attribute(mut h, at) }
                 image_connected(mut h, at, top)
             } else { discover(mut h, at) }
+            if h.doc.is_element(at, base.atom.DETAILS) && h.view.scripts.template_details.remove(at.ix) {
+                note_unfolded(mut h, at)
+            }
             queue_autofocus(mut h, at)
             if is_script(h.doc, at) { queue_script(mut h, at, false) }
         }
@@ -213,6 +216,7 @@ priv fn discover(mut h: Host, n: base.NodeId) {
         }
         _ => return
     }
+    if tag == base.atom.DIALOG && h.doc.has_attr(n, base.atom.OPEN) { dialog_connected(mut h, n) }
     if tag == base.atom.IMG || tag == base.atom.INPUT || tag == base.atom.VIDEO {
         if h.o.visuals && connected(h.doc, n) {
             // The scan also comes past what scripts made: `decide_images` has seen to that, or will.
@@ -236,9 +240,9 @@ priv fn discover(mut h: Host, n: base.NodeId) {
     } else if tag == base.atom.META && h.doc.root_of(n) == h.doc.root {
         h.view.phone_dirty = true
         if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "content-security-policy") { csp_meta(mut h, n) }
-        if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "refresh") && h.view.refresh is .None {
+        if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "refresh") && h.view.declared is .None && h.view.refresh is .None {
             if parse_refresh(attr_or_empty(h.doc, n, base.atom.CONTENT)) is .Some(r) {
-                if h.resolve(r.url) is .Some(u) { h.view.refresh = .Some((r.seconds, u.clone())); h.view.arrival = .Replace }
+                declare_refresh(mut h, r)
             }
         }
     }
@@ -338,6 +342,28 @@ priv fn style_chars(raw: str) -> str {
     xml.text_content(xml.root)
 }
 
+priv fn root_sheet(h: Host, ix: u32) -> u32 {
+    let at = ix
+    while h.view.sheets[at].importer != NO_SLOT { at = h.view.sheets[at].importer }
+    at
+}
+
+/// Whether something that sheet `ix` imports, also in several steps, is still on its way.
+priv fn imports_open(h: Host, ix: u32) -> bool {
+    for i in 0..h.view.sheets.len() { if h.view.sheets[i].importer != NO_SLOT && h.view.sheets[i].state is .Loading && root_sheet(h, i.to_u32()) == ix { return true } }
+    false
+}
+
+/// An imported sheet came, or didn't.
+priv fn import_ended(mut h: Host, ix: u32) {
+    if h.view.sheets[ix].importer == NO_SLOT { return }
+    let root = root_sheet(h, ix)
+    if h.view.sheets[ix].state is .Failed { h.view.sheets[root].broken = true }
+    if !h.view.sheets[root].waits || imports_open(h, root) { return }
+    h.view.sheets[root].waits = false
+    if h.o.scripts && !h.view.sheets[root].dead { h.view.scripts.resources.push((h.view.sheets[root].owner, !h.view.sheets[root].broken)) }
+}
+
 priv fn add_style(mut h: Host, n: base.NodeId, xml: bool) {
     if has_sheet(h.view, n) { return }
     let t: view str = attr_or_empty(h.doc, n, base.atom.TYPE)
@@ -353,7 +379,7 @@ priv fn add_style(mut h: Host, n: base.NodeId, xml: bool) {
     h.view.sheets.push(move slot)
     let from: str = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
     sheet_text(mut h, ix, text, from)
-    if h.o.scripts { h.view.scripts.resources.push((n, true)) }
+    if imports_open(h, ix) { h.view.sheets[ix].waits = true } else if h.o.scripts { h.view.scripts.resources.push((n, true)) }
 }
 
 priv fn add_link(mut h: Host, n: base.NodeId) {
@@ -518,8 +544,8 @@ priv fn frame_sandbox(mut v: View, parent: View, doc: dom.Document, owner: base.
     v.no_top = parent.no_top || (boxed && !has_word(flags, "allow-top-navigation"))
     v.opaque_origin = parent.opaque_origin || (boxed && !has_word(flags, "allow-same-origin"))
     v.no_popups = parent.no_popups || (boxed && !has_word(flags, "allow-popups"))
-    v.free_popups = (parent.free_popups || (!parent.opaque_origin && !parent.sandbox_scripts && !parent.no_popups))
-        && (if boxed { has_word(flags, "allow-popups-to-escape-sandbox") } else { parent.free_popups })
+    v.no_modals = parent.no_modals || (boxed && !has_word(flags, "allow-modals"))
+    v.free_popups = if boxed { (!parent.boxed || parent.free_popups) && has_word(flags, "allow-popups-to-escape-sandbox") } else { parent.free_popups }
 }
 
 priv fn add_frame(mut h: Host, n: base.NodeId) {
@@ -570,6 +596,7 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
     v.parent = up
     v.owner = n
     v.depth = depth
+    v.secure_context = h.view.secure_context || mixed_client(h).starts_with("https:")
     v.asleep = asleep
     v.refused = refused
     // What has no address of its own keeps to the rules of the page that made it.

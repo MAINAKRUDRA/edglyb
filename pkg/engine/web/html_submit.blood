@@ -84,8 +84,14 @@ pub fn html_entries(rt: js.Runtime, form: base.NodeId, submitter: base.NodeId) -
             if n != submitter { continue }
             if t == "image" {
                 let prefix = if name.is_empty() { "" } else { "$name." }
-                out.push(HtmlEntry { key: "${prefix}x", value: "0" })
-                out.push(HtmlEntry { key: "${prefix}y", value: "0" })
+                let x = 0i32
+                let y = 0i32
+                if rt.host.html_api.fields.get_view(html_key(rt.host, n)) is .Some(i) {
+                    x = rt.host.html_api.data[i.to_owned()].spot_x
+                    y = rt.host.html_api.data[i.to_owned()].spot_y
+                }
+                out.push(HtmlEntry { key: "${prefix}x", value: "$x" })
+                out.push(HtmlEntry { key: "${prefix}y", value: "$y" })
                 continue
             }
         }
@@ -208,12 +214,17 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
     if is_script_url(action) { submit_script(mut rt, form, button, action); return }
     let .Ok(url) = try std.url.parse(action) else { return }
     if !(url.scheme is "http" | "https") && !(url.scheme == "file" && rt.host.doc.url.starts_with("file:")) { return }
+    if mixed_http(mixed_client(rt.host), url) {
+        rt.host.note("Mixed Content: the page at '${rt.host.doc.url}' was loaded over HTTPS, but requested an insecure form action '${action}'. This request has been blocked; the content must be served over HTTPS.")
+        return
+    }
     let enc = if method == "post" { submit_setting(rt.host.doc, form, button, "enctype") } else { "" }
     let .Ok(entries) = try html_form_data(mut rt, form, button) else { return }
     if !connected(rt.host.doc, form) { return }
     let encoding = form_encoding(mut rt.host,form)
     let .Ok(body) = try submission_body(mut rt, entries, enc, encoding) else { return }
-    let req = net.Request { url: base.own(action), dest: .Document, mode: .Navigate, stream: true, referrer: rt.host.doc.url.clone() }
+    let req = net.Request { url: base.own(action), dest: .Document, mode: .Navigate, stream: true, referrer: rt.host.doc.url.clone(),
+        chain: net.Chain { form_submission: true, secure_context: mixed_client(rt.host).starts_with("https:") } }
     if method == "post" {
         req.method = "POST"
         req.body = body.0.clone()
@@ -227,16 +238,22 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
     }
     let popup = rt.host.tools.out.is_some() && submit_setting(rt.host.doc, form, button, "target") == "_blank"
     let frame = form_frame(rt.host,form,button)
-    if !popup && frame == NO_SLOT && nav_object(rt).is_some() {
-        let form_data = if method == "post" { let h = FormData_new(mut rt, form, button) catch { js.Throw { .. } => return }; wrap_form_data(mut rt, h) } else { js.NULL }
+    // Check after formdata and any navigate handlers, which can add policies.
+    if !popup && frame == NO_SLOT && !nav_off(rt) && nav_object(rt).is_some() {
+        // Use the submitted entries; constructing from the form again fires formdata twice.
+        let form_data = if method == "post" {
+            let data = rt.host.slots.form_data.at[entries.ix].clone()
+            let h = add_form_data(mut rt, move data)
+            wrap_form_data(mut rt, h)
+        } else { js.NULL }
         let ask = NavAsk { kind: if req.url == rt.host.doc.url || !rt.host.view.load_over { .Replace } else { .Push }, url: req.url.clone(), user: validate, source: if button.is_some() { button } else { form }, form: form_data, submission: true }
-        if !(navigate_turn(mut rt, ask) ?? false) { return }
+        if !(navigate_turn(mut rt, ask) ?? false) || !connected(rt.host.doc, form) { return }
+    } else if !csp_url(mut rt.host, "form-action", action, base.NO_NODE, false, false) { return }
+    if !rt.host.view.csp.is_empty() {
+        if rt.host.view.form_page == 0 { rt.host.view.form_page = now() }
+        req.form_action = csp_form_actions(rt.host)
+        if !req.form_action.is_empty() { req.form_origin = csp_document_origin(rt.host) }
     }
-    // Both formdata and navigate handlers can add policies during submission.
-    if !connected(rt.host.doc, form) || !csp_url(mut rt.host, "form-action", action, base.NO_NODE, false, false) { return }
-    if rt.host.view.form_page == 0 { rt.host.view.form_page = now() }
-    req.form_action = csp_form_actions(rt.host)
-    req.form_origin = csp_form_origin(rt.host)
     if popup {
         if rt.host.view.no_popups || !rt.host.o.scripts || rt.host.tops.len() >= MAX_WINDOWS { return }
         let rel = lower(ha(rt.host.doc, form, "rel"))

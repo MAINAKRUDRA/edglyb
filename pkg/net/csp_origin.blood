@@ -58,14 +58,33 @@ pub fn csp_source_covers(expression: str, a: CspOrigin, own: CspOrigin) -> bool 
     host && csp_port_fits(port, a)
 }
 
+/// Whether a source expression covers an address, path and all.
+pub fn csp_covers(expression: str, url: std.url.Url, own: CspOrigin, redirected: bool = false) -> bool {
+    let e = expression.ascii_lower_str()
+    if e.starts_with("'") && e != "'self'" { return false }
+    if e.ends_with(":") && !e.contains("/") { return csp_scheme_fits(e[..e.len() - 1], url.scheme) }
+    if e == "*" { return url.scheme is "http" | "https" | "ws" | "wss" || url.scheme == own.scheme }
+    let .Some(a) = csp_origin(url.origin()) else { return false }
+    // Sockets go where requests may.
+    if a.scheme == "ws" && own.scheme == "http" && e == "'self'" { a.scheme = "http" }
+    if a.scheme == "wss" && own.scheme is "http" | "https" && e == "'self'" { a.scheme = "https" }
+    let from: u64 = if (try expression.find("://")) is .Ok(i) { i + 3 } else { 0 }
+    let slash = expression.find_from("/", from) ?? expression.len()
+    if !csp_source_covers(expression[..slash], a, own) { return false }
+    if redirected { return true }
+    let path = expression[slash..]
+    if path == "" || path == "/" { return true }
+    if path.ends_with("/") { url.path.starts_with(path) } else { url.path == path }
+}
+
 /// Each enforced policy must allow the origin. CSP path restrictions apply
 /// to the initial request only. A redirect still checks scheme, host and port.
-pub struct ObjectRedirectPolicy {
+pub struct CspRedirectPolicy {
     pub own: CspOrigin
     pub sources: Vec<Vec<str>> = []
 }
 
-pub fn ObjectRedirectPolicy.allows(p: ObjectRedirectPolicy, target: std.url.Url) -> bool {
+pub fn CspRedirectPolicy.allows(p: CspRedirectPolicy, target: std.url.Url) -> bool {
     let actual = csp_origin(target.origin()) ?? return false
     for list in p.sources {
         if !list.any({ s => csp_source_covers(s, actual, p.own) }) { return false }

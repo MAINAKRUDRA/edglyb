@@ -32,6 +32,8 @@ pub struct PageOptions {
     /// How deep natives and the scripts they call may nest, as in `list.forEach(walk)`: see `js.Runtime.native_limit`.
     pub native_depth: u32 = 92
     pub standalone: bool = false
+    /// The time between two frames of a page: its animation callbacks, animations and observers.
+    pub frame_ns: u64 = FRAME_NS
     pub pointing: PointingDevice = .Mouse
     /// Optional replay seed for Math.random only. WebCrypto still needs fresh entropy.
     pub random_seed: str = ""
@@ -129,6 +131,9 @@ pub struct SheetSlot {
     /// How deep in imports it is: loops end at `MAX_IMPORT_DEPTH`.
     pub depth: u32
     pub importer: u32 = NO_SLOT
+    /// A `<style>` that tells its element only when its imports have ended, and whether one failed.
+    pub waits: bool = false
+    pub broken: bool = false
     pub import_scopes: Vec<str> = []
     pub import_layer: str = ""
     /// The `disabled` attribute, or set by a script.
@@ -157,6 +162,8 @@ pub struct View {
     /// The debugger of this document's target needs script source records.
     pub debug_evals: bool = false
     pub autofocus: FocusQueue = FocusQueue {}
+    priv labels: LabelIndex = LabelIndex {}
+    pub dialogs: DialogList = DialogList {}
     priv svg_clocks: Map<u32,SvgClock> = Map.new()
     pub spec: Speculation = Speculation {}
     /// Response of the document: status, headers, final URL. `None` until it came.
@@ -201,6 +208,12 @@ pub struct View {
     pub initial_script_url: bool = false
     /// Its `load` event has been and gone: navigations from here on add to the history.
     pub load_over: bool = false
+    /// A print request made while this document was loading.
+    pub print_pending: bool = false
+    /// A print lifecycle is in progress for this document.
+    pub printing: bool = false
+    /// Sandboxed without `allow-modals`.
+    pub no_modals: bool = false
     /// `history.state` as it came from the history, until a script asks; `scrollRestoration`.
     priv restore: Option<WireGraph> = .None
     /// Form state from the matching same-origin session-history entry.
@@ -238,6 +251,8 @@ pub struct View {
     pub retired: bool = false
     pub redirects: u32 = 0
     pub depth: u32 = 0
+    /// Whether this frame inherited HTTPS mixed-content restrictions through an inline document.
+    pub secure_context: bool = false
 
     /// One while the document is being parsed, else none.
     pub parser: Vec<html.Parser> = []
@@ -330,8 +345,10 @@ pub struct View {
     pub custom_names: CustomNames = CustomNames {}
     /// Loads that hold back this document's `load` event.
     pub pending: u32 = 0
-    /// `<meta http-equiv=refresh>`: seconds and absolute URL.
+    /// Where the page goes by itself: seconds and absolute URL.
     pub refresh: Option<(f64, str)> = .None
+    /// What `<meta http-equiv=refresh>` or the `Refresh` header asks for. It counts from the end of the load.
+    pub declared: Option<(f64, str)> = .None
 }
 
 @derive(Copy)

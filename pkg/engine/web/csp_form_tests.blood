@@ -34,7 +34,9 @@ test "form-action: checks the submitter's formaction override and a direct form.
 test "form-action: an absent directive allows, an empty one refuses" {
     let p = form_action_page("default-src 'self'", "<form id=f action='https://other.test/x'></form>")?
     defer p.close()
-    assert goes(mut p, "f.addEventListener('submit', e=>{ put('allowed'); e.preventDefault() }); f.requestSubmit(); 1", "allowed")?
+    let _ = p.evaluate("f.requestSubmit(); 1")?
+    let .Some(req) = p.take_navigation(0) else { assert false; return }
+    assert req.url.starts_with("https://other.test/x") && req.form_action.is_empty()
     let q = form_action_page("form-action", "<form id=f action='https://other.test/x'></form>")?
     defer q.close()
     assert goes(mut q, "f.submit(); 1", "form-action:https://other.test/x:enforce")?
@@ -53,7 +55,6 @@ test "form-action: a method=dialog form closes its dialog instead of navigating"
     defer p.close()
     assert goes(mut p, "b.click(); put(d.open); 1", "false")?
 }
-
 
 test "form-action: formdata and intercepted navigate may add a new policy" {
     for hook in ["f.onformdata", "navigation.onnavigate"] {
@@ -76,9 +77,11 @@ test "form-action: named frame carries the policy and redirect report returns to
     assert p.host.io.tap.held[0].1.form_action.len() == 1
     let page = p.host.io.tap.held[0].1.form_action[0].page
     assert page != 0 && page == p.host.view.form_page
-    p.host.on_event(.FormViolation { id, doc: 0, page, policy: "form-action 'self'", url: "https://other.test/done#part", report: true })
+    p.host.on_event(.FormViolation { id, doc: 0, page: page + 1, policy: "form-action 'self'", origin: "https://stale.test", report: false })
+    assert p.host.view.csp_told.is_empty()
+    p.host.on_event(.FormViolation { id, doc: 0, page, policy: "form-action 'self'", origin: "https://other.test", report: true })
     assert p.host.view.csp_told.len() == 1
-    assert p.host.view.csp_told[0].report && p.host.view.csp_told[0].blocked == "https://other.test/done"
+    assert p.host.view.csp_told[0].report && p.host.view.csp_told[0].blocked == "https://other.test"
 }
 
 test "form-action: DevTools takes only the full named-frame request and cancellation sends nothing" {
@@ -110,4 +113,34 @@ test "form-action: intercept cannot commit after the navigate handler added a po
     let _ = p.evaluate("navigation.onnavigate=e=>{let m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"form-action 'none'\";document.head.append(m);e.intercept({handler(){put('ran')}})}; f.submit(); 1")?
     assert p.host.doc.url == "https://events.test/dir/page"
     assert !p.host.view.csp_told.is_empty() && p.host.html_api.navigation.is_none()
+}
+
+test "form-action: a blocked navigation aborts its signal without waiting for another navigation" {
+    let p = form_action_page("form-action 'none'", "<form id=f action='/submit'></form>")?
+    defer p.close()
+    let _ = p.evaluate("var signal; navigation.onnavigate=e=>{signal=e.signal}; f.submit(); 1")?
+    assert p.evaluate("signal.aborted")? == "true"
+    assert p.host.html_api.navigation.is_none()
+}
+
+test "form-action: a precommit handler may add a policy before committing" {
+    let p = form_action_page("form-action 'self'", "<form id=f action='/submit'></form>")?
+    defer p.close()
+    let _ = p.evaluate("navigation.onnavigate=e=>e.intercept({precommitHandler(){let m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"form-action 'none'\";document.head.append(m)}}); f.submit(); 1")?
+    p.wait(.Delay(40), 2000)?
+    assert p.host.doc.url == "https://events.test/dir/page"
+    assert p.host.view.csp_told.len() == 1
+}
+
+test "form-action: report-only POST keeps the submitted entries and reports once" {
+    let p = form_action_page("form-action 'self'", "<form id=f method=post action='/submit'></form>")?
+    defer p.close()
+    csp_parse(["form-action 'none'"], true, mut p.host.view.csp)
+    let _ = p.evaluate("var count=0; f.onformdata=e=>e.formData.append('n',++count); navigation.onnavigate=e=>put(e.formData.get('n')); f.submit(); 1")?
+    let .Some(req) = p.take_navigation(0) else { assert false; return }
+    assert req.method == "POST" && req.body == std.bytes.of_str("n=1")
+    assert req.form_action.len() == 2 && req.form_action[1].report
+    assert req.chain.secure_context && req.chain.form_submission
+    assert p.host.view.csp_told.len() == 1 && p.host.view.csp_told[0].report
+    assert p.evaluate("count===1 && log[0]==='1'")? == "true"
 }

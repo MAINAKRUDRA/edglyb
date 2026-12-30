@@ -30,6 +30,7 @@ priv fn reopen(mut h: Host) {
         let n = h.doc.at(root).first
         h.doc.remove(n)
     }
+    dialogs_removed(mut h)
     forget_slots(mut h)
     h.view.sheets.clear()
     h.view.preferred = ""
@@ -45,6 +46,7 @@ priv fn reopen(mut h: Host) {
     h.view.ready_at = 0
     h.view.lazy_looked = false
     h.view.refresh = .None
+    h.view.declared = .None
     // A queued javascript: navigation belongs to the document being replaced.
     h.view.script_urls.clear()
     h.view.sent_form = .None

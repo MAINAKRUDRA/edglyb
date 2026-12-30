@@ -218,9 +218,12 @@ priv fn ic_date_parts(c: IC, t: i64) -> Vec<ICPart> {
                 } else { names[start+d.weekday.to_u64()].clone() }
             }
             'L' | 'b' | 'n' => {
-                let start: u64 = if tok == 'b' { 0 } else if tok == 'L' { 12 } else { 24 }
-                if !spec.contains("%D") && !spec.contains("%d") { start += 36 }
-                names[start+d.month.to_u64()].clone()
+                let ix = (if tok == 'b' { 0u64 } else if tok == 'L' { 12 } else { 24 })+d.month.to_u64()
+                if spec.contains("%D") || spec.contains("%d") { names[ix].clone() } else {
+                    // Some locales have other names next to a year: "Mär", but "März 2020".
+                    let named = if spec.contains("%y") || spec.contains("%Y") { names.get(93+ix) ?? "" } else { "" }
+                    if named != "" { named } else { names[36+ix].clone() }
+                }
             }
             'p' => {
                 let width = ic_index(IC_WIDTH,ic(c,"dayPeriod"))
@@ -381,7 +384,7 @@ priv fn ic_format_date(mut rt: Runtime, c: IC, x: Value, y: Value, op: u32) -> V
     // applying TimeClip. Branded values never go through ToNumber.
     let k = ic_date_kind(rt,x)
     let other = if range { ic_date_kind(rt,y) } else { k }
-    let t = if x.is_undefined() { rt.host.io.now_ms() } else if k == IC_LEGACY { rt.to_number(x)? } else { 0.0 }
+    let t = if x.is_undefined() { rt.host.page_time_ms() } else if k == IC_LEGACY { rt.to_number(x)? } else { 0.0 }
     let u = if range && other == IC_LEGACY { rt.to_number(y)? } else { t }
     if k != other || k == 6 { fail rt.type_error("Incompatible date/time value") }
     if !(t.abs() <= js.date.LIMIT && u.abs() <= js.date.LIMIT) { fail rt.range_error("Invalid time value") }

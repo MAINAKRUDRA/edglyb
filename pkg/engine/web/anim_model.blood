@@ -93,6 +93,17 @@ pub enum AnimNote { Ready(u32), ReadyLost(u32), Finished(u32), FinishedNow(u32),
 
 /// Milliseconds since the page began, standing still within a task.
 pub fn anim_clock(h: Host) -> f64 { h.cssom.clock }
+/// The document timeline's time: the clock, run at the rate a client set.
+pub fn timeline_now(h: Host) -> f64 { h.cssom.rate_base + (h.cssom.clock - h.cssom.rate_from) * h.cssom.rate }
+pub fn timeline_rate(h: Host) -> f64 { h.cssom.rate }
+/// From now on the document timeline runs `rate` times as fast as the clock, as Chrome's
+/// `Animation.setPlaybackRate` makes it: a large rate ends animations at the next frame.
+pub fn set_timeline_rate(mut h: Host, rate: f64) {
+    h.cssom.rate_base = timeline_now(h)
+    h.cssom.rate_from = h.cssom.clock
+    h.cssom.rate = rate
+    h.cssom.motion_dirty = true
+}
 /// Move the clock to the last frame boundary, or with `exact` to now.
 pub fn tick(mut h: Host, exact: bool) {
     let t = h.page_now()
@@ -164,7 +175,7 @@ priv fn timeline_time(h: Host, a: u32) -> Option<f64> {
         if !end.is_finite() { return .None }
         return .Some(scroll_progress(h, spec)? * end)
     }
-    .Some(h.cssom.clock)
+    .Some(timeline_now(h))
 }
 priv fn raw_time(h: Host, a: u32) -> Option<f64> {
     let x: view Anim = h.cssom.anims[a]

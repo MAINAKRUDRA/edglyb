@@ -397,7 +397,7 @@ priv fn notice_phases(mut h: Host) {
         let start_delay = h.cssom.effects[ix].delay
         let active = active_duration(h.cssom.effects[ix])
         let first = std.num.min(std.num.max(0.0 - start_delay, 0.0), active) / 1000.0
-        let begun = (h.cssom.anims[a].start ?? h.cssom.clock) + start_delay
+        let begun = (h.cssom.anims[a].start ?? timeline_now(h)) + start_delay
         let css_anim = h.cssom.anims[a].kind is .Css { .. }
         let list: Vec<(str, f64, f64)> = []
         if css_anim {

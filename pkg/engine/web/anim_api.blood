@@ -33,7 +33,7 @@ pub fn AnimationTimeline_current_time(mut rt: js.Runtime, this: Handle) -> js.Va
         let .Some(t) = scroll_progress(rt.host, spec) else { return js.NULL }
         return scroll_percent(mut rt, t)
     }
-    js.Value.num(document_clock(rt.host, rt.host.cssom.clock) - rt.host.slots.animation_timeline.at[this.ix].origin)
+    js.Value.num(document_clock(rt.host, timeline_now(rt.host)) - rt.host.slots.animation_timeline.at[this.ix].origin)
 }
 pub fn Document_timeline(mut rt: js.Runtime, this: base.NodeId) -> Handle {
     let _ = this
@@ -256,7 +256,7 @@ pub fn motion_step(mut rt: js.Runtime, stamp: f64) {
 }
 pub fn begin_pending(mut h: Host, scrolled: bool = true) {
     let doc = h.at
-    let clock = h.cssom.clock
+    let clock = timeline_now(h)
     for a in 0..h.cssom.anims.len().to_u32() {
         if h.cssom.anims[a].doc == doc && !(h.cssom.anims[a].pending is .None) && h.cssom.anims[a].timeline {
             let time = clock

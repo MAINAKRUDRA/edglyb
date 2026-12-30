@@ -7,12 +7,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { sha } from '../lab/util.mjs';
 
-test('rebuilding the candidate at the same path invalidates --reuse', {skip:process.platform !== 'linux'}, t => {
+test('--reuse hashes an unchanged candidate once across sites and detects rebuilds', {skip:process.platform !== 'linux'}, t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-sites-'));
   t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
   const page = path.join(dir, 'sites/pages/sample');
   fs.mkdirSync(page, {recursive:true});
   fs.writeFileSync(path.join(page, 'index.json'), JSON.stringify({document:true, url:'https://example.org/', resources:[]}));
+  fs.cpSync(page, path.join(dir, 'sites/pages/another'), {recursive:true});
   const bin = path.join(dir, 'candidate');
   const result = path.join(dir, 'sites/trial/sample/result.json');
   const cli = fileURLToPath(new URL('./compare.mjs', import.meta.url));
@@ -20,6 +21,14 @@ test('rebuilding the candidate at the same path invalidates --reuse', {skip:proc
   const stub = path.join(dir, 'stub.mjs');
   fs.writeFileSync(stub, `import { Browser } from '${new URL('../lab/cdp.mjs', import.meta.url)}';
     Browser.launch = async () => ({close: async () => {}, page: async () => {throw Error('fixture');}});
+    import fs from 'node:fs';
+    const read = fs.readFileSync;
+    let reads = 0;
+    fs.readFileSync = (file, ...args) => {
+      if (file === ${JSON.stringify(bin)}) reads++;
+      return read(file, ...args);
+    };
+    process.on('exit', () => fs.writeFileSync(process.env.BB_LAB + '/reads', String(reads)));
   `);
   const run = () => {
     execFileSync(process.execPath, ['--import', stub, cli, '--bin', bin, '--out', 'trial', '--reuse'], {
@@ -31,6 +40,7 @@ test('rebuilding the candidate at the same path invalidates --reuse', {skip:proc
   const original = run();
   fs.writeFileSync(result, JSON.stringify({...original, marker:true}));
   assert.equal(run().marker, true);
+  assert.equal(fs.readFileSync(path.join(dir, 'reads'), 'utf8'), '1');
   fs.writeFileSync(bin, '#!/bin/sh\nexit 2\n');
   const rebuilt = run();
   assert.equal(rebuilt.marker, undefined);

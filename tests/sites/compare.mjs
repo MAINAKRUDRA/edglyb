@@ -49,14 +49,24 @@ async function reference(browser,dir,a) {
   });
 }
 // Reference keys are shared across builds. Only the candidate cache depends on the executable.
+// Recheck PATH and file identity at each site and after each run, but hash unchanged bytes once.
+let cachedBinary;
+const sameBuild=(a,b)=>a.dev===b.dev && a.ino===b.ino && a.size===b.size &&
+  a.mtimeNs===b.mtimeNs && a.ctimeNs===b.ctimeNs;
 function binaryHash(bin) {
   const paths=bin.includes('/')?[bin]:(process.env.PATH||'').split(path.delimiter).map(dir=>path.join(dir,bin));
   for(const file of paths) {
     try {
       fs.accessSync(file,fs.constants.X_OK);
-      if(!fs.statSync(file).isFile()) continue;
-      try { return sha(fs.readFileSync(file)); }
-      catch { return null; }
+      const stat=fs.statSync(file,{bigint:true});
+      if(!stat.isFile()) continue;
+      if(cachedBinary?.file===file && sameBuild(cachedBinary.stat,stat)) return cachedBinary.digest;
+      try {
+        const digest=sha(fs.readFileSync(file));
+        if(!sameBuild(stat,fs.statSync(file,{bigint:true}))) return null;
+        cachedBinary={file,stat,digest};
+        return digest;
+      } catch { return null; }
     } catch { /* An unknown build cannot reuse a prior result. */ }
   }
   return null;

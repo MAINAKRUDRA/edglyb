@@ -163,6 +163,7 @@ test "Emulation.setEmulatedMedia resets omitted media features" {
 test "the first language of a list" {
     assert first_language("") == "" && first_language("fr_FR") == "fr-FR"
     assert first_language("fr-FR,fr;q=0.9") == "fr-FR" && first_language(" de;q=0.8, en") == "de"
+    assert first_language("*") == "" && first_language("fr_FR.UTF-8") == "" && first_language("é,fr") == ""
 }
 
 test "navigator has the agent and language of the flags until a client overrides them" {
@@ -191,6 +192,30 @@ test "navigator has the agent and language of the flags until a client overrides
     let none = std.json.Value.parse("{}")?
     let _ = emulation_command(mut c, mut p, 0, "Emulation.setLocaleOverride", none)?
     assert p.evaluate(seen)? == "[\"Flag/1\",\"fr-FR\"]"
+}
+
+test "navigator keeps to the language that servers are sent when overrides follow each other" {
+    let c = runtime_test_cdp()
+    c.config.language = "fr-FR"
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    set_identity(mut p, c.config)
+    let _ = p.set_content("<p>one", "https://example.test/")
+    let seen = "[navigator.userAgent,navigator.language]"
+    let both = std.json.Value.parse("{\"userAgent\":\"Client/2\",\"acceptLanguage\":\"de-DE,de\"}")?
+    let _ = network_command(mut c, mut p, 0, "Network.setUserAgentOverride", both)?
+    let none = std.json.Value.parse("{}")?
+    let _ = emulation_command(mut c, mut p, 0, "Emulation.setLocaleOverride", none)?
+    assert c.net.language == "de-DE,de" && p.evaluate(seen)? == "[\"Client/2\",\"de-DE\"]"
+    // The next override has no language, so the one from the start is back.
+    let agent = std.json.Value.parse("{\"userAgent\":\"Client/3\"}")?
+    let _ = network_command(mut c, mut p, 0, "Network.setUserAgentOverride", agent.clone())?
+    assert c.net.language == "" && p.evaluate(seen)? == "[\"Client/3\",\"fr-FR\"]"
+    // BiDi has a command for each of the two, and neither undoes the other.
+    let locale = std.json.Value.parse("{\"locale\":\"es-ES\"}")?
+    let _ = page_emulate(mut c, mut p, "emulation.setLocaleOverride", locale)?
+    let _ = page_emulate(mut c, mut p, "emulation.setUserAgentOverride", agent)?
+    assert c.net.language == "es-ES" && p.evaluate(seen)? == "[\"Client/3\",\"es-ES\"]"
 }
 
 priv fn runtime_test_cdp() -> Cdp {

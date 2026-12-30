@@ -84,7 +84,7 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
         }
         "Emulation.setLocaleOverride" => {
             let locale = j_str(v, "locale")
-            set_locale(mut p, if locale == "" { c.config.language.clone() } else { locale.clone() })
+            set_locale(mut p, if locale == "" { c.language() } else { locale.clone() })
         }
         "Emulation.setTouchEmulationEnabled" => {
             let enabled = j_bool(v, "enabled", false)
@@ -222,7 +222,9 @@ priv fn set_locale(mut p: web.Page, id: str) { p.host.tools.language = first_lan
 priv fn first_language(list: str) -> str {
     let first = base.own(list[..list.find(",") ?? list.len()])
     let tag = base.own(first[..first.find(";") ?? first.len()].trim())
-    tag.replace("_", "-")
+    let name = tag.replace("_", "-")
+    // Intl refuses "*" and whatever else names no language, so pages keep the default then.
+    if js.canonical_locale(name) == "" { "" } else { name.clone() }
 }
 
 /// Pages see the agent and language that the browser was started with, as servers do.

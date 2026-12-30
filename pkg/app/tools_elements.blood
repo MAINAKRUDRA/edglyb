@@ -37,13 +37,13 @@ priv fn tool_scan(h:web.Host,args:std.json.Value,kind:str,only:Option<NodeAt>) -
     while !stack.is_empty() && count < 200000 {
         let n = stack.remove(stack.len()-1) ?? break
         count += 1
+        // One sibling at a time, so that a wide page needs no more room than a narrow one.
+        let next = d.at(n).next
+        if next.is_some() { stack.push(next) }
         let element = d.at(n).kind is .Element
         if element && ax_hidden(h,n) { continue }
-        let child = d.at(n).last
-        while child.is_some() {
-            stack.push(child)
-            child = d.at(child).prev
-        }
+        let child = d.at(n).first
+        if child.is_some() { stack.push(child) }
         let shadow = d.at(n).shadow
         if shadow.is_some() {
             if sel != "" {

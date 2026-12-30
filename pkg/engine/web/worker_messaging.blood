@@ -151,18 +151,28 @@ priv fn broadcast_out(mut rt: js.Runtime, data: js.Value, name: str) {
     if !rt.host.tools.on { return }
     let origin = broadcast_origin(rt.host)
     if origin.is_empty() || origin == "null" { return }
-    if rt.host.tools.broadcasts.len() >= 4096 { rt.host.note("BroadcastChannel queue full"); return }
+    if rt.host.tools.broadcast_fields.len() / 3 >= 4096 { rt.host.note("BroadcastChannel queue full"); return }
     let body = pack_broadcast(mut rt, data) ?? ""
     if body.is_empty() { rt.host.note("BroadcastChannel message too large or unsupported for other tabs"); return }
     let size = origin.len() + name.len() + body.len()
     if rt.host.tools.broadcast_bytes + size > 8388608 { rt.host.note("BroadcastChannel queue full"); return }
     rt.host.tools.broadcast_bytes += size
-    rt.host.tools.broadcasts.push(BroadcastNote { origin: move origin, name: name.clone(), body: move body })
+    rt.host.tools.broadcast_fields.push(move origin)
+    rt.host.tools.broadcast_fields.push(name.clone())
+    rt.host.tools.broadcast_fields.push(move body)
 }
 
 pub fn Host.take_broadcasts(mut h: Host) -> Vec<BroadcastNote> {
     h.tools.broadcast_bytes = 0
-    std.mem.take(mut h.tools.broadcasts)
+    let fields = std.mem.take(mut h.tools.broadcast_fields)
+    let notes: Vec<BroadcastNote> = Vec.with_capacity(fields.len() / 3)
+    for i in 0..(fields.len() / 3) {
+        let origin = std.mem.take(mut fields[i * 3])
+        let name = std.mem.take(mut fields[i * 3 + 1])
+        let body = std.mem.take(mut fields[i * 3 + 2])
+        notes.push(BroadcastNote { origin: move origin, name: move name, body: move body })
+    }
+    notes
 }
 
 /// Queue a message from another tab for every matching document and worker.

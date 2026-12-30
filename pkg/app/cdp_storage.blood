@@ -162,20 +162,6 @@ priv fn broadcast_room(mut t: Target, ctx: str, msg: str) -> bool {
     true
 }
 
-/// Pass a `BroadcastChannel` message on to the other page processes of its context.
-priv fn share_broadcast(mut f: Front, ctx: u64, from: u64, v: std.json.Value) needs { std.sys.Poll, Sys } {
-    let origin = j_str(v,"origin")
-    if origin.is_empty() || origin == "null" { return }
-    let name = j_str(v,"name")
-    let body = j_str(v,"body")
-    let msg = broadcast_frame(origin,name,body)
-    let id = f.contexts[ctx].id.clone()
-    let sender = host_of(f,from)
-    for i in 0..f.targets.len() {
-        if i != sender && broadcast_room(mut f.targets[i],id,msg) { to_page(mut f,i,FRAME_CTL,0,msg) }
-    }
-}
-
 priv fn storage_items_json(items: Map<str,str>) -> str {
     let fields: Vec<str> = []
     items.for_each { key,value => fields.push("${q(key)}:${q(value)}") }

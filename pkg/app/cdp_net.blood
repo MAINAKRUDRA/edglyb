@@ -45,6 +45,8 @@ priv struct NetLog {
     extra: Vec<net.Header> = []
     user_agent: str = ""
     language: str = ""
+    /// Set apart from the header, by `Emulation.setLocaleOverride`.
+    locale: str = ""
     reload: net.CacheMode = .Default
     blocked: Vec<str> = []
 }
@@ -631,8 +633,8 @@ priv fn network_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, 
         "Network.setUserAgentOverride" | "Emulation.setUserAgentOverride" => {
             let agent = j_str(v, "userAgent")
             let language = j_str(v, "acceptLanguage")
-            // Taking back an override that had a language brings back the one from the start.
-            if agent == "" && language == "" && c.net.language != "" { set_locale(mut p, c.config.language) }
+            // Without a language, a locale that was set apart holds again, or else the language from the start.
+            if language == "" && c.net.language != "" { set_locale(mut p, if c.net.locale == "" { c.config.language.clone() } else { c.net.locale.clone() }) }
             c.net.user_agent = move agent
             c.net.language = move language
             set_agent(mut p, c.agent(), c.net.language, j_str(v, "platform"))

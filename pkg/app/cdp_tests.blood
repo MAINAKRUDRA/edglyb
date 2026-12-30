@@ -160,10 +160,11 @@ test "Emulation.setEmulatedMedia resets omitted media features" {
     assert !p.host.o.reduced_motion && !p.host.o.more_contrast && !p.host.o.less_transparency && !p.host.o.less_data && !p.host.o.forced_colors
 }
 
-test "the first language of a list" {
-    assert first_language("") == "" && first_language("fr_FR") == "fr-FR"
-    assert first_language("fr-FR,fr;q=0.9") == "fr-FR" && first_language(" de;q=0.8, en") == "de"
-    assert first_language("*") == "" && first_language("fr_FR.UTF-8") == "" && first_language("é,fr") == ""
+test "the languages of a list, the most wanted first" {
+    for t in [("", ""), ("fr_FR", "fr-FR"), ("fr-FR,fr;q=0.9", "fr-FR fr"), (" de;q=0.8, en", "en de"), ("fr;q=0,de;q=1", "de")
+        ("*", ""), ("fr_FR.UTF-8", ""), ("é,fr,fr;q=0.5", "fr"), ("a1,en;q=0.5,it; q=0.5,*;q=0.1", "en it")] {
+        std.test.assert_eq(t.0, std.text.join(listed_languages(t.0), " "), t.1)?
+    }
 }
 
 test "navigator has the agent and language of the flags until a client overrides them" {
@@ -203,14 +204,24 @@ test "navigator keeps to the language that servers are sent when overrides follo
     let _ = p.set_content("<p>one", "https://example.test/")
     let seen = "[navigator.userAgent,navigator.language]"
     let both = std.json.Value.parse("{\"userAgent\":\"Client/2\",\"acceptLanguage\":\"de-DE,de\"}")?
-    let _ = network_command(mut c, mut p, 0, "Network.setUserAgentOverride", both)?
+    let _ = network_command(mut c, mut p, 0, "Network.setUserAgentOverride", both.clone())?
     let none = std.json.Value.parse("{}")?
-    let _ = emulation_command(mut c, mut p, 0, "Emulation.setLocaleOverride", none)?
+    let _ = emulation_command(mut c, mut p, 0, "Emulation.setLocaleOverride", none.clone())?
     assert c.net.language == "de-DE,de" && p.evaluate(seen)? == "[\"Client/2\",\"de-DE\"]"
-    // The next override has no language and leaves what pages see alone: a locale may be set apart from it.
+    // The next override has no language, so the one from the start is back.
     let agent = std.json.Value.parse("{\"userAgent\":\"Client/3\"}")?
     let _ = network_command(mut c, mut p, 0, "Network.setUserAgentOverride", agent.clone())?
-    assert c.net.language == "" && p.evaluate(seen)? == "[\"Client/3\",\"de-DE\"]"
+    assert c.net.language == "" && p.evaluate(seen)? == "[\"Client/3\",\"fr-FR\"]"
+    // But a locale that was set apart holds, whatever becomes of the agent.
+    let apart = std.json.Value.parse("{\"locale\":\"it-IT\"}")?
+    let _ = network_command(mut c, mut p, 0, "Network.setUserAgentOverride", both)?
+    let _ = emulation_command(mut c, mut p, 0, "Emulation.setLocaleOverride", apart)?
+    let _ = network_command(mut c, mut p, 0, "Network.setUserAgentOverride", agent.clone())?
+    assert p.evaluate(seen)? == "[\"Client/3\",\"it-IT\"]"
+    let _ = network_command(mut c, mut p, 0, "Network.setUserAgentOverride", none)?
+    assert p.evaluate("navigator.language")? == "\"it-IT\""
+    let _ = emulation_command(mut c, mut p, 0, "Emulation.setLocaleOverride", none)?
+    assert p.evaluate("navigator.language")? == "\"fr-FR\""
     // BiDi has a command for each of the two, and neither undoes the other.
     let locale = std.json.Value.parse("{\"locale\":\"es-ES\"}")?
     let _ = page_emulate(mut c, mut p, "emulation.setLocaleOverride", locale)?

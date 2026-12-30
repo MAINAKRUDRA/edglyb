@@ -17,6 +17,15 @@ function processes() {
   });
 }
 
+async function waitFor(emitter, event, signal, message) {
+  try {
+    await once(emitter, event, { signal });
+  } catch (error) {
+    if (error.name === 'AbortError') assert.fail(message);
+    throw error;
+  }
+}
+
 async function interrupt(bin, signal, code, blocked) {
   // Hold both jobs until we have observed their workers.
   const pending = new Map();
@@ -49,13 +58,13 @@ async function interrupt(bin, signal, code, blocked) {
       const first = pending.get('/one');
       first.writeHead(200, { 'Content-Type': 'text/html' });
       first.end(`<div data-pad="${'x'.repeat(4 << 20)}">one</div>`);
-      await once(parent.stdout, 'readable', { signal: AbortSignal.timeout(15000) });
+      await waitFor(parent.stdout, 'readable', AbortSignal.timeout(15000), 'no output within 15s');
       assert(parent.stdout.readableLength > 0, 'batch produced no output');
     }
 
     const deadline = AbortSignal.timeout(5000);
     assert(parent.kill(signal));
-    await once(parent, 'exit', { signal: deadline });
+    await waitFor(parent, 'exit', deadline, `batch did not exit within 5s of ${signal}`);
     for (;;) {
       const left = processes().filter(p => workers.includes(p.pid) && !(code === null && p.zombie));
       assert(!deadline.aborted, `worker cleanup timed out: ${left.map(p => p.pid)}`);

@@ -272,11 +272,20 @@ pub fn Lookup.take(mut l: Lookup, m: [u8], now_ns: u64) -> LookupState {
     .Waiting
 }
 
+priv fn Lookup.only_v6(l: Lookup) -> bool {
+    for i in 0..l.addrs.len() { if l.addrs[i] is .V4(_) { return false } }
+    !l.addrs.is_empty()
+}
+
 /// A usable AAAA answer while the IPv4 question is still outstanding.
 pub fn Lookup.waiting_for_a(l: Lookup) -> bool {
-    if l.got[0] || !l.got[1] || l.addrs.is_empty() { return false }
-    for i in 0..l.addrs.len() { if l.addrs[i] is .V4(_) { return false } }
-    true
+    !l.got[0] && l.got[1] && l.only_v6()
+}
+
+/// A lost or failed A response cannot establish that a host has only
+/// IPv6. An explicit empty answer, on the other hand, is conclusive.
+pub fn Lookup.cacheable(l: Lookup) -> bool {
+    (l.got[0] && !l.failed) || !l.only_v6()
 }
 
 /// Retry just the missing datagram once within the original time budget.

@@ -141,3 +141,136 @@ test "a missing A reply leaves no IPv6-only cache entry after expiry" {
         assert query.len() == a.len()
     }
 }
+
+test "a SOCKS target can use IPv6 after the grace while a shared lookup keeps waiting for A" {
+    if std.os.target() is .Windows { return }
+    provide { DnsTestHost } {
+        std.sim.Env.seed(1)
+        let io = dns_test_io()?
+        defer io.close()
+        let dns = std.sys.bind_udp(std.sys.SocketAddr.localhost(53))?
+        defer std.sys.Net.close_quiet(move dns)
+        let proxy = std.sys.Net.listen(std.sys.SocketAddr.localhost(1080), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move proxy)
+        io.config.proxy = .Some(Proxy { scheme: "socks5", host: "127.0.0.1", port: 1080 })
+        io.config.connect_timeout_ms = 1_000
+        let c = io.conn_open(NONE, "dual.test", 80, false, NONE)
+        let (client, a) = dns_reply_v6(dns)?
+        dns_event(mut io, 0, 0)
+        std.sim.Env.advance_ns(DNS_GRACE_NS - 1)
+        io.now = std.sys.Clock.now()
+        io.conn_tick(c)
+        assert io.conns[c.to_u64()].stage == .AskTarget
+        std.sim.Env.advance_ns(1)
+        io.now = std.sys.Clock.now()
+        io.conn_tick(c)
+        assert io.conns[c.to_u64()].stage == .SocksHello
+        assert io.conns[c.to_u64()].target is .Some(.V6(_))
+        assert io.lookups[0].live && io.dns.answer("dual.test", io.now) is .Ask
+        let peer = std.sys.Net.accept_nonblocking(proxy)?
+        defer std.sys.Net.close_quiet(move peer)
+
+        // The late reply completes the cache without changing the first connection.
+        let second = io.conn_open(NONE, "dual.test", 80, false, NONE)
+        let _ = std.sys.Net.send_to(dns, client, dns_a_answer(a))?
+        dns_event(mut io, 0, 0)
+        assert io.conns[c.to_u64()].target is .Some(.V6(_))
+        assert io.conns[second.to_u64()].target is .Some(.V4(_))
+        assert io.dns.answer("dual.test", io.now) is .Known(v) && v.len() == 2
+    }
+}
+
+test "a transient A error cannot cache an IPv6-only result" {
+    if std.os.target() is .Windows { return }
+    provide { DnsTestHost } {
+        std.sim.Env.seed(1)
+        let io = dns_test_io()?
+        defer io.close()
+        let dns = std.sys.bind_udp(std.sys.SocketAddr.localhost(53))?
+        defer std.sys.Net.close_quiet(move dns)
+        let _ = io.conn_open(NONE, "transient.test", 80, false, NONE)
+        let (client, a) = dns_reply_v6(dns)?
+        dns_event(mut io, 0, 0)
+        let _ = std.sys.Net.send_to(dns, client, dns_error(a, 2))?
+        dns_event(mut io, 0, 0)
+        assert !io.lookups[0].live
+        assert io.dns.answer("transient.test", io.now) is .Ask
+    }
+}
+
+test "a public-only proxy target waits for and checks a late private A answer" {
+    if std.os.target() is .Windows { return }
+    provide { DnsTestHost } {
+        std.sim.Env.seed(1)
+        let io = dns_test_io()?
+        defer io.close()
+        let dns = std.sys.bind_udp(std.sys.SocketAddr.localhost(53))?
+        defer std.sys.Net.close_quiet(move dns)
+        let proxy = std.sys.Net.listen(std.sys.SocketAddr.localhost(8080), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move proxy)
+        io.config.allow_private = false
+        io.config.proxy = .Some(Proxy { scheme: "http", host: "127.0.0.1", port: 8080 })
+        let c = io.conn_open(NONE, "mixed.test", 80, false, NONE)
+        let a = std.bytes.Bytes.new()
+        let aaaa = std.bytes.Bytes.new()
+        let client = std.sys.Net.recv_from(dns, mut a, 512)?.addr
+        let _ = std.sys.Net.recv_from(dns, mut aaaa, 512)?
+        let v6 = dns_aaaa_answer(aaaa.into_vec())
+        // Change the documentation prefix to a public address.
+        v6[v6.len() - 16] = 0x26
+        let _ = std.sys.Net.send_to(dns, client, v6)?
+        dns_event(mut io, 0, 0)
+        std.sim.Env.advance_ns(400_000_000)
+        io.now = std.sys.Clock.now()
+        io.conn_tick(c)
+        assert io.conns[c.to_u64()].live && io.conns[c.to_u64()].stage == .AskTarget
+        let v4 = dns_a_answer(a.into_vec())
+        v4[v4.len() - 4] = 10
+        let _ = std.sys.Net.send_to(dns, client, v4)?
+        dns_event(mut io, 0, 0)
+        assert !io.conns[c.to_u64()].live
+    }
+}
+
+test "a SOCKS target can fall back to late IPv4 on address failure but never on denial" {
+    if std.os.target() is .Windows { return }
+    for reply in [8u8, 2u8] {
+        provide { DnsTestHost, std.sys.TlsRoots.Empty } {
+            std.sim.Env.seed(1)
+            let io = dns_test_io()?
+            defer io.close()
+            let dns = std.sys.bind_udp(std.sys.SocketAddr.localhost(53))?
+            defer std.sys.Net.close_quiet(move dns)
+            let proxy = std.sys.Net.listen(std.sys.SocketAddr.localhost(1080), std.sys.ListenOptions {})?
+            defer std.sys.Net.close_quiet(move proxy)
+            io.config.proxy = .Some(Proxy { scheme: "socks5", host: "127.0.0.1", port: 1080 })
+            let ci = io.conn_open(NONE, "dual.test", 80, false, NONE)
+            let c = ci.to_u64()
+            let deadline = io.conns[c].deadline_ns
+            let (client, a) = dns_reply_v6(dns)?
+            dns_event(mut io, 0, 0)
+            std.sim.Env.advance_ns(DNS_GRACE_NS)
+            io.now = std.sys.Clock.now()
+            io.conn_tick(ci)
+            let peer = std.sys.Net.accept_nonblocking(proxy)?
+            defer std.sys.Net.close_quiet(move peer)
+            let gen = io.conns[c].gen
+            std.sys.Net.send(peer, b"\x05\x00")?
+            io.conn_event(ci, MAIN_ATTEMPT.to_u32(), gen, true, false)
+            assert io.conns[c].stage == .SocksReply
+            std.sys.Net.send(peer, [5u8, reply, 0, 1, 0, 0, 0, 0, 0, 0])?
+            io.conn_event(ci, MAIN_ATTEMPT.to_u32(), gen, true, false)
+            let _ = std.sys.Net.send_to(dns, client, dns_a_answer(a))?
+            dns_event(mut io, 0, 0)
+            if reply == 2 {
+                assert !io.conns[c].live
+            } else {
+                assert io.conns[c].live && io.conns[c].stage == .SocksHello
+                assert io.conns[c].target is .Some(.V4(_))
+                assert io.conns[c].deadline_ns == deadline && io.conns[c].gen != gen
+                let next = std.sys.Net.accept_nonblocking(proxy)?
+                std.sys.Net.close_quiet(move next)
+            }
+        }
+    }
+}

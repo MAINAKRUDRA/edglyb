@@ -247,6 +247,7 @@ test "a host with only AAAA is not held up once A answers with no address" {
     assert l.take(dns_aaaa_answer(aaaa), 1_000) is .Waiting
     assert l.take(dns_error(a, 0), 1_000) is .Done
     assert !l.waiting_for_a() && l.retry_a(DNS_TRY_NS / 2 + 1_000) is .None
+    assert l.cacheable()
     assert l.addrs().len() == 1 && l.addrs()[0] is .V6(_)
 }
 

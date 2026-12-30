@@ -123,11 +123,21 @@ priv fn mix_stamp(h: u64, v: u64) -> u64 {
     (h ^ v) * 1099511628211
 }
 
-/// Fast O(num_sheets) fingerprint of installed sheet slots and adopted sheets,
-/// used to detect any out-of-band structural, media, or disabled changes.
+/// A connected owner (or an ancestor) can move without changing its slot.
+/// Use the same order and tree roots as a full rebuild.
+priv fn order_stamp(h: Host, order: [u32]) -> u64 {
+    let s: u64 = 14695981039346656037
+    for ix in order {
+        let root = h.doc.root_of(h.view.sheets[ix].owner)
+        s = mix_stamp(s, (ix.to_u64() << 32) | root.ix.to_u64())
+    }
+    s
+}
+
+/// Fingerprint of installed sheet slots and adopted sheets.
 @overflow(wrap)
 priv fn sheets_stamp(h: Host) -> u64 {
-    let s: u64 = mix_stamp(14695981039346656037, h.view.sheets.len())
+    let s: u64 = mix_stamp(h.view.sheet_order_stamp, h.view.sheets.len())
     for i in 0..h.view.sheets.len() {
         let sh: view SheetSlot = h.view.sheets[i]
         let flags: u64 = (if sh.dead { 1 } else { 0 }) | (if sh.disabled { 2 } else { 0 }) | (if sh.state is .Done { 4 } else { 0 })
@@ -226,6 +236,11 @@ priv fn record_adopted_indices(mut h: Host, start: u32) {
 priv fn try_incremental_sheets(mut h: Host) -> bool {
     if !h.view.styled || h.view.css.host_stamp == 0 { return false }
     if !h.view.css.can_append_rules(h.doc.quirks) { return false }
+    // Avoid walking the DOM on every insertRule when no elements moved.
+    if h.view.sheet_elements != h.doc.elements {
+        h.view.sheet_order_stamp = order_stamp(h, slot_order(h))
+        h.view.sheet_elements = h.doc.elements
+    }
     if h.view.css.host_stamp != sheets_stamp(h) { return false }
     let doc = h.at
     let pending_sheets: Vec<(u32, u32)> = []
@@ -316,6 +331,8 @@ priv fn rebuild_sheets(mut h: Host) -> bool {
         if h.cssom.sheets[id].doc == doc && h.cssom.sheets[id].stale && in_cascade(h,id) { flatten(mut h, id) }
     }
     let order = slot_order(h)
+    h.view.sheet_order_stamp = order_stamp(h, order)
+    h.view.sheet_elements = h.doc.elements
     let out: Vec<css.Sheet> = Vec.with_capacity(order.len())
     for ix in order {
         if h.view.sheets[ix].depth != 0 {

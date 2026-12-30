@@ -161,6 +161,15 @@ test "cssom incremental insertRule: moving a sheet changes cascade order" {
         sheet.insertRule('.x { height: 30px }', sheet.cssRules.length);
         getComputedStyle(box).width + '|' + getComputedStyle(box).height
     """) == "10px|30px"
+
+    // An unrelated insertion changes Document.elements, but not the cascade.
+    let edition = rt.host.cssom.editions
+    assert run(mut rt, """
+        document.body.appendChild(document.createElement('span'));
+        sheet.insertRule('.x { height: 40px }', sheet.cssRules.length);
+        getComputedStyle(box).width + '|' + getComputedStyle(box).height
+    """) == "10px|40px"
+    assert rt.host.cssom.editions == edition
 }
 
 test "cssom incremental insertRule: moving a sheet into a shadow root changes its scope" {

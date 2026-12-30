@@ -269,6 +269,9 @@ pub struct View {
     pub css: css.Engine
     pub sheets: Vec<SheetSlot> = []
     pub sheets_dirty: bool = true
+    /// Cascade order and tree scopes, last checked at this Document.elements revision.
+    priv sheet_order_stamp: u64 = 0
+    priv sheet_elements: u64 = 0
     /// The title of the first sheet that has one: other titled sheets are off until a script turns them on.
     pub preferred: str = ""
     /// `<link>` elements whose `disabled` attribute was taken away: they apply though alternates.

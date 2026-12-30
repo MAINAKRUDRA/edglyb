@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { sha } from '../lab/util.mjs';
 
 test('rebuilding the candidate at the same path invalidates --reuse', {skip:process.platform !== 'linux'}, t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-sites-'));
@@ -58,12 +59,16 @@ test('unreadable first executable and a changed build cannot leave reusable resu
   };
   fs.writeFileSync(bin,'#!/bin/sh\nexit 1\n',{mode:0o111});
   fs.writeFileSync(path.join(second,'fixture'),'#!/bin/sh\nexit 2\n',{mode:0o755});
-  const hidden=run();
+  // Root and processes with CAP_DAC_READ_SEARCH can still read mode 0111.
+  let expected=null;
+  try { expected=sha(fs.readFileSync(bin)); }
+  catch(e) { if(e.code!=='EACCES') throw e; }
+  assert.equal(run().binary,expected);
   fs.chmodSync(bin,0o700);
   fs.writeFileSync(bin,'#!/bin/sh\nprintf "#!/bin/sh\\nexit 3\\n" > "$0.new"\nchmod 700 "$0.new"\nmv "$0.new" "$0"\nexit 1\n');
   const changed=run();
   assert.match(changed.failure,/exit 1/);
   assert.match(fs.readFileSync(bin,'utf8'),/exit 3/);
-  assert.deepEqual([hidden.binary,changed.binary],[null,null]);
+  assert.equal(changed.binary,null);
   assert.match(run().failure,/exit 3/);
 });

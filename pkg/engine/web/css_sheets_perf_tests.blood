@@ -143,3 +143,42 @@ test "cssom incremental insertRule: hover state and viewport media transition" {
     set_frame_size(mut rt.host.view, rt.host.o, base.Size { w: 320.0, h: 600.0 })
     assert run(mut rt, "getComputedStyle(btn).width") == "77px"
 }
+
+test "cssom incremental insertRule: moving a sheet changes cascade order" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, """
+        <!doctype html>
+        <style id=firstStyle>.x { width: 10px }</style>
+        <style id=secondStyle>.x { width: 20px }</style>
+        <div id=box class=x></div>
+    """)
+    rt.host.doc.log_mutations = true
+    assert run(mut rt, "getComputedStyle(box).width") == "20px"
+    assert run(mut rt, """
+        document.head.moveBefore(firstStyle, null);
+        var sheet = secondStyle.sheet;
+        sheet.insertRule('.x { height: 30px }', sheet.cssRules.length);
+        getComputedStyle(box).width + '|' + getComputedStyle(box).height
+    """) == "10px|30px"
+}
+
+test "cssom incremental insertRule: moving a sheet into a shadow root changes its scope" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><style id=s>.x { margin-left: 12px }</style><div id=light class=x></div><div id=host></div>")
+    rt.host.doc.log_mutations = true
+    assert run(mut rt, """
+        var shadow = host.attachShadow({ mode: 'open' });
+        shadow.innerHTML = '<div class=x></div>';
+        var inner = shadow.firstChild;
+        var sheet = s.sheet;
+        getComputedStyle(light).marginLeft + '|' + getComputedStyle(inner).marginLeft
+    """) == "12px|0px"
+    assert run(mut rt, """
+        shadow.moveBefore(s, null);
+        sheet.insertRule('.x { margin-top: 7px }', sheet.cssRules.length);
+        [getComputedStyle(light).marginLeft, getComputedStyle(light).marginTop,
+         getComputedStyle(inner).marginLeft, getComputedStyle(inner).marginTop].join('|')
+    """) == "0px|0px|12px|7px"
+}

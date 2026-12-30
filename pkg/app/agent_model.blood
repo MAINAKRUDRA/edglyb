@@ -294,7 +294,7 @@ priv fn agent_model(mut f:Front,mut a:Agent,signals:std.sys.SignalWatcher,input:
 priv fn agent_talk(mut f:Front,mut a:Agent,signals:std.sys.SignalWatcher,input:AgentInput) -> str needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys,std.tasks.Tasks } fails { ApiError,std.sys.IoError } {
     if input.name != "" {
         let helper = input.name is "login" | "logout" | "accept-cookies"
-        let g = AgentGuard { helper:if helper { input.name.clone() } else { "" },forced:if helper { "" } else { input.name.clone() } }
+        let g = AgentGuard { helper:if helper { input.name.clone() } else { "" },forced:if helper { "" } else { input.name.clone() },actions:a.opts.actions }
         let log:Vec<AgentEntry> = []
         return agent_model(mut f,mut a,signals,input,mut log,mut g)?
     }

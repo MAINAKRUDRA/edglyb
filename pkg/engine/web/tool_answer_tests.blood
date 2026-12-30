@@ -19,6 +19,12 @@ test "a tool call answers the dialogs of its window and keeps the first few" {
     assert rt.host.tools.answer.refused == 0 && rt.host.tools.answer.opened[1].accepted
     rt.host.tools.answer = ToolAnswer { on: true, accept: true, text: .Some("Bo") }
     assert run(mut rt, asks) == "undefined true Bo"
+    // A sandbox without `allow-modals` opens none, so its page never gets the text either.
+    rt.host.view.no_modals = true
+    rt.host.tools.answer = ToolAnswer { on: true, accept: true, text: .Some("Bo") }
+    assert run(mut rt, asks) == "undefined false null"
+    assert rt.host.tools.answer.count == 0
+    rt.host.view.no_modals = false
     // Another window's dialogs aren't this call's to answer.
     rt.host.tools.answer = ToolAnswer { on: true, window: 7, accept: true }
     assert run(mut rt, asks) == "undefined false null"

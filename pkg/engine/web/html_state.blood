@@ -29,6 +29,8 @@ pub struct HtmlState {
     pub past_names: Map<(u64, str), base.NodeId> = Map.new()
     pub radio_lists: Map<(u64, str), js.Root> = Map.new()
     pub nav_doc: u32 = 0
+    /// Submitting document, distinct from nav_doc for named-frame GETs.
+    nav_source: u32 = NO_SLOT
     pub decodes: Vec<DecodeWait> = []
     pub media_ix: Map<u64, u32> = Map.new()
     pub media: Vec<HtmlMedia> = []

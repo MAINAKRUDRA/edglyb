@@ -282,6 +282,7 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
         return
     }
     rt.host.html_api.nav_doc = rt.host.at
+    rt.host.html_api.nav_source = rt.host.at
     rt.host.html_api.navigation = .Some(move req)
     rt.host.view.arrival = .Auto
 }

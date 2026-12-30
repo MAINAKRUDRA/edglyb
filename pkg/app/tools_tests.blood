@@ -128,6 +128,22 @@ test "a list of elements says where it was cut" {
     assert !tail.starts_with("nextOffset=") && tail.ends_with("Cut after 4 MB. Use find with a selector, name, role or text for the rest.\n")
 }
 
+test "a list says that a tab is out of references" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><button>x</button>", "https://rows.test/")
+    let frame: u32 = 0
+    for _i in 0..100000 { c.tools.refs.push((frame, base.own(""))) }
+    let text = tool_tree(mut c, mut p, "elements", std.json.Value.parse("{}")?)?
+    assert text == "Frame 0\nCut after 0 elements. Reference limit. Open a new tab.\n"
+}
+
 test "a text finds one control when only its own words or its label match too" {
     // The page, the text, and the id of the one match, or how many are left when the call is to be refused.
     let cases = [

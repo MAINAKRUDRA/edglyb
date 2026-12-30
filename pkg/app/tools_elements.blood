@@ -196,7 +196,11 @@ priv fn tool_tree(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value) -> str 
         let h = p.open_heap(doc) ?? fail no_window()
         let rows = try tool_rows(mut c,mut p.runtimes[h.ix],i.to_u32(),scan.nodes,only,budget)
         p.close_heap(h)
-        if rows is .Ok(lines) && (lines != "" || cut != "") { text.push("Frame $i\n$lines") }
+        match rows {
+            .Ok(lines) => { if lines != "" || cut != "" { text.push("Frame $i\n$lines") } }
+            // At the limit of references none of the rows are left.
+            .Err(e) => { text.push("Frame $i\n"); cut = "Cut after 0 elements. ${e.message}\n" }
+        }
         if text.len() >= budget {
             // The offset, and so the budget, stops growing at 4 MB.
             if budget > 4064000 { text.push("Cut after 4 MB. Use find with a selector, name, role or text for the rest.\n") }

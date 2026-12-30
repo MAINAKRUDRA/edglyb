@@ -22,17 +22,18 @@ test "redirect only replays the upload on a preserving hop" {
 test "form-action survives DevTools navigation and redirect method changes" {
     let form = net.Request { url: "https://a.test/submit", method: "POST", body: [1], form_origin: "https://a.test",
         chain: net.Chain { secure_context: true, form_submission: true },
-        form_action: [net.FormActionPolicy { sources: ["https://a.test/submit"], page: 123 }] }
+        form_action: std.json.encode([net.FormActionPolicy { sources: ["https://a.test/submit"], page: 123 }]) }
     let first = net.Request { url: form.url.clone(), method: "POST" }
     take_body(mut first, form)
-    assert first.form_action.len() == 1 && first.form_origin == form.form_origin
+    assert first.form_action == form.form_action && first.form_origin == form.form_origin
     for status in [301u16,302u16,303u16,307u16,308u16] {
         let next = net.Request { url: "https://a.test/done" }
         redirect_upload(mut next, first, status)
         assert next.chain.secure_context && next.chain.form_submission && next.form_origin == form.form_origin
-        assert next.chain.hops == 1 && next.form_action.len() == 1 && next.form_action[0].page == 123
-        assert net.form_action_allows(std.url.parse(next.url)?, next.form_origin, next.form_action, next.chain.hops == 0)
-        assert !net.form_action_allows(std.url.parse("https://other.test/done")?, next.form_origin, next.form_action, false)
+        let policies = std.json.decode<Vec<net.FormActionPolicy>>(next.form_action)?
+        assert next.chain.hops == 1 && policies.len() == 1 && policies[0].page == 123
+        assert net.form_action_allows(std.url.parse(next.url)?, next.form_origin, policies, next.chain.hops == 0)
+        assert !net.form_action_allows(std.url.parse("https://other.test/done")?, next.form_origin, policies, false)
     }
 }
 

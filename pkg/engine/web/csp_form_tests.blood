@@ -74,8 +74,9 @@ test "form-action: named frame carries the policy and redirect report returns to
     for _i in 0..6 { if !p.host.io.tap.held.is_empty() { break }; let _ = p.pump(now() + 5_000_000) }
     assert p.host.io.tap.held.len() == 1
     let id = p.host.io.tap.held[0].0
-    assert p.host.io.tap.held[0].1.form_action.len() == 1
-    let page = p.host.io.tap.held[0].1.form_action[0].page
+    let policies = std.json.decode<Vec<net.FormActionPolicy>>(p.host.io.tap.held[0].1.form_action)?
+    assert policies.len() == 1
+    let page = policies[0].page
     assert page != 0 && page == p.host.view.form_page
     p.host.on_event(.FormViolation { id, doc: 0, page: page + 1, policy: "form-action 'self'", origin: "https://stale.test", report: false })
     assert p.host.view.csp_told.is_empty()
@@ -100,7 +101,7 @@ test "form-action: DevTools takes only the full named-frame request and cancella
         if cancel { assert nav.is_none() }
         else {
             let .Some(r) = nav else { assert false; return }
-            assert r.url == "https://events.test/submit?x=y" && r.form_action.len() == 1
+            assert r.url == "https://events.test/submit?x=y" && std.json.decode<Vec<net.FormActionPolicy>>(r.form_action)?.len() == 1
         }
         assert p.take_refresh(1).is_none() && p.take_navigation(1).is_none()
         assert p.host.io.tap.held.is_empty()
@@ -139,7 +140,8 @@ test "form-action: report-only POST keeps the submitted entries and reports once
     let _ = p.evaluate("var count=0; f.onformdata=e=>e.formData.append('n',++count); navigation.onnavigate=e=>put(e.formData.get('n')); f.submit(); 1")?
     let .Some(req) = p.take_navigation(0) else { assert false; return }
     assert req.method == "POST" && req.body == std.bytes.of_str("n=1")
-    assert req.form_action.len() == 2 && req.form_action[1].report
+    let policies = std.json.decode<Vec<net.FormActionPolicy>>(req.form_action)?
+    assert policies.len() == 2 && policies[1].report
     assert req.chain.secure_context && req.chain.form_submission
     assert p.host.view.csp_told.len() == 1 && p.host.view.csp_told[0].report
     assert p.evaluate("count===1 && log[0]==='1'")? == "true"

@@ -252,8 +252,11 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
     } else if !csp_url(mut rt.host, "form-action", action, base.NO_NODE, false, false) { return }
     if !rt.host.view.csp.is_empty() {
         if rt.host.view.form_page == 0 { rt.host.view.form_page = now() }
-        req.form_action = csp_form_actions(rt.host)
-        if !req.form_action.is_empty() { req.form_origin = csp_document_origin(rt.host) }
+        let actions = csp_form_actions(rt.host)
+        if !actions.is_empty() {
+            req.form_action = std.json.encode(actions)
+            req.form_origin = csp_document_origin(rt.host)
+        }
     }
     if popup {
         if rt.host.view.no_popups || !rt.host.o.scripts || rt.host.tops.len() >= MAX_WINDOWS { return }
@@ -271,7 +274,10 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
             let to = req.url.clone()
             let policy = req.referer_policy.clone()
             send_to(mut rt.host, frame, to, policy)
-            rt.host.parked[frame].view.sent_form = .Some(move req)
+            rt.host.parked[frame].view.sent_form = .Some(SentForm {
+                url: req.url.clone(), secure: req.chain.secure_context,
+                origin: req.form_origin.clone(), policies: req.form_action.clone()
+            })
         } else { form_to_frame(mut rt.host,frame,move req) }
         return
     }

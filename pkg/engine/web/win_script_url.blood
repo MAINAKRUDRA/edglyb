@@ -56,7 +56,13 @@ priv fn sent_here(mut rt: js.Runtime, url: str, source: NavigationSource) {
     let go = !known || (navigate_turn(mut rt, NavAsk { kind, url: base.own(url), same, hash: same }) catch { js.Throw { v } => { report_event_error(mut rt, v); false } })
     if go && !same {
         leave_for(mut rt, base.own(url), .Auto, source)
-        if move form is .Some(req) && req.url == url {
+        if move form is .Some(sent) && sent.url == url {
+            let req = net.Request {
+                url: sent.url.clone(), dest: .Document, mode: .Navigate, stream: true,
+                referrer: source.url.clone(), referer_policy: source.policy.clone(),
+                chain: net.Chain { form_submission: true, secure_context: sent.secure },
+                form_origin: sent.origin.clone(), form_action: sent.policies.clone()
+            }
             // Only a successful full-request handoff supersedes this refresh.
             rt.host.view.refresh = .None
             rt.host.html_api.nav_doc = rt.host.at

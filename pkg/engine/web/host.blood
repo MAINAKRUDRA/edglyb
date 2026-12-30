@@ -230,7 +230,7 @@ pub struct View {
     /// `javascript:` addresses it was sent to.
     script_urls: Vec<(str, NavigationSource)> = []
     /// The form request associated with a navigation sent to this frame.
-    sent_form: Option<net.Request> = .None
+    sent_form: Option<SentForm> = .None
     /// Identify this document when reporting a redirect from another frame.
     form_page: u64 = 0
     /// The frame has been laid out by its parent; until then its size is a guess.
@@ -626,4 +626,13 @@ pub fn Stages.add(mut s: Stages, name: str, us: u64) {
     }
     s.names.push(base.own(name))
     s.us.push(us)
+}
+
+/// A named frame queues only GET forms. NavigationSource carries the
+/// referrer and policy; avoid embedding a full network request in every View.
+priv struct SentForm {
+    url: str
+    secure: bool
+    origin: str
+    policies: str
 }

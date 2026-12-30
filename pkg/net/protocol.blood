@@ -62,6 +62,7 @@ pub struct Chain {
 
 /// One Content Security Policy `form-action` source list. Every enforced policy
 /// must allow a submission, on its first URL and on every redirect.
+@derive(std.Json)
 pub struct FormActionPolicy {
     pub sources: Vec<str> = []
     pub report: bool = false
@@ -125,7 +126,7 @@ pub struct Request {
     /// Zstandard bodies are decoded when complete, so `Fetch` and `Xhr` streams ask for gzip only.
     pub stream: bool = false
     /// Form submissions carry the document's `form-action` policies so redirects enforce them too.
-    pub form_action: Vec<FormActionPolicy> = []
+    pub form_action: str = ""
     pub form_origin: str = ""
 }
 

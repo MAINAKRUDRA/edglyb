@@ -16,10 +16,11 @@ pub fn form_action_allows(url: std.url.Url, own_text: str, policies: Vec<FormAct
 pub fn Io.form_allowed(io: Io, ji: u64) -> bool {
     let job: view Job = io.jobs[ji]
     if job.req.form_action.is_empty() { return true }
-    if job.hops == 0 { return form_action_allows(job.url, job.req.form_origin, job.req.form_action) }
+    let policies = std.json.decode<Vec<FormActionPolicy>>(job.req.form_action) ?? return false
+    if job.hops == 0 { return form_action_allows(job.url, job.req.form_origin, policies) }
     let own = csp_origin(job.req.form_origin) ?? CspOrigin {}
     let allowed = true
-    for p in job.req.form_action {
+    for p in policies {
         if p.sources.any({ s => csp_covers(s, job.url, own, true) }) { continue }
         if !p.report { allowed = false }
         let policy = "form-action ${std.text.join(p.sources, " ")}"

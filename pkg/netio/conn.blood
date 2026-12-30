@@ -23,6 +23,9 @@ priv enum Reading { Head, Body }
 priv const IDLE_NS: u64 = 60_000_000_000
 /// Between the starts of two dials (RFC 8305 §5).
 priv const STAGGER_NS: u64 = 250_000_000
+/// The same on this machine. Windows retries a refused loopback connect for two seconds before it
+/// reports it, and a server often listens on one family only. RFC 8305 allows no less than 10 ms.
+priv const STAGGER_LOOPBACK_NS: u64 = 10_000_000
 /// More than this left of a body nobody wants, and the connection is closed instead.
 priv const DRAIN_MAX: u64 = 65_536
 priv const READ_SIZE: u64 = 131_072
@@ -238,6 +241,15 @@ pub fn Io.conn_resolved(mut io: Io, ci: u32, addrs: Vec<std.sys.IpAddr>) needs {
     io.conn_dial(ci)
 }
 
+/// How long to wait for `ip` before the next address is dialed too.
+pub fn stagger_after(ip: std.sys.IpAddr) -> u64 {
+    let here = match ip {
+        .V4(v) => v.addr >> 24 == 127
+        .V6(v) => v == std.sys.Ipv6Addr.LOCALHOST
+    }
+    if here { STAGGER_LOOPBACK_NS } else { STAGGER_NS }
+}
+
 /// Start the next address, if there is one. Fails the connection when none is left.
 priv fn Io.conn_dial(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Random } {
     let c = ci.to_u64()
@@ -256,7 +268,7 @@ priv fn Io.conn_dial(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std
                     let slot = Vec.new_linear<std.os.Fd>()
                     slot.push_linear(move fd)
                     io.conns[c].dials.push_linear(move slot)
-                    io.conns[c].stagger_ns = io.now + STAGGER_NS
+                    io.conns[c].stagger_ns = io.now + stagger_after(ip)
                     io.soon(io.conns[c].stagger_ns)
                     return
                 }

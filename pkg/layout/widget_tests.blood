@@ -1,5 +1,35 @@
 namespace layout
 
+test "field-sizing content uses the placeholder and ignores input size and textarea rows" {
+    let d = dom.Document.new()
+    let root = d.create_element("html")
+    d.append(d.root,root)
+    let area = d.create_element("textarea")
+    d.append(root,area)
+    d.set_attr(area,base.atom.STYLE,"field-sizing:content;font:14px/20px monospace;padding:10px;border:0")
+    d.set_attr(area,base.atom.PLACEHOLDER,"one\ntwo\nthree")
+    let fields: Vec<base.NodeId> = []
+    for kind in ["text","search","url","tel","email","password","number"] {
+        for value in ["1","123456789"] {
+            let n = d.create_element("input")
+            d.append(root,n)
+            d.set_attr(n,base.atom.TYPE,kind)
+            d.set_attr(n,base.atom.VALUE,value)
+            d.set_attr(n,base.atom.SIZE,"50")
+            d.set_attr(n,base.atom.STYLE,"field-sizing:content;font:14px/20px monospace")
+            fields.push(n)
+        }
+    }
+    let e = css.Engine.new(css.Media {})
+    let st = e.style_all(mut d)
+    let db = fonts.FontDb.new()
+    let t = run(d,st,mut db,Map.new(),Options { viewport:base.Size { w:600.0,h:400.0 } })
+    assert t.boxes[t.of_node[area.ix]].h == 80.0
+    for i in 0..7 {
+        assert t.boxes[t.of_node[fields[2*i].ix]].w < t.boxes[t.of_node[fields[2*i+1].ix]].w
+    }
+}
+
 test "field and textarea heights use author leading, checkbox has its own baseline" {
     let d = dom.Document.new()
     let root = d.create_element("html")

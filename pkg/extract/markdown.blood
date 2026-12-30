@@ -368,7 +368,7 @@ priv fn leave(mut k: Walk, doc: dom.Document, styles: Option<view css.Styles>, f
         .Cell => {
             // A cell without a word can still say yes or no.
             if k.table.cells.len() > 0 && k.table.cells[k.table.cells.len() - 1].from == k.w.out.len() {
-                let mark = cell_mark(doc, styles, k.tags, f.node)
+                let mark = cell_mark(doc, styles, k.tags, k.known, f.node)
                 if !mark.is_empty() { write_text(mut k.w, mark, false) }
             }
             leave_cell(mut k)

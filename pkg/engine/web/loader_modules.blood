@@ -9,7 +9,7 @@ priv fn import_map(mut h: Host, text: str) {
         if v.get_view(part) is .Some(p) && !(p is .Object { .. }) { h.note("invalid import map"); return }
     }
     let from = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
-    let read = ImportMap {}
+    let read: Map<(str, str), str> = Map.new()
     if v.get_view("imports") is .Some(imports) { import_entries(mut read, "", imports, from) }
     if v.get_view("scopes") is .Some(scopes) && scopes is .Object { keys, values } {
         let spelled: Map<str, u64> = Map.new()
@@ -22,15 +22,21 @@ priv fn import_map(mut h: Host, text: str) {
         }
         for scope in spelled.keys_view() { import_entries(mut read, scope, values.get(spelled.get(scope) ?? 0), from) }
     }
-    for entry in read.entries.keys_view() {
-        if h.view.scripts.imports.entries.contains(entry) || settled(h.view.scripts.asked, entry) { continue }
-        import_entry(mut h.view.scripts.imports, entry.clone(), read.entries.get(entry) ?? "")
+    let lengths: Set<(u64, u64)> = Set.new()
+    for i in h.view.scripts.import_samples {
+        let entry = h.view.scripts.imports.keys_view()[i]
+        lengths.insert((entry.0.len(), entry.1.len()))
+    }
+    for entry in read.keys_view() {
+        if h.view.scripts.imports.contains(entry) || settled(h.view.scripts.asked, entry) { continue }
+        if lengths.insert((entry.0.len(), entry.1.len())) { h.view.scripts.import_samples.push(h.view.scripts.imports.len()) }
+        h.view.scripts.imports.insert(entry.clone(), read.get(entry) ?? "")
     }
 }
 
 /// Whether a map comes too late for an entry, because a module in its scope has already asked for its name.
-priv fn settled(asked: Set<(str, str)>, entry: (str, str)) -> bool {
-    for (from, name) in asked.items_view() { if map_covers(entry.1, name) && (entry.0.is_empty() || map_covers(entry.0, from)) { return true } }
+priv fn settled(asked: Vec<(str, str)>, entry: (str, str)) -> bool {
+    for (from, name) in asked { if map_covers(entry.1, name) && (entry.0.is_empty() || map_covers(entry.0, from)) { return true } }
     false
 }
 
@@ -47,16 +53,11 @@ priv fn last_places(object: std.json.Value) -> Map<str, u64> {
     places
 }
 
-priv fn import_entry(mut map: ImportMap, move entry: (str, str), move address: str) {
-    map.lengths.insert((entry.0.len(), entry.1.len()))
-    map.entries.insert(move entry, move address)
-}
-
-priv fn import_entries(mut read: ImportMap, scope: str, imports: std.json.Value, from: str) {
+priv fn import_entries(mut read: Map<(str, str), str>, scope: str, imports: std.json.Value, from: str) {
     if imports is .Object { keys, values } {
         let places = last_places(imports)
         for name in places.keys_view() {
-            if read.entries.len() >= 4096 { break }
+            if read.len() >= 4096 { break }
             if name.is_empty() { continue }
             let i = places.get(name) ?? 0
             let key = if specifier_url(name, from) is .Some(u) { u.text.clone() } else { name.clone() }
@@ -64,7 +65,7 @@ priv fn import_entries(mut read: ImportMap, scope: str, imports: std.json.Value,
             if specifier_url(values.get(i).as_str() ?? "", from) is .Some(u) {
                 if !name.ends_with("/") || u.text.ends_with("/") { address = u.text.clone() }
             }
-            import_entry(mut read, (base.own(scope), move key), move address)
+            read.insert((base.own(scope), move key), move address)
         }
     }
 }
@@ -77,12 +78,12 @@ priv fn specifier_url(name: str, from: str) -> Option<std.url.Url> {
 }
 
 /// The entry with a scope and a name of these lengths that is for this import. Each can be a folder of what is asked.
-priv fn entry_for(map: ImportMap, from: str, name: str, lengths: (u64, u64)) -> Option<(str, str)> {
+priv fn entry_for(map: Map<(str, str), str>, from: str, name: str, lengths: (u64, u64)) -> Option<(str, str)> {
     let .Some(scope) = from.get_view(0, lengths.0) else { return .None }
     let .Some(start) = name.get_view(0, lengths.1) else { return .None }
     if start != name && !start.ends_with("/") || !scope.is_empty() && scope != from && !scope.ends_with("/") { return .None }
     let entry = (base.own(scope), base.own(start))
-    if map.entries.contains(entry) { .Some(entry) } else { .None }
+    if map.contains(entry) { .Some(entry) } else { .None }
 }
 
 /// An import map is asked with addresses in full: `./a.js` finds what it says of `/js/a.js`. The closest scope goes
@@ -92,19 +93,24 @@ priv fn mapped_url(mut s: Scripts, name: str, from: str) -> Option<str> {
     let key = if own is .Some(u) { u.text.clone() } else { base.own(name) }
     let url = if own is .None { "" } else { key.clone() }
     let best: Option<(u64, u64)> = .None
-    for lengths in s.imports.lengths.items_view() {
+    for i in s.import_samples {
+        let sample = s.imports.keys_view()[i]
+        let lengths = (sample.0.len(), sample.1.len())
         if best is .Some(b) && lengths < b { continue }
         let .Some(entry) = entry_for(s.imports, from, key, lengths) else { continue }
         if entry.1 != key && own is .Some(u) && !url_special(u.scheme) { continue }
         best = .Some(lengths)
-        url = s.imports.entries.get(entry) ?? ""
+        url = s.imports.get(entry) ?? ""
         if entry.1 != key && !url.is_empty() {
             let .Ok(u) = try std.url.resolve(url, key[entry.1.len()..]) else { url = ""; continue }
             url = if u.text.starts_with(url) { u.text.clone() } else { "" }
         }
     }
     if url.is_empty() { return .None }
-    if s.asked.len() < 1024 { let _ = s.asked.insert((base.own(from), move key)) }
+    if s.asked.len() < 1024 {
+        let pair = (base.own(from), move key)
+        if !s.asked.contains(pair) { s.asked.push(move pair) }
+    }
     .Some(move url)
 }
 

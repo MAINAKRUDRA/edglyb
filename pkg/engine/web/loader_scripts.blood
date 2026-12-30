@@ -28,13 +28,6 @@ pub struct Script {
     made: bool = false
 }
 
-pub struct ImportMap {
-    /// Addresses by scope and name. The scope of `imports` is "".
-    entries: Map<(str, str), str> = Map.new()
-    /// The lengths of scope and name there are, so that a lookup needn't go through all entries.
-    lengths: Set<(u64, u64)> = Set.new()
-}
-
 pub struct Scripts {
     /// Candidates for Window's legacy named properties, in tree order.
     /// Attribute values themselves must always be read live.
@@ -81,9 +74,13 @@ pub struct Scripts {
     pub ignore_destructive_writes: bool = false
     pub current: base.NodeId = base.NO_NODE
     pub modules: Map<str, u32> = Map.new()
-    pub imports: ImportMap = ImportMap {}
+    /// Addresses by (scope, name). The global scope is "". Entries are only appended.
+    pub imports: Map<(str, str), str> = Map.new()
+    /// One key index per distinct pair of lengths. Keep the temporary set out of the
+    /// page's type graph: Blood 0.0.21 otherwise rejects unrelated borrows of Page.
+    pub import_samples: Vec<u64> = []
     /// Which module asked for what, for the first 1024 of them. A later import map leaves that alone.
-    pub asked: Set<(str, str)> = Set.new()
+    pub asked: Vec<(str, str)> = []
 }
 
 priv fn classic_type(t: str) -> bool {

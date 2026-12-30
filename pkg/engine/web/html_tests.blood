@@ -560,6 +560,13 @@ test "HTML: a label leaves a control of a disabled fieldset alone, but not one i
     check_html(mut rt, "l.click(); x.checked && n === 1")?
 }
 
+test "HTML: a label in a disabled fieldset still reaches what can't be disabled" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<fieldset disabled><label id=a><output id=o>x</output></label><label id=b><meter id=g></meter></label><label id=c><progress id=r></progress></label></fieldset>")
+    check_html(mut rt, "var hits=''; o.onclick=()=>hits+='o'; g.onclick=()=>hits+='g'; r.onclick=()=>hits+='r'; a.click(); b.click(); c.click(); hits === 'ogr'")?
+}
+
 test "HTML: selecting takes no option in a disabled fieldset, but does in its first legend" {
     let rt = js.Runtime.new()?
     defer rt.close()

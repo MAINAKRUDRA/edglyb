@@ -149,3 +149,26 @@ test "a prepared window cannot hide WebMCP from a feature-enabled page" {
     let tools = p.host.model_tools()
     assert tools.len() == 1 && tools[0].name == "lookup"
 }
+
+test "the font index goes from page to page, checked before each use" {
+    let source = WindowSeed.empty()
+    defer source.close()
+    let dir = net.FontFile { path: "/fonts", size: 0, mtime: 1, ino: 1, ctime: 1 }
+    for turn in ["list", "unused", "same", "changed"] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true })
+        defer p.close()
+        p.lend_fonts(mut source)
+        assert source.fonts.is_empty() && p.host.font.phase is .Off
+        if turn != "unused" {
+            p.host.start_fonts()
+            // Only a page without an index lists the files.
+            assert p.host.font.scan.is_some() == (turn == "list")
+            let id = net.ReqId { raw: net.LOCAL_ID + p.host.io.next_id }
+            p.host.on_event(.Fonts { id, files: [], watch: [dir.clone()], hit: turn == "same" })
+            // After a change they are listed again.
+            assert p.host.font.phase is .Listing == (turn == "changed") && p.host.font.scan.is_some() == (turn == "changed")
+        }
+        p.return_fonts(mut source)
+        assert source.fonts.len() == if turn == "changed" { 0 } else { 1 }
+    }
+}

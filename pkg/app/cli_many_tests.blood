@@ -19,6 +19,9 @@ test "termination signals map to conventional 128 + signo exit codes" {
     assert signal_exit(.Hup) == 129
     assert signal_exit(.Int) == 130
     assert signal_exit(.Term) == 143
+    assert signal_exit(.Quit) == 131
+    assert signal_exit(.Usr1) == (128 + std.os.SIGUSR1).to_u8()
+    assert signal_exit(.Usr2) == (128 + std.os.SIGUSR2).to_u8()
 }
 
 test "peer_closed detects EOF without consuming queued bytes" {

@@ -122,6 +122,26 @@ test "check fails when the page keeps the control as it was" {
     assert wrong == ""
 }
 
+test "check succeeds when a canceled click removes the checkbox's frame" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    let html = r#"<!doctype html><iframe srcdoc="<input type=checkbox onclick='event.preventDefault(); frameElement.remove()'>"></iframe>"#
+    let _ = p.set_content(html, "https://check.test/")
+    sync_frames(mut c, mut p)
+    let args = std.json.Value.parse(r#"{"selector":"input"}"#)?
+    let nodes = tool_nodes(c, mut p, args, true)?
+    assert nodes.len() == 1
+    tool_action(mut c, mut p, "check", args, nodes[0])?
+    p.host.enter(p.top)
+    assert p.evaluate("document.querySelector('iframe') === null")? == "true"
+}
+
 test "MCP forms and select treat options inside a disabled optgroup as disabled" {
     let c = Cdp {
         id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()

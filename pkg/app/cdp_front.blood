@@ -882,12 +882,17 @@ priv fn pump_stdin(mut f: Front) needs { std.sys.Host, std.os.Libc, std.sys.Proc
     }
 }
 
+// Keep the target guard separate so Linux and macOS never lower the Windows FFI.
+priv fn stop_pipe_output() needs { Sys } {
+    if std.os.target() is .Windows { let _ = Sys.win_output_stop() }
+}
+
 /// `listeners` is empty when the client is at the other end of a pipe.
 priv fn front_loop(mut f: Front, profile:str, listeners: Vec<std.os.Fd>, signals: std.sys.SignalWatcher)
     needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
     let events: Vec<std.sys.PollEvent> = []
     defer {
-        if std.os.target() is .Windows && f.cfg.pipe && f.cfg.tool_policy.enabled { let _ = Sys.win_output_stop() }
+        if f.cfg.pipe && f.cfg.tool_policy.enabled { stop_pipe_output() }
     }
     while !f.quit {
         if !f.calls.is_empty() { driver_expire(mut f) }
@@ -897,9 +902,11 @@ priv fn front_loop(mut f: Front, profile:str, listeners: Vec<std.os.Fd>, signals
         if f.cfg.tool_policy.enabled && !f.browsers.is_empty() { mcp_tick(mut f) }
         flush_owed(mut f)
         let wait = front_wait(f)
-        if std.os.target() is .Windows && f.cfg.pipe && f.cfg.tool_policy.enabled {
-            pump_stdin(mut f)
-            if (wait ?? std.u64.MAX) > 5_000_000 { wait = .Some(5_000_000) }
+        if std.os.target() is .Windows {
+            if f.cfg.pipe && f.cfg.tool_policy.enabled {
+                pump_stdin(mut f)
+                if (wait ?? std.u64.MAX) > 5_000_000 { wait = .Some(5_000_000) }
+            }
         }
         if f.unsaved && profile != "" {
             if std.perf.now_ns() >= f.saved_at + 1_000_000_000 {

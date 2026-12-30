@@ -1,0 +1,216 @@
+/// One lazy, request-local index for text selectors. A subtree is a range
+/// in a single string. A deep chain of elements never copies its text once
+/// per ancestor or recurses on the native stack.
+namespace app
+
+@derive(Copy)
+priv struct LocatorRange { start: u64 = 0, end: u64 = 0, skip: bool = true }
+priv struct LocatorTextIndex {
+    text: str = ""
+    ranges: Vec<LocatorRange> = []
+    regex: LocatorRegexScratch = LocatorRegexScratch {}
+    remaining: u64 = 134_217_728
+}
+
+/// Only button-like inputs expose their value as text. For these types
+/// the value property reflects the current value attribute.
+priv fn locator_button_text(d: dom.Document, n: base.NodeId) -> bool {
+    if !d.is_element(n, base.atom.INPUT) { return false }
+    let kind = web.attr_or_empty(d, n, base.atom.TYPE)
+    std.text.eq_ignore_ascii_case(kind, "button") || std.text.eq_ignore_ascii_case(kind, "submit") || std.text.eq_ignore_ascii_case(kind, "reset")
+}
+
+/// Walk light children first, then an open shadow root. This is DOM text,
+/// including hidden elements and slot fallback text.
+priv fn locator_collect_text(d: dom.Document, root: base.NodeId, mut ranges: Vec<LocatorRange>) -> str {
+    let head = web.Document_head(d, d.root)
+    if head.is_some() && d.is_inclusive_ancestor(head, root) { return "" }
+    let out = std.text.Builder.new()
+    let n = root
+    let entering = true
+    while n.is_some() {
+        let node: view dom.Node = d.at(n)
+        if entering {
+            let skip = n == head || (node.ns is .Html && (node.name == base.atom.SCRIPT || node.name == base.atom.STYLE || node.name == base.atom.NOSCRIPT))
+            if !ranges.is_empty() { ranges[n.ix] = LocatorRange { start: out.len(), skip } }
+            if !skip {
+                if node.kind is .Text {
+                    out.push_str(node.text)
+                } else if locator_button_text(d, n) {
+                    out.push_str(web.attr_or_empty(d, n, base.atom.VALUE))
+                } else if node.first.is_some() {
+                    n = node.first
+                    continue
+                } else {
+                    let shadow = web.Element_shadow_root(d, n)
+                    if shadow.is_some() { n = shadow; continue }
+                }
+            }
+        }
+        if !ranges.is_empty() { ranges[n.ix].end = out.len() }
+        if n == root { break }
+        if node.next.is_some() {
+            n = node.next
+            entering = true
+            continue
+        }
+        if node.parent.is_some() {
+            n = node.parent
+            let shadow = web.Element_shadow_root(d, n)
+            if shadow.is_some() { n = shadow; entering = true; continue }
+        } else { n = node.host }
+        entering = false
+    }
+    std.text.Builder.finish(move out)
+}
+
+priv fn locator_text(h: web.Host, n: base.NodeId) -> str {
+    let ranges: Vec<LocatorRange> = []
+    locator_collect_text(h.doc, n, mut ranges)
+}
+
+priv fn locator_index_text(d: dom.Document, mut index: LocatorTextIndex) {
+    if !index.ranges.is_empty() { return }
+    index.ranges = Vec.filled(d.nodes.len(), LocatorRange {})
+    index.text = locator_collect_text(d, d.root, mut index.ranges)
+}
+
+/// Cap cumulative work on overlapping subtrees and repeated references.
+/// A limit is an error, never a partial set of matches.
+priv fn locator_range_matches(mut index: LocatorTextIndex, r: LocatorRange, pat: LocatorPattern) -> bool fails { LocatorError } {
+    let cost = r.end - r.start + 1
+    if cost > index.remaining { fail locator_invalid("Locator exceeded the text matching budget") }
+    index.remaining -= cost
+    locator_matches(pat, index.text[r.start..r.end], mut index.regex)?
+}
+
+priv fn locator_has_text(h: web.Host, n: base.NodeId, pat: LocatorPattern, mut index: LocatorTextIndex) -> bool fails { LocatorError } {
+    locator_index_text(h.doc, mut index)
+    let r = index.ranges[n.ix]
+    if pat.css_has && r.skip { return false }
+    locator_range_matches(mut index, r, pat)?
+}
+
+priv enum LocatorTextHit { Miss, Direct, Descend }
+
+/// A matching immediate child (or the shadow root itself) takes precedence
+/// over the element. Test identical ranges before doing any string work.
+priv fn locator_text_hit(d: dom.Document, n: base.NodeId, pat: LocatorPattern, mut index: LocatorTextIndex) -> LocatorTextHit fails { LocatorError } {
+    let r = index.ranges[n.ix]
+    if r.skip { return .Miss }
+    let shadow = web.Element_shadow_root(d, n)
+    let child = d.at(n).first
+    if child.is_none() || d.at(child).next.is_none() {
+        let only = if child.is_some() { child } else { shadow }
+        if only.is_some() && d.at(only).kind is .Element | .Fragment {
+            let other = index.ranges[only.ix]
+            if other.start == r.start && other.end == r.end { return .Descend }
+        }
+    }
+    if !locator_range_matches(mut index, r, pat)? { return .Miss }
+    while child.is_some() {
+        if d.at(child).kind is .Element {
+            let sub = index.ranges[child.ix]
+            if locator_range_matches(mut index, sub, pat)? { return .Descend }
+        }
+        child = d.at(child).next
+    }
+    if shadow.is_some() {
+        let sub = index.ranges[shadow.ix]
+        if locator_range_matches(mut index, sub, pat)? { return .Descend }
+    }
+    .Direct
+}
+
+/// CSS :text and :text-matches test only the candidate selected by CSS.
+priv fn locator_text_match(h: web.Host, n: base.NodeId, pat: LocatorPattern, mut index: LocatorTextIndex) -> bool fails { LocatorError } {
+    locator_index_text(h.doc, mut index)
+    locator_text_hit(h.doc, n, pat, mut index)? is .Direct
+}
+
+/// A text query also tests its own element scope. A failed literal substring
+/// search skips that element's light descendants. Open roots are independent
+/// scopes, and an exact string or regex can still match a smaller subtree.
+priv fn locator_find_text(h: web.Host, scope: base.NodeId, pat: LocatorPattern, mut work: LocatorWork) -> Vec<base.NodeId> fails { LocatorError } {
+    let d: view dom.Document = h.doc
+    locator_index_text(d, mut work.text)
+    let out: Vec<base.NodeId> = []
+    let prune = !pat.exact && pat.regex.is_none()
+    for root in locator_roots(d, scope, mut work)? {
+        let n = if d.at(root).kind is .Element { root } else { d.at(root).first }
+        while n.is_some() {
+            locator_visit(mut work, 1)?
+            if d.at(n).kind is .Element {
+                let hit = locator_text_hit(d, n, pat, mut work.text)?
+                if hit is .Direct { out.push(n) }
+                if prune && hit is .Miss {
+                    n = d.next_skipping(n, root)
+                    continue
+                }
+            }
+            n = d.next_in(n, root)
+        }
+    }
+    out
+}
+
+/// :text-is compares runs of immediate text, ignoring comments. This is
+/// distinct from an exact text locator, which compares the entire subtree.
+priv fn locator_text_is(h: web.Host, n: base.NodeId, pat: LocatorPattern, mut index: LocatorTextIndex) -> bool fails { LocatorError } {
+    let d: view dom.Document = h.doc
+    locator_index_text(d, mut index)
+    let r = index.ranges[n.ix]
+    if r.skip { return false }
+    if locator_button_text(d, n) { return locator_range_matches(mut index, r, pat)? }
+    let child = d.at(n).first
+    let run = LocatorRange {}
+    let any = false
+    while child.is_some() {
+        let kind = d.at(child).kind
+        if kind is .Text {
+            let part = index.ranges[child.ix]
+            if run.start == run.end { run.start = part.start }
+            run.end = part.end
+        } else if !(kind is .Comment) && run.start != run.end {
+            if locator_range_matches(mut index, run, pat)? { return true }
+            any = true
+            run = LocatorRange {}
+        }
+        child = d.at(child).next
+    }
+    if run.start != run.end { return locator_range_matches(mut index, run, pat)? }
+    !any && pat.needle.is_empty()
+}
+
+/// Each source is matched separately, without joining labels or computing
+/// their accessibility names. An unresolved ID list falls through to the
+/// next source, whereas a resolved reference with empty text wins.
+priv fn locator_label_match(h: web.Host, labels: AxLabels, n: base.NodeId, pat: LocatorPattern, mut index: LocatorTextIndex) -> bool fails { LocatorError } {
+    let d: view dom.Document = h.doc
+    // Setting ariaLabelledByElements creates the attribute, even when
+    // the targets have no IDs and the reflected attribute is empty.
+    if d.has_attr(n, base.atom.ARIA_LABELLEDBY) {
+        let refs = ax_refs(h, n, "aria-labelledby")
+        if !refs.is_empty() {
+            locator_index_text(d, mut index)
+            for target in refs {
+                let r = index.ranges[target.ix]
+                if locator_range_matches(mut index, r, pat)? { return true }
+            }
+            return false
+        }
+    }
+    if d.attr(n, base.atom.ARIA_LABEL) is .Some(label) {
+        for c in label.chars() {
+            if !js.num.is_space(c) { return locator_matches(pat, label, mut index.regex)? }
+        }
+    }
+    if labels.of.get_view(n.ix) is .Some(list) {
+        locator_index_text(d, mut index)
+        for i in 0..list.len() {
+            let r = index.ranges[list[i].ix]
+            if locator_range_matches(mut index, r, pat)? { return true }
+        }
+    }
+    false
+}

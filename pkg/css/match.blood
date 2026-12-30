@@ -509,7 +509,26 @@ priv fn ends_in(el:dom.Node, e:Ending) -> bool {
     }
 }
 
+/// A traversal limit shared across queries. Ordinary DOM queries use the
+/// unlimited default; selector matching still has its own per-match limits.
+pub struct QueryBudget { left: u64 = std.u64.MAX, deadline: u64 = 0 }
+pub struct QueryLimit {}
+
+@inline
+pub fn QueryBudget.visit(mut b: QueryBudget, count: u64) fails { QueryLimit } {
+    if b.deadline == 0 && b.left == std.u64.MAX { return }
+    if count > b.left || ((b.left >> 12) != ((b.left - count) >> 12) && b.deadline != 0 && std.perf.now_ns() >= b.deadline) {
+        fail QueryLimit {}
+    }
+    b.left -= count
+}
+
 pub fn query(doc: dom.Document, root: base.NodeId, list: SelectorList, first: bool) -> Vec<base.NodeId> {
+    let scan = QueryBudget {}
+    query_bounded(doc, root, list, first, mut scan) ?? []
+}
+
+pub fn query_bounded(doc: dom.Document, root: base.NodeId, list: SelectorList, first: bool, mut scan: QueryBudget) -> Vec<base.NodeId> fails { QueryLimit } {
     let out: Vec<base.NodeId> = []
     let ends: Vec<Ending> = []
     for k in 0..list.items.len() { let _ = ending(doc, list.items[k], k, mut ends) }
@@ -519,6 +538,7 @@ pub fn query(doc: dom.Document, root: base.NodeId, list: SelectorList, first: bo
     let left = ALL
     let budget = Work { tree:if doc.at(root).parent.is_none() { root } else { base.NO_NODE } }
     while i.is_some() {
+        scan.visit(1)?
         let el = doc.at(i)
         if el.kind is .Element {
             if root == doc.root && scope == root { scope = i }

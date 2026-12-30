@@ -698,7 +698,7 @@ priv fn skip_deep(s: Src, i: u32, end: u32) -> u32 {
 }
 
 /// The source of tokens `from..to`, without blanks at either end.
-priv fn span_text(s: Src, from: u32, to: u32) -> str {
+pub fn span_text(s: Src, from: u32, to: u32) -> str {
     let a = from
     let z = to
     while a < z && s.toks[a].kind is .Ws { a += 1 }

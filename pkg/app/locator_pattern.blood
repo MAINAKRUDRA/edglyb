@@ -1,0 +1,215 @@
+/// String and ECMAScript regular expression matchers. A plan owns its compiled
+/// expressions, with no objects or calls in the page's JavaScript realm.
+namespace app
+
+@derive(Copy)
+priv enum LocatorStringOp { Equal, Contains, Dash, Prefix, Suffix, Word }
+
+priv struct LocatorPattern {
+    // CSS text pseudos check their arguments only on an actual candidate.
+    error: str = ""
+    needle: str = ""
+    // Plain text uses exact for case-sensitive equality. A raw role
+    // selector can choose its comparison and case sensitivity separately.
+    exact: bool = false
+    op: LocatorStringOp = .Contains
+    role: bool = false
+    collapse: bool = false
+    css_has: bool = false
+    regex: Option<js.regexp.Regex> = .None
+}
+
+/// Selector matching removes zero-width spaces and soft hyphens, then
+/// trims and collapses JavaScript whitespace. Accessible name reads also
+/// trim, but preserve non-breaking spaces in the middle.
+priv fn locator_normalize(s: str, preserve_nbsp: bool = false) -> str {
+    if locator_plain(s) { return base.own(s) }
+    locator_collapse(s, preserve_nbsp)
+}
+
+priv fn locator_collapse(s: str, preserve_nbsp: bool) -> str {
+    let out = std.text.Builder.with_capacity(s.len())
+    let space = false
+    let end: u64 = 0
+    for ch in s.chars() {
+        if ch == 0x200B || ch == 0xAD { continue }
+        if js.num.is_space(ch) {
+            if out.is_empty() { continue }
+            if !preserve_nbsp || ch != 0xA0 { space = true; continue }
+        }
+        if space { out.push_byte(' '); space = false }
+        let _ = out.push_scalar(ch)
+        if preserve_nbsp && ch != 0xA0 { end = out.len() }
+    }
+    if preserve_nbsp { out.truncate(end) }
+    std.text.Builder.finish(move out)
+}
+
+/// Most names and attributes need no new string on the matching path.
+priv fn locator_plain(s: str) -> bool {
+    let b: [u8] = s
+    let space = true
+    for c in b {
+        if c >= 128 || (c >= 9 && c <= 13) || (space && c == ' ') { return false }
+        space = c == ' '
+    }
+    !space || s.is_empty()
+}
+
+/// Roles use the attribute selector's upper-case comparison. The other
+/// matchers use lower-case comparison, which differs e.g. for German ß.
+priv fn locator_case(s: str, role: bool) -> str {
+    if js.is_ascii(s) { return if role { std.text.ascii_upper_str(s) } else { std.text.ascii_lower_str(s) } }
+    if role { unorm.upper(s) } else { unorm.lower(s) }
+}
+
+priv fn locator_literal(value: str, exact: bool, mode: str) -> LocatorPattern {
+    let role = mode == "role"
+    let needle = if mode == "attr" { base.own(value) } else { locator_normalize(value) }
+    if !exact { needle = locator_case(needle, role) }
+    // The accessible name and description are already normalized.
+    let op: LocatorStringOp = if exact { .Equal } else { .Contains }
+    LocatorPattern { needle, exact, op, role, collapse: !role && mode != "attr", css_has: mode == "has-text" }
+}
+
+priv fn locator_regex(source: str, flags: str) -> LocatorPattern fails { LocatorError } {
+    if source.len() > 65536 { fail locator_invalid("Regular expression is too long") }
+    let re = js.regexp.compile(std.utf16.utf8_to_utf16(source), flags) catch {
+        js.regexp.Error { message, .. } => fail locator_invalid("Invalid regular expression: $message")
+    }
+    if re.weight() > 4_194_304 { fail locator_invalid("Compiled regular expression is too large") }
+    // Text, label and attribute regexes see the original string.
+    LocatorPattern { regex: .Some(move re) }
+}
+
+/// The explicit operator belongs only to role names and descriptions.
+/// For example, [name="STRASSE" i] is case-insensitive equality, whereas
+/// the usual non-exact role name is a case-insensitive substring.
+priv fn locator_role_pattern(v: std.json.Value) -> LocatorPattern fails { LocatorError } {
+    let .Object { keys, .. } = v else { fail locator_invalid("Expected a role pattern") }
+    if keys.len() != 3 { fail locator_invalid("Expected value, operator and caseSensitive") }
+    let value = locator_string(v, "value")?
+    let .Some(s) = v.get_view("caseSensitive") else { fail locator_invalid("Missing caseSensitive") }
+    let sensitive = s.as_bool() ?? fail locator_invalid("Expected a boolean for caseSensitive")
+    let pat = locator_literal(value, sensitive, "role")
+    pat.op = match locator_string(v, "operator")? {
+        "=" => .Equal
+        "*=" => .Contains
+        "|=" => .Dash
+        "^=" => .Prefix
+        r"$=" => .Suffix
+        "~=" => .Word
+        _ => fail locator_invalid("Invalid role pattern operator")
+    }
+    pat
+}
+
+priv fn locator_pattern(v: std.json.Value, exact: bool, mode: str) -> LocatorPattern fails { LocatorError } {
+    if v.as_str() is .Some(s) { return locator_literal(s, exact, mode) }
+    if v.get_view("operator").is_some() || v.get_view("value").is_some() || v.get_view("caseSensitive").is_some() {
+        if mode != "role" { fail locator_invalid("String operators require a role name or description") }
+        return locator_role_pattern(v)?
+    }
+    locator_keys(v, ["regex", "flags"])?
+    let source = locator_string(v, "regex")?
+    let flags = if v.get_view("flags").is_some() { locator_string(v, "flags")? } else { "" }
+    locator_regex(source, flags)?
+}
+
+/// Keep the VM stack, capture slots and UTF-16 buffer for the duration
+/// of one query, independently of the immutable patterns sharing them.
+priv struct LocatorRegexScratch {
+    vm: js.regexp.Scratch = js.regexp.Scratch.new()
+    caps: Vec<i64> = []
+    units: Vec<u16> = []
+}
+
+/// A fresh start index for each element, including for global and sticky
+/// regular expressions. The VM accepts ASCII directly and otherwise needs
+/// UTF-16 code units, even for an expression without the Unicode flag.
+priv fn locator_test_regex(re: js.regexp.Regex, value: str, mut scratch: LocatorRegexScratch) -> bool fails { LocatorError } {
+    let steps = std.num.min(js.regexp.STEPS, 1_000_000 + value.len() * 128)
+    let bytes: [u8] = value
+    scratch.caps.clear()
+    let result = if js.is_ascii(bytes) {
+        re.exec(bytes, 0, mut scratch.caps, mut scratch.vm, steps)
+    } else {
+        scratch.units.clear()
+        std.utf16.utf8_to_utf16_into(value, mut scratch.units)
+        re.exec(scratch.units.view_of(), 0, mut scratch.caps, mut scratch.vm, steps)
+    }
+    if result is .Budget { fail locator_invalid("Regular expression exceeded the matching budget") }
+    result is .Match
+}
+
+/// Both operands have already been normalized. Splitting at a single
+/// ordinary space is sufficient for the token operator, including the
+/// empty token of an empty string.
+priv fn locator_string_match(op: LocatorStringOp, value: str, needle: str) -> bool {
+    match op {
+        .Equal => value == needle
+        .Contains => needle.is_empty() || value.contains(needle)
+        .Dash => value.starts_with(needle) && (value.len() == needle.len() || value.byte(needle.len()) == '-')
+        .Prefix => value.starts_with(needle)
+        .Suffix => value.ends_with(needle)
+        .Word => {
+            let from: u64 = 0
+            for i in 0..value.len() + 1 {
+                if i < value.len() && value.byte(i) != ' ' { continue }
+                if value[from..i] == needle { return true }
+                from = i + 1
+            }
+            false
+        }
+    }
+}
+
+priv fn locator_compare(pat: LocatorPattern, value: str) -> bool {
+    if pat.exact { return locator_string_match(pat.op, value, pat.needle) }
+    if js.is_ascii(value) {
+        if pat.op is .Equal { return std.text.eq_ignore_ascii_case(value, pat.needle) }
+        if pat.op is .Contains {
+            if pat.needle.is_empty() { return true }
+            let _ = std.text.find_fold_from(value, pat.needle, 0) catch { NotFound {} => return false }
+            return true
+        }
+    }
+    locator_string_match(pat.op, locator_case(value, pat.role), pat.needle)
+}
+
+priv fn locator_matches(pat: LocatorPattern, value: str, mut scratch: LocatorRegexScratch) -> bool fails { LocatorError } {
+    if pat.regex is .Some(re) { return locator_test_regex(re, value, mut scratch)? }
+    if pat.collapse && !locator_plain(value) { return locator_compare(pat, locator_collapse(value, false)) }
+    locator_compare(pat, value)
+}
+
+/// Parse the argument list up front. Playwright reports malformed CSS
+/// immediately, but type and RegExp errors when evaluating a candidate.
+priv fn locator_text_pseudo(pseudo: str, args: str) -> LocatorPattern fails { LocatorError } {
+    let src = css.tokenize(args)
+    let parts: Vec<str> = []
+    let need_arg = true
+    let bad_type = false
+    for i in 0..src.toks.len() {
+        let t = src.toks[i]
+        if t.kind is .Ws { continue }
+        if t.kind is .Eof { break }
+        if need_arg {
+            if t.kind is .Str && t.to < args.len() { parts.push(css.tok_text(src, i.to_u32())) }
+            else if t.kind is .Ident | .Num { bad_type = true }
+            else { fail locator_invalid("Invalid arguments for :$pseudo") }
+        } else if !(t.kind is .Comma) { fail locator_invalid("Expected a comma in :$pseudo") }
+        need_arg = !need_arg
+    }
+    if need_arg { fail locator_invalid("Missing argument for :$pseudo") }
+    if bad_type || parts.len() > 2 || parts.len() > 1 && pseudo != "text-matches" {
+        return LocatorPattern { error: "Invalid arguments for :$pseudo" }
+    }
+    if pseudo == "text-matches" {
+        return match try locator_regex(parts[0], if parts.len() == 2 { parts[1] } else { "" }) {
+            .Ok(pat) => pat
+            .Err(e) => LocatorPattern { error: e.message.clone() }
+        }
+    }
+    locator_literal(parts[0], pseudo == "text-is", pseudo)
+}

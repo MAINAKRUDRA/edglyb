@@ -253,6 +253,13 @@ node run.mjs --browser ../../out/blood-browser       # then ours; --how launch l
 node record.mjs --target http://127.0.0.1:9222 --out trace.jsonl   # see what a library sends
 ```
 
+## Native locators
+
+The [locator extension](LOCATORS.md) accepts structured queries on a page
+session. Use `Blood.locate` for direct reads or a `bloodLocator` argument
+to `Runtime.callFunctionOn` for a callback on freshly resolved elements.
+`Browser.getVersion` reports `locatorVersion: 1` when these are available.
+
 ## Observe an action and explore a branch
 
 These experimental commands extend CDP on a page session. Use one session

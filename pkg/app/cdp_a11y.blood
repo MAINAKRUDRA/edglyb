@@ -71,6 +71,14 @@ priv struct AxLabels {
     values: Map<u32, str> = Map.new()
 }
 
+priv fn ax_add_label(mut labels: AxLabels, label: base.NodeId, control: base.NodeId) {
+    if control.is_none() { return }
+    let list = labels.of.remove(control.ix) ?? []
+    list.push(label)
+    labels.of.insert(control.ix, move list)
+    labels.control.insert(label.ix, control.ix)
+}
+
 priv fn ax_labels(h: web.Host) -> AxLabels {
     let d: view dom.Document = h.doc
     let out = AxLabels {}
@@ -94,11 +102,7 @@ priv fn ax_labels(h: web.Host) -> AxLabels {
                 k = d.next_in(k, m)
             }
         }
-        if to.is_none() { continue }
-        let list = out.of.remove(to.ix) ?? []
-        list.push(m)
-        out.of.insert(to.ix, move list)
-        out.control.insert(m.ix, to.ix)
+        ax_add_label(mut out, m, to)
     }
     out
 }
@@ -143,11 +147,17 @@ priv fn ax_refs(h: web.Host, n: base.NodeId, name: str) -> Vec<base.NodeId> {
     let out: Vec<base.NodeId> = []
     let given = aria_of(h, n, name) ?? return out
     let root = h.doc.root_of(n)
-    for part in given.replace("\n", " ").replace("\t", " ").split(" ") {
-        if part == "" { continue }
-        let a = h.doc.atoms.find(part) ?? continue
+    let seen: Set<u32> = Set.new()
+    let bytes: [u8] = given
+    let start: u64 = 0
+    for i in 0..given.len() + 1 {
+        if i < given.len() && !(bytes[i] is 9 | 10 | 12 | 13 | 32) { continue }
+        let from = start
+        start = i + 1
+        if i == from { continue }
+        let a = h.doc.atoms.find(given[from..i]) ?? continue
         let m = h.doc.by_id(root, a)
-        if m.is_some() && !out.contains(m) { out.push(m) }
+        if m.is_some() && seen.insert(m.ix) { out.push(m) }
     }
     out
 }

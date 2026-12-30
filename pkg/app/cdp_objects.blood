@@ -362,20 +362,25 @@ priv fn from_json(mut rt: js.Runtime, v: std.json.Value) -> js.Value {
 }
 
 /// A `Runtime.CallArgument`. Objects were looked up before the heap was opened.
-priv enum Arg { Plain(std.json.Value), Odd(str), Held(js.Root), Missing }
+priv enum Arg { Plain(std.json.Value), Odd(str), Held(js.Root), Missing, Locator(std.json.Value) }
 
-priv fn arg_value(mut rt: js.Runtime, a: Arg) -> js.Value {
+priv fn arg_value(mut rt: js.Runtime, a: Arg) -> js.Value fails { js.Throw } {
     match a {
         .Missing => js.UNDEFINED
+        .Locator(v) => locator_argument(mut rt, v)?
         .Held(r) => rt.rooted(r)
         .Plain(v) => from_json(mut rt, v)
-        .Odd(s) => match s {
-            "NaN" => js.NAN, "-0" => js.Value.num(-0.0), "Infinity" => js.Value.num(std.f64.INFINITY), "-Infinity" => js.Value.num(-std.f64.INFINITY)
-            _ => {
-                let f = rt.get_str(rt.global(), "BigInt") ?? js.UNDEFINED
-                let t = rt.str(if s.ends_with("n") { s[..s.len() - 1] } else { s })
-                rt.call(f, js.UNDEFINED, [t]) ?? js.UNDEFINED
-            }
+        .Odd(s) => odd_argument(mut rt, s)
+    }
+}
+
+priv fn odd_argument(mut rt: js.Runtime, s: str) -> js.Value {
+    match s {
+        "NaN" => js.NAN, "-0" => js.Value.num(-0.0), "Infinity" => js.Value.num(std.f64.INFINITY), "-Infinity" => js.Value.num(-std.f64.INFINITY)
+        _ => {
+            let f = rt.get_str(rt.global(), "BigInt") ?? js.UNDEFINED
+            let t = rt.str(if s.ends_with("n") { s[..s.len() - 1] } else { s })
+            rt.call(f, js.UNDEFINED, [t]) ?? js.UNDEFINED
         }
     }
 }

@@ -18,6 +18,7 @@ priv fn page_command(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method:
     }
     match domain {
         "Blood" => match method {
+            "Blood.locate" => .Some(locator_command(c, mut p, v)?)
             "Blood.begin" | "Blood.evaluate" | "Blood.drain" | "Blood.end" => observation_command(mut c, mut p, session, method, v)?
             _ => fail unknown(method)
         }

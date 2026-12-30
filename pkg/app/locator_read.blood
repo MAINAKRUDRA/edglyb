@@ -1,0 +1,138 @@
+/// Read operations share strictness and never retain a handle to the page.
+/// A missing single result can be retried by a client with its own deadline.
+namespace app
+
+priv fn locator_visible(mut rt: js.Runtime, n: base.NodeId) -> bool {
+    let todo: Vec<base.NodeId> = [n]
+    loop {
+        let at = todo.pop() ?? break
+        let id = css.style_id(rt.host.view.styles, at, .None)
+        if id != css.NO_STYLE && rt.host.view.styles.pool[id].display is .Contents {
+            let child = rt.host.doc.at(at).first
+            while child.is_some() {
+                if rt.host.doc.at(child).kind is .Element { todo.push(child) }
+                if rt.host.doc.at(child).kind is .Text && !web.bounding_rect(mut rt.host, child).is_empty() { return true }
+                child = rt.host.doc.at(child).next
+            }
+        } else if web.Element_check_visibility(mut rt, at, web.CheckVisibilityOptions { visibility_property: true })
+            && !web.bounding_rect(mut rt.host, at).is_empty() { return true }
+    }
+    false
+}
+
+/// Form reads follow labels. Reads on text inside a button concern the
+/// button, but an input inside a label remains its own target.
+priv fn locator_control(h: web.Host, n: base.NodeId) -> base.NodeId {
+    let d: view dom.Document = h.doc
+    if d.atoms.text(d.at(n).name) is "input" | "select" | "textarea" || web.editable_region(d, n).is_some() { return n }
+    let follow = !(d.atoms.text(d.at(n).name) is "a" | "option" | "optgroup") && attr_text(d, n, "role") != "link"
+    let label = base.NO_NODE
+    let at = n
+    while at.is_some() && d.at(at).kind is .Element {
+        if d.is_element(at, base.atom.BUTTON) || attr_text(d, at, "role") is "button" | "radio" | "checkbox" { return at }
+        if follow && label.is_none() && d.is_element(at, base.atom.LABEL) { label = at }
+        at = d.at(at).parent
+    }
+    if label.is_some() {
+        let control = web.HTMLLabelElement_control(d, label)
+        if control.is_some() { return control }
+    }
+    n
+}
+
+/// The boolean property of a checkbox is independent of its indeterminate
+/// flag. Missing means that the target has no checked state at all.
+priv fn locator_checked(rt: js.Runtime, labels: AxLabels, control: base.NodeId) -> Option<bool> {
+    let d: view dom.Document = rt.host.doc
+    if d.is_element(control, base.atom.INPUT) && lower_ascii(attr_text(d, control, "type")) is "checkbox" | "radio" {
+        return .Some(web.HTMLInputElement_checked(d, control))
+    }
+    if !locator_valid_filter(locator_role(rt.host, labels, control), "checked") { return .None }
+    .Some(std.text.eq_ignore_ascii_case(attr_text(d, control, "aria-checked"), "true"))
+}
+
+priv fn locator_form_read(rt: js.Runtime, labels: AxLabels, n: base.NodeId, op: str) -> str fails { LocatorError } {
+    let control = locator_control(rt.host, n)
+    let d: view dom.Document = rt.host.doc
+    if op == "inputValue" {
+        if d.is_element(control, base.atom.INPUT) { return q(web.HTMLInputElement_value(rt, control)) }
+        if d.is_element(control, base.atom.TEXTAREA) { return q(web.HTMLTextAreaElement_value(rt, control)) }
+        if d.is_element(control, base.atom.SELECT) { return q(web.HTMLSelectElement_value(d, control)) }
+        fail locator_invalid("Node is not an <input>, <textarea> or <select> element")
+    }
+    if op == "isEnabled" { return locator_flag(!locator_disabled(rt.host, control)) }
+    if op == "isEditable" {
+        if !locator_editable_supported(rt.host, control) { fail locator_invalid("Element does not support editable state") }
+        return locator_flag(locator_editable(rt.host, control))
+    }
+    let checked = locator_checked(rt, labels, control) ?? fail locator_invalid("Not a checkbox or radio button")
+    if op == "checkedState" && locator_state(rt, control, "checked") == "mixed" { q("mixed") } else { locator_flag(checked) }
+}
+
+priv fn locator_value(mut rt: js.Runtime, labels: AxLabels, n: base.NodeId, op: str, arg: str) -> str fails { LocatorError } {
+    match op {
+        "text" | "allTexts" => q(locator_text(rt.host, n))
+        "textContent" | "allTextContents" => q(rt.host.doc.text_content(n))
+        "innerText" | "allInnerTexts" => {
+            if !(rt.host.doc.at(n).ns is .Html) { fail locator_invalid("Node is not an HTMLElement") }
+            q(web.inner_text(mut rt, n))
+        }
+        "innerHTML" => q(web.Element_inner_html(rt, n))
+        "getAttribute" | "allAttributes" => if web.Element_get_attribute(rt.host.doc, n, arg) is .Some(s) { q(s) } else { "null" }
+        "attached" => "true"
+        "isVisible" => locator_flag(locator_visible(mut rt, n))
+        "role" => q(locator_role(rt.host, labels, n))
+        "accessibleName" => q(locator_name(rt.host, labels, n)?)
+        "accessibleDescription" => q(locator_description(rt.host, labels, n, false, true)?)
+        "accessibleErrorMessage" => q(locator_error_message(rt, labels, n)?)
+        "isChecked" | "checkedState" | "isEnabled" | "isEditable" | "inputValue" => locator_form_read(rt, labels, n, op)?
+        _ => fail locator_unsupported()
+    }
+}
+
+priv fn locator_read(mut rt: js.Runtime, v: std.json.Value) -> str fails { LocatorError } {
+    locator_keys(v, ["executionContextId", "frameId", "steps", "operation", "arg"])?
+    locator_read_value(mut rt, v, "")?
+}
+
+priv fn locator_read_value(mut rt: js.Runtime, v: std.json.Value, query_all: str) -> str fails { LocatorError } {
+    let op = locator_string(v, "operation")?
+    let many = op is "allTexts" | "allTextContents" | "allInnerTexts" | "allAttributes"
+    let info = op is "role" | "accessibleName" | "accessibleDescription" | "accessibleErrorMessage"
+    if !many && !info && !(op is "count" | "text" | "textContent" | "innerText" | "innerHTML" | "getAttribute" | "isVisible"
+        | "attached" | "inputValue" | "isEnabled" | "isEditable" | "isChecked" | "checkedState") { fail locator_unsupported() }
+    let arg = if op is "getAttribute" | "allAttributes" { locator_string(v, "arg")? }
+        else if v.get_view("arg").is_some() { fail locator_invalid("Unexpected locator argument") } else { "" }
+    let .Some(steps) = v.get_view("steps") else { fail locator_invalid("Missing locator steps") }
+    let result = locator_query(mut rt, steps, info, query_all)?
+    let count = result.nodes.len()
+    if op == "count" { return "{\"value\":$count}" }
+    if many {
+        if op == "allTexts" && count > 0 { locator_index_text(rt.host.doc, mut result.index) }
+        let b = std.bytes.Bytes.with_capacity(128)
+        b.push_str("{\"value\":[")
+        for i in 0..count {
+            if i != 0 { b.push_byte(',') }
+            if op == "allTexts" {
+                let r = result.index.ranges[result.nodes[i].ix]
+                std.json.push_str(mut b, result.index.text[r.start..r.end])
+            } else { b.push_str(locator_value(mut rt, result.labels, result.nodes[i], op, arg)?) }
+            if b.len() > 16_777_216 { fail locator_invalid("Locator result is too large") }
+        }
+        b.push_str("]}")
+        return b.to_str() ?? fail locator_invalid("Cannot encode locator result")
+    }
+    if count == 0 { return "{\"missing\":true}" }
+    if count > 1 {
+        let samples: Vec<str> = []
+        for i in 0..std.num.min(count, 3) {
+            let html = web.Element_outer_html(rt, result.nodes[i])
+            let cut = html.floor_char_boundary(std.num.min(html.len(), 240))
+            samples.push(q(html[..cut]))
+        }
+        return "{\"count\":$count,\"samples\":[${std.text.join(samples, ",")}]}"
+    }
+    if op == "isVisible" { rt.host.ensure_layout() }
+    let value = locator_value(mut rt, result.labels, result.nodes[0], op, arg)?
+    "{\"value\":$value}"
+}

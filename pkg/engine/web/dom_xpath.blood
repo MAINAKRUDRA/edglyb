@@ -558,21 +558,21 @@ pub fn XPathEvaluatorBase_create_expression(mut rt: js.Runtime, source: str, res
     add_x_path_expression(mut rt, move e)
 }
 
-priv fn run_xpath(mut rt: js.Runtime, e: XPathExpression, context: base.NodeId, kind: u16) -> Handle fails { js.Throw } {
+priv fn xpath_result(mut rt: js.Runtime, e: XPathExpression, context: base.NodeId, kind: u16, deadline: u64) -> XPathResult fails { js.Throw } {
     let k = rt.host.doc.nodes[context.ix].kind
     if k is .Doctype || (k is .Fragment && rt.host.doc.nodes[context.ix].flags & dom.F_SHADOW_ROOT == 0) { fail dom_error(mut rt, "NotSupportedError", "This node can't be the context of an expression") }
     if !(k is .Attribute) && (kind == 0 || kind >= 4) && e.simple is .Some(path) {
-        let r = path_result(rt.host.doc, path, context, kind, rt.deadline_ns) catch {
+        let r = path_result(rt.host.doc, path, context, kind, deadline) catch {
             PathLimit {} => { rt.poll()?; fail rt.range_error("XPath evaluation limit exceeded") }
         }
-        return add_x_path_result(mut rt, move r)
+        return r
     }
     let node = XNode { n: context }
     if k is .Attribute && rt.host.doc.nodes[context.ix].host.is_some() {
         let a: view dom.Node = rt.host.doc.nodes[context.ix]
         if find_attr_ns(rt.host.doc, a.host, dom.Namespace { ns: a.ns, uri: a.uri }, a.name) is .Some(i) { node = XNode { n: a.host, attr: i.to_u32() + 1 } }
     }
-    let w = XBudget { deadline: rt.deadline_ns }
+    let w = XBudget { deadline }
     let v = eval_x(rt.host.doc, e, e.top, XContext { node }, 0, mut w) catch { XStop {} => { rt.poll()?; fail rt.range_error("The XPath expression needs too much work") } }
     let r = XPathResult { kind, version: rt.host.doc.version }
     if kind == 0 { r.kind = match v { .Number(_) => 1, .Text(_) => 2, .Bool(_) => 3, .Nodes(_) => 4 } }
@@ -587,7 +587,25 @@ priv fn run_xpath(mut rt: js.Runtime, e: XPathExpression, context: base.NodeId, 
             for x in found { r.nodes.push(if x.attr > 0 { attr_node(mut rt, x.n, x.attr.to_u64() - 1) } else { x.n }) }
         }
     }
+    r
+}
+
+priv fn run_xpath(mut rt: js.Runtime, e: XPathExpression, context: base.NodeId, kind: u16) -> Handle fails { js.Throw } {
+    let deadline = rt.deadline_ns
+    let r = xpath_result(mut rt, e, context, kind, deadline)?
     add_x_path_result(mut rt, move r)
+}
+
+/// Native callers can reuse the parsed expression across roots. No
+/// XPathExpression or XPathResult wrapper is retained by the document.
+pub fn xpath_selector(mut rt: js.Runtime, source: str) -> XPathExpression fails { js.Throw } {
+    compile_xpath(mut rt, source, js.NULL)?
+}
+
+pub fn query_xpath(mut rt: js.Runtime, e: XPathExpression, context: base.NodeId, deadline: u64) -> Vec<base.NodeId> fails { js.Throw } {
+    let r = xpath_result(mut rt, e, context, 7, deadline)?
+    let XPathResult { nodes, .. } = move r
+    nodes
 }
 
 /// Unknown result types are an error, not a conversion.

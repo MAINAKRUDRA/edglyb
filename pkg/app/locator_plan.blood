@@ -1,0 +1,167 @@
+/// A locator is a pipeline of queries and set operations. Compile every
+/// branch before looking at the page, including filters on an empty set.
+/// An unknown feature must never silently broaden the match.
+namespace app
+
+priv struct LocatorError { message: str, unsupported: bool = false, thrown: Option<js.Value> = .None }
+priv fn locator_invalid(message: str) -> LocatorError { LocatorError { message: base.own(message) } }
+priv fn locator_unsupported() -> LocatorError { LocatorError { message: "Unsupported locator", unsupported: true } }
+
+priv struct LocatorState { key: str, value: str }
+
+/// Subqueries are indices into the same plan. No part of a plan or its
+/// execution state lives beyond the operation that requested it.
+priv struct LocatorStep {
+    kind: str
+    engine: str = ""
+    value: str = ""
+    attribute: Option<base.Atom> = .None
+    pattern: Option<LocatorPattern> = .None
+    second: Option<LocatorPattern> = .None
+    states: Vec<LocatorState> = []
+    hidden: bool = false
+    visible: Option<bool> = .None
+    index: i64 = 0
+    sub: u32 = NONE_IX
+    exclude: u32 = NONE_IX
+    css: LocatorCSS = LocatorCSS {}
+    xpath: Option<web.XPathExpression> = .None
+}
+priv struct LocatorPlan {
+    query_all: str = ""
+    chains: Vec<Vec<LocatorStep>> = []
+    size: u64 = 0
+    slots: u64 = 0
+    labels: bool = false
+    layout: bool = false
+}
+
+priv fn locator_string(v: std.json.Value, key: str) -> str fails { LocatorError } {
+    let .Some(s) = v.get_view(key) else { fail locator_invalid("Missing $key") }
+    s.as_str() ?? fail locator_invalid("Expected a string for $key")
+}
+
+priv fn locator_bool(v: std.json.Value, key: str) -> bool fails { LocatorError } {
+    let .Some(s) = v.get_view(key) else { return false }
+    s.as_bool() ?? fail locator_invalid("Expected a boolean for $key")
+}
+
+priv fn locator_keys(v: std.json.Value, allowed: [str]) fails { LocatorError } {
+    let .Object { keys, .. } = v else { fail locator_invalid("Expected a locator object") }
+    for i in 0..keys.len() {
+        let valid = false
+        for key in allowed { if keys.get(i) == key { valid = true; break } }
+        if !valid { fail locator_unsupported() }
+    }
+}
+
+priv fn locator_role_step(v: std.json.Value, mut step: LocatorStep) fails { LocatorError } {
+    step.value = lower_ascii(locator_string(v, "role")?)
+    if step.value == "" { fail locator_invalid("Missing role") }
+    let exact = locator_bool(v, "exact")?
+    step.hidden = locator_bool(v, "includeHidden")?
+    for key in j_keys(v) {
+        if key is "kind" | "role" | "exact" | "includeHidden" { continue }
+        let .Some(x) = v.get_view(key) else { continue }
+        if key == "name" { step.pattern = .Some(locator_pattern(x, exact, "role")?); continue }
+        if key == "description" { step.second = .Some(locator_pattern(x, exact, "role")?); continue }
+        if !(key is "checked" | "selected" | "pressed" | "disabled" | "expanded" | "level") { fail locator_unsupported() }
+        if !locator_valid_filter(step.value, key) { fail locator_invalid("Role '${step.value}' does not support '$key'") }
+        let value = if key == "level" {
+            let level = x.as_i64() ?? fail locator_invalid("Expected an integer for level")
+            "$level"
+        } else if key is "checked" | "pressed" && j_str(v, key) == "mixed" { "mixed" }
+        else if locator_bool(v, key)? { "true" } else { "false" }
+        step.states.push(LocatorState { key: key.clone(), value })
+    }
+}
+
+priv fn locator_chain(mut rt: js.Runtime, mut plan: LocatorPlan, steps: std.json.Value, depth: u32) -> u32 fails { LocatorError } {
+    if !steps.is_array() || steps.len() == 0 { fail locator_invalid("Expected non-empty locator steps") }
+    plan.size += steps.len()
+    if depth > 16 || plan.size > 128 { fail locator_invalid("Locator is too complex") }
+    let chain: Vec<LocatorStep> = []
+    for i in 0..steps.len() {
+        let .Some(v) = steps.at_view(i) else { fail locator_invalid("Invalid locator step") }
+        let kind = locator_string(v, "kind")?
+        let step = LocatorStep { kind: kind.clone() }
+        if i == 0 && kind is "nth" | "filter" | "and" | "or" { fail locator_invalid("Expected a query before $kind") }
+        match kind {
+            "engine" => {
+                if plan.query_all == "" { fail locator_unsupported() }
+                locator_keys(v, ["kind", "engine", "value"])?
+                step.engine = locator_string(v, "engine")?
+                if step.engine == "" { fail locator_invalid("Empty selector engine name") }
+                step.value = locator_string(v, "value")?
+            }
+            "role" => {
+                locator_role_step(v, mut step)?
+                if step.pattern.is_some() || step.second.is_some() { plan.labels = true }
+                plan.layout = true
+            }
+            "label" | "text" | "attr" => {
+                if kind == "attr" {
+                    locator_keys(v, ["kind", "attribute", "value", "exact"])?
+                    step.value = locator_string(v, "attribute")?
+                    if step.value == "" { fail locator_invalid("Missing attribute name") }
+                    // Resolve simple attribute names once for the whole query.
+                    // The DOM handles case-sensitive names and qualified names.
+                    if plan.query_all == "" && !step.value.contains(":") && step.value == lower_ascii(step.value) {
+                        step.attribute = .Some(rt.host.doc.atoms.find(step.value) ?? base.NO_ATOM)
+                    }
+                } else { locator_keys(v, ["kind", "value", "exact"])? }
+                if kind == "label" { plan.labels = true }
+                let .Some(x) = v.get_view("value") else { fail locator_invalid("Missing value") }
+                step.pattern = .Some(locator_pattern(x, locator_bool(v, "exact")?, kind)?)
+            }
+            "css" | "xpath" => {
+                locator_keys(v, ["kind", "value"])?
+                step.value = locator_string(v, "value")?
+                if step.value.trim() == "" { fail locator_invalid("Empty selector") }
+                if kind == "css" {
+                    step.css = locator_css(mut rt, step.value, mut plan.slots)?
+                    if step.css.layout { plan.layout = true }
+                } else {
+                    let source = if step.value.starts_with("/") && (i > 0 || depth > 0) { ".${step.value}" } else { step.value.clone() }
+                    step.xpath = .Some(web.xpath_selector(mut rt, source) ?? fail locator_invalid("Invalid XPath expression"))
+                }
+            }
+            "nth" => {
+                locator_keys(v, ["kind", "index"])?
+                step.index = j_at(v, "index").as_i64() ?? fail locator_invalid("Expected an integer index")
+            }
+            "filter" => {
+                locator_keys(v, ["kind", "hasText", "hasNotText", "has", "hasNot", "visible"])?
+                // A custom engine can change any candidate. Run each nested
+                // query across the entire set before starting the next one.
+                if v.get_view("hasText") is .Some(x) && !(x.as_str() is .Some("")) { step.pattern = .Some(locator_pattern(x, false, "text")?) }
+                if v.get_view("hasNotText") is .Some(x) && !(x.as_str() is .Some("")) { step.second = .Some(locator_pattern(x, false, "text")?) }
+                if step.pattern.is_some() || step.second.is_some() { chain.push(move step) }
+                if v.get_view("has") is .Some(x) {
+                    let sub = locator_chain(mut rt, mut plan, x, depth + 1)?
+                    chain.push(LocatorStep { kind: "filter", sub })
+                }
+                if v.get_view("hasNot") is .Some(x) {
+                    let exclude = locator_chain(mut rt, mut plan, x, depth + 1)?
+                    chain.push(LocatorStep { kind: "filter", exclude })
+                }
+                if v.get_view("visible").is_some() {
+                    let visible = locator_bool(v, "visible")?
+                    chain.push(LocatorStep { kind: "filter", visible: .Some(visible) })
+                    plan.layout = true
+                }
+                continue
+            }
+            "and" | "or" | "within" => {
+                locator_keys(v, ["kind", "steps"])?
+                let .Some(x) = v.get_view("steps") else { fail locator_invalid("Missing steps") }
+                step.sub = locator_chain(mut rt, mut plan, x, depth + 1)?
+            }
+            _ => fail locator_unsupported()
+        }
+        chain.push(move step)
+    }
+    let id = plan.chains.len().to_u32()
+    plan.chains.push(move chain)
+    id
+}

@@ -1,0 +1,203 @@
+/// Match from right to left so a descendant query walks the scope once,
+/// even on a long chain of nested elements that all match its left side.
+namespace app
+
+@derive(Copy)
+priv enum LocatorCandidate { Relative, Scope, Native, Nested(u64) }
+
+/// The search boundary and the element denoted by :scope can differ.
+/// In :scope > button:not(.disabled > button) the inner condition must
+/// still be allowed to match .disabled against the original scope.
+@derive(Copy)
+priv struct LocatorScope {
+    root: base.NodeId
+    original: base.NodeId = base.NO_NODE
+    light: bool = false
+}
+
+priv struct LocatorSlot {
+    scope: LocatorScope = LocatorScope { root: base.NO_NODE }
+    node: base.NodeId = base.NO_NODE
+    boxes: Vec<LocatorBox> = []
+    members: Set<u32> = Set.new()
+}
+
+priv fn locator_same_scope(a: LocatorScope, b: LocatorScope) -> bool {
+    a.root == b.root && a.original == b.original && a.light == b.light
+}
+
+priv fn locator_css_parent(d: dom.Document, n: base.NodeId, light: bool) -> base.NodeId {
+    let parent = d.at(n).parent
+    if parent.is_none() { return base.NO_NODE }
+    if d.at(parent).kind is .Element { return parent }
+    if !light && d.at(parent).flags & dom.F_SHADOW_ROOT != 0 { return d.at(parent).host }
+    base.NO_NODE
+}
+
+priv fn locator_css_scope(d: dom.Document, scope: LocatorScope, parts: [LocatorPart]) -> LocatorScope {
+    if scope.root == d.root { return scope }
+    for part in parts {
+        if !part.scope { continue }
+        let original = if scope.original.is_some() { scope.original } else { scope.root }
+        // A light query can scan the containing shadow root for siblings,
+        // but cannot descend back into it from the host.
+        let parent = if scope.light { d.at(original).parent } else { locator_css_parent(d, scope.root, false) }
+        if parent.is_none() || parent == d.root { break }
+        return LocatorScope { root: parent, original, light: scope.light }
+    }
+    scope
+}
+
+priv fn locator_css_target(d: dom.Document, scope: LocatorScope) -> base.NodeId {
+    if scope.original.is_some() { return scope.original }
+    if scope.root == d.root { return web.Document_document_element(d, scope.root) }
+    scope.root
+}
+
+priv fn locator_css_nested(d: dom.Document, scope: LocatorScope, check: LocatorCheck) -> LocatorScope {
+    if check.name != "light" { return scope }
+    // An outer :scope may already have expanded the search to the host.
+    let root = if scope.original.is_some() { d.at(scope.original).parent } else { scope.root }
+    LocatorScope { root, original: scope.original, light: true }
+}
+
+/// Remember the one selected node per :nth-match expression in this call.
+/// Re-evaluating the entire inner selector for every candidate is quadratic.
+priv fn locator_css_pick(mut rt: js.Runtime, scope: LocatorScope, check: LocatorCheck, mut work: LocatorWork) -> base.NodeId fails { LocatorError } {
+    let old: view LocatorSlot = work.slots[check.slot]
+    if locator_same_scope(old.scope, scope) { return old.node }
+    let nodes = locator_css_query(mut rt, scope, check.nested, mut work)?
+    let node = if check.nth <= nodes.len() { nodes[check.nth - 1] } else { base.NO_NODE }
+    work.slots[check.slot] = LocatorSlot { scope, node }
+    node
+}
+
+priv fn locator_css_test(mut rt: js.Runtime, scope: LocatorScope, n: base.NodeId, check: LocatorCheck, mut work: LocatorWork) -> bool fails { LocatorError } {
+    if check.pattern.error != "" { fail locator_invalid(check.pattern.error) }
+    match check.name {
+        "visible" => locator_visible(mut rt, n)
+        "text" | "text-matches" => locator_text_match(rt.host, n, check.pattern, mut work.text)?
+        "text-is" => locator_text_is(rt.host, n, check.pattern, mut work.text)?
+        "has-text" => locator_has_text(rt.host, n, check.pattern, mut work.text)?
+        "has" => {
+            // Relative selectors in :has start a new scope, not the outer :scope.
+            let at = LocatorScope { root: n, light: scope.light }
+            !locator_css_query(mut rt, at, check.nested, mut work)?.is_empty()
+        }
+        "nth-match" => locator_css_pick(mut rt, scope, check, mut work)? == n
+        "above" | "below" | "near" | "left-of" | "right-of" => locator_position(mut rt, scope, n, check, mut work)?
+        "light" => {
+            // Another selector may have supplied candidates from shadow trees.
+            // Query once per scope, not once per candidate.
+            let nested = locator_css_nested(rt.host.doc, scope, check)
+            if !locator_same_scope(work.slots[check.slot].scope, nested) {
+                let found = locator_css_query(mut rt, nested, check.nested, mut work)?
+                let slot = LocatorSlot { scope: nested }
+                for node in found { slot.members.insert(node.ix) }
+                work.slots[check.slot] = move slot
+            }
+            work.slots[check.slot].members.contains(n.ix)
+        }
+        "is" | "where" | "not" => {
+            let yes = check.name != "not"
+            for parts in check.nested.groups {
+                let at = locator_css_scope(rt.host.doc, scope, parts)
+                if locator_css_right(mut rt, at, n, parts, parts.len() - 1, .Relative, mut work)? { return yes }
+            }
+            !yes
+        }
+        _ => fail locator_unsupported()
+    }
+}
+
+priv fn locator_css_right(mut rt: js.Runtime, scope: LocatorScope, n: base.NodeId, parts: Vec<LocatorPart>, i: u64,
+    source: LocatorCandidate, mut work: LocatorWork) -> bool fails { LocatorError } {
+    locator_visit(mut work, 1)?
+    let part: view LocatorPart = parts[i]
+    if n == scope.root && source is .Relative { return false }
+    if part.scope && n != locator_css_target(rt.host.doc, scope) { return false }
+    if !(source is .Native) && !(part.native is "" | "*") && !(web.Element_matches(mut rt, n, part.native) ?? fail locator_invalid("Invalid CSS selector")) { return false }
+    for k in 0..part.checks.len() {
+        if source is .Nested(from) && k == from { continue }
+        if !locator_css_test(mut rt, scope, n, part.checks[k], mut work)? { return false }
+    }
+    if i == 0 { return true }
+    let at = n
+    loop {
+        if at == scope.root { break }
+        at = if part.relation is '+' | '~' { web.NonDocumentTypeChildNode_previous_element_sibling(rt.host.doc, at) }
+            else { locator_css_parent(rt.host.doc, at, scope.light) }
+        if at.is_none() { break }
+        if locator_css_right(mut rt, scope, at, parts, i - 1, .Relative, mut work)? { return true }
+        if part.relation is '>' | '+' { break }
+    }
+    false
+}
+
+priv fn locator_css_group(mut rt: js.Runtime, scope: LocatorScope, parts: Vec<LocatorPart>, mut work: LocatorWork) -> Vec<base.NodeId> fails { LocatorError } {
+    let last = parts.len() - 1
+    let tail: view LocatorPart = parts[last]
+    if tail.scope {
+        let n = locator_css_target(rt.host.doc, scope)
+        if n.is_some() && locator_css_right(mut rt, scope, n, parts, last, .Scope, mut work)? { return [n] }
+        return []
+    }
+    let out: Vec<base.NodeId> = []
+    // With no native selector to seed the candidates, use the first
+    // query-capable condition, preserving scope and shadow-tree order.
+    if tail.native is "" | "*" {
+        for k in 0..tail.checks.len() {
+            let check: view LocatorCheck = tail.checks[k]
+            if !(check.name is "is" | "where" | "light" | "nth-match") { continue }
+            let candidates: Vec<base.NodeId> = []
+            if check.name == "nth-match" {
+                let n = locator_css_pick(mut rt, scope, check, mut work)?
+                if n.is_some() { candidates.push(n) }
+            } else {
+                let nested = locator_css_nested(rt.host.doc, scope, check)
+                candidates = locator_css_query(mut rt, nested, check.nested, mut work)?
+            }
+            if last == 0 && tail.checks.len() == 1 { return candidates }
+            for n in candidates {
+                if locator_css_right(mut rt, scope, n, parts, last, .Nested(k), mut work)? { out.push(n) }
+            }
+            return out
+        }
+    }
+    let roots: Vec<base.NodeId> = []
+    if scope.light { roots.push(scope.root) } else { roots = locator_roots(rt.host.doc, scope.root, mut work)? }
+    let selector = if tail.native == "" { "*" } else { tail.native.clone() }
+    for root in roots {
+        locator_visit(mut work, 1)?
+        if std.perf.now_ns() >= work.scan.deadline { fail locator_invalid("CSS selector exceeded its work limit") }
+        let matches = web.select_bounded(mut rt, root, selector, false, mut work.scan) catch {
+            css.QueryLimit {} => fail locator_invalid("CSS selector exceeded its work limit")
+            js.Throw { .. } => fail locator_invalid("Invalid CSS selector")
+        }
+        if last == 0 && tail.checks.is_empty() {
+            if roots.len() == 1 { return matches }
+            out.append_move(move matches)
+        } else {
+            for n in matches { if locator_css_right(mut rt, scope, n, parts, last, .Native, mut work)? { out.push(n) } }
+        }
+    }
+    out
+}
+
+priv fn locator_css_query(mut rt: js.Runtime, scope: LocatorScope, query: LocatorCSS, mut work: LocatorWork) -> Vec<base.NodeId> fails { LocatorError } {
+    let nodes: Vec<base.NodeId> = []
+    for parts in query.groups {
+        let at = locator_css_scope(rt.host.doc, scope, parts)
+        // Each selector in a list ranks its own matches. A nested query
+        // must never change the ordering of its caller's results.
+        let group = if query.ranked {
+            let outer = std.mem.replace(mut work.scores, Map.new())
+            let found = locator_css_group(mut rt, at, parts, mut work)?
+            let scores = std.mem.replace(mut work.scores, move outer)
+            locator_by_distance(move found, scores)
+        } else { locator_css_group(mut rt, at, parts, mut work)? }
+        if query.groups.len() == 1 { return group }
+        nodes.append_move(move group)
+    }
+    locator_order(rt.host.doc, nodes, mut work)?
+}

@@ -1,6 +1,7 @@
 namespace web
 
-priv fn select_items(d: dom.Document, owner: base.NodeId) -> Vec<base.NodeId> {
+/// The option list in the same order as HTMLSelectElement.options.
+pub fn select_items(d: dom.Document, owner: base.NodeId) -> Vec<base.NodeId> {
     let list: Vec<base.NodeId> = []
     let n = option_from(d, owner, d.at(owner).first)
     while n.is_some() {
@@ -70,7 +71,9 @@ priv fn option_mark(mut d: dom.Document, n: base.NodeId, value: bool) {
     html_flag(mut d, n, dom.F_CHECKED, value)
 }
 
-priv fn selected_items(d: dom.Document, owner: base.NodeId) -> Vec<base.NodeId> {
+/// The current selected options, in tree order, including the implicit
+/// selection of a single-select control when no explicit option is marked.
+pub fn selected_items(d: dom.Document, owner: base.NodeId) -> Vec<base.NodeId> {
     let multiple = has_html(d, owner, "multiple")
     let fallback = base.NO_NODE
     let list: Vec<base.NodeId> = []

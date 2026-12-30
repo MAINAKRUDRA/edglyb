@@ -1,0 +1,43 @@
+/// A custom engine is opt-in per Runtime.callFunctionOn argument.
+/// Blood.locate has no dispatcher and never invokes a custom engine.
+namespace app
+
+priv fn locator_dispatch(mut rt: js.Runtime, dispatcher: str, step: LocatorStep, root: base.NodeId) -> Vec<base.NodeId> fails { js.Throw } {
+    let global = rt.global()
+    let f = rt.get_str(global, dispatcher)?
+    if !rt.is_callable(f) { fail rt.type_error("Missing locator queryAll function") }
+    let engine = rt.str(step.engine)
+    let scope = web.wrap_node(mut rt, root)
+    let body = rt.str(step.value)
+    let values = rt.call(f, global, [engine, scope, body])?
+    if rt.class_of(values) != js.CLASS_ARRAY { fail rt.type_error("Locator queryAll must return an array") }
+    let count = rt.array_len(values.ix())
+    if count > 1_000_000 { fail rt.range_error("Too many custom selector results") }
+    let nodes: Vec<base.NodeId> = []
+    let seen: Set<u32> = Set.new()
+    for i in 0..count {
+        let v = rt.get(values, js.Key.index(i))?
+        let n = web.unwrap(rt, v).as_node()
+        if !in_document(rt.host.doc, n) || !(rt.host.doc.at(n).kind is .Element) {
+            fail rt.type_error("Locator queryAll must return live elements of this document")
+        }
+        if seen.insert(n.ix) { nodes.push(n) }
+    }
+    nodes
+}
+
+priv fn locator_custom(mut rt: js.Runtime, plan: LocatorPlan, step: LocatorStep, root: base.NodeId, mut labels: AxLabels, mut work: LocatorWork) -> Vec<base.NodeId> fails { LocatorError } {
+    if !in_document(rt.host.doc, root) { return [] }
+    let nodes = locator_dispatch(mut rt, plan.query_all, step, root) catch {
+        js.Throw { v } => fail LocatorError { message: "Custom selector failed", thrown: .Some(v) }
+    }
+    // A user callback may change the document, including a form value
+    // without an attribute change. Retain the request's remaining budgets.
+    locator_visit(mut work, nodes.len() + 1)?
+    let remaining = work.text.remaining
+    work.text = LocatorTextIndex { remaining }
+    for i in 0..work.slots.len() { work.slots[i] = LocatorSlot {} }
+    if plan.layout { rt.host.ensure_layout() }
+    if plan.labels { labels = locator_labels(rt) }
+    nodes
+}

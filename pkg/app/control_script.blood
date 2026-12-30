@@ -44,11 +44,11 @@ priv fn script_arg(c: Cdp, mut rt: js.Runtime, mode: ScriptMode, v: std.json.Val
                 if value.is_number() { return from_json(mut rt, value) }
                 let s = wd_string(v, "value")?
                 if !(s is "Infinity" | "-Infinity" | "-0" | "NaN") { fail invalid_arg("Expected number") }
-                return arg_value(mut rt, .Odd(s))
+                return odd_argument(mut rt, s)
             }
             "string" => return rt.str(wd_string(v, "value")?)
             "boolean" => return js.Value.bool(value.as_bool() ?? fail invalid_arg("Expected boolean"))
-            "bigint" => return arg_value(mut rt, .Odd(wd_string(v, "value")?))
+            "bigint" => return odd_argument(mut rt, wd_string(v, "value")?)
             "array" => {
                 let arr = rt.new_array([])
                 if !value.is_array() { fail invalid_arg("Expected array") }

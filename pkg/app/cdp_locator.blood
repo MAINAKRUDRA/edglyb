@@ -1,0 +1,36 @@
+/// Resolve Blood.locate within the session's page target. A stale context
+/// must never fall back to a different document.
+namespace app
+
+priv fn locator_heap(c: Cdp, mut p: web.Page, v: std.json.Value) -> web.Heap fails { CdpError } {
+    let frame = c.home
+    if v.get_view("executionContextId") is .Some(x) {
+        if v.get_view("frameId").is_some() { fail cdp_params("Specify a frame or an execution context, not both") }
+        let n = x.as_i64() ?? fail cdp_params("Invalid executionContextId")
+        if n <= 0 || n > 4_294_967_295 { fail cdp_params("Invalid executionContextId") }
+        let ctx = n.to_u32()
+        if !in_target(c, ctx) { fail cdp_fail("Cannot find context with specified id") }
+        frame = find_world(c, ctx) ?? fail cdp_fail("Cannot find context with specified id")
+        if c.frames[frame].worker != 0 { fail cdp_fail("Expected a document context") }
+        return open_context(c, mut p, ctx)?
+    }
+    if v.get_view("frameId").is_some() {
+        let id = j_str(v, "frameId")
+        if id == "" { fail cdp_params("Invalid frameId") }
+        frame = c.frame_of(id) ?? fail cdp_fail("No frame with given id found")
+    }
+    if frame >= c.frames.len() || !c.frames[frame].live || c.frames[frame].worker != 0 || !c.reaches(c.home_of(frame)) {
+        fail cdp_fail("No frame with given id found")
+    }
+    p.open_heap(c.frames[frame].doc) ?? fail cdp_fail("No document runtime")
+}
+
+priv fn locator_command(c: Cdp, mut p: web.Page, v: std.json.Value) -> str fails { CdpError } {
+    let h = locator_heap(c, mut p, v)?
+    let result = try locator_read(mut p.runtimes[h.ix], v)
+    p.close_heap(h)
+    match move result {
+        .Ok(s) => s
+        .Err(e) => if e.unsupported { "{\"unsupported\":true}" } else { fail cdp_params(e.message) }
+    }
+}

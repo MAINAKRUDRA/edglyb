@@ -68,6 +68,11 @@ priv fn simple_ok(d: dom.Document, n: base.NodeId, k: Simple, a: base.Atom) -> b
     }
 }
 
+/// Validate without running a query or throwing away its compiled matcher.
+pub fn validate_selector(mut rt: js.Runtime, text: str) fails { js.Throw } {
+    let _ = compile(mut rt, text)?
+}
+
 /// The CSS matcher takes `d.root` for the document of the tree it looks at: make that true for `n`.
 priv fn enter_tree(mut d: dom.Document, n: base.NodeId) -> base.NodeId {
     let back = d.root
@@ -77,10 +82,18 @@ priv fn enter_tree(mut d: dom.Document, n: base.NodeId) -> base.NodeId {
 }
 
 pub fn select(mut rt: js.Runtime, root: base.NodeId, text: str, first: bool) -> Vec<base.NodeId> fails { js.Throw } {
+    let scan = css.QueryBudget {}
+    select_bounded(mut rt, root, text, first, mut scan) catch {
+        js.Throw { v } => fail js.Throw { v }
+        css.QueryLimit {} => []
+    }
+}
+
+pub fn select_bounded(mut rt: js.Runtime, root: base.NodeId, text: str, first: bool, mut scan: css.QueryBudget) -> Vec<base.NodeId> fails { js.Throw, css.QueryLimit } {
     let c = compile(mut rt, text)?
     let k = rt.host.dom.compiled[c].simple
     if rt.host.doc.nodes[root.ix].first.is_none() { return [] }
-    if !rt.host.dom.compiled[c].cacheable || (first && k is .Id) { return scan_query(mut rt, root, c, first) }
+    if !rt.host.dom.compiled[c].cacheable || (first && k is .Id) { return scan_query(mut rt, root, c, first, mut scan)? }
     // As with live collections, attribute writes cannot change a list
     // of tags. Check the full identity even when two selectors share a slot.
     let version = if k is .Tag | .Any { rt.host.doc.shape } else { rt.host.doc.version }
@@ -90,7 +103,7 @@ pub fn select(mut rt: js.Runtime, root: base.NodeId, text: str, first: bool) -> 
         if first && !read.nodes.is_empty() { return [read.nodes[0]] }
         if read.complete { return read.nodes.clone() }
     }
-    let out = scan_query(mut rt, root, c, first)
+    let out = scan_query(mut rt, root, c, first, mut scan)?
     if out.len() <= QUERY_LIMIT {
         while rt.host.dom.query_reads.len() <= slot { rt.host.dom.query_reads.push(.None) }
         rt.host.dom.query_reads[slot] = .Some(QueryRead { selector: c, root, version,
@@ -99,14 +112,13 @@ pub fn select(mut rt: js.Runtime, root: base.NodeId, text: str, first: bool) -> 
     out
 }
 
-priv fn scan_query(mut rt: js.Runtime, root: base.NodeId, c: u32, first: bool) -> Vec<base.NodeId> {
+priv fn scan_query(mut rt: js.Runtime, root: base.NodeId, c: u32, first: bool, mut scan: css.QueryBudget) -> Vec<base.NodeId> fails { css.QueryLimit } {
     let k = rt.host.dom.compiled[c].simple
     let a = rt.host.dom.compiled[c].atom
     if k is .No {
         let back = enter_tree(mut rt.host.doc, root)
-        let out = css.query(rt.host.doc, root, rt.host.dom.compiled[c].list, first)
-        rt.host.doc.root = back
-        return out
+        defer { rt.host.doc.root = back }
+        return css.query_bounded(rt.host.doc, root, rt.host.dom.compiled[c].list, first, mut scan)?
     }
     let d: view dom.Document = rt.host.doc
     // With duplicate ids the index gives only the first match. Walk for all of them in tree order.
@@ -120,6 +132,7 @@ priv fn scan_query(mut rt: js.Runtime, root: base.NodeId, c: u32, first: bool) -
     let out: Vec<base.NodeId> = []
     let at = d.next_in(root, root)
     while at.is_some() {
+        scan.visit(1)?
         if simple_ok(d, at, k, a) {
             out.push(at)
             if first { break }

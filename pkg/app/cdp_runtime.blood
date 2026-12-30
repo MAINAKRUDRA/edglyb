@@ -61,9 +61,9 @@ priv fn run_code(mut rt: js.Runtime, code: Code, mut made: Option<js.Root>) -> j
                 f = rt.eval_script("($text\n)", source_name(text))?
                 if !rt.is_callable(f) { fail rt.type_error("Given expression does not evaluate to a function") }
             }
-            let this = arg_value(mut rt, on)
+            let this = arg_value(mut rt, on)?
             let values: Vec<js.Value> = []
-            for a in args { values.push(arg_value(mut rt, a)) }
+            for a in args { values.push(arg_value(mut rt, a)?) }
             // The call keeps its function and arguments on the stack.
             let held = rt.relax()
             defer { rt.restrict(held) }
@@ -464,7 +464,9 @@ priv fn call_function(mut c: Cdp, mut p: web.Page, session: u32, id: i64, v: std
                 if r.ctx != ctx { fail cdp_fail("Argument should belong to the same JavaScript world as target object") }
                 args.push(.Held(r.root))
             } else if j_has(a, "unserializableValue") { args.push(.Odd(j_str(a, "unserializableValue"))) }
-            else if a.get_view("value") is .Some(x) { args.push(.Plain(x.to_owned())) } else { args.push(.Missing) }
+            else if a.get_view("value") is .Some(x) { args.push(.Plain(x.to_owned())) }
+            else if a.get_view("bloodLocator") is .Some(query) { args.push(.Locator(query.to_owned())) }
+            else { args.push(.Missing) }
         }
     }
     let how = give_of(c, v, ctx)

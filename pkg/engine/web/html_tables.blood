@@ -49,14 +49,14 @@ pub fn HTMLTableElement_create_t_body(mut d: dom.Document, this: base.NodeId) ->
 
 /// The order of table.rows is not DOM order: headings precede body rows
 /// and footers follow them, even if a tfoot appeared first in the parser.
-priv fn table_rows(d: dom.Document, table: base.NodeId) -> Vec<base.NodeId> {
+pub fn table_rows(d: dom.Document, table: base.NodeId, limit: u64 = std.u64.MAX) -> Vec<base.NodeId> {
     let rows: Vec<base.NodeId> = []
     for part in ["thead", "tbody", "tfoot"] {
         let n = d.at(table).first
-        while n.is_some() {
+        while n.is_some() && rows.len() < limit {
             if html_tag(d, n) == part {
                 let c = d.at(n).first
-                while c.is_some() {
+                while c.is_some() && rows.len() < limit {
                     if html_tag(d, c) == "tr" { rows.push(c) }
                     c = d.at(c).next
                 }

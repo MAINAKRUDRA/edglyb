@@ -1,0 +1,665 @@
+/// ARIA as seen by a locator. The platform accessibility tree also has internal
+/// roles (e.g. LayoutTable) and uses rendered text. A role query instead uses
+/// the element's ARIA role and computes names from DOM text and generated content.
+namespace app
+
+/// Index labels and changed control values once per query. There is no need to
+/// classify data tables or build an accessibility tree for this operation.
+priv fn locator_labels(rt: js.Runtime) -> AxLabels {
+    let d: view dom.Document = rt.host.doc
+    let changed = false
+    for field in rt.host.html_api.data { if field.dirty { changed = true; break } }
+    let labels = AxLabels {}
+    for i in 0..d.nodes.len() {
+        let n = base.NodeId { ix: i.to_u32() }
+        let tag = d.at(n).name
+        if tag == base.atom.LABEL && in_document(d, n) {
+            ax_add_label(mut labels, n, web.HTMLLabelElement_control(d, n))
+        } else if changed && (tag == base.atom.INPUT || tag == base.atom.TEXTAREA) {
+            if tag == base.atom.INPUT { labels.values.insert(n.ix, web.HTMLInputElement_value(rt, n)) }
+            else { labels.values.insert(n.ix, web.HTMLTextAreaElement_value(rt, n)) }
+        }
+    }
+    labels
+}
+
+/// Avoid allocating strings for the common case of an unrelated element.
+/// A role attribute can override the native semantics of any tag.
+priv fn locator_may_have_role(h: web.Host, n: base.NodeId, role: str) -> bool {
+    let d: view dom.Document = h.doc
+    let tag = d.at(n).name
+    let possible = match role {
+        "button" => tag == base.atom.BUTTON || tag == base.atom.INPUT
+        "link" => tag == base.atom.A || tag == base.atom.AREA
+        "textbox" => tag == base.atom.INPUT || tag == base.atom.TEXTAREA
+        "checkbox" | "radio" | "slider" | "searchbox" | "spinbutton" => tag == base.atom.INPUT
+        "combobox" => tag == base.atom.INPUT || tag == base.atom.SELECT
+        "listbox" => tag == base.atom.SELECT || tag == base.atom.DATALIST
+        "option" => tag == base.atom.OPTION
+        "img" => tag == base.atom.IMG || tag == base.atom.SVG
+        "heading" => d.atoms.text(tag) is "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+        "listitem" => tag == base.atom.LI
+        "row" => tag == base.atom.TR
+        "cell" | "gridcell" => tag == base.atom.TD
+        "rowheader" | "columnheader" => tag == base.atom.TH
+        _ => true
+    }
+    possible || d.has_attr(n, base.atom.ROLE)
+}
+
+priv fn locator_given(h: web.Host, n: base.NodeId) -> str {
+    // Accessibility defaults in ElementInternals are not exposed as DOM attributes.
+    let .Some(all) = h.doc.attr(n, base.atom.ROLE) else { return "" }
+    for r in lower_ascii(web.collapse(all)).split(" ") {
+        if r is "comment" | "image" | "sectionheader" | "sectionfooter" | "suggestion" || r.starts_with("graphics-") || r.starts_with("doc-") { continue }
+        if aria_role(r) { return base.own(r) }
+    }
+    ""
+}
+
+/// The DOM role algorithm uses a narrower set of focusable elements and
+/// global ARIA attributes than the platform accessibility tree.
+priv fn locator_presentational(h: web.Host, n: base.NodeId) -> bool {
+    let d: view dom.Document = h.doc
+    let tag: view str = d.atoms.text(d.at(n).name)
+    let control = tag is "button" | "select" | "input" | "textarea"
+    if !control || !web.control_disabled(d, n) {
+        if control || tag == "details" || tag is "a" | "area" && d.has_attr(n, base.atom.HREF) { return false }
+        if d.attr(n, base.atom.TABINDEX) is .Some(value) && (value.trim_view() == "" || ax_number(value).is_some()) { return false }
+    }
+    for i in 0..d.at(n).attrs.len() {
+        let attr: view dom.Attr = d.at(n).attrs[i]
+        if !(attr.ns is .None) { continue }
+        match d.atoms.text(attr.name) {
+            "aria-label" | "aria-labelledby" => if !(tag is "code" | "del" | "em" | "ins" | "p" | "strong" | "sub" | "sup") { return false }
+            "aria-atomic" | "aria-busy" | "aria-controls" | "aria-current" | "aria-describedby" | "aria-details" | "aria-dropeffect" | "aria-flowto" | "aria-grabbed"
+            | "aria-hidden" | "aria-keyshortcuts" | "aria-live" | "aria-owns" | "aria-relevant" | "aria-roledescription" => return false
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Required owned elements inherit a presentational role, even through
+/// row groups and the optional div around a group of terms and definitions.
+/// An explicit role on an intermediate element applies to that element,
+/// not to its descendants' implicit roles.
+priv fn locator_inherited_role(h: web.Host, n: base.NodeId) -> str {
+    let d: view dom.Document = h.doc
+    let at = n
+    while at.is_some() {
+        let up = d.at(at).parent
+        if up.is_none() || !(d.at(up).kind is .Element) { break }
+        let parent: view str = d.atoms.text(d.at(up).name)
+        let inherits = match d.atoms.text(d.at(at).name) {
+            "li" => parent is "ol" | "ul"
+            "dt" | "dd" => parent is "dl" | "div"
+            "div" => parent == "dl"
+            "td" | "th" => parent == "tr"
+            "tr" => parent is "table" | "thead" | "tbody" | "tfoot"
+            "thead" | "tbody" | "tfoot" => parent == "table"
+            _ => false
+        }
+        if !inherits { break }
+        let role = locator_given(h, up)
+        if role is "none" | "presentation" && locator_presentational(h, up) { return role }
+        at = up
+    }
+    ""
+}
+
+priv fn locator_landmark(h: web.Host, n: base.NodeId) -> bool {
+    let at = ax_up(h, n)
+    while at.is_some() && h.doc.at(at).kind is .Element {
+        let given = locator_given(h, at)
+        if given is "article" | "complementary" | "main" | "navigation" | "region" { return false }
+        if given == "" && h.doc.atoms.text(h.doc.at(at).name) is "article" | "aside" | "main" | "nav" | "section" { return false }
+        at = ax_up(h, at)
+    }
+    true
+}
+
+priv fn locator_input_role(d: dom.Document, n: base.NodeId) -> str {
+    let kind = lower_ascii(attr_text(d, n, "type"))
+    match kind {
+        "hidden" => "", "checkbox" => "checkbox", "radio" => "radio", "range" => "slider", "number" => "spinbutton"
+        "button" | "submit" | "image" | "file" | "reset" => "button"
+        "password" | "time" | "date" | "datetime-local" | "month" | "week" | "color" => "textbox"
+        _ => if d.has_attr(n, base.atom.LIST) && web.HTMLInputElement_list(d, n).is_some() { "combobox" } else if kind == "search" { "searchbox" } else { "textbox" }
+    }
+}
+
+priv fn locator_ancestor(d: dom.Document, n: base.NodeId, tag: base.Atom) -> base.NodeId {
+    let at = d.at(n).parent
+    while at.is_some() && !d.is_element(at, tag) { at = d.at(at).parent }
+    at
+}
+
+priv fn locator_table_header(d: dom.Document, n: base.NodeId) -> str {
+    let scope = attr_text(d, n, "scope")
+    if scope is "row" | "rowgroup" { return "rowheader" }
+    if scope is "col" | "colgroup" { return "columnheader" }
+    let prev = web.NonDocumentTypeChildNode_previous_element_sibling(d, n)
+    let next = web.NonDocumentTypeChildNode_next_element_sibling(d, n)
+    let row = d.at(n).parent
+    if prev.is_none() && next.is_none() && row.is_some() && d.is_element(row, base.atom.TR) {
+        let table = locator_ancestor(d, row, base.atom.TABLE)
+        if table.is_some() && web.table_rows(d, table, 2).len() <= 1 { return "" }
+    }
+    for cell in [prev, next] {
+        if cell.is_some() && d.is_element(cell, base.atom.TD) && (ax_has_element(d, cell) || d.text_content(cell).trim() != "") { return "rowheader" }
+    }
+    "columnheader"
+}
+
+priv fn locator_role(h: web.Host, labels: AxLabels, n: base.NodeId) -> str {
+    let d: view dom.Document = h.doc
+    let given = locator_given(h, n)
+    if given != "" && (!(given is "none" | "presentation") || locator_presentational(h, n)) { return given }
+    let tag: view str = d.atoms.text(d.at(n).name)
+    if tag is "li" | "dt" | "dd" | "td" | "th" | "tr" | "thead" | "tbody" | "tfoot" {
+        let inherited = locator_inherited_role(h, n)
+        if inherited != "" { return inherited }
+    }
+    match tag {
+        "button" => "button", "input" => locator_input_role(d, n), "textarea" => "textbox"
+        "a" | "area" => if d.has_attr(n, base.atom.HREF) { "link" } else { "" }
+        "img" => if attr_of(d, n, "alt") == .Some("") && attr_text(d, n, "title") == "" && locator_presentational(h, n) { "presentation" } else { "img" }
+        "svg" => "img", "html" => "document", "math" => "math", "datalist" => "listbox"
+        "header" | "footer" => if !locator_landmark(h, n) { "" } else if tag == "header" { "banner" } else { "contentinfo" }
+        "aside" => "complementary"
+        "form" | "section" => if !d.has_attr(n, base.atom.ARIA_LABEL) && !d.has_attr(n, base.atom.ARIA_LABELLEDBY) { "" } else if tag == "form" { "form" } else { "region" }
+        "li" => "listitem", "table" => "table", "thead" | "tbody" | "tfoot" => "rowgroup", "tr" => "row"
+        "td" => {
+            let at = locator_ancestor(d, n, base.atom.TABLE)
+            if at.is_some() && locator_given(h, at) is "grid" | "treegrid" { "gridcell" } else { "cell" }
+        }
+        "th" => locator_table_header(d, n)
+        "article" | "blockquote" | "caption" | "code" | "dd" | "del" | "details" | "dfn" | "dialog" | "dt" | "em" | "fieldset" | "figure"
+        | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hr" | "ins" | "main" | "mark" | "menu" | "meter" | "nav" | "ol" | "optgroup"
+        | "option" | "output" | "p" | "progress" | "search" | "select" | "strong" | "sub" | "sup" | "time" | "ul" => ax_native(h, labels, n)
+        _ => ""
+    }
+}
+
+/// Visibility can be restored by a descendant. ARIA-hidden and display:none
+/// apply to a subtree. A known, visible parent can end the ancestry walk for
+/// ordinary children. Owned nodes and slots can have different ancestors.
+priv fn locator_box_hidden(h: web.Host, n: base.NodeId, parent: base.NodeId) -> bool {
+    let d: view dom.Document = h.doc
+    // Options stay accessible in a collapsed select. Group rows are drawn
+    // inside a list box even when they have no layout box of their own.
+    if d.is_element(n, base.atom.OPTGROUP) && !ax_boxed(h, n) {
+        let list = locator_ancestor(d, n, base.atom.SELECT)
+        if list.is_none() || !ax_boxed(h, list) || ax_native(h, AxLabels {}, list) != "listbox" { return true }
+    }
+    let option = d.is_element(n, base.atom.OPTION) && locator_ancestor(d, n, base.atom.SELECT).is_some()
+    let box = !option && !d.is_element(n, base.atom.SLOT)
+    let at = n
+    let child = base.NO_NODE
+    while at.is_some() && d.at(at).kind is .Element {
+        let style = css.style_id(h.view.styles, at, .None)
+        if style == css.NO_STYLE { return true }
+        let s: view css.ComputedStyle = h.view.styles.pool[style]
+        if s.display is .None { return true }
+        if d.attr(at, base.atom.ARIA_HIDDEN) is .Some(v) && std.text.eq_ignore_ascii_case(v, "true") { return true }
+        if at == n {
+            if box && !ax_visible(h, n) { return true }
+        } else {
+            if box && s.content_visibility_hidden { return true }
+            if box && d.is_element(at, base.atom.DETAILS) && !d.has_attr(at, base.atom.OPEN) && ax_part(d, at, "summary") != child { return true }
+            if d.at(at).shadow.is_some() && d.at(child).parent == at { return true }
+            if at == parent && !(s.display is .Contents) && !d.is_element(at, base.atom.OPTION) && !d.is_element(at, base.atom.SLOT) { break }
+        }
+        child = at
+        at = ax_up(h, at)
+    }
+    false
+}
+
+priv fn locator_uses_contents(h: web.Host, n: base.NodeId) -> bool {
+    let style = css.style_id(h.view.styles, n, .None)
+    style != css.NO_STYLE && h.view.styles.pool[style].display is .Contents && !h.doc.is_element(n, base.atom.SLOT)
+}
+
+/// An element with display:contents is represented by its children. Evaluate
+/// nested contents boxes from the inside out without recursing on DOM depth.
+priv fn locator_child_hidden(h: web.Host, n: base.NodeId, parent: base.NodeId, mut cache: Map<u32, bool>) -> bool {
+    if !locator_uses_contents(h, n) { return locator_box_hidden(h, n, parent) }
+    if cache.lookup(n.ix) is .Some(hidden) { return hidden }
+    let pending: Vec<(base.NodeId, bool)> = [(n, false)]
+    loop {
+        let visit = pending.pop() ?? break
+        let at = visit.0
+        if !visit.1 {
+            pending.push((at, true))
+            for child in web.flat_children(h, at) {
+                if h.doc.at(child).kind is .Element && locator_uses_contents(h, child) { pending.push((child, false)) }
+            }
+            continue
+        }
+        let hidden = true
+        for child in web.flat_children(h, at) {
+            if h.doc.at(child).kind is .Text && ax_boxed(h, child) && h.doc.at(child).text.trim_view() != "" { hidden = false; break }
+            if !(h.doc.at(child).kind is .Element) { continue }
+            if !(cache.lookup(child.ix) ?? locator_box_hidden(h, child, base.NO_NODE)) { hidden = false; break }
+        }
+        if at == n { return hidden }
+        cache.insert(at.ix, hidden)
+    }
+    true
+}
+
+priv fn locator_hidden(h: web.Host, n: base.NodeId) -> bool {
+    let cache: Map<u32, bool> = Map.new()
+    locator_child_hidden(h, n, base.NO_NODE, mut cache)
+}
+
+priv fn locator_valid_filter(role: str, key: str) -> bool {
+    match key {
+        "checked" => role is "checkbox" | "menuitemcheckbox" | "menuitemradio" | "option" | "radio" | "switch" | "treeitem"
+        "pressed" => role == "button"
+        "selected" => role is "columnheader" | "gridcell" | "option" | "row" | "rowheader" | "tab" | "treeitem"
+        "expanded" => role is "application" | "button" | "checkbox" | "columnheader" | "combobox" | "gridcell" | "link" | "listbox" | "menuitem"
+            | "menuitemcheckbox" | "menuitemradio" | "row" | "rowheader" | "switch" | "tab" | "treeitem"
+        "level" => role is "heading" | "listitem" | "row" | "treeitem"
+        "disabled" => true
+        _ => false
+    }
+}
+
+priv fn locator_disabled(h: web.Host, n: base.NodeId) -> bool {
+    let d: view dom.Document = h.doc
+    let tag: view str = d.atoms.text(d.at(n).name)
+    // A disabled fieldset affects its controls. The fieldset itself is a group.
+    if tag is "button" | "input" | "select" | "textarea" | "option" | "optgroup" && web.control_disabled(d, n) { return true }
+    if tag == "option" && web.option_disabled(d, n) { return true }
+    if d.atoms.find("aria-disabled").is_none() { return false }
+    let role = locator_role(h, AxLabels {}, n)
+    if !(role is "application" | "button" | "checkbox" | "columnheader" | "combobox" | "grid" | "gridcell" | "group" | "link" | "listbox" | "menu" | "menubar"
+        | "menuitem" | "menuitemcheckbox" | "menuitemradio" | "option" | "radio" | "radiogroup" | "row" | "rowheader" | "scrollbar" | "searchbox"
+        | "separator" | "slider" | "spinbutton" | "switch" | "tab" | "tablist" | "textbox" | "toolbar" | "tree" | "treegrid" | "treeitem") { return false }
+    let at = n
+    while at.is_some() && d.at(at).kind is .Element {
+        let value = lower_ascii(attr_text(h.doc, at, "aria-disabled"))
+        if value is "true" | "false" { return value == "true" }
+        at = ax_up(h, at)
+    }
+    false
+}
+
+priv fn locator_editable_supported(h: web.Host, n: base.NodeId) -> bool {
+    if h.doc.atoms.text(h.doc.at(n).name) is "input" | "textarea" | "select" || web.editable_region(h.doc, n).is_some() { return true }
+    locator_role(h, AxLabels {}, n) is "checkbox" | "columnheader" | "combobox" | "grid" | "gridcell" | "listbox" | "radiogroup" | "rowheader" | "searchbox"
+        | "slider" | "spinbutton" | "switch" | "textbox" | "treegrid"
+}
+
+priv fn locator_editable(h: web.Host, n: base.NodeId) -> bool {
+    if locator_disabled(h, n) { return false }
+    if h.doc.atoms.text(h.doc.at(n).name) is "input" | "textarea" | "select" { return !h.doc.has_attr(n, base.atom.READONLY) }
+    locator_editable_supported(h, n) && !std.text.eq_ignore_ascii_case(attr_text(h.doc, n, "aria-readonly"), "true")
+}
+
+priv fn locator_flag(value: bool) -> str { if value { "true" } else { "false" } }
+
+/// The live HTML properties win over ARIA attributes. Mixed and absent
+/// (notably expanded) are not aliases of false.
+priv fn locator_state(rt: js.Runtime, n: base.NodeId, key: str) -> str {
+    let h: view web.Host = rt.host
+    let d: view dom.Document = h.doc
+    match key {
+        "disabled" => locator_flag(locator_disabled(h, n))
+        "checked" | "pressed" => {
+            if key == "checked" && d.is_element(n, base.atom.INPUT) {
+                if web.HTMLInputElement_indeterminate(rt, n) { return "mixed" }
+                if lower_ascii(attr_text(d, n, "type")) is "checkbox" | "radio" { return locator_flag(web.HTMLInputElement_checked(d, n)) }
+            }
+            let value = lower_ascii(attr_text(h.doc, n, "aria-$key"))
+            if value == "mixed" { "mixed" } else { locator_flag(value == "true") }
+        }
+        "selected" => if d.is_element(n, base.atom.OPTION) { locator_flag(web.HTMLOptionElement_selected(d, n)) } else { locator_flag(std.text.eq_ignore_ascii_case(attr_text(h.doc, n, "aria-selected"), "true")) }
+        "expanded" => {
+            if d.is_element(n, base.atom.DETAILS) { return locator_flag(d.has_attr(n, base.atom.OPEN)) }
+            let value = attr_of(h.doc, n, "aria-expanded") ?? return ""
+            locator_flag(std.text.eq_ignore_ascii_case(value, "true"))
+        }
+        "level" => {
+            let tag: view str = d.atoms.text(d.at(n).name)
+            match tag { "h1" => return "1", "h2" => return "2", "h3" => return "3", "h4" => return "4", "h5" => return "5", "h6" => return "6", _ => {} }
+            let value = ax_number(attr_text(h.doc, n, "aria-level")) ?? 0.0
+            if value > 0.0 && std.f64.floor(value) == value { num(value) } else { "0" }
+        }
+        _ => ""
+    }
+}
+
+/// Only some roles take an accessible name from their own text. More roles
+/// contribute their contents when nested in a button, link or other control.
+priv fn locator_names_from_text(role: str, inside: bool) -> bool {
+    match role {
+        "button" | "cell" | "checkbox" | "columnheader" | "gridcell" | "heading" | "link" | "menuitem" | "menuitemcheckbox" | "menuitemradio"
+        | "option" | "radio" | "row" | "rowheader" | "switch" | "tab" | "tooltip" | "treeitem" => true
+        "" | "caption" | "code" | "contentinfo" | "definition" | "deletion" | "emphasis" | "insertion" | "list" | "listitem" | "mark" | "none" | "paragraph"
+        | "presentation" | "region" | "rowgroup" | "strong" | "subscript" | "superscript" | "table" | "term" | "time" => inside
+        _ => false
+    }
+}
+
+@derive(Copy)
+priv enum LocatorReference { None, Native, Aria }
+
+@derive(Copy)
+priv struct LocatorName {
+    root: base.NodeId
+    skip: base.NodeId = base.NO_NODE
+    refer: LocatorReference = .None
+    description: bool = false
+    inside: bool = false
+    all: bool = false
+    depth: u32 = 0
+}
+
+/// A hidden element referenced directly still gives a name, including its
+/// hidden descendants. Native labels and captions may use aria-labelledby.
+/// A node reached through aria-labelledby cannot follow it a second time.
+priv fn locator_join_names(h: web.Host, labels: AxLabels, nodes: Vec<base.NodeId>, ask: LocatorName, mut seen: Set<u32>, via: LocatorReference = .Native) -> str fails { LocatorError } {
+    let parts: Vec<str> = []
+    for node in nodes {
+        let ref = LocatorName { root: ask.root, skip: ask.skip, refer: via, all: ask.all || locator_hidden(h, node), depth: ask.depth + 1 }
+        let text = locator_say(h, labels, node, locator_role(h, labels, node), ref, mut seen)?
+        if text != "" { parts.push(move text) }
+    }
+    std.text.join(parts, " ")
+}
+
+priv fn locator_apart(h: web.Host, n: base.NodeId, which: css.Pseudo) -> bool {
+    let style = css.style_id(h.view.styles, n, which)
+    style != css.NO_STYLE && !(h.view.styles.pool[style].display is .Inline) || which is .None && h.doc.is_element(n, base.atom.BR)
+}
+
+priv fn locator_generated(h: web.Host, n: base.NodeId, which: css.Pseudo, mut out: std.text.Builder) {
+    if css.style_id(h.view.styles, n, which) == css.NO_STYLE { return }
+    let generated = web.generated_text(h, n, which)
+    if generated.text == "" { return }
+    let apart = locator_apart(h, n, which)
+    if apart { out.push_byte(' ') }
+    out.push_str(generated.text)
+    if apart { out.push_byte(' ') }
+}
+
+@derive(Copy)
+priv struct LocatorNameVisit {
+    node: base.NodeId
+    parent: base.NodeId = base.NO_NODE
+    exit: bool = false
+    apart: bool = false
+    title: bool = false
+    start: u64 = 0
+}
+
+/// Append ordinary DOM contents to one string. An exit visit closes the
+/// block boundary, emits ::after and applies a title only to empty content.
+/// Only references to separately named elements need another name calculation.
+priv fn locator_contents(h: web.Host, labels: AxLabels, n: base.NodeId, ask: LocatorName, mut seen: Set<u32>) -> str fails { LocatorError } {
+    let d: view dom.Document = h.doc
+    let out = std.text.Builder.new()
+    let pending: Vec<LocatorNameVisit> = [LocatorNameVisit { node: n }]
+    let cache: Map<u32, bool> = Map.new()
+    let inner = ask
+    inner.inside = true
+    loop {
+        let step = pending.pop() ?? break
+        let child = step.node
+        if step.exit {
+            locator_generated(h, child, .After, mut out)
+            if step.title && out.len() == step.start { out.push_str(web.attr_or_empty(d, child, base.atom.TITLE)) }
+            if step.apart { out.push_byte(' ') }
+            continue
+        }
+        let apart = false
+        let title = false
+        if step.parent.is_some() {
+            if d.at(child).kind is .Text { out.push_str(d.at(child).text); continue }
+            if !(d.at(child).kind is .Element) || child == ask.skip { continue }
+            if d.atoms.text(d.at(child).name) is "script" | "style" | "template" | "noscript" { continue }
+            apart = locator_apart(h, child, .None)
+            if apart { out.push_byte(' ') }
+            if !ask.all && locator_child_hidden(h, child, step.parent, mut cache) {
+                if apart { out.push_byte(' ') }
+                continue
+            }
+            let role = locator_role(h, labels, child)
+            if locator_name_source(h, labels, child, role, inner, mut seen)? is .Some(text) {
+                out.push_str(text)
+                if apart { out.push_byte(' ') }
+                continue
+            }
+            title = !(role is "none" | "presentation") && d.has_attr(child, base.atom.TITLE)
+        }
+        pending.push(LocatorNameVisit { node: child, exit: true, apart, title, start: out.len() })
+        locator_generated(h, child, .Before, mut out)
+        let shadow = d.at(child).shadow
+        let kids: Vec<base.NodeId> = []
+        if shadow.is_none() || d.at(shadow).flags & dom.F_SHADOW_CLOSED == 0 { kids = web.flat_children(h, child) }
+        for owned in ax_refs(h, child, "aria-owns") { kids.push(owned) }
+        for i in 0..kids.len() { pending.push(LocatorNameVisit { node: kids[kids.len() - 1 - i], parent: child }) }
+    }
+    std.text.Builder.finish(move out)
+}
+
+/// HTML naming rules use the control's value for submit buttons, labels
+/// for other form controls, and a legend/caption for their containers.
+priv fn locator_native_name(h: web.Host, labels: AxLabels, n: base.NodeId, ask: LocatorName, labelled: bool, mut seen: Set<u32>) -> Option<str> fails { LocatorError } {
+    let d: view dom.Document = h.doc
+    let tag: view str = d.atoms.text(d.at(n).name)
+    let kind = if tag == "input" { lower_ascii(attr_text(d, n, "type")) } else { "" }
+    if tag == "input" && kind is "button" | "submit" | "reset" {
+        let value = labels.values.lookup(n.ix) ?? attr_text(d, n, "value")
+        if value.trim() != "" { return .Some(value) }
+        return .Some(if kind == "submit" { "Submit" } else if kind == "reset" { "Reset" } else { attr_text(d, n, "title") })
+    }
+    if !labelled && labels.of.get_view(n.ix) is .Some(list) {
+        let label = ask
+        label.skip = n
+        if list.len() == 1 { return .Some(locator_join_names(h, labels, list, label, mut seen)?) }
+        // Allocation order can differ from DOM order after script mutations.
+        let ordered: Vec<base.NodeId> = []
+        for i in 0..list.len() { ordered.push(list[i]) }
+        ordered.sort_by { a, b => if a == b { .Equal } else if d.precedes(a, b) { .Less } else { .Greater } }
+        return .Some(locator_join_names(h, labels, ordered, label, mut seen)?)
+    }
+    if in_svg(d, n) {
+        let title = ax_part(d, n, "title")
+        if title.is_some() { return .Some(d.text_content(title)) }
+        if tag == "a" {
+            let text = xlink_text(d, n, "title")
+            if text != "" { return .Some(text) }
+        }
+        return .None
+    }
+    match tag {
+        "input" | "textarea" => {
+            if kind == "file" { return .Some("Choose File") }
+            if kind == "image" {
+                let alt = attr_text(d, n, "alt")
+                if alt.trim() != "" { return .Some(alt) }
+                let title = attr_text(d, n, "title")
+                return .Some(if title.trim() != "" { title } else { "Submit" })
+            }
+            let title = attr_text(d, n, "title")
+            if title.trim() != "" { return .Some(title) }
+            if !labelled && !(kind is "hidden" | "checkbox" | "radio" | "range" | "color" | "time" | "date" | "datetime-local" | "month" | "week") {
+                return .Some(attr_text(d, n, "placeholder"))
+            }
+        }
+        "img" | "area" => {
+            let alt = attr_text(d, n, "alt")
+            if alt.trim() != "" { return .Some(alt) }
+        }
+        "option" | "optgroup" => {
+            let label = attr_text(d, n, "label")
+            if label.trim() != "" { return .Some(label) }
+        }
+        "fieldset" | "figure" | "table" => {
+            if labelled && tag != "table" { return .None }
+            let part = ax_part(d, n, if tag == "fieldset" { "legend" } else if tag == "figure" { "figcaption" } else { "caption" })
+            if part.is_some() { return .Some(locator_join_names(h, labels, [part], ask, mut seen)?) }
+            if tag == "table" {
+                let summary = attr_text(d, n, "summary")
+                if summary.trim() != "" { return .Some(summary) }
+            }
+        }
+        _ => {}
+    }
+    .None
+}
+
+/// Embedded selects contribute selected option names, not option values.
+/// A multiple select may have no selection yet and uses its first option.
+priv fn locator_selected_text(h: web.Host, labels: AxLabels, n: base.NodeId, role: str, ask: LocatorName, mut seen: Set<u32>) -> str fails { LocatorError } {
+    let d: view dom.Document = h.doc
+    let selected: Vec<base.NodeId> = []
+    if d.is_element(n, base.atom.SELECT) {
+        selected = web.selected_items(d, n)
+        if selected.is_empty() {
+            let first = web.HTMLSelectElement_item(d, n, 0)
+            if first.is_some() { selected.push(first) }
+        }
+    } else {
+        let list = if role == "listbox" { n } else { base.NO_NODE }
+        let k = d.at(n).first
+        while k.is_some() && list.is_none() {
+            if d.at(k).kind is .Element && locator_role(h, labels, k) == "listbox" { list = k }
+            k = d.next_in(k, n)
+        }
+        if list.is_none() { return "" }
+        k = d.at(list).first
+        while k.is_some() {
+            if d.at(k).kind is .Element && attr_text(d, k, "aria-selected") == "true" && locator_role(h, labels, k) == "option" { selected.push(k) }
+            k = d.next_in(k, list)
+        }
+    }
+    let parts: Vec<str> = []
+    let inner = ask
+    inner.inside = true
+    inner.depth += 1
+    for option in selected {
+        if !inner.all && locator_hidden(h, option) { continue }
+        parts.push(locator_say(h, labels, option, "option", inner, mut seen)?)
+    }
+    std.text.join(parts, " ")
+}
+
+/// A complete alternative, including the empty string, or None to traverse
+/// the element's contents. Keep the visited set shared across references.
+priv fn locator_name_source(h: web.Host, labels: AxLabels, n: base.NodeId, role: str, ask: LocatorName, mut seen: Set<u32>) -> Option<str> fails { LocatorError } {
+    if n == ask.skip || seen.contains(n.ix) { return .Some("") }
+    let d: view dom.Document = h.doc
+    let labelled = false
+    if d.has_attr(n, base.atom.ARIA_LABELLEDBY) {
+        let refs = ax_refs(h, n, "aria-labelledby")
+        labelled = !refs.is_empty()
+        if labelled && !(ask.refer is .Aria) {
+            let name = locator_join_names(h, labels, refs, ask, mut seen, .Aria)?
+            if name.trim() != "" { return .Some(name) }
+        }
+    }
+    let _ = seen.insert(n.ix)
+    if !ask.description && n != ask.root && (ask.inside || !(ask.refer is .None)) {
+        if role is "textbox" | "searchbox" {
+            if d.is_element(n, base.atom.INPUT) { return .Some(labels.values.lookup(n.ix) ?? attr_text(d, n, "value")) }
+            if d.is_element(n, base.atom.TEXTAREA) { return .Some(labels.values.lookup(n.ix) ?? d.text_content(n)) }
+            return .Some(d.text_content(n))
+        }
+        if role is "slider" | "spinbutton" | "progressbar" | "meter" | "scrollbar" {
+            return .Some(attr_of(d, n, "aria-valuetext") ?? attr_of(d, n, "aria-valuenow") ?? attr_text(d, n, "value"))
+        }
+        if role is "combobox" | "listbox" {
+            if d.is_element(n, base.atom.INPUT) { return .Some(labels.values.lookup(n.ix) ?? attr_text(d, n, "value")) }
+            return .Some(locator_selected_text(h, labels, n, role, ask, mut seen)?)
+        }
+    }
+    if d.attr(n, base.atom.ARIA_LABEL) is .Some(own) && own.trim_view() != "" { return .Some(base.own(own)) }
+    if !(role is "none" | "presentation") {
+        if locator_native_name(h, labels, n, ask, labelled, mut seen)? is .Some(text) { return .Some(text) }
+    }
+    if !(ask.refer is .None) || ask.description || locator_names_from_text(role, ask.inside) || d.is_element(n, base.atom.SUMMARY) { return .None }
+    .Some(if role is "none" | "presentation" { "" } else { attr_text(d, n, "title") })
+}
+
+priv fn locator_say(h: web.Host, labels: AxLabels, n: base.NodeId, role: str, ask: LocatorName, mut seen: Set<u32>) -> str fails { LocatorError } {
+    if n == ask.skip || seen.contains(n.ix) { return "" }
+    // DOM nesting is iterative. Bound only calls through labels, captions and
+    // selected controls. Exceeding that limit must never create a false match.
+    if ask.depth > 64 { fail locator_invalid("Locator exceeded its work limit") }
+    if locator_name_source(h, labels, n, role, ask, mut seen)? is .Some(text) { return text }
+    let text = locator_contents(h, labels, n, ask, mut seen)?
+    if text.trim() != "" || ask.inside && text != "" { return text }
+    if role is "none" | "presentation" { "" } else { attr_text(h.doc, n, "title") }
+}
+
+/// The common case needs only a borrowed string. Do not copy every button
+/// label, or allocate a visited set, when a single DOM string is enough.
+priv fn locator_simple_name(h: web.Host, labels: AxLabels, n: base.NodeId, role: str) -> Option<view str> from { h } {
+    if nameless(role) || role == "presentation" { return .Some("") }
+    let d: view dom.Document = h.doc
+    if d.has_attr(n, base.atom.ARIA_LABELLEDBY) { return .None }
+    if d.attr(n, base.atom.ARIA_LABEL) is .Some(own) && own.trim_view() != "" { return .Some(own) }
+    if !(d.atoms.text(d.at(n).name) is "button" | "a" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "span" | "div" | "li" | "td" | "th")
+        || !locator_names_from_text(role, false) || labels.of.contains(n.ix) || d.at(n).shadow.is_some() { return .None }
+    let child = d.at(n).first
+    if child.is_none() || !(d.at(child).kind is .Text) || d.at(child).next.is_some() || d.at(child).text.trim_view() == "" { return .None }
+    if d.atoms.find("aria-owns") is .Some(a) && d.has_attr(n, a) { return .None }
+    if css.style_id(h.view.styles, n, .Before) != css.NO_STYLE || css.style_id(h.view.styles, n, .After) != css.NO_STYLE { return .None }
+    .Some(h.doc.nodes[child.ix].text)
+}
+
+priv fn locator_full_name(h: web.Host, labels: AxLabels, n: base.NodeId, role: str, include_hidden: bool, preserve_nbsp: bool) -> str fails { LocatorError } {
+    let seen: Set<u32> = Set.new()
+    locator_normalize(locator_say(h, labels, n, role, LocatorName { root: n, all: include_hidden }, mut seen)?, preserve_nbsp)
+}
+
+priv fn locator_name(h: web.Host, labels: AxLabels, n: base.NodeId, include_hidden: bool = false) -> str fails { LocatorError } {
+    if !include_hidden && locator_hidden(h, n) { return "" }
+    let role = locator_role(h, labels, n)
+    if locator_simple_name(h, labels, n, role) is .Some(text) { return locator_normalize(text, true) }
+    locator_full_name(h, labels, n, role, include_hidden, true)?
+}
+
+/// A role query has already determined both the role and visibility.
+priv fn locator_name_matches(h: web.Host, labels: AxLabels, n: base.NodeId, role: str, include_hidden: bool, pat: LocatorPattern, mut scratch: LocatorRegexScratch) -> bool fails { LocatorError } {
+    if locator_simple_name(h, labels, n, role) is .Some(text) {
+        if locator_plain(text) { return locator_matches(pat, text, mut scratch)? }
+        return locator_matches(pat, locator_collapse(text, false), mut scratch)?
+    }
+    locator_matches(pat, locator_full_name(h, labels, n, role, include_hidden, false)?, mut scratch)?
+}
+
+/// Descriptions start an independent name calculation per target. In
+/// particular, the target can have its own aria-labelledby, and a referenced
+/// form control contributes its name rather than its live editable value.
+priv fn locator_described_by(h: web.Host, labels: AxLabels, n: base.NodeId, key: str, include_hidden: bool, preserve_nbsp: bool) -> str fails { LocatorError } {
+    let parts: Vec<str> = []
+    for target in ax_refs(h, n, key) {
+        let seen: Set<u32> = Set.new()
+        let ask = LocatorName { root: target, description: true, all: include_hidden || locator_hidden(h, target) }
+        parts.push(locator_say(h, labels, target, locator_role(h, labels, target), ask, mut seen)?)
+    }
+    locator_normalize(std.text.join(parts, " "), preserve_nbsp)
+}
+
+priv fn locator_description(h: web.Host, labels: AxLabels, n: base.NodeId, include_hidden: bool = false, preserve_nbsp: bool = false) -> str fails { LocatorError } {
+    if attr_of(h.doc, n, "aria-describedby") is .Some(ids) {
+        if ids.is_empty() { return "" }
+        return locator_described_by(h, labels, n, "aria-describedby", include_hidden, preserve_nbsp)?
+    }
+    if attr_of(h.doc, n, "aria-description") is .Some(text) { return locator_normalize(text, preserve_nbsp) }
+    locator_normalize(attr_text(h.doc, n, "title"), preserve_nbsp)
+}
+
+priv fn locator_error_message(rt: js.Runtime, labels: AxLabels, n: base.NodeId) -> str fails { LocatorError } {
+    let invalid = lower_ascii(attr_text(rt.host.doc, n, "aria-invalid"))
+    if invalid is "false" | "" && web.control_passes(rt, n) { return "" }
+    if attr_text(rt.host.doc, n, "aria-errormessage") == "" { return "" }
+    locator_described_by(rt.host, labels, n, "aria-errormessage", false, true)?
+}

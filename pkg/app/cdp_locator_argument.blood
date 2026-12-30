@@ -1,0 +1,84 @@
+/// Resolve inside the same call and realm as the receiving function.
+/// Unsupported queries are distinguishable from a successful empty array.
+namespace app
+
+priv fn locator_argument_value(mut rt: js.Runtime, v: std.json.Value) -> js.Value fails { LocatorError } {
+    locator_keys(v, ["steps", "withState", "queryAll", "operation", "arg"])?
+    let dispatcher = if v.get_view("queryAll").is_some() { locator_string(v, "queryAll")? } else { "" }
+    if v.get_view("operation").is_some() {
+        if v.get_view("withState").is_some() { fail locator_invalid("Unexpected withState on locator read") }
+        let reply = locator_read_value(mut rt, v, dispatcher)?
+        let value = std.json.Value.parse(reply) ?? fail locator_invalid("Cannot decode locator result")
+        return from_json(mut rt, value)
+    }
+    if v.get_view("arg").is_some() { fail locator_invalid("Unexpected locator argument") }
+    let with_state = locator_bool(v, "withState")?
+    let .Some(steps) = v.get_view("steps") else { fail locator_invalid("Missing locator steps") }
+    let result = locator_query(mut rt, steps, false, dispatcher)?
+    let array = rt.new_array([])
+    for n in result.nodes {
+        let item = web.wrap_node(mut rt, n)
+        rt.array_push(array, item)
+    }
+    if !with_state { return array }
+    locator_argument_states(mut rt, result, array)
+}
+
+priv fn locator_disabled_options(mut rt: js.Runtime, control: base.NodeId) -> js.Value {
+    let options = web.select_items(rt.host.doc, control)
+    let disabled = rt.new_array([])
+    for i in 0..options.len() {
+        if locator_disabled(rt.host, options[i]) { rt.array_push(disabled, js.Value.num(i.to_f64())) }
+    }
+    disabled
+}
+
+/// Use the same control and visibility checks as direct property reads.
+/// A state describes this call only. It must not be used after a wait.
+priv fn locator_argument_states(mut rt: js.Runtime, result: LocatorResult, elements: js.Value) -> js.Value {
+    let states = rt.new_array([])
+    let controls = rt.new_array([])
+    let visible = rt.key("visible")
+    let enabled = rt.key("enabled")
+    let editable = rt.key("editable")
+    let checked = rt.key("checked")
+    let disabled_options = rt.key("disabledOptions")
+    if !result.nodes.is_empty() { rt.host.ensure_layout() }
+    for n in result.nodes {
+        let control = locator_control(rt.host, n)
+        let item = web.wrap_node(mut rt, control)
+        rt.array_push(controls, item)
+        let state = rt.new_object()
+        let shown = locator_visible(mut rt, n)
+        let active = !locator_disabled(rt.host, control)
+        let write = locator_editable(rt.host, control)
+        let value = locator_checked(rt, result.labels, control)
+        rt.define(state, visible, js.Value.bool(shown))
+        rt.define(state, enabled, js.Value.bool(active))
+        rt.define(state, editable, js.Value.bool(write))
+        rt.define(state, checked, if value is .Some(x) { js.Value.bool(x) } else { js.NULL })
+        if rt.host.doc.is_element(control, base.atom.SELECT) {
+            let indices = locator_disabled_options(mut rt, control)
+            rt.define(state, disabled_options, indices)
+        }
+        rt.array_push(states, state)
+    }
+    let out = rt.new_object()
+    let element_key = rt.key("elements")
+    let control_key = rt.key("controls")
+    let state_key = rt.key("states")
+    rt.define(out, element_key, elements)
+    rt.define(out, control_key, controls)
+    rt.define(out, state_key, states)
+    out
+}
+
+priv fn locator_argument(mut rt: js.Runtime, v: std.json.Value) -> js.Value fails { js.Throw } {
+    match try locator_argument_value(mut rt, v) {
+        .Err(e) => {
+            if e.thrown is .Some(v) { fail js.Throw { v } }
+            if e.unsupported { js.UNDEFINED } else { fail rt.type_error(e.message) }
+        }
+        .Ok(value) => value
+    }
+}

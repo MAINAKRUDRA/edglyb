@@ -1,0 +1,114 @@
+/// Split only at CSS token boundaries. Attribute strings, escaped colons,
+/// comments and nested argument lists remain the CSS parser's concern.
+/// The DOM selector cache owns the ordinary CSS part of each compound.
+namespace app
+
+priv struct LocatorCSS {
+    groups: Vec<Vec<LocatorPart>> = []
+    layout: bool = false
+    ranked: bool = false
+}
+priv struct LocatorPart {
+    native: str = ""
+    relation: u8 = ' '
+    scope: bool = false
+    checks: Vec<LocatorCheck> = []
+}
+priv struct LocatorCheck {
+    name: str
+    pattern: LocatorPattern
+    nested: LocatorCSS
+    nth: u64 = 0
+    slot: u64 = 0
+    distance: f64 = std.f64.INFINITY
+}
+
+priv fn locator_combinator(t: css.Tok) -> bool { t.kind is .Delim && t.ch is '>' | '+' | '~' }
+
+priv fn locator_css_check(mut rt: js.Runtime, name: str, args: str, depth: u32, mut slots: u64) -> LocatorCheck fails { LocatorError } {
+    let check = LocatorCheck { name: base.own(name), pattern: LocatorPattern {}, nested: LocatorCSS {} }
+    match name {
+        "text" | "has-text" | "text-is" | "text-matches" => check.pattern = locator_text_pseudo(name, args)?
+        "is" | "where" | "not" | "has" | "light" => {
+            if name == "light" { check.slot = slots; slots += 1 }
+            check.nested = locator_css(mut rt, args, mut slots, depth + 1)?
+        }
+        "near" | "above" | "below" | "left-of" | "right-of" => {
+            let pair = locator_distance_args(args)?
+            check.slot = slots
+            slots += 1
+            check.distance = pair.1
+            check.nested = locator_css(mut rt, pair.0, mut slots, depth + 1)?
+        }
+        "nth-match" => {
+            let comma = args.rfind(",") ?? fail locator_invalid("Expected a selector and index in :nth-match")
+            check.nth = std.num.parse_u64(args[comma + 1..].trim()) ?? fail locator_invalid("Invalid :nth-match index")
+            if check.nth == 0 { fail locator_invalid("The :nth-match index starts at one") }
+            check.slot = slots
+            slots += 1
+            check.nested = locator_css(mut rt, args[..comma], mut slots, depth + 1)?
+        }
+        "visible" => {}
+        _ => fail locator_unsupported()
+    }
+    check
+}
+
+priv fn locator_css(mut rt: js.Runtime, value: str, mut slots: u64, depth: u32 = 0) -> LocatorCSS fails { LocatorError } {
+    if depth > 12 || value.len() > 65_536 { fail locator_invalid("CSS selector is too complex") }
+    let src = css.tokenize(value)
+    let end = (src.toks.len() - 1).to_u32()
+    let i: u32 = 0
+    let css_plan = LocatorCSS {}
+    let group: Vec<LocatorPart> = []
+    loop {
+        while i < end && src.toks[i].kind is .Ws { i += 1 }
+        if i >= end || src.toks[i].kind is .Comma { fail locator_invalid("Expected a CSS selector") }
+        let part = LocatorPart {}
+        if locator_combinator(src.toks[i]) {
+            if group.is_empty() { group.push(LocatorPart { scope: true, native: "*" }) }
+            part.relation = src.toks[i].ch
+            i += 1
+            while i < end && src.toks[i].kind is .Ws { i += 1 }
+        }
+        let start = i
+        let from = i
+        while i < end && !(src.toks[i].kind is .Ws | .Comma) && !locator_combinator(src.toks[i]) {
+            if src.toks[i].kind is .Colon && i + 1 < end && src.toks[i + 1].kind is .Ident | .Func {
+                let name = lower_ascii(css.tok_text(src, i + 1))
+                if locator_geometry(name) || name is "visible" | "scope" | "has-text" | "text" | "text-is" | "text-matches" | "not" | "has" | "is" | "where" | "nth-match" | "light" {
+                    let func = src.toks[i + 1].kind is .Func
+                    if func == (name is "visible" | "scope") { fail locator_invalid("Invalid :$name") }
+                    let to = css.skip_one(src, i + 1, end)
+                    if func && !(src.toks[to - 1].kind is .RPar) { fail locator_invalid("Unclosed :$name") }
+                    let args = if func { css.span_text(src, i + 2, to - 1) } else { "" }
+                    part.native.push(css.span_text(src, from, i))
+                    if name == "scope" { part.scope = true }
+                    else {
+                        let check = locator_css_check(mut rt, name, args, depth, mut slots)?
+                        if locator_geometry(name) || check.nested.ranked { css_plan.ranked = true }
+                        if name == "visible" || check.nested.layout || css_plan.ranked { css_plan.layout = true }
+                        part.checks.push(move check)
+                    }
+                    i = to
+                    from = i
+                    continue
+                }
+            }
+            i = css.skip_one(src, i, end)
+        }
+        if i == start { fail locator_invalid("Expected a CSS selector after combinator") }
+        part.native.push(css.span_text(src, from, i))
+        if part.native != "" { web.validate_selector(mut rt, part.native) ?? fail locator_invalid("Invalid CSS selector") }
+        group.push(move part)
+        if group.len() > 64 || css_plan.groups.len() >= 128 { fail locator_invalid("CSS selector is too complex") }
+        while i < end && src.toks[i].kind is .Ws { i += 1 }
+        if i == end { css_plan.groups.push(move group); break }
+        if src.toks[i].kind is .Comma {
+            css_plan.groups.push(move group)
+            group = []
+            i += 1
+        }
+    }
+    css_plan
+}

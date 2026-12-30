@@ -1,0 +1,84 @@
+/// Evaluate spatial predicates on the same border boxes as
+/// getBoundingClientRect. Measurements and ordering last for one query.
+namespace app
+
+priv struct LocatorBox { node: base.NodeId, rect: base.Rect }
+priv struct LocatorRank { node: base.NodeId, score: f64, order: u64 }
+
+priv fn locator_geometry(name: str) -> bool { name is "above" | "below" | "left-of" | "right-of" | "near" }
+
+/// Only a final numeric argument can be a distance. In particular a comma
+/// inside an attribute, quoted string or nested function stays in the CSS.
+priv fn locator_distance_args(args: str) -> (str, f64) fails { LocatorError } {
+    let source = css.tokenize(args)
+    let end = source.toks.len() - 1
+    while end > 0 && source.toks[end - 1].kind is .Ws { end -= 1 }
+    if end == 0 { fail locator_invalid("Expected a selector for the layout condition") }
+    if !(source.toks[end - 1].kind is .Num) { return (base.own(args), std.f64.INFINITY) }
+    let distance = source.toks[end - 1].num
+    end -= 1
+    while end > 0 && source.toks[end - 1].kind is .Ws { end -= 1 }
+    if end == 0 || !(source.toks[end - 1].kind is .Comma) { fail locator_invalid("Expected a selector before the distance") }
+    (css.span_text(source, 0, (end - 1).to_u32()), distance)
+}
+
+/// Directional matching limits the gap on one axis. Ranking also counts
+/// how much of the reference is outside the candidate on the other axis.
+priv fn locator_gap(name: str, a: base.Rect, b: base.Rect, limit: f64) -> f64 {
+    let left = b.x.to_f64() - a.right().to_f64()
+    let right = a.x.to_f64() - b.right().to_f64()
+    let above = b.y.to_f64() - a.bottom().to_f64()
+    let below = a.y.to_f64() - b.bottom().to_f64()
+    if name == "near" {
+        let distance = std.f64.max(0.0, std.f64.max(left, right)) + std.f64.max(0.0, std.f64.max(above, below))
+        let maximum = if limit == std.f64.INFINITY { 50.0 } else { limit }
+        return if distance <= maximum { distance } else { std.f64.INFINITY }
+    }
+    let gap = match name { "left-of" => left, "right-of" => right, "above" => above, _ => below }
+    if gap < 0.0 || gap > limit { return std.f64.INFINITY }
+    if name is "above" | "below" {
+        gap + std.f64.max(0.0, a.x.to_f64() - b.x.to_f64()) + std.f64.max(0.0, b.right().to_f64() - a.right().to_f64())
+    } else {
+        gap + std.f64.max(0.0, a.y.to_f64() - b.y.to_f64()) + std.f64.max(0.0, b.bottom().to_f64() - a.bottom().to_f64())
+    }
+}
+
+/// Keep the reference rectangles once per condition and scope. In a :has
+/// query the next candidate gets a different scope and must refresh them.
+priv fn locator_position(mut rt: js.Runtime, scope: LocatorScope, n: base.NodeId, check: LocatorCheck, mut work: LocatorWork) -> bool fails { LocatorError } {
+    if !locator_same_scope(work.slots[check.slot].scope, scope) {
+        let found = locator_css_query(mut rt, scope, check.nested, mut work)?
+        let boxes: Vec<LocatorBox> = []
+        for node in found {
+            boxes.push(LocatorBox { node, rect: web.bounding_rect(mut rt.host, node) })
+        }
+        work.slots[check.slot] = LocatorSlot { scope, boxes: move boxes }
+    }
+    let count = work.slots[check.slot].boxes.len()
+    if count == 0 { return false }
+    locator_visit(mut work, count)?
+    let rect = web.bounding_rect(mut rt.host, n)
+    let best = std.f64.INFINITY
+    for other in work.slots[check.slot].boxes {
+        if other.node == n { continue }
+        best = std.f64.min(best, locator_gap(check.name, rect, other.rect, check.distance))
+        if best == 0.0 { break }
+    }
+    if best == std.f64.INFINITY { return false }
+    work.scores.insert(n.ix, best)
+    true
+}
+
+priv fn locator_by_distance(move nodes: Vec<base.NodeId>, scores: Map<u32, f64>) -> Vec<base.NodeId> {
+    if nodes.len() < 2 || scores.is_empty() { return nodes }
+    let ranked: Vec<LocatorRank> = []
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        ranked.push(LocatorRank { node: n, score: scores.get_cloned(n.ix) ?? std.f64.INFINITY, order: i })
+    }
+    ranked.sort_by { a, b =>
+        if a.score < b.score { .Less } else if a.score > b.score { .Greater } else { a.order.cmp(b.order) }
+    }
+    for i in 0..ranked.len() { nodes[i] = ranked[i].node }
+    nodes
+}

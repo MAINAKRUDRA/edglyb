@@ -1,0 +1,188 @@
+/// Resolve a query on one live document. Direct reads and element arguments
+/// use the same ordered node IDs and per-query indexes.
+namespace app
+
+priv struct LocatorResult { nodes: Vec<base.NodeId>, labels: AxLabels, index: LocatorTextIndex }
+priv struct LocatorWork {
+    text: LocatorTextIndex = LocatorTextIndex {}
+    slots: Vec<LocatorSlot> = []
+    scores: Map<u32, f64> = Map.new()
+    scan: css.QueryBudget
+}
+
+/// Bound repeated traversal in nested :has / hasNot queries, even if they
+/// eventually produce an empty answer. Check the clock in batches.
+priv fn locator_visit(mut w: LocatorWork, count: u64) fails { LocatorError } {
+    w.scan.visit(count) ?? fail locator_invalid("Locator exceeded its work limit")
+}
+
+priv fn locator_query(mut rt: js.Runtime, steps: std.json.Value, info: bool, query_all: str) -> LocatorResult fails { LocatorError } {
+    let plan = LocatorPlan { query_all: base.own(query_all), labels: info, layout: info }
+    let chain = locator_chain(mut rt, mut plan, steps, 0)?
+    let deadline = std.perf.now_ns() + 5_000_000_000
+    if rt.deadline_ns != 0 && rt.deadline_ns < deadline { deadline = rt.deadline_ns }
+    let work = LocatorWork { scan: css.QueryBudget { left: 20_000_000, deadline } }
+    for i in 0..plan.slots { work.slots.push(LocatorSlot {}) }
+    if plan.layout { rt.host.ensure_layout() }
+    let labels = if plan.labels { locator_labels(rt) } else { AxLabels {} }
+    let root = rt.host.doc.root
+    let nodes = locator_run(mut rt, plan, chain, mut labels, root, mut work)?
+    let LocatorWork { text, .. } = move work
+    LocatorResult { nodes: move nodes, labels: move labels, index: move text }
+}
+
+/// Each query visits the light tree first, then open shadow roots in host
+/// order, including a root on the scope itself. XPath stays in its tree.
+priv fn locator_roots(d: dom.Document, root: base.NodeId, mut work: LocatorWork) -> Vec<base.NodeId> fails { LocatorError } {
+    if d.shadows == 0 { return [root] }
+    let stack: Vec<base.NodeId> = [root]
+    let out: Vec<base.NodeId> = []
+    loop {
+        let scope = stack.pop() ?? break
+        out.push(scope)
+        let at = stack.len()
+        let n = scope
+        while n.is_some() {
+            locator_visit(mut work, 1)?
+            if d.at(n).shadow.is_some() {
+                let shadow = web.Element_shadow_root(d, n)
+                if shadow.is_some() { stack.push(shadow) }
+            }
+            n = d.next_in(n, scope)
+        }
+        let end = stack.len()
+        for i in 0..(end - at) / 2 {
+            let swap = stack[at + i]
+            stack[at + i] = stack[end - 1 - i]
+            stack[end - 1 - i] = swap
+        }
+    }
+    out
+}
+
+/// Set unions use document order with shadow children after the host's
+/// light children. A stack avoids recursion on deep page markup.
+priv fn locator_order(d: dom.Document, nodes: [base.NodeId], mut work: LocatorWork) -> Vec<base.NodeId> fails { LocatorError } {
+    let members: Set<u32> = Set.new()
+    for n in nodes { members.insert(n.ix) }
+    let out: Vec<base.NodeId> = []
+    let stack: Vec<base.NodeId> = [d.root]
+    loop {
+        let n = stack.pop() ?? break
+        locator_visit(mut work, 1)?
+        if members.contains(n.ix) { out.push(n) }
+        let shadow = web.Element_shadow_root(d, n)
+        if shadow.is_some() { stack.push(shadow) }
+        let child = d.at(n).last
+        while child.is_some() {
+            if d.at(child).kind is .Element { stack.push(child) }
+            child = d.at(child).prev
+        }
+    }
+    out
+}
+
+priv fn locator_match(rt: js.Runtime, labels: AxLabels, n: base.NodeId, step: LocatorStep, mut work: LocatorWork) -> bool fails { LocatorError } {
+    let h: view web.Host = rt.host
+    if step.kind == "role" {
+        if !locator_may_have_role(h, n, step.value) || locator_role(h, labels, n) != step.value { return false }
+        for state in step.states { if locator_state(rt, n, state.key) != state.value { return false } }
+        if !step.hidden && locator_hidden(h, n) { return false }
+        if step.pattern is .Some(pat) && !locator_name_matches(h, labels, n, step.value, step.hidden, pat, mut work.text.regex)? { return false }
+        if step.second is .Some(pat) && !locator_matches(pat, locator_description(h, labels, n, step.hidden)?, mut work.text.regex)? { return false }
+        return true
+    }
+    let .Some(pat) = step.pattern else { fail locator_unsupported() }
+    match step.kind {
+        "label" => locator_label_match(h, labels, n, pat, mut work.text)?
+        "attr" => {
+            if step.attribute is .Some(atom) {
+                for a in h.doc.at(n).attrs {
+                    if a.name == atom && a.prefix == base.NO_ATOM { return locator_matches(pat, a.value, mut work.text.regex)? }
+                }
+                return false
+            }
+            let value = web.Element_get_attribute(h.doc, n, step.value) ?? return false
+            locator_matches(pat, value, mut work.text.regex)?
+        }
+        _ => fail locator_unsupported()
+    }
+}
+
+priv fn locator_find(mut rt: js.Runtime, labels: AxLabels, scope: base.NodeId, step: LocatorStep, mut work: LocatorWork) -> Vec<base.NodeId> fails { LocatorError } {
+    if step.kind == "css" { return locator_css_query(mut rt, LocatorScope { root: scope }, step.css, mut work)? }
+    if step.attribute is .Some(atom) && atom == base.NO_ATOM { return [] }
+    if step.kind == "text" && step.pattern is .Some(pat) { return locator_find_text(rt.host, scope, pat, mut work)? }
+    if step.xpath is .Some(xpath) {
+        let found = web.query_xpath(mut rt, xpath, scope, work.scan.deadline) ?? fail locator_invalid("Cannot evaluate XPath expression")
+        found.retain { n => rt.host.doc.at(n).kind is .Element }
+        locator_visit(mut work, found.len() + 1)?
+        return found
+    }
+    let out: Vec<base.NodeId> = []
+    for root in locator_roots(rt.host.doc, scope, mut work)? {
+        let n = rt.host.doc.at(root).first
+        while n.is_some() {
+            locator_visit(mut work, 1)?
+            if rt.host.doc.at(n).kind is .Element && locator_match(rt, labels, n, step, mut work)? { out.push(n) }
+            n = rt.host.doc.next_in(n, root)
+        }
+    }
+    out
+}
+
+priv fn locator_filter(mut rt: js.Runtime, plan: LocatorPlan, step: LocatorStep, mut labels: AxLabels, n: base.NodeId, mut work: LocatorWork) -> bool fails { LocatorError } {
+    if step.visible is .Some(yes) && locator_visible(mut rt, n) != yes { return false }
+    if step.pattern is .Some(pat) && !locator_has_text(rt.host, n, pat, mut work.text)? { return false }
+    if step.second is .Some(pat) && locator_has_text(rt.host, n, pat, mut work.text)? { return false }
+    if step.sub != NONE_IX && locator_run(mut rt, plan, step.sub, mut labels, n, mut work)?.is_empty() { return false }
+    if step.exclude != NONE_IX && !locator_run(mut rt, plan, step.exclude, mut labels, n, mut work)?.is_empty() { return false }
+    true
+}
+
+priv fn locator_run(mut rt: js.Runtime, plan: LocatorPlan, chain: u32, mut labels: AxLabels, root: base.NodeId, mut work: LocatorWork) -> Vec<base.NodeId> fails { LocatorError } {
+    let current: Vec<base.NodeId> = [root]
+    for step in plan.chains[chain] {
+        locator_visit(mut work, current.len() + 1)?
+        match step.kind {
+            "nth" => {
+                let len = current.len().to_i64()
+                let i = if step.index < 0 { len + step.index } else { step.index }
+                if i < 0 || i >= len { current = [] }
+                else { let n = current[i.to_u64()]; current = [n] }
+            }
+            "and" | "or" => {
+                let other = locator_run(mut rt, plan, step.sub, mut labels, root, mut work)?
+                if step.kind == "or" {
+                    current.append_move(move other)
+                    current = locator_order(rt.host.doc, current, mut work)?
+                } else {
+                    let members: Set<u32> = Set.new()
+                    for n in other { members.insert(n.ix) }
+                    current.retain { n => members.contains(n.ix) }
+                }
+            }
+            "filter" => {
+                let kept: Vec<base.NodeId> = []
+                for n in current { if locator_filter(mut rt, plan, step, mut labels, n, mut work)? { kept.push(n) } }
+                current = move kept
+            }
+            _ => {
+                let next: Vec<base.NodeId> = []
+                let seen: Set<u32> = Set.new()
+                for n in current {
+                    let found = if step.kind == "within" {
+                        locator_run(mut rt, plan, step.sub, mut labels, n, mut work)?
+                    } else if step.kind == "engine" {
+                        locator_custom(mut rt, plan, step, n, mut labels, mut work)?
+                    } else { locator_find(mut rt, labels, n, step, mut work)? }
+                    if current.len() == 1 { next = move found }
+                    else { for item in found { if seen.insert(item.ix) { next.push(item) } } }
+                }
+                current = move next
+            }
+        }
+        if plan.query_all != "" { current.retain { n => in_document(rt.host.doc, n) } }
+    }
+    current
+}

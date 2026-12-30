@@ -57,14 +57,15 @@ pub fn markdown(doc: dom.Document, styles: Option<view css.Styles>, o: Options) 
 
 pub fn markdown_at(doc: dom.Document, styles: Option<view css.Styles>, o: Options, root: base.NodeId) -> str {
     if root.ix.to_u64() >= doc.nodes.len() { return "" }
-    let b = base_of(doc, o.base_url)
-    markdown_with(doc, styles, o, root, mut b)
+    let shared: Option<Base> = .None
+    markdown_with(doc, styles, o, root, mut shared)
 }
 
-/// `markdown_at` with a base made before. The walk borrows `b` and gives it back.
-priv fn markdown_with(doc: dom.Document, styles: Option<view css.Styles>, o: Options, root: base.NodeId, mut b: Base) -> str {
+/// `markdown_at` with a base to share between calls for the same document and options. It is made here
+/// if there is none yet. The walk takes it and gives it back.
+priv fn markdown_with(doc: dom.Document, styles: Option<view css.Styles>, o: Options, root: base.NodeId, mut shared: Option<Base>) -> str {
     let k = Walk {
-        w: Out { out: std.bytes.Bytes.with_capacity(16_384), base: std.mem.replace(mut b, Base {}), tmp: std.bytes.Bytes.new() }
+        w: Out { out: std.bytes.Bytes.with_capacity(16_384), base: std.mem.take(mut shared) ?? base_of(doc, o.base_url), tmp: std.bytes.Bytes.new() }
         tags: tag_table(doc, styles.is_some())
         known: class_flags(doc)
         table: TableSt {}
@@ -74,14 +75,14 @@ priv fn markdown_with(doc: dom.Document, styles: Option<view css.Styles>, o: Opt
         want_links: o.links
     }
     if root != doc.root && excluded(doc, styles, root, k.tags, k.known) {
-        b = std.mem.replace(mut k.w.base, Base {})
+        shared = .Some(std.mem.replace(mut k.w.base, Base {}))
         return ""
     }
     let top = if o.main_only { main_node(doc, styles, root, k.tags, k.known) } else { root }
     k.prune = o.main_only && top != root
     if o.links { hang_links(mut k, doc, styles) }
     walk(mut k, doc, styles, top)
-    b = std.mem.replace(mut k.w.base, Base {})
+    shared = .Some(std.mem.replace(mut k.w.base, Base {}))
     let out = std.mem.take(mut k.w.out)
     if out.len() > 0 { out.push_byte('\n') }
     out.into_str_lossy()
@@ -144,7 +145,7 @@ priv fn enter(mut k: Walk, doc: dom.Document, styles: Option<view css.Styles>, m
         script_math(mut k, doc, n)
         return false
     }
-    let vis = shows(doc, styles, n, tag, k.known)
+    let vis = shows(doc, styles, n, tag, k.tags, k.known)
     if vis is .No {
         // Formulas keep their source in a hidden element beside a picture of them.
         let m = hidden_math(doc, n)
@@ -809,7 +810,7 @@ priv fn has_phrase(s: str, part: str) -> bool {
 priv fn plainly_shown(k: Walk, doc: dom.Document, styles: Option<view css.Styles>, t: base.NodeId, card: base.NodeId) -> bool {
     let at = doc.at(t).parent
     while at.is_some() && at != card {
-        if doc.is_element(at, base.atom.A) || doc.is_element(at, base.atom.BUTTON) || !(shows(doc, styles, at, tag_of(k.tags, doc.nodes[at.ix]), k.known) is .Yes) { return false }
+        if doc.is_element(at, base.atom.A) || doc.is_element(at, base.atom.BUTTON) || !(shows(doc, styles, at, tag_of(k.tags, doc.nodes[at.ix]), k.tags, k.known) is .Yes) { return false }
         at = doc.at(at).parent
     }
     true
@@ -930,7 +931,7 @@ priv fn sign_of(k: Walk, doc: dom.Document, styles: Option<view css.Styles>, n: 
         if x.kind is .Element {
             let tag = tag_of(k.tags, x)
             if x.name == base.atom.IMG || tag is .Media { return "" }
-            let vis = shows(doc, styles, at, tag, k.known)
+            let vis = shows(doc, styles, at, tag, k.tags, k.known)
             if tag is .Svg {
                 if vis is .Yes | .Mark { drawn = true }
                 at = doc.next_skipping(at, n)

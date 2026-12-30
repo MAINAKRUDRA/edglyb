@@ -63,7 +63,7 @@ priv fn import_entries(mut read: Map<(str, str), str>, scope: str, imports: std.
             let key = if specifier_url(name, from) is .Some(u) { u.text.clone() } else { name.clone() }
             let address = ""
             if specifier_url(values.get(i).as_str() ?? "", from) is .Some(u) {
-                if !name.ends_with("/") || u.text.ends_with("/") { address = u.text.clone() }
+                if !key.ends_with("/") || u.text.ends_with("/") { address = u.text.clone() }
             }
             read.insert((base.own(scope), move key), move address)
         }

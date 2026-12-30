@@ -57,7 +57,7 @@ test "an import map is asked for the whole address of an import, however the pag
     rt.module_loader = .Some(page_module_loader())
     rt.host.o.scripts = true
     rt.host.set_content(r#"<script type=importmap src=/map.json>{"imports":{"/js/dep.js":"/not-read.js"}}</script>
-        <script type=importmap>{"imports":{"/js/dep.js":"/js/dep-2.js","js/x":"/bare.js","./js/lib/":"/lib-2/","/js/off.js":null,"data:text/":"/no/","https://cdn.test":"/cdn.js","/js/twice.js":"/1.js","./js/twice.js":"/2.js","/js/twice.js":"/3.js"}}</script>
+        <script type=importmap>{"imports":{"/js/dep.js":"/js/dep-2.js","js/x":"/bare.js","./js/lib/":"/lib-2/","/js/off.js":null,"data:text/":"/no/","https://cdn.test":"/cdn.js","https://assets.test":"/assets/","https://cdn.test/exact.js":"/exact.js","/js/twice.js":"/1.js","./js/twice.js":"/2.js","/js/twice.js":"/3.js"}}</script>
         <script type=importmap>{"imports":{"./js/dep.js":"/late.js","/js/next.js":"/js/next-2.js"}}</script>
         <script type=module src=/js/main.js></script>"#, "https://example.test/index.html")
     script_response(mut rt.host, 0, 200, "text/javascript", "import './dep.js'; import '../js/next.js'; import './here.js'", .None)
@@ -67,7 +67,11 @@ test "an import map is asked for the whole address of an import, however the pag
     for (name, want) in [
         ("https://example.test/js/dep.js", "https://example.test/js/dep-2.js"), ("./dep.js?v=1", "https://example.test/js/dep.js?v=1")
         ("./lib/a/b.js", "https://example.test/lib-2/a/b.js"), ("js/x", "https://example.test/bare.js")
-        ("https://cdn.test", "https://example.test/cdn.js"), ("./twice.js", "https://example.test/2.js"), ("./off.js", ""), ("y", ""), ("data:text/javascript,1", "data:text/javascript,1")
+        // An origin serializes with a trailing slash. A non-folder address blocks both forms.
+        ("https://cdn.test", ""), ("https://cdn.test/", ""), ("https://cdn.test/sub.js", "")
+        ("https://cdn.test/exact.js", "https://example.test/exact.js")
+        ("https://assets.test", "https://example.test/assets/"), ("https://assets.test/sub.js", "https://example.test/assets/sub.js")
+        ("./twice.js", "https://example.test/2.js"), ("./off.js", ""), ("y", ""), ("data:text/javascript,1", "data:text/javascript,1")
     ] { assert (mapped_url(mut rt.host.view.scripts, name, from) ?? "") == want }
     // A map that comes after an import doesn't change what that import was taken to mean.
     import_map(mut rt.host, r#"{"imports":{"/js/here.js":"/other.js","/js/":"/other/","/js/dep-2.js":"/other.js"}}"#)

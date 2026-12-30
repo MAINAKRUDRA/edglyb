@@ -355,7 +355,7 @@ priv fn possible_names(d:dom.Document, sel:Selector) -> bool {
     for c in sel.parts {
         if c.id != "" && d.atoms.find(c.id).is_none() { return false }
         for cl in c.classes { if d.atoms.find(cl).is_none() { return false } }
-        for a in c.attrs { if d.atoms.find(a.name).is_none() { return false } }
+        for a in c.attrs { if d.atoms.find(a.name).is_none() && (a.written == "" || d.atoms.find(a.written).is_none()) { return false } }
         for pred in c.tests {
             if !(pred.k is kw.IS | kw.WHERE | kw.MATCHES | kw.WEBKIT_ANY | kw.HAS) { continue }
             let possible = false

@@ -89,6 +89,12 @@ Btw, since you're here already, mind dropping a star? [![Star on GitHub](https:/
 
 <sub>Headless Chromium is `chrome-headless-shell` 151. The crawl and the Puppeteer script are public scripts, used unchanged. The gap is biggest on light pages. On heavy sites it shrinks, and Chrome wins some. <a href="docs/BENCHMARKS.md">Every number, and how to run them yourself</a>.</sub>
 
+For a CLI crawl, if the first link in `#nav` means the links you need are ready,
+add `--wait-until load --wait-for "#nav a"` to the `links` command below.
+This waits for a matching element after load instead of using the default
+`settled` check. If links arrive in batches, wait for a signal that the last
+batch is ready, or keep the default.
+
 ## Commands
 
 | Goal | Example |
@@ -207,6 +213,9 @@ docker run --rm -p 127.0.0.1:9222:9222 -e BLOOD_BROWSER_TOKEN=secret ghcr.io/con
 ```
 
 Connect to `ws://127.0.0.1:9222/?token=secret`. Pick your own token, and never open that port to the internet.
+
+If you don't supply a token, the container needs a writable temporary directory to save the one it generates.
+The startup log shows the file path, not the token itself.
 
 ## Good to know
 

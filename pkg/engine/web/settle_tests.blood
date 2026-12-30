@@ -1,5 +1,18 @@
 namespace web
 
+test "full page notes keep both layout and settle warnings once" {
+    for cut_first in [true, false] {
+        let h = Host.offline()?
+        defer h.close()
+        for _ in 0..201 { h.note("alert: x") }
+        assert h.notes.len() == 200
+        if cut_first { note_once(mut h, CUT_NOTE) }
+        stop_scripts(mut h)
+        note_once(mut h, CUT_NOTE)
+        assert h.notes.len() == 202 && h.notes.contains(CUT_NOTE) && h.notes.contains("page did not settle")
+    }
+}
+
 /// `.Settled` on a page of its own: real time it took in ms, page time jumped over in ms, whether it was cut off, and `probe`.
 priv fn finished(markup: str, probe: str) -> (u64, u64, bool, str) fails { LoadError, ScriptError, std.sys.IoError } {
     let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true, width: 800.0, height: 640.0 })
@@ -245,4 +258,17 @@ test "settle: content that came late has to stand longer" {
     assert calm_ns(h) == 450_000_000
     h.scheduler.shown_wall = t + 9_000_000_000
     assert calm_ns(h) == 1_000_000_000
+}
+
+test "settle: a page that stopped its own load is done, not started anew" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    p.host.o.settle_ms = 5000
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<!doctype html><p id=a>0</p><img src=/held.png><script>setTimeout(() => { stop(); setTimeout(() => a.textContent = 1, 20) }, 20)</script>", "https://example.test/")
+    let t = now()
+    p.wait(.Settled, 20000)?
+    assert p.host.view.phase is .Failed
+    assert !p.host.unsettled && now() - t < 3_000_000_000
+    assert p.evaluate("a.textContent")? == "\"1\""
 }

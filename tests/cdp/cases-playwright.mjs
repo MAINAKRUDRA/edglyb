@@ -495,7 +495,8 @@ t('worker response CSP controls imports and their redirects', async ({ page, eq 
     for (const server of [site, outside]) { server.close(); server.closeAllConnections(); }
   }
 });
-t('IndexedDB: two open tabs alternate completed writes', async ({ page, context, base, eq }) => {
+
+async function alternateTabWrites({ page, context, base, eq }, withPopup = false) {
   const open = async tab => {
     await tab.goto(base + '/');
     await tab.evaluate(() => new Promise((resolve, reject) => {
@@ -515,14 +516,29 @@ t('IndexedDB: two open tabs alternate completed writes', async ({ page, context,
     tx.onabort = () => reject(tx.error);
   }), key);
 
-  const a = await open(page), b = await open(await context.newPage());
+  let first = page;
+  if (withPopup) {
+    await page.goto(base + '/');
+    [first] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open(''); })]);
+  }
+  const a = await open(first), b = await open(await context.newPage());
   await step(a, 'a1');
   const afterA = await step(b);
   await step(b, 'b1');
   const afterB = await step(a, 'a2');
   const fresh = await open(await context.newPage());
   eq([afterA, afterB, await step(fresh)], [['a1'], ['a1', 'a2', 'b1'], ['a1', 'a2', 'b1']]);
-});
+
+  if (withPopup) {
+    // The popup still shares the process transport after its opener closes.
+    await page.close();
+    await step(b, 'b2');
+    eq(await step(a), ['a1', 'a2', 'b1', 'b2']);
+  }
+}
+
+t('IndexedDB: two open tabs alternate completed writes', alternateTabWrites);
+t('IndexedDB: a popup and another tab alternate completed writes', args => alternateTabWrites(args, true));
 
 for (const setup of ['new', 'deleted store', 'controller restore', 'resizable buffer']) {
   t('IndexedDB: a page and a worker alternate writes / ' + setup, async ({ page, context, base, eq }) => {

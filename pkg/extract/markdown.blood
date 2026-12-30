@@ -482,11 +482,26 @@ priv fn enter_list(mut k: Walk, doc: dom.Document, mut f: Frame, ordered: bool) 
         }
         if doc.has_attr(n, base.atom.START) { num = int_attr(doc, n, base.atom.START, num) }
     }
+    // The first marker decides whether a list can interrupt a paragraph: in CommonMark
+    // an ordered list can only do so when it starts at 1.
+    let first: i64 = num
+    if ordered {
+        let c = doc.nodes[n.ix].first
+        while c.is_some() {
+            if doc.is_element(c, base.atom.LI) {
+                if doc.has_attr(c, base.atom.VALUE) { first = int_attr(doc, c, base.atom.VALUE, first) }
+                break
+            }
+            c = doc.nodes[c.ix].next
+        }
+    }
     let mark: u8 = if ordered { '.' } else { '-' }
     if k.w.flat is .No {
         if in_item(k.w) {
-            // Close under the item's text. A blank line that a paragraph asked for isn't needed.
-            if k.w.mid { brk(mut k.w, BR_LINE) } else if k.w.pending == BR_SOFT { k.w.pending = BR_LINE }
+            // Close under the item's text. A blank line that a paragraph asked for isn't needed,
+            // unless the nested list starts at a number other than 1, which cannot interrupt it.
+            let level: u8 = if ordered && first != 1 { BR_BLANK } else { BR_LINE }
+            if k.w.mid || level == BR_BLANK { brk(mut k.w, level) } else if k.w.pending == BR_SOFT { k.w.pending = BR_LINE }
         } else {
             brk(mut k.w, BR_BLANK)
         }

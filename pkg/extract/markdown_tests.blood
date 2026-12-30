@@ -96,6 +96,29 @@ test "deep wrappers are not call frames" {
     assert text(d, .None, Options {}) == "deep"
 }
 
+test "a nested ordered list that cannot interrupt a paragraph gets a blank line" {
+    for t in [
+        (r#"<ul><li>First part<ol start="3"><li>Mix</li><li>Bake</li></ol></li></ul>"#,
+            "- First part\n\n  3. Mix\n  4. Bake\n"),
+        (r#"<ul><li>First part<ol><li value="3">Mix</li><li>Bake</li></ol></li></ul>"#,
+            "- First part\n\n  3. Mix\n  4. Bake\n"),
+        (r#"<ol start="5"><li>First part<ol start="3"><li>Mix</li></ol></li></ol>"#,
+            "5. First part\n\n   3. Mix\n"),
+    ] {
+        let d = html.parse(t.0, html.Options { charset: "utf-8" })
+        assert markdown(d, .None, Options {}) == t.1
+    }
+    // Lists that can interrupt a paragraph, or don't follow one, keep their tight rendering.
+    for t in [
+        (r#"<ul><li>First part<ol start="1"><li>Mix</li></ol></li></ul>"#, "- First part\n  1. Mix\n"),
+        (r#"<ul><li>First part<ul><li>Mix</li></ul></li></ul>"#, "- First part\n  - Mix\n"),
+        (r#"<ul><li><ol start="3"><li>Mix</li></ol></li></ul>"#, "- 3. Mix\n"),
+    ] {
+        let d = html.parse(t.0, html.Options { charset: "utf-8" })
+        assert markdown(d, .None, Options {}) == t.1
+    }
+}
+
 test "markdown ends a rowspan when an appended row changes parent" {
     let d = dom.Document.new()
     let table = d.create_element("table")

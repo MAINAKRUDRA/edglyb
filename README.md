@@ -1,5 +1,7 @@
 # [![Blood Browser by Context.dev](docs/assets/banner.png)](https://link.context.dev/blood)
 
+[![BloodPkg](https://bloodpkg.org/badge/context-dot-dev/blood-browser.svg)](https://bloodpkg.org/pkg/context-dot-dev/blood-browser/)
+
 <p align="center">
   <b>A whole browser in one 26 MB file.</b><br>
   Built for scraping and automation. Written from scratch in <a href="https://blood-lang.org">Blood</a>. No Chromium inside.

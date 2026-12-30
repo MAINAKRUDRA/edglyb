@@ -9,8 +9,11 @@ priv fn main_path(d: dom.Document) -> Set<u32> {
         let at = base.NodeId { ix: i.to_u32() }
         if d.nodes[i].name != base.atom.MAIN && attr_or(d, at, base.atom.ROLE) != "main" { continue }
         while at.is_some() && path.insert(at.ix) {
-            let up = d.nodes[at.ix].parent
-            at = if up.is_some() { up } else { d.nodes[at.ix].host }
+            // As it is shown: a slotted element stands in its slot, a shadow tree in its host. What a template holds isn't.
+            let up = css.assigned_slot(d, at)
+            if up.is_none() { up = d.nodes[at.ix].parent }
+            if up.is_none() && d.nodes[at.ix].flags & dom.F_SHADOW_ROOT != 0 { up = d.nodes[at.ix].host }
+            at = up
         }
     }
     path

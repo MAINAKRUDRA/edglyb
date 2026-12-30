@@ -163,6 +163,14 @@ test "a class or ID name takes neither the main element nor an article out of th
         assert text(d, .None, o) == "River walk\n\n$story"
         assert markdown(d, .None, o) == "# River walk\n\n$story\n"
     }
+    // The wrapper can be in the shadow tree whose slot shows the main element.
+    let d = page("<my-page><template shadowrootmode=open><div class=content-sidebar-wrap><slot></slot></div></template><main><h1>River walk</h1><p>$story</p></main></my-page>$rest")
+    assert text(d, .None, o) == "River walk\n\n$story"
+    // A main element that only waits in a template protects nothing around it.
+    let d = page("<div class=cookie-banner><template><main></main></template>$rest</div><p>Short post</p>")
+    assert text(d, .None, o).contains("Short post")
+    let d = page("<div class=content-sidebar-wrap><main><p>$story</p><p><a href='/map'>Map</a></p></main></div>")
+    assert links(d, .None, o).len() == 1
     // The tag and the role still count.
     let d = page("<main><p>$story</p><aside><article>Side story</article></aside><article role=complementary>Card</article></main>")
     assert text(d, .None, o) == story

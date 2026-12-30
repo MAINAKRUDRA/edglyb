@@ -12,7 +12,7 @@ priv fn tool_interactive(d:dom.Document,n:base.NodeId,role:str) -> bool {
 
 /// Search the light DOM and shadow trees in document order. Never use a
 /// page-defined querySelector or assign attributes to manufacture a locator.
-priv fn tool_scan(h:web.Host,args:std.json.Value,kind:str) -> Vec<base.NodeId> fails { DriverError } {
+priv fn tool_scan(h:web.Host,args:std.json.Value,kind:str,only:Option<NodeAt> = .None) -> Vec<base.NodeId> fails { DriverError } {
     let d: view dom.Document = h.doc
     let sel = j_str(args,"selector")
     let role = j_str(args,"role")
@@ -45,6 +45,8 @@ priv fn tool_scan(h:web.Host,args:std.json.Value,kind:str) -> Vec<base.NodeId> f
             }
             stack.push(shadow)
         }
+        // Keep the visibility walk, but don't spend a ref lookup's match limit on unrelated nodes.
+        if only is .Some(a) && a.node != n { continue }
         if !element || sel != "" && !matches.contains(n.ix) { continue }
         let r = ax_role(h,labels,n)
         let tag = tag_of(d,n)
@@ -58,6 +60,7 @@ priv fn tool_scan(h:web.Host,args:std.json.Value,kind:str) -> Vec<base.NodeId> f
             if text != "" && !lower_ascii(name).contains(text) && tool_own_text(d,n,text) == "" { continue }
         }
         out.push(n)
+        if only.is_some() { break }
     }
     out
 }
@@ -179,13 +182,14 @@ priv fn tool_tree(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value) -> str 
         if !c.frames[i].live || c.frames[i].worker != 0 { continue }
         if j_has(args,"frame") && i != j_num(args,"frame",0.0).to_u64() { continue }
         let doc = c.frames[i].doc
+        if only is .Some(a) && a.doc != doc { continue }
         p.host.enter(doc)
         // Every row tells a name, and names are made of the words that have a box.
         p.host.ensure_layout()
-        let nodes = tool_scan(p.host,args,name)?
+        let nodes = tool_scan(p.host,args,name,only)?
         if nodes.is_empty() { continue }
         let h = p.open_heap(doc) ?? fail no_window()
-        let rows = try tool_rows(mut c,mut p.runtimes[h.ix],i.to_u32(),nodes,only,budget)
+        let rows = try tool_rows(mut c,mut p.runtimes[h.ix],i.to_u32(),nodes,budget)
         p.close_heap(h)
         if rows is .Ok(lines) && lines != "" { text.push("Frame $i\n$lines") }
         if text.len() >= budget { break }
@@ -194,11 +198,10 @@ priv fn tool_tree(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value) -> str 
     if text == "" { "No matches. Check tree or try a different locator." } else { text }
 }
 
-priv fn tool_rows(mut c:Cdp,mut rt:js.Runtime,frame:u32,nodes:Vec<base.NodeId>,only:Option<NodeAt>,budget:u64) -> str fails { DriverError } {
+priv fn tool_rows(mut c:Cdp,mut rt:js.Runtime,frame:u32,nodes:Vec<base.NodeId>,budget:u64) -> str fails { DriverError } {
     let text = ""
     let labels = ax_labels(rt.host)
     for n in nodes {
-        if only is .Some(a) && (a.doc != rt.host.at || a.node != n) { continue }
         let id = hold_node(mut c,mut rt,frame,n)?
         let num = c.tools.numbers.lookup(id) ?? 0
         if num == 0 {

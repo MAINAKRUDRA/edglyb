@@ -64,6 +64,13 @@ test "links, Markdown and fields write a query in the encoding of the page" {
     assert select(d, spec) == "{\"m\":\"[Search]($url)\\n\",\"u\":\"$url\"}"
 }
 
+test "nested fields share the encoding of the page, also after a hidden match" {
+    let d = html.parse(b"<meta charset=gbk><div hidden><a href='?q=\xD6\xD0'>A</a></div><p><a href='?q=\xCE\xC4'>B</a></p>", html.Options {})
+    d.url = "http://a.test/"
+    let spec = r#"{"rows":{"selector":"a","all":true,"fields":{"m":{"type":"markdown"},"u":{"attr":"href","absolute":true}}}}"#
+    assert select(d, spec) == r#"{"rows":[{"m":"","u":"http://a.test/?q=%D6%D0"},{"m":"[B](http://a.test/?q=%CE%C4)\n","u":"http://a.test/?q=%CE%C4"}]}"#
+}
+
 test "only the query of a web address depends on the encoding" {
     let d = html.parse("", html.Options { charset: "utf-8" })
     d.url = "https://a.test/d/"

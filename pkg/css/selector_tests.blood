@@ -126,7 +126,15 @@ test "reverse nth selectors need only the short tail of a long list" {
     // Enough to check the 17 following siblings, but not the 238 preceding ones.
     for sel in [":nth-last-child(18)", ":nth-last-of-type(18)", ":nth-last-child(even)", ":nth-last-child(18 of li)"] {
         let budget = Work { left:32 }
-        assert any_sel(d, target, parse_selector(sel)?, target, 0, mut budget)
+        let list = parse_selector(sel)?
+        assert any_sel(d, target, list, target, 0, mut budget)
+        // Visit both neighbors with the same cache, then come back from the other direction.
+        for n in [d.at(target).prev, d.at(target).next] {
+            budget.left = 32
+            assert !any_sel(d, n, list, target, 0, mut budget)
+            budget.left = 32
+            assert any_sel(d, target, list, target, 0, mut budget)
+        }
     }
 }
 

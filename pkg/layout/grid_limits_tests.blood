@@ -166,3 +166,35 @@ test "named grid lines imply areas even without grid-template-areas" {
     assert rect(t,article) == base.Rect { x:100.0,y:0.0,w:200.0,h:40.0 }
     assert rect(t,footer) == base.Rect { x:0.0,y:45.0,w:400.0,h:40.0 }
 }
+
+test "long grid allowance agrees with a fresh layout across retained edits" {
+    let d = dom.Document.new()
+    let root = d.create_element("div")
+    d.append(d.root,root)
+    let e = css.Engine.new(css.Media {})
+    e.set_sheets([css.parse_sheet("section{display:grid;grid-auto-columns:0px;grid-auto-rows:1px;height:1px}i{grid-column:10000;grid-row:10000}","")])
+    // 222 grids spend 3,985,344 extra tracks. The next one crosses four million.
+    let gate = root
+    let last = root
+    for i in 0..224 {
+        let grid = d.create_element("section")
+        d.append(root,grid)
+        last = d.create_element("i")
+        d.append(grid,last)
+        if i == 222 { gate = last }
+    }
+    let db = fonts.FontDb.new()
+    let o = Options { viewport:base.Size { w:300.0,h:120.0 },retain:true }
+    let s = e.style_all(mut d)
+    let t = run(d,s,mut db,Map.new(),o)
+    assert t.boxes[t.of_node[last.ix]].row == 1023
+    for (node,value,row) in [(last,"width:2px",1023u32),(gate,"grid-area:1 / 1",9999u32),(gate,"",1023u32)] {
+        d.set_attr(node,base.atom.STYLE,value)
+        e.restyle(mut d,mut s)
+        if !t.try_restyle(d,s,mut db,Map.new(),o,[]) { t.relayout(d,s,mut db,Map.new(),o) }
+        let fresh = run(d,s,mut db,Map.new(),o)
+        assert fresh.boxes[fresh.of_node[last.ix]].row == row
+        assert t.boxes[t.of_node[last.ix]].row == row
+        assert t.same_result(fresh)
+    }
+}

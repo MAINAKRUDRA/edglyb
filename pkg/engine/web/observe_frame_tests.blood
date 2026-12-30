@@ -373,3 +373,35 @@ test "frames: a job that throws doesn't keep the ones behind it from their turn"
     p.click("#x")?
     assert p.evaluate("log.join(' ')")? == "\"next error job NaN last\""
 }
+
+test "frames: microtask errors between error listeners are reported separately" {
+    let p = input_page("<button id=x onclick='if ('>x</button>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var log=[];
+        addEventListener('error', e=>{
+            e.preventDefault();
+            log.push('first:'+e.error.name);
+            if (e.error.name==='SyntaxError') queueMicrotask(()=>{throw new TypeError()});
+        });
+        addEventListener('error', e=>{
+            log.push('second:'+e.error.name);
+            if (e.error.name==='SyntaxError') throw new RangeError();
+        }); 0
+        """)?
+    p.click("#x")?
+    assert p.evaluate("log.join(' ')")? == "\"first:SyntaxError first:TypeError second:TypeError second:SyntaxError\""
+}
+
+test "frames: throwing SyntaxError text still holds jobs until all error listeners have run" {
+    let p = input_page("<button id=x>x</button>")?
+    defer p.close()
+    let _ = p.evaluate("""
+        var log=[];
+        addEventListener('error', e=>{e.preventDefault(); log.push(e.error)});
+        addEventListener('error', ()=>log.push('second'));
+        x.onclick=()=>{queueMicrotask(()=>log.push('job')); throw 'SyntaxError: boom'}; 0
+        """)?
+    p.click("#x")?
+    assert p.evaluate("log.join(' ')")? == "\"SyntaxError: boom second job\""
+}

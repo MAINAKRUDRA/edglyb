@@ -35,9 +35,9 @@ if (-not $SkipWsl) {
         Write-Output "WSL binary already installed: /usr/local/bin/blood-browser"
     }
     Write-Output "Installing WSL helper $HelperPath ..."
-    $helperSrc = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'blood-cdp.sh')
-    # PowerShell pipelines may rewrite newlines; strip CR on the WSL side so /bin/sh stays happy.
-    $helperSrc | & wsl.exe @wslPrefix -- sh -c "cat > '$HelperPath.tmp' && tr -d '\r' < '$HelperPath.tmp' > '$HelperPath' && rm -f '$HelperPath.tmp' && chmod +x '$HelperPath'"
+    # Copy as base64 so PowerShell never rewrites the script's line endings.
+    $helperB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'blood-cdp.sh')))
+    & wsl.exe @wslPrefix -- sh -c "printf '%s' '$helperB64' | base64 -d > '$HelperPath' && chmod +x '$HelperPath'"
     if ($LASTEXITCODE -ne 0) { throw "Failed to install $HelperPath" }
 }
 

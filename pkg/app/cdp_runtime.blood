@@ -381,12 +381,12 @@ priv fn runtime_command(mut c: Cdp, mut p: web.Page, session: u32, id: i64, meth
         }
         "Runtime.releaseObjectGroup" => {
             let g = j_str(v, "objectGroup")
-            forget_objects(mut c, mut p, { r => r.group == g && (r.session == session || r.session == 0) }, true)
+            forget_objects(mut c, mut p, { r => r.group == g && (r.session == session || r.session == 0) }, .CurrentTarget)
         }
         "Runtime.discardConsoleEntries" => {
             let home = c.home
             c.past.retain { x => x.home != home }
-            forget_objects(mut c, mut p, { r => r.group == "console" }, true)
+            forget_objects(mut c, mut p, { r => r.group == "console" }, .CurrentTarget)
         }
         "Runtime.awaitPromise" => {
             let r = find_object(c, j_str(v, "promiseObjectId"))?

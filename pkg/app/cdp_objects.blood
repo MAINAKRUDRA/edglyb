@@ -399,13 +399,16 @@ pub fn Cdp.keep(mut c: Cdp, b: Book, doc: u32, ctx: u32, group: str, session: u3
     for m in b.made { c.objects.insert(m.0, Remote { root: m.1, doc, ctx, group: base.own(group), session }) }
 }
 
-/// Forget objects that `gone` picks. `unroot` when their heap lives on.
-priv fn forget_objects(mut c: Cdp, mut p: web.Page, gone: view Remote -> bool from { gone }, unroot: bool) {
+priv enum ObjectCleanup { CurrentTarget, AllTargets, HeapGone }
+
+/// Commands are target-scoped. Detach cleans up by owner across targets,
+/// and a discarded heap needs only its handle records removed.
+priv fn forget_objects(mut c: Cdp, mut p: web.Page, gone: view Remote -> bool from { gone }, scope: ObjectCleanup) {
     let ids: Vec<u64> = []
-    c.objects.for_each { k, r => if gone(r) && (!unroot || in_target(c, r.ctx)) { ids.push(k) } }
+    c.objects.for_each { k, r => if gone(r) && (!(scope is .CurrentTarget) || in_target(c, r.ctx)) { ids.push(k) } }
     for id in ids {
         if c.objects.remove(id) is .Some(r) {
-            if unroot { p.unroot(r.doc, r.root) }
+            if !(scope is .HeapGone) { p.unroot(r.doc, r.root) }
         }
     }
 }

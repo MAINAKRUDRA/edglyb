@@ -78,8 +78,12 @@ pub linear struct Tools {
     pub sessions: Vec<ToolSession> = []
     /// A script set `document.cookie`.
     pub cookies_dirty: bool = false
-    /// Origins whose `localStorage` a script changed.
-    pub storage_dirty: Vec<str> = []
+    /// Local storage mutations awaiting publication to the browser context.
+    pub storage_changes: Vec<StorageMutation> = []
+    pub storage_change_bytes: u64 = 0
+    pub storage_overflow: Vec<StorageMutation> = []
+    pub storage_index: Map<(str,str),u64> = Map.new()
+    pub storage_sequence: u64 = 0
     pub databases: Vec<DatabaseImage> = []
     /// Stays with the live page across restores, including database deletions.
     pub database_revision: u64 = 0
@@ -401,15 +405,43 @@ priv fn user_unload(mut rt: js.Runtime) -> bool {
     free && !rt.truthy(asked)
 }
 
+/// A full batch can arrive during a script, before buffered replies go out.
+/// Put both full batches and the remaining changes on the same writer in order.
+pub fn Tools.send_cookie_changes(t: Tools, win: u32, changes: Vec<net.Cookie>) {
+    if !t.on || t.out.is_none() || changes.is_empty() { return }
+    t.tell_front(win,"{\"op\":\"cookie_changes\",\"list\":${std.json.encode(changes)}}")
+}
+
+pub fn Host.publish_cookie_batch(h: Host, cookies: Vec<net.Cookie>) {
+    let win = if top_index(h,h.window_of(h.at)) is .Some(i) { h.tops[i].number } else { 0 }
+    h.tools.send_cookie_changes(win,cookies)
+}
+
+/// A synchronous wait can defer HTTP batches with unrelated responses. Drain
+/// those batches before newer ones or the remaining network journal tail.
+pub fn Host.drain_cookie_batches(mut h: Host) {
+    if !h.backlog.any({ ev => ev is .CookieBatch(_) }) { return }
+    let deferred = std.mem.take(mut h.backlog)
+    for event in move deferred {
+        if event is .CookieBatch(batch) { h.publish_cookie_batch(batch) }
+        else { h.backlog.push(move event) }
+    }
+}
+
 /// Every cookie the page's jar holds. Other events that come first wait in the backlog.
-pub fn Page.all_cookies(mut p: Page) -> Vec<net.Cookie> {
+pub fn Page.all_cookies(mut p: Page) -> Vec<net.Cookie> { page_cookies(mut p,false) }
+/// Drain only local script and HTTP mutations. Replicated cookies never enter this journal.
+pub fn Page.cookie_changes(mut p: Page) -> Vec<net.Cookie> { page_cookies(mut p,true) }
+priv fn page_cookies(mut p: Page, changes: bool) -> Vec<net.Cookie> {
+    p.host.drain_cookie_batches()
     let id = p.host.io.fresh_id()
-    p.host.io.send(.AllCookies(id))
+    p.host.io.send(if changes { .CookieChanges(id) } else { .AllCookies(id) })
     let until = now() + 2_000_000_000
     while now() < until {
         let t = now()
         if p.host.io.next(if until > t { until - t } else { 0 }) is .Some(ev) {
             match ev {
+                .CookieBatch(cookies) => { p.host.drain_cookie_batches(); p.host.publish_cookie_batch(cookies) }
                 .CookieList { id: x, cookies } if x == id => return cookies.clone()
                 _ => p.host.backlog.push(ev.clone())
             }

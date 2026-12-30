@@ -18,32 +18,46 @@ priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> 
     let tree = parse_web(mut rt.host, source, external, false) catch {
         js.ast.SyntaxError { message, pos } => { fail source_error(mut rt, message, source, name, pos) }
     }
-    // Runtime.evaluate often asks for an immediate primitive. Parsing still
-    // happens, so malformed source and debugger-visible names retain their
-    // usual behavior; only an unnamed one-expression literal can avoid a
-    // linked script unit because it has no bindings, closures or location.
-    if !external && !tree.is_module && name == "" && source_url(tree.text()).is_empty()
-        && !rt.host.view.debug_evals && !rt.host.tools.recording_coverage
-        && rt.origin_row == 0 && rt.origin_column == 0 && tree.list(tree.body).len() == 1 {
-        let stmt = tree.nodes[tree.list(tree.body)[0]]
-        if stmt.op is .ExprStmt {
-            let item = tree.nodes[stmt.a]
-            let value = match item.op {
-                .Null => NULL
-                .True => TRUE
-                .False => FALSE
-                .Num => Value.num(tree.nums[item.a])
-                .Str => rt.str_wtf8(tree.str(item.a))
-                _ => EMPTY
-            }
-            if !value.is_empty() {
-                // Parsing and materializing the result can cost time and heap.
-                rt.poll(true)?
-                return value
-            }
-        }
+    if !external && !tree.is_module && name == "" {
+        let v = immediate_primitive(mut rt, tree, false)?
+        if !v.is_empty() { return v }
     }
     rt.eval_program(move tree, name, external && eligible(rt.host, source.len()))?
+}
+
+/// An unnamed primitive expression cannot capture bindings or install a
+/// function. Parse first, and still link any script visible to devtools.
+priv fn immediate_primitive(mut rt: Runtime, tree: js.ast.Program, direct: bool) -> Value fails { Throw } {
+    if tree.list(tree.body).len() != 1 || rt.host.view.debug_evals || rt.host.tools.recording_coverage
+        || rt.origin_row != 0 || rt.origin_column != 0 { return EMPTY }
+    let stmt = tree.nodes[tree.list(tree.body)[0]]
+    if !(stmt.op is .ExprStmt) { return EMPTY }
+    let item = tree.nodes[stmt.a]
+    if !(item.op is .Null | .True | .False | .Num | .Str) || !source_url(tree.text()).is_empty() { return EMPTY }
+    let value = match item.op {
+        .Null => NULL
+        .True => TRUE
+        .False => FALSE
+        .Num => Value.num(tree.nums[item.a])
+        .Str => rt.str_wtf8(tree.str(item.a))
+        _ => EMPTY
+    }
+    // Only direct eval used to link this expression. Unnamed script
+    // evaluation already had a fast path with a separate source limit.
+    // The parsed tree is about to be dropped, so count it for this poll
+    // without retaining it in metadata on either success or failure.
+    let syntax = if direct { syntax_bytes(tree) } else { 0u64 }
+    rt.live_bytes += syntax
+    defer { rt.live_bytes -= std.num.min(rt.live_bytes, syntax) }
+    rt.poll(true)?
+    value
+}
+
+priv fn syntax_bytes(tree: view js.ast.Program) -> u64 {
+    384 + tree.nodes.len() * 24 + tree.source.len() + tree.extra.len()
+        + tree.lists.len() * 4 + tree.refs.len() * 20 + tree.nums.len() * 8
+        + tree.strs.len() * (if tree.is_module { 16u64 } else { 8u64 }) + tree.funcs.len() * 116 + tree.bindings.len() * 20
+        + tree.scopes.len() * 24 + tree.classes.len() * 44 + tree.members.len() * 16 + tree.spans.len() * 60
 }
 
 pub fn Runtime.eval_program(mut rt: Runtime, move tree: js.ast.Program, name: str, reusable: bool = false) -> Value fails { Throw } {
@@ -99,10 +113,7 @@ priv fn link_unit(mut rt: Runtime, move tree: js.ast.Program, name0: str) -> u32
             kind: f.kind, generator: f.is_generator, async_fn: f.is_async
         })
     }
-    charge_syntax(mut rt, 384 + tree.nodes.len() * 24 + tree.source.len() + tree.extra.len()
-        + tree.lists.len() * 4 + tree.refs.len() * 20 + tree.nums.len() * 8
-        + tree.strs.len() * (if tree.is_module { 16u64 } else { 8u64 }) + tree.funcs.len() * 116 + tree.bindings.len() * 20
-        + tree.scopes.len() * 24 + tree.classes.len() * 44 + tree.members.len() * 16 + tree.spans.len() * 60)
+    charge_syntax(mut rt, syntax_bytes(tree))
     let row = rt.origin_row
     let column = rt.origin_column
     rt.origin_row = 0
@@ -184,6 +195,14 @@ priv fn closure(mut rt: Runtime, number: u32, env: Value) -> Value {
     f
 }
 
+/// The object that constructor `f` makes for `new target`, with room for the `names` that `f` sets on it.
+/// A derived class adds the names of its own constructor.
+priv fn new_instance(mut rt: Runtime, proto: Value, f: Value, names: u32, target: Value) -> Value {
+    let more = if target != f && rt.class_of(target) == CLASS_FUNCTION { rt.funcs[rt.hidden(target, 0).ix()].slots.to_u32() } else { 0 }
+    let shape = rt.root_shape(proto.ix(), CLASS_OBJECT, 0, std.num.max(4, names + more))
+    Value.object(rt.new_cell(shape))
+}
+
 /// The argument window belongs to the caller. A JS call pushes only a frame and a
 /// register window; callbacks through native code start another interpreter entry.
 priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u32) fails { Throw } {
@@ -212,7 +231,7 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
         if !info.ctor { fail rt.type_error("Not a constructor") }
         let p = rt.get(target, js.sym.PROTOTYPE)?
         if !p.is_object() { p = default_prototype(mut rt, target, P_OBJECT)? }
-        this = rt.new_object_with(p, CLASS_OBJECT, 0)
+        this = new_instance(mut rt, p, f, info.slots.to_u32(), target)
     } else if kind is .Arrow {
         // Lexically resolved this uses the captured binding. The register
         // fallback in an arrow belongs to the enclosing script or module.
@@ -527,6 +546,24 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 if rt.stack[dst].is_nullish() { rt.frames[fi].pc = pc; fail rt.type_error("Cannot destructure null or undefined") }
             }
             RARE => {
+                // Fuse ++, backedge, captured bound load and < only
+                // for integers. A miss (including the polling turn)
+                // falls through to the original instructions unchanged.
+                if (ins >> 8) & 255 == LOOP_ENV {
+                    let x = rt.stack[dst]
+                    if rt.fuel > 1 && x.is_int() && x.as_int() != 2147483647 {
+                        let env = scope_out(rt, rt.stack[base + 1], (c >> 16) & 255)
+                        let limit = rt.val(env_slot(rt, env, c >> 24))
+                        if limit.is_int() {
+                            let next = x.as_int() + 1
+                            rt.stack[dst] = Value.int(next)
+                            rt.stack[base + ((c >> 8) & 255)] = limit
+                            rt.fuel -= 1
+                            pc = if next < limit.as_int() { b + 5 } else { rt.code[b + 3] }
+                        }
+                    }
+                    continue
+                }
                 // Mirror LOOP_LT without adding a direction check to every ascending step.
                 if (ins >> 8) & 255 == LOOP_GT {
                     let x = rt.stack[dst]
@@ -745,11 +782,13 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 let o = rt.stack[base + b]
                 // The primary own-property cache is the overwhelmingly common
                 // framework-object case. `fill_site` writes a nonzero inline
-                // offset only for a writable data property in the receiver,
-                // so it cannot be an accessor/sentinel address. Finish this
-                // hit directly instead of routing through generic slot logic.
+                // offset only for an own data property in the receiver (with
+                // bit 4 of `watched` set when read-only), so it cannot be an
+                // accessor/sentinel address. Finish this hit directly instead
+                // of routing through generic slot logic.
                 if o.is_object() && rt.sites[c].inline_offset != 0 &&
-                    rt.sites[c].shapes[0] == rt.heap[o.ix()].to_u32() {
+                    rt.sites[c].shapes[0] == rt.heap[o.ix()].to_u32() &&
+                    (op == GET || rt.sites[c].watched & 16 == 0) {
                     let at = o.ix() + rt.sites[c].inline_offset
                     if op == GET { rt.stack[dst] = Value { bits: rt.heap[at] } }
                     else { rt.heap[at] = rt.stack[dst].bits }
@@ -785,7 +824,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                             cache_transition(mut rt, c, before, rt.shape_of(o.ix()), k)
                         }
                     }
-                    fill_site(mut rt, c, o)
+                    fill_site(mut rt, c, o, op == GET)
                 }
             }
             CALL | NEW | DIRECT | BARE_CALL | INVOKE => {
@@ -1440,9 +1479,56 @@ priv fn elements(mut rt: Runtime, list: Value) -> Vec<Value> fails { Throw } {
     move args
 }
 
+priv fn key_omitted(mut rt: Runtime, list: u32, n: u32, k: Key) -> bool fails { Throw } {
+    for i in 0u32..n {
+        if rt.to_key(rt.list_get(list, i))? == k { return true }
+    }
+    false
+}
+
 priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) fails { Throw } {
     if src.is_nullish() && omit.is_undefined() { return }
     let o = rt.to_object(src)?
+    let at = o.ix()
+    let shape = rt.shape_of(at)
+    let s = rt.shapes[shape]
+    if s.class == CLASS_OBJECT && rt.heap[at] & HF_LAZY == 0 && s.flags & SF_INDEXES == 0 && rt.elems(at) == 0 &&
+        rt.class_of(dst) == CLASS_OBJECT && dst != o {
+        let has_accessor = false
+        let has_symbols = false
+        for i in 0u32..s.count {
+            let p = rt.tables[s.table].props[i]
+            if p.key == 0 || p.flags & ENUMERABLE == 0 { continue }
+            if p.flags & ACCESSOR != 0 { has_accessor = true; break }
+            let k = Key { bits: p.key }
+            if k.is_symbol() && rt.heap[k.ix()] & HF_PRIVATE == 0 { has_symbols = true }
+        }
+        if !has_accessor {
+            let omit_n = if omit.is_object() { rt.array_len(omit.ix()) } else { 0 }
+            let omit_list = if omit_n > 0 { rt.elems(omit.ix()) } else { 0 }
+            for i in 0u32..s.count {
+                let p = rt.tables[s.table].props[i]
+                if p.key == 0 || p.flags & ENUMERABLE == 0 { continue }
+                let k = Key { bits: p.key }
+                if !k.is_string() { continue }
+                if omit_n > 0 && key_omitted(mut rt, omit_list, omit_n, k)? { continue }
+                let val = rt.val(rt.slot_at(at, shape, p.slot))
+                rt.create(dst, k, val)?
+            }
+            if has_symbols {
+                for i in 0u32..s.count {
+                    let p = rt.tables[s.table].props[i]
+                    if p.key == 0 || p.flags & ENUMERABLE == 0 { continue }
+                    let k = Key { bits: p.key }
+                    if !k.is_symbol() || rt.heap[k.ix()] & HF_PRIVATE != 0 { continue }
+                    if omit_n > 0 && key_omitted(mut rt, omit_list, omit_n, k)? { continue }
+                    let val = rt.val(rt.slot_at(at, shape, p.slot))
+                    rt.create(dst, k, val)?
+                }
+            }
+            return
+        }
+    }
     for k in rt.own_keys(o.ix())? {
         let skip = false
         if omit.is_object() {

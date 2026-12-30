@@ -34,7 +34,13 @@ Releases containing the Windows npm package also work with `npx -y @context-dot-
 
 ## Scope
 
-Page commands include HTML, text, Markdown, JavaScript evaluation, screenshots and PDFs. Multiple URLs run sequentially. For more than fit on a command line, put them in a UTF-8 text file, one per line, and pass `--urls-file urls.txt`. Each invocation shares a process, so a crash ends the batch. Only open trusted pages. Pages run in separate worker processes, with a per-page deadline and resident-memory accounting. Windows uses the system DNS resolver. A slow DNS lookup can block the I/O thread. Service workers connect to the supervisor over a loopback socket authenticated with a one-time token, and are placed in a Job Object so they end with the parent process.
+Page commands include HTML, text, Markdown, JavaScript evaluation, screenshots and PDFs. Only open trusted pages.
+
+A single URL renders in the CLI process. For multiple URLs, the CLI uses a pool of worker processes and prints results in input order. Use `-j 2` to run up to two pages at a time. If the URLs do not fit on the command line, put them in a UTF-8 text file, one per line, and pass `--urls-file urls.txt`.
+
+The supervisor enforces per-page deadlines and tracks worker memory use. Workers connect over a loopback socket with a one-time token. A Windows Job Object ends the workers when the supervisor exits.
+
+Windows uses the system DNS resolver. A slow DNS lookup can block the I/O thread.
 
 A fresh Windows installation may have only a few cached trusted roots. On an unknown issuer during a direct handshake, the CLI asks Windows to resolve the chain under its automatic root update policy. The browser then repeats its normal certificate checks against the updated store. If an organization restricts root updates, ask the administrator to provision the required trusted roots. Use `blood-browser doctor` to inspect the count.
 

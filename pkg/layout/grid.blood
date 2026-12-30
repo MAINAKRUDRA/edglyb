@@ -407,10 +407,10 @@ priv fn translate_line(line:u32,leading:u32) -> u32 {
     std.num.min(pos,TRACK_LIMIT - 1)
 }
 
-priv fn prepend_implicit(mut v:Vec<Track>,n:u32) {
+priv fn prepend_implicit(mut v:Vec<Track>,n:u32,limit:u32) {
     let new:Vec<Track> = Vec.filled(n.to_u64(),Track {})
     new.append_move(std.mem.take(mut v))
-    new.truncate(TRACK_LIMIT.to_u64())
+    new.truncate(limit.to_u64())
     v = move new
 }
 
@@ -428,12 +428,18 @@ priv fn grid(mut c:Ctx,b:u32,w:f32,h:f32) -> Grid {
             if st.columns.subgrid {
                 if c.st(b).column_gap is .Auto { g.gx = inherited.gx }
                 g.xnames = inherited.xnames.clone()
-                for size in inherited.columns { g.x.push(Track { size,ceiling:size,fixed:true,auto:false }) }
+                for size in inherited.columns {
+                    if g.x.len() >= limit { break }
+                    g.x.push(Track { size,ceiling:size,fixed:true,auto:false })
+                }
             }
             if st.rows.subgrid {
                 if c.st(b).row_gap is .Auto { g.gy = inherited.gy }
                 g.ynames = inherited.ynames.clone()
-                for size in inherited.rows { g.y.push(Track { size,ceiling:size,fixed:true,auto:false }) }
+                for size in inherited.rows {
+                    if g.y.len() >= limit { break }
+                    g.y.push(Track { size,ceiling:size,fixed:true,auto:false })
+                }
             }
         }
         tracks(c,st.columns,if vertical { h } else { w },g.gx,mut g.x)
@@ -441,10 +447,10 @@ priv fn grid(mut c:Ctx,b:u32,w:f32,h:f32) -> Grid {
         // Without a parent track span a subgrid behaves like an independent
         // grid, with implicit tracks for the specified line groups.
         if st.columns.subgrid && g.x.is_empty() {
-            while g.x.len() < st.columns.names.len() && g.x.len() < TRACK_LIMIT { g.x.push(Track {}) }
+            while g.x.len() < st.columns.names.len() && g.x.len() < limit { g.x.push(Track {}) }
         }
         if st.rows.subgrid && g.y.is_empty() {
-            while g.y.len() < st.rows.names.len() && g.y.len() < TRACK_LIMIT { g.y.push(Track {}) }
+            while g.y.len() < st.rows.names.len() && g.y.len() < limit { g.y.push(Track {}) }
         }
         if !st.columns.subgrid { g.xnames = expanded_names(st.columns,g.x.len()) }
         if !st.rows.subgrid { g.ynames = expanded_names(st.rows,g.y.len()) }
@@ -455,8 +461,8 @@ priv fn grid(mut c:Ctx,b:u32,w:f32,h:f32) -> Grid {
         let ny = g.y.len()
         let columns:u64 = 0
         for row in st.areas { columns = std.num.max(columns,row.len()) }
-        implicit(c,id,mut g.x,std.num.min(columns,TRACK_LIMIT.to_u64()).to_u32(),true,if vertical { h } else { w },0)
-        implicit(c,id,mut g.y,std.num.min(st.areas.len(),TRACK_LIMIT.to_u64()).to_u32(),false,if vertical { w } else { h },0)
+        implicit(c,id,mut g.x,std.num.min(columns,limit.to_u64()).to_u32(),true,if vertical { h } else { w },0)
+        implicit(c,id,mut g.y,std.num.min(st.areas.len(),limit.to_u64()).to_u32(),false,if vertical { w } else { h },0)
         area_x = g.x.len() - nx
         area_y = g.y.len() - ny
     }
@@ -482,11 +488,11 @@ priv fn grid(mut c:Ctx,b:u32,w:f32,h:f32) -> Grid {
     }
     if id != NONE {
         if !c.grids[id].columns.subgrid && leading_x > 0 {
-            prepend_implicit(mut g.x,leading_x)
+            prepend_implicit(mut g.x,leading_x,limit)
             leading_x = 0
         }
         if !c.grids[id].rows.subgrid && leading_y > 0 {
-            prepend_implicit(mut g.y,leading_y)
+            prepend_implicit(mut g.y,leading_y,limit)
             leading_y = 0
         }
     }

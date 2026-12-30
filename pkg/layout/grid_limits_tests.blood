@@ -92,13 +92,24 @@ test "a grid with the most rows and the most columns fits in memory, and many su
         last = add(mut p,body,s.clone())
         let _ = add(mut p,last,item.clone())
     }
+    // After the shared allowance runs out, neither areas nor standalone
+    // subgrid line names should be able to create another long axis.
+    let areas = grid_spec([])
+    areas.areas = Vec.filled(10000,[base.NO_ATOM])
+    let named = grid_spec([])
+    named.columns.subgrid = true
+    named.columns.names = Vec.filled(10000,[])
+    let area_grid = add(mut p,body,grid_box(move areas))
+    let named_grid = add(mut p,body,grid_box(move named))
     let t = solve(p)
     let seen:u32 = 0
     for one in t.grids {
         if one.box == t.of_node[root] { seen += 1; assert one.rows.len() == 10000 && one.columns.len() == 10000 }
         if one.box == t.of_node[last] { seen += 1; assert one.rows.len() == 1024 && one.columns.len() == 1024 }
+        if one.box == t.of_node[area_grid] { seen += 1; assert one.rows.len() == 1024 }
+        if one.box == t.of_node[named_grid] { seen += 1; assert one.columns.len() == 1024 }
     }
-    assert seen == 2
+    assert seen == 4
 }
 
 test "an item over columns with different limits fills them in equal parts" {

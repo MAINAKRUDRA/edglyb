@@ -75,10 +75,15 @@ function load(system, file) {
     if (!want) die(path.basename(file) + ' (' + system + ') is not in ' + opts.sums);
     if (want !== sha256(raw)) die(file + " doesn't match its SHA-256 in " + opts.sums);
   }
-  const data = raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw;
+  let data;
+  try {
+    data = raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw;
+  } catch {
+    die(file + ' is not a readable gzip file');
+  }
   const spec = SYSTEMS[system];
   if (spec.magic === 'elf') {
-    if (data.readUInt32BE(0) !== 0x7f454c46 || data[4] !== 2 || data.readUInt16LE(18) !== spec.machine) die(file + ' is not a 64-bit ELF program for ' + system);
+    if (data.length < 20 || data.readUInt32BE(0) !== 0x7f454c46 || data[4] !== 2 || data.readUInt16LE(18) !== spec.machine) die(file + ' is not a 64-bit ELF program for ' + system);
   } else if (spec.magic === 'pe') {
     // The DOS header points to the PE signature, COFF header and PE32+ optional header.
     const pe = data.length >= 64 ? data.readUInt32LE(0x3c) : 0;
@@ -87,7 +92,7 @@ function load(system, file) {
         (data.readUInt16LE(pe + 22) & 0x2002) !== 2 || data.readUInt16LE(pe + 24) !== 0x20b) {
       die(file + ' is not a 64-bit PE executable for ' + system);
     }
-  } else if (data.readUInt32LE(0) !== 0xfeedfacf || data.readUInt32LE(4) !== spec.machine) {
+  } else if (data.length < 8 || data.readUInt32LE(0) !== 0xfeedfacf || data.readUInt32LE(4) !== spec.machine) {
     die(file + ' is not an arm64 Mach-O program');
   }
   const m = /"name":"blood-browser","version":"([^"]+)"/.exec(data.toString('latin1'));
@@ -178,9 +183,9 @@ const template = JSON.parse(fs.readFileSync(path.join(here, 'blood-browser/packa
 template.version = version;
 template.optionalDependencies = Object.fromEntries(Object.keys(programs).sort().map((s) => [MAIN + '-' + s, version]));
 delete template.repository.directory;
-template.files = ['launcher.cjs'];
+template.files = ['launcher.cjs', 'update.cjs'];
 fs.writeFileSync(path.join(launcher, 'package.json'), JSON.stringify(template, null, 2) + '\n');
-fs.copyFileSync(path.join(here, 'blood-browser/launcher.cjs'), path.join(launcher, 'launcher.cjs'));
+for (const file of template.files) fs.copyFileSync(path.join(here, 'blood-browser', file), path.join(launcher, file));
 fs.chmodSync(path.join(launcher, 'launcher.cjs'), 0o755);
 fs.copyFileSync(path.join(here, 'blood-browser/README.md'), path.join(launcher, 'README.md'));
 fs.copyFileSync(path.join(root, 'LICENSE'), path.join(launcher, 'LICENSE'));

@@ -18,7 +18,7 @@ jobs:
   metadata:
     needs: jog-access
     if: ${{ !cancelled() }}
-    runs-on: ${{ (github.event_name == 'push' || needs.jog-access.outputs.eligible == 'true') && 'jog-4vcpu' || 'ubuntu-24.04' }}
+    runs-on: ${{ ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') || needs.jog-access.outputs.eligible == 'true') && 'jog-4vcpu' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -28,6 +28,7 @@ jobs:
         run: |
           node --test packaging/publish.test.mjs
           node packaging/npm/test/windows.mjs
+          node packaging/npm/test/update.cjs
           packaging/ci/test/provision-compiler-memory.test.sh
       - name: Validate GitHub community files
         run: |
@@ -36,7 +37,7 @@ jobs:
   web:
     needs: jog-access
     if: ${{ !cancelled() }}
-    runs-on: ${{ (github.event_name == 'push' || needs.jog-access.outputs.eligible == 'true') && 'jog-4vcpu' || 'ubuntu-24.04' }}
+    runs-on: ${{ ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') || needs.jog-access.outputs.eligible == 'true') && 'jog-4vcpu' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     defaults:
       run:

@@ -212,7 +212,7 @@ priv fn source_error(mut rt: Runtime, message: str, source: str, name: str, pos:
     let e = rt.new_error(P_SYNTAX_ERROR, message)
     rt.thrown = e
     rt.thrown_at = .Some((if own != "" { own } else { base.own(name) }, row, std.num.min(col, 4294967295).to_u32()))
-    Throw { v: e }
+    Throw { v: e, unparsed: true }
 }
 
 /// Where a thrown value came from: file, line and column from 1. The first place in an error's stack, else

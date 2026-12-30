@@ -12,18 +12,18 @@ case "${1:-cdp}" in
 esac
 if [ -n "${BLOOD_BROWSER_TOKEN_FILE:-}" ]; then BLOOD_BROWSER_TOKEN=$(cat "$BLOOD_BROWSER_TOKEN_FILE"); fi
 if [ -z "${BLOOD_BROWSER_TOKEN:-}" ]; then
-  # A port that others can reach needs a token. Make one up rather than refuse to start.
-  # Keep it out of the log, which is often shipped to central logging: write it to a file
-  # that only this user can read, and say how to get it.
+  # Never reuse a path in a shared temp directory or fall back to logging the token.
   BLOOD_BROWSER_TOKEN=$(tr -d - < /proc/sys/kernel/random/uuid)
-  token_file=${TMPDIR:-/tmp}/blood-browser-token
-  if (umask 077 && printf '%s\n' "$BLOOD_BROWSER_TOKEN" > "$token_file") 2>/dev/null; then
-    echo "No BLOOD_BROWSER_TOKEN given. Made one up and wrote it to $token_file." >&2
-    echo "Read it with: docker exec CONTAINER cat $token_file" >&2
-  else
-    # A read-only root with no writable /tmp: the log is the only place left to say it.
-    echo "No BLOOD_BROWSER_TOKEN given and $token_file can't be written. Token for this run: $BLOOD_BROWSER_TOKEN" >&2
+  # Use a private directory and enforce the file mode even with inherited default ACLs.
+  if ! token_dir=$(umask 077 && mktemp -d -- "${TMPDIR:-/tmp}/blood-browser.XXXXXXXXXX") ||
+     ! (umask 077 && set -C &&
+        printf '%s\n' "$BLOOD_BROWSER_TOKEN" > "$token_dir/token" &&
+        chmod 600 "$token_dir/token"); then
+    echo "Cannot save the generated token. Set BLOOD_BROWSER_TOKEN or BLOOD_BROWSER_TOKEN_FILE, or provide a writable TMPDIR." >&2
+    exit 1
   fi
+  printf 'Generated token file: %s/token\n' "$token_dir" >&2
+  echo "Read it with: docker exec CONTAINER cat PATH" >&2
   if [ "$mode" = cdp ]; then echo "Send it as Authorization: Bearer TOKEN, or connect to ws://127.0.0.1:9222/?token=TOKEN (with the port you published)" >&2; fi
 fi
 export BLOOD_BROWSER_TOKEN

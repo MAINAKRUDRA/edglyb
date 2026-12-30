@@ -213,7 +213,9 @@ docker run --rm -p 127.0.0.1:9222:9222 -e BLOOD_BROWSER_TOKEN=secret ghcr.io/con
 ```
 
 Connect to `ws://127.0.0.1:9222/?token=secret`. Pick your own token, and never open that port to the internet.
-Without `BLOOD_BROWSER_TOKEN`, the container makes up a token and writes it to `/tmp/blood-browser-token` instead of the log: read it with `docker exec CONTAINER cat /tmp/blood-browser-token`.
+
+If you don't supply a token, the container needs a writable temporary directory to save the one it generates.
+The startup log shows the file path, not the token itself.
 
 ## Good to know
 

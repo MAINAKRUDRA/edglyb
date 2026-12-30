@@ -34,13 +34,18 @@ priv fn screenshot(mut page:web.Page,clip:base.Rect,transparent:bool) -> raster.
         (clip.h*scale).ceil() > 131072.0 || (clip.w*scale).ceil() * (clip.h*scale).ceil() > 67108864.0 {
         return page.host.paint(clip,backdrop)
     }
-    page.host.prepare_pictures(clip)
-    web.paint_selection(mut page.host)
-    let out = paint.render_jobs(mut page.host.paint_cache,page.host.view.tree,page.host.doc,page.host.view.styles,
-        mut page.host.db,page.host.pictures,web.screen_paint(clip,scale,backdrop,page.host.o.print,page.host.o.lcd_text),true,{ images,jobs,mut ready =>
+    return paint_screenshot(mut page.host,clip,scale,backdrop)
+}
+
+// Borrow the host directly so the cache and font database are disjoint from the read-only paint inputs.
+priv fn paint_screenshot(mut h:web.Host,clip:base.Rect,scale:f32,backdrop:base.Color) -> raster.Bitmap needs { std.tasks.Tasks } {
+    h.prepare_pictures(clip)
+    web.paint_selection(mut h)
+    let out = paint.render_jobs(mut h.paint_cache,h.view.tree,h.doc,h.view.styles,
+        mut h.db,h.pictures,web.screen_paint(clip,scale,backdrop,h.o.print,h.o.lcd_text),true,{ images,jobs,mut ready =>
             schedule_images(images,jobs,mut ready)
         })
-    page.host.clock.mark("paint")
-    if page.host.repaint_for_fonts() { return page.host.paint(clip,backdrop) }
+    h.clock.mark("paint")
+    if h.repaint_for_fonts() { return h.paint(clip,backdrop) }
     out
 }

@@ -181,6 +181,12 @@ pub fn Host.note(mut h: Host, text: str) {
     if h.notes.len() < 200 { h.notes.push(base.own(text)) }
 }
 
+/// Reserve one entry each for layout and settle warnings beyond the 200 page messages.
+/// Neither warning may evict the other or overwrite a counted promise rejection.
+priv fn note_once(mut h: Host, text: str) {
+    if !h.notes.contains(text) { h.notes.push(base.own(text)) }
+}
+
 /// Start loading `url` into the current document, which must be new.
 pub fn Host.navigate(mut h: Host, url: str, referrer: str, frame_blob: bool = false) {
     h.clock.start()

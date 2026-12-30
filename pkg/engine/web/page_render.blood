@@ -272,7 +272,7 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
     }
     if h.view.tree.cut && !h.view.cut_noted {
         h.view.cut_noted = true
-        h.note(CUT_NOTE)
+        note_once(mut h, CUT_NOTE)
     }
     h.view.layout_dirty = false
     restore_scroll(mut h)

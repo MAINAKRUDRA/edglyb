@@ -680,8 +680,8 @@ priv fn page_event(mut f: Front, t: u64, ev: std.sys.PollEvent) needs { std.sys.
     let gone = false
     for _k in 0..16 {
         let n = chan_recv_some(f.targets[t].fd, mut f.scratch.slice_mut(0, 262_144), 262_144)
-        if n < 0 { break }
-        if n == 0 { gone = true; break }
+        if n == -1 { break }
+        if n <= 0 { gone = true; break }
         let k = n.to_u64()
         let view = if k == f.scratch.len() { f.scratch.view_of() } else { f.scratch.view_range(0, k) }
         f.targets[t].rx.push_bytes(view)

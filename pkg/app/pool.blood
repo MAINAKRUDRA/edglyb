@@ -399,8 +399,8 @@ pub fn Pool.on_event(mut p: Pool, mut poller: std.sys.Poller, ev: std.sys.PollEv
             }
         }
         let n = chan_recv_append(fd, mut p.workers[slot].rx, mut p.scratch, want)
-        if n < 0 { break }
-        if n == 0 { p.lost(mut poller, slot); return }
+        if n == -1 { break }
+        if n <= 0 { p.lost(mut poller, slot); return }
         if n.to_u64() < want { break }
     }
     if p.workers[slot].rx.len() < 4 { return }

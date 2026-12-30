@@ -81,3 +81,25 @@ test "bytes from an idle worker end it without a second result for its last job"
         assert p.workers[0].state == .Empty
     }
 }
+
+test "a permanent worker receive error is not retried as would-block" {
+    if std.os.target() is .Linux {
+        provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, WinProcInfo, Sys } {
+            let p = Pool.new(PoolConfig { size: 1 })
+            let poller = std.sys.Poll.open()?
+            defer { p.stop(mut poller); std.sys.Poll.close(mut poller) ?? () }
+            // A readable pipe makes recv fail deterministically with ENOTSOCK.
+            let pipe = RawPipe {}
+            let _ = Sys.relay_pipe(mut pipe, 0x80800)?
+            defer { let _ = Sys.close(pipe.output) }
+            p.workers[0] = Worker { state: .Busy, ticket: 7, fd: pipe.input, gen: 1, tx: std.bytes.Bytes.new(), rx: std.bytes.Bytes.new() }
+            std.sys.Poll.register(mut poller, pipe.input, token_of(0, 1), std.sys.Interest.of(.Readable))?
+            let _ = Sys.write(pipe.output, b"x")?
+            let events: Vec<std.sys.PollEvent> = []
+            let _ = std.sys.Poll.wait(mut poller, mut events, .Some(1_000_000_000))?
+            for e in events { p.on_event(mut poller, e) }
+            assert p.workers[0].fd == -1
+            assert p.finished.len() == 1 && p.finished[0].ticket == 7
+        }
+    }
+}

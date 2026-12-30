@@ -299,7 +299,7 @@ priv fn client_event(mut s: Server, i: u64, e: std.sys.PollEvent) needs { std.sy
     if e.error || e.hangup { drop_client(mut s, i); return }
     if e.readable {
         let n = chan_recv_some(fd, mut s.scratch.slice_mut(0, 65536), 65536)
-        if n == 0 { drop_client(mut s, i); return }
+        if n == 0 || n == -2 { drop_client(mut s, i); return }
         if n > 0 {
             if s.clients[i].phase is .Reading && s.clients[i].scanned == 0 && s.clients[i].head.is_none() {
                 s.clients[i].started = std.perf.now_ns()
@@ -318,8 +318,8 @@ priv fn client_event(mut s: Server, i: u64, e: std.sys.PollEvent) needs { std.sy
     if at == end && s.clients[i].relay.file < 0 { return }
     if at < end {
         let n = chan_send_some(fd, s.clients[i].tx, at)
-        if n < 0 { return }
-        if n == 0 { drop_client(mut s, i); return }
+        if n == -1 || n == 0 { return }
+        if n < 0 { drop_client(mut s, i); return }
         s.clients[i].sent += n.to_u64()
         if s.clients[i].sent < end { return }
     }

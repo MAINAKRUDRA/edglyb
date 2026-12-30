@@ -42,8 +42,11 @@ test "a checkbox from another frame stays indeterminate, imported or moved" {
       var row=document.createElement('p'), box=document.createElement('input');
       box.type='checkbox';box.checked=box.indeterminate=true;row.appendChild(box);
       var copy=d.importNode(row,true).firstChild, flat=d.importNode(box,false);
+      var mold=document.createElement('template'), held=document.createElement('input');
+      held.type='checkbox';held.indeterminate=true;mold.content.appendChild(held);
+      var kept=d.importNode(mold,true).content.firstChild;
       d.body.appendChild(row);
-      [copy,flat,d.querySelector('input')].every(x=>x.indeterminate && x.checked && x.matches(':indeterminate') && !x.matches(':checked'))
+      kept.indeterminate && kept.matches(':indeterminate') && [copy,flat,d.querySelector('input')].every(x=>x.indeterminate && x.checked && x.matches(':indeterminate') && !x.matches(':checked'))
     """)? == "true"
 }
 

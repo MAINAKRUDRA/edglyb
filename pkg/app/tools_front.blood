@@ -135,7 +135,7 @@ priv fn tools_call(mut f: Front,mut browser:ToolBrowser,seq:u64,name:str,args:st
         if action == "clear" {
             f.contexts[c].cookies = "[]"
             if c == 0 { f.unsaved = true }
-            share_cookies(mut f,c,.None)
+            share_cookies(mut f,c)
             return .Some(ToolResult { text:"Cookies cleared." })
         } else {
             let text = ""

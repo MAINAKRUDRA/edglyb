@@ -331,6 +331,7 @@ priv fn xhr_next(mut host: Host, id: u64, until: u64) -> Option<net.Event> {
         match move host.io.next_until(until) {
             .None => return .None
             .Some(e) => {
+                if e is .CookieBatch(batch) { host.drain_cookie_batches(); host.publish_cookie_batch(batch); continue }
                 if event_id(e) == id { return .Some(move e) }
                 host.backlog.push(move e)
             }

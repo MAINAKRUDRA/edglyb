@@ -244,6 +244,7 @@ pub linear struct Runtime {
     priv sifted_to: u64 = 0
     pub free_lists: Vec<u32>
     pub runs: Vec<u64>
+    pub max_run: u32 = 0
     pub latin: Vec<u8>
     pub wide: Vec<u16>
     /// Contents of array buffers.

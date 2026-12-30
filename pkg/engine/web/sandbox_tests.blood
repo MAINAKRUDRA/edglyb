@@ -221,3 +221,32 @@ test "sandbox navigation uses the parent for its own script but the child for re
     }
     assert p.evaluate("frames[0].eval('parent.go()'); location.hash")? == "\"#parent\""
 }
+
+test "restricted noopener popups carry the opening referrer once unless suppressed" {
+    let p = sandbox_page("<iframe sandbox='allow-scripts allow-popups' srcdoc='<p>child'></iframe>")?
+    defer p.close()
+    let child = first_frame(p.host)
+    let out = std.sync.Channel.unbounded<Vec<u8>>()
+    p.host.tools.connect(out.sink(), .None)
+    out.release()
+    p.host.enter(child)
+    p.host.doc.url = "https://events.test/child"
+    for quiet in [false, true] {
+        open_apart(mut p.host, "https://events.test/popup", quiet, "")
+        let popup = p.host.tops[p.host.tops.len() - 1].doc
+        let .Some(request) = p.take_navigation(popup) else { assert false; return }
+        assert request.url == "https://events.test/popup"
+        assert request.referrer == (if quiet { "" } else { "https://events.test/child" })
+        assert p.take_navigation(popup).is_none() && p.take_refresh(popup).is_none()
+    }
+}
+
+test "the page pump uses the opener referrer for a local noopener popup without automation" {
+    let p = sandbox_page("")?
+    defer p.close()
+    open_apart(mut p.host, "https://events.test/popup", false, "")
+    p.host.enter(p.host.tops[1].doc)
+    assert pending_navigation(mut p)
+    assert p.host.view.referrer == "https://events.test/page"
+    assert p.host.doc.url == "https://events.test/popup"
+}

@@ -573,9 +573,8 @@ pub fn user_files(mut rt: js.Runtime, n: base.NodeId, move files: Vec<Upload>, a
 
 /// Where scripts and links asked document `doc` to go by now, as the request to make.
 pub fn Page.take_navigation(mut p: Page, doc: u32) -> Option<net.Request> {
-    for top in mut p.host.tops {
-        if top.doc == doc && top.submission.is_some() { return std.mem.take(mut top.submission) }
-    }
+    let opening = take_opening(mut p.host, doc)
+    if opening.is_some() { return move opening }
     if p.host.html_api.nav_doc == doc {
         let form = std.mem.take(mut p.host.html_api.navigation)
         if form is .Some(r) { return .Some(r.clone()) }

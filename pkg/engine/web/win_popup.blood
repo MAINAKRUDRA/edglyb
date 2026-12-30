@@ -29,6 +29,7 @@ pub struct Top {
     pub scripted: bool = false
     /// Clients have heard that its blank document is committed.
     pub landed: bool = false
+    /// First request for a form target or a local noopener popup.
     pub submission: Option<net.Request> = .None
 }
 
@@ -218,7 +219,20 @@ priv fn open_apart(mut h: Host, url: str, quiet: bool, name: str, alone: bool = 
     if h.tops.len() >= MAX_WINDOWS { return }
     let size = h.view.size
     let c = open_top(mut h, false, name, size, alone)
-    if url != "about:blank" { send_to(mut h, c, url, false) }
+    if url == "about:blank" { return }
+    // A refresh would use the new window's about:blank as its referrer.
+    // Queue the whole request, including an explicitly empty referrer.
+    h.parked[c].view.initiator = h.nav_source()
+    if top_index(h, c) is .Some(i) {
+        h.tops[i].submission = .Some(net.Request { url: base.own(url), dest: .Document, mode: .Navigate, stream: true, referrer })
+    }
+}
+
+priv fn take_opening(mut h: Host, doc: u32) -> Option<net.Request> {
+    for top in mut h.tops {
+        if top.doc == doc && top.submission.is_some() { return std.mem.take(mut top.submission) }
+    }
+    .None
 }
 
 /// A sandboxed document may reuse precisely the auxiliary context it opened.

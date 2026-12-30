@@ -747,3 +747,27 @@ t('user-opened sandbox tabs stay separate from script popups', async ({ page, co
     await tab.close();
   }
 });
+
+t('sandbox popup requests and documents use the opening frame referrer', async ({ page, context, base, eq }) => {
+  await page.goto(base + '/');
+  await page.setContent('<iframe sandbox="allow-scripts allow-same-origin allow-popups" src="/popup"></iframe>');
+  const child = page.frames()[1];
+  for (const quiet of [false, true]) {
+    const [tab] = await Promise.all([
+      context.waitForEvent('page'),
+      child.evaluate(quiet => {
+        if (quiet) window.open('/headers', '_blank', 'noreferrer');
+        else {
+          const link = document.querySelector('#blank');
+          link.href = '/headers';
+          link.click();
+        }
+      }, quiet),
+    ]);
+    await tab.waitForLoadState();
+    const expected = quiet ? '' : base + '/popup';
+    eq(JSON.parse(await tab.textContent('#h')).referer ?? '', expected);
+    eq(await tab.evaluate(() => document.referrer), expected);
+    await tab.close();
+  }
+});

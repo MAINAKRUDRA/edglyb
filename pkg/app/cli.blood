@@ -63,7 +63,7 @@ For several URLs the highest error code wins.
 """
 
 priv fn option(mut s: cli.Spec, name: str, short: str, help: str) {
-    let kind: cli.Kind = if name is "header" | "cookie" | "block" | "block-hosts" { .Many } else { .Maybe }
+    let kind: cli.Kind = if name is "header" | "cookie" | "block" | "block-hosts" | "ca-file" { .Many } else { .Maybe }
     let _ = cli.arg(mut s, cli.ROOT_CMD, name.clone(), kind, cli.Attrs {
         role: .Option { long: name.clone(), short: short.clone(), aliases: match name { "timeout" => ["timeout-ms"], "wait-for" => ["wait-selector"], _ => [] } }, help: help.clone()
     })
@@ -120,6 +120,7 @@ priv fn page_spec_with_intro(move intro: str) -> cli.Spec {
     option(mut s, "language", "", "Accept-Language header")
     option(mut s, "proxy", "", "HTTP(S) or SOCKS5 proxy URL")
     option(mut s, "no-proxy", "", "Comma-separated hosts to bypass proxy")
+    option(mut s, "ca-file", "", "Also trust the certificates in this PEM file (repeatable)")
     flag(mut s, "insecure", "Skip TLS certificate verification")
     flag(mut s, "no-javascript", "Disable page scripts")
     flag(mut s, "dark", "Prefer dark mode")
@@ -238,6 +239,8 @@ priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs, std.sys.S
         cookies_from(mut r, std.text.from_utf8_slice(bytes) ?? fail bad("cookie file isn't UTF-8"))?
     }
     if has(m, "block") { set_field(mut r, "block", .Str(std.text.join(values(m, "block"), ",")), true)? }
+    r.job.ca_files = values(m, "ca-file")
+    check_ca_files(r.job.ca_files)?
     if has(m, "block-hosts") { set_field(mut r, "block_hosts", .Str(std.text.join(values(m, "block-hosts"), ",")), true)? }
     r.job.links = !has(m, "no-links")
     r.job.images = !has(m, "no-images")
@@ -340,6 +343,7 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
     let budget_flag = "--virtual-time-budget="
     let budget: str = ""
     let urls: Vec<str> = []
+    let files: Vec<str> = []
     let options = true
     let i: u64 = 0
     while i < args.len() {
@@ -357,6 +361,13 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
         }
         if !options { continue }
         if a == "--" { options = false; continue }
+        // Preserve both spellings and all occurrences for the one-shot page.
+        if a.starts_with("--ca-file=") { files.push(a); continue }
+        if a == "--ca-file" {
+            if i < args.len() { files.push("--ca-file=${args[i]}"); i += 1 }
+            else { files.push("--ca-file=") }
+            continue
+        }
         // Do not treat a launcher's next argument as either a URL or a switch.
         if launch_takes_value(a) {
             if i < args.len() { i += 1 }
@@ -372,6 +383,7 @@ priv fn chrome_pdf_args(args: Vec<str>) -> Option<Vec<str>> fails { ApiError } {
     }
     let .Some(path) = output else { return .None }
     let out: Vec<str> = ["pdf", "-o", path]
+    for file in files { out.push(file.clone()) }
     if budget != "" {
         let ms = std.num.min(number_in("--virtual-time-budget", budget, std.u64.MAX)?, 600_000)
         out.push("--advance-ms=$ms")
@@ -391,7 +403,7 @@ priv fn chrome_network(args: Vec<str>) -> CdpPageConfig fails { ApiError } {
         let a = args[i].clone()
         i += 1
         let name = base.own(a[..a.find("=") ?? a.len()])
-        let network = name is "--user-agent" | "--proxy-server" | "--no-proxy-server" | "--proxy-bypass-list" | "--host-resolver-rules" | "--ignore-certificate-errors"
+        let network = name is "--user-agent" | "--proxy-server" | "--no-proxy-server" | "--proxy-bypass-list" | "--host-resolver-rules" | "--ca-file" | "--ignore-certificate-errors"
         if network { kept.push(a.clone()) }
         if launch_takes_value(a) && i < args.len() {
             if network { kept.push(args[i].clone()) }

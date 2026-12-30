@@ -156,7 +156,7 @@ pub fn node_quads(mut h: Host, n: base.NodeId) -> Vec<[base.Point; 4]> {
     if h.view.tree.boxes[b].kind is .Inline | .Text | .Break {
         let owner = line_owner(h, b)
         if owner == layout.NONE { return out }
-        let m = box_matrix(h, owner, layout.NONE)
+        let m = fragment_matrix(h, owner)
         for r in frag_rects(h, b, owner) { out.push(corners(m, r)) }
         return out
     }

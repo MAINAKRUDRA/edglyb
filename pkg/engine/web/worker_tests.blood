@@ -139,6 +139,22 @@ test "broadcasts leave for other tabs and arrive only at channels of their own o
     assert b.host.take_broadcasts().is_empty()
 }
 
+test "cross-tab broadcasts preserve UTF-16 strings and property names" {
+    let a = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer a.close()
+    a.host.tools.on = true
+    let _ = a.set_content("<p>hi", "https://a.test/p")
+    let _ = a.evaluate(r"var c=new BroadcastChannel('t');c.postMessage('\ud800');c.postMessage({'\udfff':'a\udfffb','\ufffd':'\x00u16:QQA='})")?
+    let b = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer b.close()
+    let _ = b.set_content("<p>hi", "https://a.test/q")
+    let _ = b.evaluate("var got=[],c=new BroadcastChannel('t');c.onmessage=e=>got.push(e.data)")?
+    for m in a.host.take_broadcasts() { b.host.receive_broadcast(m.origin, m.name, m.body) }
+    assert worker_wait(mut b, "got.length===2")
+    assert b.evaluate(r"got[0]==='\ud800'")? == "true"
+    assert b.evaluate(r"got[1]['\udfff']==='a\udfffb' && got[1]['\ufffd']==='\x00u16:QQA='")? == "true"
+}
+
 test "broadcasts for other tabs are bounded and never leave a sandboxed document" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()

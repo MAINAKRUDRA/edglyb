@@ -133,7 +133,7 @@ priv fn broadcast_origin(h: Host) -> str {
 }
 
 priv fn pack_broadcast(mut rt: js.Runtime, data: js.Value) -> str fails { NotFound, js.Throw } {
-    let b = Pack {}
+    let b = Pack { format: .Broadcast }
     let _ = pack_cell(mut rt, mut b, data, 0)?
     let body = std.json.encode<Vec<SavedCell>>(b.nodes)
     if body.len() > IMAGE_MAX { fail NotFound {} }
@@ -142,7 +142,7 @@ priv fn pack_broadcast(mut rt: js.Runtime, data: js.Value) -> str fails { NotFou
 
 priv fn unpack_broadcast(mut rt: js.Runtime, body: str) -> js.Value fails { NotFound, js.Throw } {
     let cells = std.json.decode<Vec<SavedCell>>(body) ?? fail NotFound {}
-    let live = live_cells(mut rt, cells)?
+    let live = live_cells(mut rt, cells, .Broadcast)?
     if live.is_empty() { js.UNDEFINED } else { live[0] }
 }
 

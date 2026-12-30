@@ -131,7 +131,7 @@ priv fn page_spec_with_intro(move intro: str) -> cli.Spec {
     option(mut s, "spec", "", "Extraction specification as JSON, or @FILE (@- for stdin)")
     option(mut s, "actions", "", "Ordered actions as a JSON array, or @FILE (@- for stdin)")
     option(mut s, "outputs", "", "render: comma-separated screenshot,markdown,html,text,data (data is what --script gives)")
-    option(mut s, "cookie-jar", "", "Read and update a JSON cookie jar (one URL)")
+    option(mut s, "cookie-jar", "", "Read and update a JSON cookie jar (sequential with -j 1, one URL otherwise)")
     option(mut s, "clock-ms", "", "The date pages see, in Unix milliseconds, for repeatable runs")
     option(mut s, "seed", "", "Text that fixes Math.random, for repeatable runs")
     option(mut s, "timezone", "", "Time zone for Date and Intl: UTC or numeric offsets always work; named IANA zones need host zoneinfo")
@@ -340,7 +340,7 @@ priv fn parse_batch(what: What, args: Vec<str>) -> Batch needs { std.sys.Fs, std
     let b = batch(what, m)?
     let jar = value(m, "cookie-jar", "")
     if has(m, "cookie-jar") {
-        if jar == "" || jar == "-" || jar == b.output.replace("{n}", "1") || b.urls.len() != 1 { fail bad("use a separate cookie jar path with one URL") }
+        if jar == "" || jar == "-" || jar == b.output.replace("{n}", "1") { fail bad("use a separate cookie jar path with one URL") }
         b.job.session_jar = .Some([])
         if std.sys.Fs.exists(jar)? {
             let bytes = std.sys.Fs.read(jar)?
@@ -460,6 +460,32 @@ priv fn run_batch(b: Batch, entered: u64) -> u8 needs { jsjit.Native, std.sys.Ho
         // of the service and out of the usual JSON duration fields.
         if b.job.timings && std.sys.Env.var("BLOOD_TRACE_CLI") == .Some("1") {
             std.sys.Stdio.eprintln("cli-ns $entered ${std.perf.now_ns()}")
+        }
+        return code
+    }
+    if !jar.is_empty() {
+        // Sequential shared cookie jar mode: run URLs one at a time with
+        // concurrency 1, carrying the cookie jar forward from each page to
+        // the next. Flushes atomically after each successful page.
+        let current_jar: Option<Vec<net.Cookie>> = b.job.session_jar.clone()
+        let code: u8 = 0
+        for i in 0..b.urls.len() {
+            let job = b.job.clone()
+            job.url = b.urls[i].clone()
+            job.session_jar = current_jar.clone()
+            let setup_us = (std.perf.now_ns() - entered) / 1000
+            let out = render_cli(job)
+            if out.ok() {
+                if out.session_jar.is_some() { current_jar = out.session_jar.clone() }
+                let .Some(cookies) = current_jar.clone() else { fail bad("could not save cookie jar") }
+                let f = std.sys.AtomicFile.create(jar, 384)?
+                f.write_all(std.json.encode<Vec<net.Cookie>>(cookies)) catch {
+                    err => { f.abort(); fail err }
+                }
+                f.commit()?
+            }
+            if b.job.timings { out.timings.push(Timing { stage: "cli setup", us: setup_us }) }
+            code = std.num.max(code, emit(b, i + 1, move out)?)
         }
         return code
     }

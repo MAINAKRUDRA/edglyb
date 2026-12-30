@@ -189,14 +189,11 @@ honors cache control and Vary, and omits authorization-bearing requests.
 Jobs using custom headers, a proxy or insecure TLS skip cache transfer.
 Cookies and cached response bodies are not included in the public envelope.
 
-For the CLI use `--cookie-jar PATH` on successive invocations with one URL
-each. A missing jar starts empty. The file is private JSON, not a Netscape
-file; `--cookie-file` remains a read-only seed. Do not share the jar, put it
-in source control, or use one path from concurrent commands.
+For the CLI use `--cookie-jar PATH` to share one cookie jar across sequential URLs with `-j 1`. A missing jar starts empty. The file is private JSON, not a Netscape file; `--cookie-file` remains a read-only seed. Do not share the jar, put it in source control, or use one path from concurrent commands.
 
 ```sh
-blood-browser eval https://example.test/a --html '<p>First</p>' --cookie-jar demo.jar --script 'document.cookie="theme=dark; Path=/"'
-blood-browser eval https://example.test/b --html '<p>Second</p>' --cookie-jar demo.jar --script 'document.cookie'
+# Sequential: cookies from the first page carry to the second
+blood-browser html https://example.test/a --cookie-jar demo.jar --script 'document.cookie="theme=dark; Path=/"' https://example.test/b --script 'document.cookie'
 ```
 
 ## Pages that never settle

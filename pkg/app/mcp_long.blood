@@ -49,7 +49,10 @@ priv fn long_feed(mut l: LongLine, bytes: [u8]) {
                 if l.depth == 1 { long_value_end(mut l) }
                 if l.depth > 0 { l.depth -= 1 }
             }
-            ':' => if l.depth == 1 { l.is_id = l.token.view_of() == b"\"id\""; l.token.clear() }
+            ':' => if l.depth == 1 {
+                l.is_id = (std.json.decode_bytes<str>(l.token.view_of()) ?? "") == "id"
+                l.token.clear()
+            }
             ',' => if l.depth == 1 { long_value_end(mut l) }
             ' ' | '\t' | '\r' => {}
             _ => long_keep(mut l,b)

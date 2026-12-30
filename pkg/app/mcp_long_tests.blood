@@ -17,6 +17,12 @@ test "an oversized request is answered with its own id" {
     assert long_id(r#"{ "id" : -7 , "params" : { } }"#) == "-7"
 }
 
+test "an oversized request recognizes escaped id keys across chunks" {
+    assert long_id(r#"{"i\u0064":11,"params":{"id":9}}"#) == "11"
+    assert long_id(r#"{"params":{},"\u0069\u0064":"last"}"#) == r#""last""#
+    assert long_id(r#"{"i\\u0064":3,"params":{"i\u0064":4}}"#) == "null"
+}
+
 test "an oversized request without a usable id is answered with null" {
     assert long_id(r#"{"method":"note","params":{"id":4}}"#) == "null"
     assert long_id(r#"{"id":{"id":1},"method":"m"}"#) == "null"

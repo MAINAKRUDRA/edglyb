@@ -925,7 +925,7 @@ priv fn compact_text(mut rt: Runtime) {
 
 const NO_WORDS: [u64; 256] = [0; 256]
 
-/// How much room to ask for when the heap is full. Blood 0.0.25 on macOS grows a block of more than
+/// How much room to ask for when the heap is full. Blood 0.0.28 on macOS grows a block of more than
 /// 2 MiB by copying it into a new one, and the freed blocks stay resident: a heap that doubled its way
 /// up counts about twice against the page limit. Room that is never written costs no memory there, so
 /// a heap about to pass 2 MiB asks for all the page limit lets it use. Past that it doubles as before.

@@ -20,9 +20,10 @@ test "redirect only replays the upload on a preserving hop" {
 }
 
 test "form-action survives DevTools navigation and redirect method changes" {
+    let lists: Vec<net.FormActionPolicy> = [net.FormActionPolicy { sources: ["https://a.test/submit"], page: 123 }]
     let form = net.Request { url: "https://a.test/submit", method: "POST", body: [1], form_origin: "https://a.test",
         chain: net.Chain { secure_context: true, form_submission: true },
-        form_action: std.json.encode([net.FormActionPolicy { sources: ["https://a.test/submit"], page: 123 }]) }
+        form_action: std.json.encode(lists) }
     let first = net.Request { url: form.url.clone(), method: "POST" }
     take_body(mut first, form)
     assert first.form_action == form.form_action && first.form_origin == form.form_origin

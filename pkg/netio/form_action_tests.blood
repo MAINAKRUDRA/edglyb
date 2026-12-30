@@ -60,10 +60,11 @@ test "form-action: a redirect reports to its source and enforcement runs before 
             let passed = true
             for report in [false, true] {
                 // A cache-only miss proves the report-only job continued without using a socket.
+                let lists: Vec<FormActionPolicy> = [FormActionPolicy { sources: ["'self'"], doc: 2, page: 123, report }]
                 let id = h.start(Request {
                     url: "https://other.test/result?private=1", mode: .Navigate, dest: .Document, cache: .OnlyIfCached
                     chain: Chain { form_submission: true, secure_context: true, hops: 1 }
-                    form_origin: "https://page.test", form_action: std.json.encode([FormActionPolicy { sources: ["'self'"], doc: 2, page: 123, report }])
+                    form_origin: "https://page.test", form_action: std.json.encode(lists)
                 })
                 let violation = h.next(3000000000)
                 let last = h.next(3000000000)

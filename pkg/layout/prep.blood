@@ -102,13 +102,13 @@ pub fn Prep.new() -> Prep { Prep { rare: Map.new() } }
 
 priv fn Prep.at(p: Prep) -> u32 { p.text.len().to_u32() }
 
-pub fn Ctx.prepare(mut c: Ctx, doc: dom.Document, s: css.Styles, mut db: fonts.FontDb, texts: Vec<str>) {
+pub fn Ctx.prepare(mut c: Ctx, doc: dom.Document, s: css.Styles, mut db: fonts.FontDb, texts: Vec<str>, editors: Map<u32,str>) {
     let p = Prep.new()
     let n = c.t.boxes.len().to_u32()
-    for b in c.start..n { prepare_box(mut c,mut p,doc,s,mut db,texts,b) }
+    for b in c.start..n { prepare_box(mut c,mut p,doc,s,mut db,texts,b,editors) }
 }
 
-priv fn prepare_box(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Styles, mut db: fonts.FontDb, texts: Vec<str>, b: u32) {
+priv fn prepare_box(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Styles, mut db: fonts.FontDb, texts: Vec<str>, b: u32, editors: Map<u32,str>) {
     // Non-HTML documents can have a break element as their root. Never
     // skip an inline context that flow_children will later consume.
     if b == 0 && !c.has(b,W_INLINE) { return }
@@ -130,7 +130,7 @@ priv fn prepare_box(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Styles, m
         } else if doc.is_element(n,base.atom.TEXTAREA) {
             preflight_label(mut db,text_at(c,s,tx),doc.text_content(n))
         }
-        measure_control(mut c, mut p, doc, s, mut db, b)
+        measure_control(mut c, mut p, doc, s, mut db, b, editors)
     }
     if c.has(b,W_ALT) && !missing_label(doc,c.t.boxes[b].node).is_empty() {
         let alt = missing_label(doc,c.t.boxes[b].node)

@@ -158,6 +158,9 @@ priv fn restore_inputs(mut c:Ctx, mut old:Tree, s:css.Styles) -> bool {
             a.first != z.first || a.next != z.next || a.inline_level != z.inline_level { return false }
     }
     let held = old.retained.pop() ?? return false
+    c.editors = std.mem.replace(mut held.solved.editors,Map.new())
+    c.editor_text = std.mem.take(mut held.solved.editor_text)
+    c.editor_runs = std.mem.take(mut held.solved.editor_runs)
     for pair in held.natural {
         c.w[pair.0].nat = pair.1
         c.w[pair.0].flags = (c.w[pair.0].flags & ~W_WIDGET) | pair.2

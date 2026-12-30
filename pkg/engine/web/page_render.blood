@@ -286,9 +286,37 @@ priv fn box_limit(h:Host) -> u64 {
     if h.doc.nodes.len() > 600_000 { 100_000 } else { 250_000 }
 }
 
+priv fn editor_values(h:Host, sizing:bool) -> Map<u32,str> {
+    let values: Map<u32,str> = Map.new()
+    for key in h.html_api.fields.keys_view() {
+        if key >> 32 != h.at { continue }
+        let n = base.NodeId { ix:key.to_u32() }
+        if sizing {
+            if n.ix >= h.view.styles.of_node.len() || !layout.field_content(h.view.styles,h.view.styles.of_node[n.ix]) { continue }
+        } else if n.ix >= h.view.tree.of_node.len() || h.view.tree.of_node[n.ix] == layout.NONE { continue }
+        let .Some(ix) = h.html_api.fields.lookup(key) else { continue }
+        if !h.html_api.data[ix].dirty { continue }
+        let text: view str = h.html_api.data[ix].value
+        if h.doc.is_element(n,base.atom.TEXTAREA) {
+            values.insert(n.ix,base.own(text))
+        } else if h.doc.is_element(n,base.atom.INPUT) {
+            let kind = input_type(h.doc,n)
+            if input_default_mode(kind) || kind == "file" { continue }
+            let value = input_clean(h.doc,n,kind,h.html_api.data[ix].value)
+            if kind == "password" {
+                let masked = ""
+                for _ in value.chars() { masked.push("•") }
+                value = move masked
+            }
+            values.insert(n.ix,move value)
+        }
+    }
+    values
+}
+
 priv fn layout_options(h:Host) -> layout.Options {
     let max_boxes = box_limit(h)
-    let opts = layout.Options { viewport:h.view.size, scale:h.o.scale, max_boxes, cache_prefix:h.o.layout_mode is .Batch, retain:h.o.layout_mode is .Batch && h.view.scripts.realm != NO_SLOT, cache_lines:!(h.o.layout_mode is .Current), awake:h.view.sections.clone(), all_awake:awake_all(h) }
+    let opts = layout.Options { editors:editor_values(h,true), viewport:h.view.size, scale:h.o.scale, max_boxes, cache_prefix:h.o.layout_mode is .Batch, retain:h.o.layout_mode is .Batch && h.view.scripts.realm != NO_SLOT, cache_lines:!(h.o.layout_mode is .Current), awake:h.view.sections.clone(), all_awake:awake_all(h) }
     if !h.images.is_empty() {
         for s in 0..h.view.styles.pool.len().to_u32() {
             let style: view css.ComputedStyle = h.view.styles.pool[s]
@@ -601,28 +629,7 @@ pub fn Host.prepare_pictures(mut h: Host, clip: base.Rect) {
     h.pictures.by_node.clear()
     // Like frame pictures these belong to one document. Keep authored
     // value attributes and textarea children unchanged for forms and JS.
-    h.pictures.editors.clear()
-    for key in h.html_api.fields.keys_view() {
-        if key >> 32 != h.at { continue }
-        let n = base.NodeId { ix:key.to_u32() }
-        if n.ix >= h.view.tree.of_node.len() || h.view.tree.of_node[n.ix] == layout.NONE { continue }
-        let .Some(ix) = h.html_api.fields.lookup(key) else { continue }
-        if !h.html_api.data[ix].dirty { continue }
-        let text: view str = h.html_api.data[ix].value
-        if h.doc.is_element(n,base.atom.TEXTAREA) {
-            h.pictures.editors.insert(n.ix,base.own(text))
-        } else if h.doc.is_element(n,base.atom.INPUT) {
-            let kind = input_type(h.doc,n)
-            if input_default_mode(kind) || kind == "file" { continue }
-            let value = input_clean(h.doc,n,kind,h.html_api.data[ix].value)
-            if kind == "password" {
-                let masked = ""
-                for _ in value.chars() { masked.push("•") }
-                value = move masked
-            }
-            h.pictures.editors.insert(n.ix,move value)
-        }
-    }
+    h.pictures.editors = editor_values(h,false)
     let shown: Vec<(u32, u32)> = []
     let density: Map<u32,f32> = Map.new()
     h.view.images.for_each { node, use =>

@@ -638,14 +638,14 @@ pub fn Ctx.replaced_size(mut c: Ctx, b: u32, cw: f32, ch: f32, avail: f32, own: 
             }
         } else {
             w = cl
-            h = hh
+            h = if c.editors.contains(b) { within(editor_height(c,b,w-bx)+by,lim) } else { hh }
         }
         return (w, h)
     }
     if auto_h {
         w = c.clamp_w(b, w, cw, avail)
         // A ratio of the page's own is that of the border box where `box-sizing` says so.
-        h = if shaped { c.ratio_h(b,w) } else if ratio > 0.0 { (((w - bx) / ratio) * 64.0).floor() / 64.0 + by } else { n.h + by }
+        h = if shaped { c.ratio_h(b,w) } else if ratio > 0.0 { (((w - bx) / ratio) * 64.0).floor() / 64.0 + by } else { editor_height(c,b,w-bx) + by }
         return (w, within(h, lim))
     }
     h = within(h, lim)
@@ -802,6 +802,7 @@ pub fn Ctx.layout_box(mut c: Ctx, b: u32, w: f32, h: f32, def: bool, cw: f32, ch
         .Replaced => fmax(if h.is_nan() {
             // A control may be stretched to a width it wouldn't take by itself.
             if c.has(b,W_FIELD) && c.ls[i].aspect > 0.0 && c.height_of(b,c.ls[i].height,ch).is_nan() { within(c.ratio_h(b,w),c.height_limits(b,ch)) }
+            else if c.editors.contains(b) && c.height_of(b,c.ls[i].height,ch).is_nan() { within(editor_height(c,b,iw)+bp,c.height_limits(b,ch)) }
             else { c.replaced_size(b, cw, ch, w).1 }
         } else { h } - bp, 0.0)
         .Flex => c.layout_flex(b, iw, ih, ph, lo, hi)

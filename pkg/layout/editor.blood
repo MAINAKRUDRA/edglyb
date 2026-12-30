@@ -1,0 +1,46 @@
+namespace layout
+
+/// Wrap at a legal opportunity, falling back to whole shaped clusters for
+/// long words. The run is only measured once; cut points are UTF-8 bytes.
+pub fn editor_rows(text: str, run: fonts.Run, width: f32) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    if run.width <= width || run.rtl { return [text.len()] }
+    let br = fonts.line_breaks(text)
+    let start: u64 = 0
+    let offset: f32 = 0.0
+    let cut: u64 = 0
+    let before: f32 = 0.0
+    let pos: f32 = 0.0
+    let i: u64 = 0
+    while i < run.glyphs.len() {
+        let cluster = run.glyphs[i].cluster
+        let at = cluster.to_u64()
+        let x = pos
+        while i < run.glyphs.len() && run.glyphs[i].cluster == cluster {
+            pos += run.glyphs[i].advance
+            i += 1
+        }
+        if at >= text.len() || at <= start || !text.is_char_boundary(at) { continue }
+        if br[at] != 0 { cut = at; before = x }
+        if pos-offset <= width || text.byte(at) == ' ' { continue }
+        if cut > start {
+            ends.push(cut)
+            start = cut
+            offset = before
+        }
+        if pos-offset > width && at > start {
+            ends.push(at)
+            start = at
+            offset = x
+        }
+    }
+    ends.push(text.len())
+    ends
+}
+
+priv fn editor_height(c: Ctx, b: u32, width: f32) -> f32 {
+    let .Some((start,end)) = c.editors.lookup(b) else { return c.w[b].nat.h }
+    let rows: u64 = 0
+    for i in start..end { rows += editor_rows(c.editor_text[i],c.editor_runs[i],width).len() }
+    rows.to_f32() * c.tx(b).line_height
+}

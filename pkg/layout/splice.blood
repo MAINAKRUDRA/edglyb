@@ -260,9 +260,9 @@ priv fn splice(mut c:Ctx,mut p:Plan,d:dom.Document,s:css.Styles,mut db:fonts.Fon
     }
     while c.leaves.index.len() < c.w.len() { c.leaves.index.push(NONE) }
     let prep = Prep.new()
-    for i in old..c.w.len().to_u32() { prepare_box(mut c,mut prep,d,s,mut db,b.texts,i) }
+    for i in old..c.w.len().to_u32() { prepare_box(mut c,mut prep,d,s,mut db,b.texts,i,o.editors) }
     for i in homes {
-        if c.has(i,W_INLINE) { prepare_box(mut c,mut prep,d,s,mut db,b.texts,i) }
+        if c.has(i,W_INLINE) { prepare_box(mut c,mut prep,d,s,mut db,b.texts,i,o.editors) }
         dirty.push((i,c.st(i).to_owned()))
     }
     // Collapsed-border tables are only ever made as a whole.

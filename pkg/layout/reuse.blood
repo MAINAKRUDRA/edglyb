@@ -287,6 +287,8 @@ priv fn reuse_run(mut c:Ctx,s:css.Styles,db:fonts.FontDb,mut at:u32,i:u32,tx:u32
 /// have the published result of the last solve. Scroll offsets are the
 /// caller's to restore, as after any other solve.
 priv fn same_inputs(mut c:Ctx,s:css.Styles,db:fonts.FontDb,now:Shared) -> bool {
+    // Equal unwrapped dimensions need not give the same breaks at the used width.
+    if !c.editors.is_empty() || !c.previous.is_empty() && !c.previous[0].solved.editors.is_empty() { return false }
     if c.previous.is_empty() || c.old.is_empty() || c.t.cut || c.old[0].cut || c.previous[0].moved { return false }
     let held:view Shared = c.previous[0].shared
     let n = c.t.boxes.len()

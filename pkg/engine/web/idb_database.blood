@@ -26,7 +26,6 @@ pub struct IDBDatabase {
     priv connections: Vec<js.Value> = []
     priv names: Vec<str> = []
     priv transactions: Vec<js.Value> = []
-    priv opens: Vec<js.Value> = []
     priv name: str = ""
     priv version: u64 = 0
     priv stores: Vec<IdbStore> = []
@@ -101,7 +100,6 @@ pub fn IDBDatabase.trace(db: IDBDatabase, mut m: Trace) {
     m.value(db.core)
     for v in db.connections { m.value(v) }
     for v in db.transactions { m.value(v) }
-    for v in db.opens { m.value(v) }
     m.value(db.upgrade)
     trace_stores(db.stores,mut m)
 }
@@ -137,9 +135,12 @@ priv fn check_idb_origin(mut rt: js.Runtime) fails { js.Throw } {
 pub fn IDBFactory_open(mut rt: js.Runtime, move name: str, version: Option<u64>) -> Handle fails { js.Throw } {
     check_idb_origin(mut rt)?
     if version is .Some(0) { fail rt.type_error("The version provided must not be 0.") }
-    let h = rt.host.slots.idb_request.add(IDBRequest { name: move name, version: version ?? 0 }, CLS_IDB_OPEN_DB_REQUEST)
+    let h = rt.host.slots.idb_request.add(IDBRequest { name: name.clone(), version: version ?? 0 }, CLS_IDB_OPEN_DB_REQUEST)
     let v = wrap_idb_request(mut rt, h)
-    queue_open(mut rt, v)
+    let first = !rt.host.platform.realm.idb_opens.contains(name)
+    let root = rt.root(v)
+    rt.host.platform.realm.idb_opens.push_entry(move name, root)
+    if first { queue_open(mut rt, v) }
     h
 }
 pub fn IDBFactory_delete_database(mut rt: js.Runtime, move name: str) -> Handle fails { js.Throw } {
@@ -192,26 +193,28 @@ priv fn new_transaction(mut rt: js.Runtime, db: u32, move names: Vec<str>, mode:
     h
 }
 
-/// Requests for one database run in order. The first stays in `opens` until it is done, and each turn is a task of its own.
+/// Only the head of the per-name queue gets a task. A close in a completion
+/// listener must not restart the request whose event is being dispatched.
 priv fn queue_open(mut rt: js.Runtime, request: js.Value) {
     let i = unwrap(rt, request).ix
-    if rt.host.slots.idb_request.at[i].queued { return }
+    if rt.host.slots.idb_request.at[i].queued || rt.host.slots.idb_request.at[i].done { return }
     rt.host.slots.idb_request.at[i].queued = true
     win_job(mut rt, 6, [request], 0)
 }
-priv fn next_open(mut rt: js.Runtime, db: u32) {
-    if rt.host.slots.idb_database.at[db].opens.is_empty() { return }
-    let name = rt.host.slots.idb_database.at[db].name.clone()
-    let current = if rt.host.platform.realm.databases.lookup(name) is .Some(root) { unwrap(rt, rt.rooted(root)).ix == db } else { false }
-    if current {
-        let request = rt.host.slots.idb_database.at[db].opens[0]
-        queue_open(mut rt, request)
-        return
-    }
-    // Deleted: the others go on with a new database of that name.
-    let waiting = rt.host.slots.idb_database.at[db].opens.clone()
-    for request in waiting { queue_open(mut rt, request) }
-    rt.host.slots.idb_database.at[db].opens.clear()
+priv fn wake_open(mut rt: js.Runtime, db: u32) {
+    let name: view str = rt.host.slots.idb_database.at[db].name
+    let .Some(waiting) = rt.host.platform.realm.idb_opens.get_view(name) else { return }
+    let request = rt.rooted(waiting[0])
+    queue_open(mut rt, request)
+}
+priv fn finish_open(mut rt: js.Runtime, move name: str) {
+    let waiting = rt.host.platform.realm.idb_opens.remove(name) ?? return
+    let done = waiting.remove(0) catch { NotFound {} => return }
+    rt.unroot(done)
+    if waiting.is_empty() { return }
+    let request = rt.rooted(waiting[0])
+    rt.host.platform.realm.idb_opens.insert(move name, move waiting)
+    queue_open(mut rt, request)
 }
 priv fn idb_idle(rt: js.Runtime, db: u32) -> bool {
     rt.host.slots.idb_database.at[db].connections.is_empty() && rt.host.slots.idb_database.at[db].transactions.is_empty()
@@ -253,6 +256,7 @@ priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
     else if deleting {
         rt.host.slots.idb_request.at[i].done = true
         idb_changed(mut rt, request, "success", 0, js.NULL)
+        finish_open(mut rt, move name)
         return
     } else {
         let h = add_idb_database(mut rt, IDBDatabase { name: name.clone() })
@@ -261,10 +265,6 @@ priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
         rt.host.platform.realm.databases.insert(name.clone(), root)
     }
     let db = unwrap(rt, v).ix
-    if rt.host.slots.idb_database.at[db].opens.is_empty() || rt.host.slots.idb_database.at[db].opens[0] != request {
-        rt.host.slots.idb_database.at[db].opens.push(request)
-    }
-    if rt.host.slots.idb_database.at[db].opens[0] != request { return }
     refresh_database(mut rt, db)
     let old = rt.host.slots.idb_database.at[db].version
     if deleting || (old > 0 && version > old) {
@@ -273,23 +273,20 @@ priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
     }
     rt.host.slots.idb_request.at[i].done = true
     if deleting {
-        rt.host.slots.idb_database.at[db].opens.retain { r => r != request }
         if rt.host.platform.realm.databases.remove(name) is .Some(root) {
             publish_database(mut rt, db, true)
-            // Before `success`: what a listener opens comes after those that already wait.
-            next_open(mut rt, db)
             rt.unroot(root)
         }
         idb_changed(mut rt, request, "success", old, js.NULL)
+        finish_open(mut rt, move name)
         return
     }
     if version == 0 { version = std.num.max(old, 1) }
     if version < old {
         let err = win_error(mut rt, "VersionError", "Version is lower than existing database")
         rt.host.slots.idb_request.at[i].error = err.v
-        rt.host.slots.idb_database.at[db].opens.retain { r => r != request }
         let _ = idb_fire(mut rt, request, "error")
-        next_open(mut rt, db)
+        finish_open(mut rt, move name)
         return
     }
     let made = add_idb_database(mut rt, IDBDatabase { name: name.clone(), core: v })
@@ -297,9 +294,8 @@ priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
     rt.host.slots.idb_database.at[db].connections.push(connection)
     rt.host.slots.idb_request.at[i].result = connection
     if version == old {
-        rt.host.slots.idb_database.at[db].opens.retain { r => r != request }
         let _ = idb_fire(mut rt, request, "success")
-        next_open(mut rt, db)
+        finish_open(mut rt, move name)
         return
     }
     let names = store_names(rt.host.slots.idb_database.at[db])
@@ -341,13 +337,13 @@ priv fn finish_transaction(mut rt: js.Runtime, tx: js.Value) {
     let connection = unwrap(rt, rt.host.slots.idb_transaction.at[i].database).ix
     if open.is_object() {
         rt.host.slots.idb_database.at[db].upgrade = js.NULL
-        rt.host.slots.idb_database.at[db].opens.retain { r => r != open }
         if abort { end_connection(mut rt, connection) }
     }
     unlock_idb(mut rt,db,tx)
     let _ = idb_fire(mut rt, tx, if abort { "abort" } else { "complete" })
     if open.is_object() {
         let r = unwrap(rt, open).ix
+        let name = rt.host.slots.idb_request.at[r].name.clone()
         rt.host.slots.idb_request.at[r].done = true
         rt.host.slots.idb_request.at[r].tx = js.NULL
         // A script can also close the connection during the upgrade: that commits, but there is nothing to hand out.
@@ -357,16 +353,12 @@ priv fn finish_transaction(mut rt: js.Runtime, tx: js.Value) {
             rt.host.slots.idb_request.at[r].error = err.v
             rt.host.slots.idb_request.at[r].result = js.UNDEFINED
             if abort && version == 0 {
-                let name = rt.host.slots.idb_database.at[db].name.clone()
-                if rt.host.platform.realm.databases.remove(name) is .Some(root) {
-                    next_open(mut rt, db)
-                    rt.unroot(root)
-                }
+                if rt.host.platform.realm.databases.remove(name) is .Some(root) { rt.unroot(root) }
             }
         }
         let _ = idb_fire(mut rt, open, if ended { "error" } else { "success" })
-    }
-    if open.is_object() || idb_idle(rt, db) { next_open(mut rt, db) }
+        finish_open(mut rt, move name)
+    } else if idb_idle(rt, db) { wake_open(mut rt, db) }
 }
 
 priv fn idb_job(mut rt: js.Runtime, kind: u32, value: js.Value) fails { js.Throw } {
@@ -417,7 +409,7 @@ pub fn IDBDatabase_close(mut rt: js.Runtime, this: Handle) {
     if rt.host.slots.idb_database.at[this.ix].closed { return }
     end_connection(mut rt, this.ix)
     let db = idb_core(rt, this)
-    if idb_idle(rt, db) { next_open(mut rt, db) }
+    if idb_idle(rt, db) { wake_open(mut rt, db) }
 }
 
 /// The slot of the database behind a connection.

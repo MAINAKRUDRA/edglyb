@@ -143,6 +143,28 @@ test "IndexedDB keeps waiting opens ahead of a new open when deletion resumes" {
     assert win_eval(mut rt, "log.join()==='blocked,deleted,upgrade0,first2,later2'")? == js.TRUE
 }
 
+test "IndexedDB advances the same name queue after aborted creation and errors" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var log=[],create=indexedDB.open('d');
+        create.onupgradeneeded=()=>{
+          create.transaction.abort();
+          indexedDB.open('d').onsuccess=e=>log.push('later'+e.target.result.version);
+        };
+        create.onerror=e=>{e.preventDefault();log.push(create.error.name)};
+        indexedDB.deleteDatabase('d').onsuccess=e=>log.push('gone'+e.oldVersion);
+        indexedDB.open('d',2).onsuccess=e=>{log.push('open'+e.target.result.version);e.target.result.close()};
+        indexedDB.open('d',1).onerror=e=>{e.preventDefault();log.push(e.target.error.name)};
+        """)?
+    rt.collect()
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='AbortError,gone0,open2,VersionError,later2'")? == js.TRUE
+    assert rt.host.platform.realm.idb_opens.is_empty()
+}
+
 test "IndexedDB compound paths, renames, record options and unique indexes" {
     let rt = js.Runtime.new()?
     defer rt.close()

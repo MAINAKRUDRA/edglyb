@@ -53,3 +53,49 @@ test "CSP redirects: a blocked redirect reports a violation and fails the load" 
     p.wait(.Delay(30), 1000)?
     assert p.evaluate("L.join()")? == "\"img-src:https://evil.test/a.png\""
 }
+
+test "CSP redirects: a nonce-authorized script does not inherit a preload's restrictions" {
+    let h = Host.offline()?
+    defer h.close()
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.set_content("<!doctype html><meta http-equiv=Content-Security-Policy content=\"script-src 'nonce-abc' 'self'\"><link rel=preload as=script href='a.js'><script nonce=abc src='a.js'></script>", "https://site.test/")
+    assert held_policy(h, "site.test/a.js", "https://site.test/b.js", "https://cdn.test/b.js")?
+    assert !h.view.spec.entries[0].used
+    assert h.io.tap.held.len() == 2
+    assert h.io.tap.held[1].1.url == "https://site.test/a.js" && h.io.tap.held[1].1.csp_redirect.is_none()
+}
+
+test "CSP redirects: a retry after the preload buffer fills retains its policy" {
+    let h = Host.offline()?
+    defer h.close()
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.set_content("<!doctype html><meta http-equiv=Content-Security-Policy content=\"script-src 'self'\"><script src='block.js'></script><script src='next.js'></script>", "https://site.test/")
+    let id = h.view.spec.entries[0].id
+    assert h.io.withhold(id)
+    h.view.spec.buffered = 16_777_216
+    h.on_event(.Done { id, bytes: [42] })
+    assert h.view.spec.entries[0].body.is_none()
+    h.view.scripts.blocking = NO_SLOT
+    h.parse_more()
+    assert h.view.spec.entries[0].used
+    assert held_policy(h, "site.test/next.js", "https://site.test/b.js", "https://cdn.test/b.js")?
+}
+
+test "CSP redirects: synchronous XHR throws and reports the blocked URL once" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<!doctype html><meta http-equiv=Content-Security-Policy content=\"connect-src 'self'\">", "https://site.test/")
+    let _ = p.evaluate("""
+        var log = [], x = new XMLHttpRequest();
+        addEventListener('securitypolicyviolation', e => log.push(e.effectiveDirective + ':' + e.blockedURI));
+        x.open('GET', '/start', false);
+        """)?
+    let id = net.ReqId { raw: p.host.io.next_id + 1 }
+    p.host.backlog.push(.Failed { id, kind: .Blocked, message: "Redirect blocked by Content Security Policy", blocked_url: "https://cdn.test/end" })
+    assert p.evaluate("try { x.send() } catch (e) { e.name }")? == "\"NetworkError\""
+    p.wait(.Delay(30), 1000)?
+    assert p.evaluate("log.join()")? == "\"connect-src:https://cdn.test/end\""
+}

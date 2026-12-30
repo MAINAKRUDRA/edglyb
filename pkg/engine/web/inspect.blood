@@ -150,8 +150,8 @@ pub linear struct Tools {
     /// The controller waits, not the engine (`Page.pump_ready`), and until when it may.
     priv outside: bool = false
     priv wake: u64 = 0
-    /// Answers the dialogs of a browser tool's call. Off for protocol clients.
-    pub answer: ToolAnswer = ToolAnswer {}
+    /// How a browser tool's call answers dialogs, packed by tool_answer.blood. Empty for protocol clients.
+    pub answer: Vec<str> = []
     /// Out to the front process, from inside a dialog.
     pub out: Option<ToolSink> = .None
 }

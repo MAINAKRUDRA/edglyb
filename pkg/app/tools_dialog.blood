@@ -6,13 +6,14 @@ priv const DIALOG_SHOWN: u64 = 300
 
 priv fn tool_expect(c:Cdp,mut p:web.Page,args:std.json.Value) {
     let text:Option<str> = if j_has(args,"dialogText") { .Some(j_str(args,"dialogText")) } else { .None }
-    p.host.tools.answer = web.ToolAnswer { on:true,window:c.window,accept:j_str(args,"dialog") == "accept",text }
+    web.expect_dialogs(mut p.host,c.window,j_str(args,"dialog") == "accept",text)
 }
 
 /// The call is over: from here on dialogs are dismissed as before it.
 priv fn tool_dialogs(c:Cdp,mut p:web.Page) -> str {
-    if !p.host.tools.answer.on || p.host.tools.answer.window != c.window { return "" }
-    let answer = std.mem.replace(mut p.host.tools.answer,web.ToolAnswer {})
+    let answer = web.answered_dialogs(p.host)
+    if !answer.on || answer.window != c.window { return "" }
+    p.host.tools.answer = []
     dialog_report(answer,c.tools.name,c.tools.masks)
 }
 

@@ -295,13 +295,14 @@ priv fn word_mask(k:u32,x:u32,right:u32) -> u64 {
 }
 
 /// `bits` has a row of words for each line in use, only as long as that line needs.
-priv fn occupied(bits:Vec<Vec<u64>>,x:u32,y:u32,w:u32,h:u32,mut steps:u32) -> bool {
+priv fn occupied(bits:Vec<Vec<u64>>,x:u32,y:u32,w:u32,h:u32,mut cost:u32) -> bool {
     let right = std.num.min(x + w,TRACK_LIMIT)
     let first = x / 64
     for j in y..std.num.min(y + h,bits.len().to_u32()) {
         let end = std.num.min((right - 1) / 64 + 1,bits[j].len().to_u32())
+        if first >= end { cost += 1; continue }
         for k in first..end {
-            steps += 1
+            cost += 1
             if bits[j][k] & word_mask(k,x,right) != 0 { return true }
         }
     }
@@ -325,7 +326,8 @@ priv fn place_cells(mut g:Grid,columns:bool,dense:bool,limit:u32) {
     let last:Map<(u32,u32,u32),(u32,u32)> = Map.new()
     let cursor:u32 = 0
     let line:u32 = 0
-    let steps:u32 = 0
+    let retries:u32 = 4_000_000
+    let rightmost:u32 = 0
     for phase in 0..3 {
         last.clear()
         for i in 0..g.cells.len() {
@@ -349,13 +351,25 @@ priv fn place_cells(mut g:Grid,columns:bool,dense:bool,limit:u32) {
                 y = line
                 if auto { x = cursor }
             } else if auto { x = from.0 }
-            while phase > 0 && y < limit && steps < 4000000 {
-                steps += 1
+            while phase > 0 && y < limit {
                 if phase == 2 && x + w > extent { x = 0
                     y += 1
                     continue
                 }
-                if !occupied(bits,x,y,w,h,mut steps) { break }
+                // A successful probe reads at most the words we are about to mark.
+                // Budget only retries, so even after exhaustion we check each item's first candidate.
+                let cost:u32 = 1
+                if !occupied(bits,x,y,w,h,mut cost) { break }
+                retries = retries.saturating_sub(cost)
+                if retries == 0 {
+                    // Skip to unused space beyond all placed items, subject to the usual track clamp.
+                    if phase == 1 || (auto && rightmost + w <= extent) { x = rightmost }
+                    else {
+                        if auto { x = 0 }
+                        y = bits.len().to_u32()
+                    }
+                    break
+                }
                 if auto { x += 1 } else { y += 1 }
                 if phase == 1 && x >= limit { break }
             }
@@ -368,6 +382,7 @@ priv fn place_cells(mut g:Grid,columns:bool,dense:bool,limit:u32) {
             }
             let right = std.num.min(limit,x + w)
             let bottom = std.num.min(limit,y + h)
+            rightmost = std.num.max(rightmost,right)
             let first = x / 64
             let end = (right - 1) / 64 + 1
             while bits.len() < bottom { bits.push([]) }

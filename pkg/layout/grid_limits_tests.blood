@@ -48,6 +48,29 @@ test "every item of a long grid has a row or a column of its own" {
     }
 }
 
+test "tall auto-placed items still skip a reserved column after four million word reads" {
+    let g = Grid { gx:0.0,gy:0.0,x:Vec.filled(4096,Track {}) }
+    g.cells.push(Cell { b:0,col:4000,row:0,cols:1,rows:1024 })
+    for i in 1u32..4002 { g.cells.push(Cell { b:i,col:NONE,row:NONE,cols:1,rows:1024 }) }
+    place_cells(mut g,false,false,TRACK_LIMIT)
+    assert g.cells[4000].col == 3999 && g.cells[4000].row == 0
+    assert g.cells[4001].col == 4001 && g.cells[4001].row == 0
+}
+
+test "exhausting the grid search budget skips occupied cells on either axis" {
+    let g = Grid { gx:0.0,gy:0.0,x:Vec.filled(4096,Track {}) }
+    // The first 4,000 candidates collide only on their last row.
+    g.cells.push(Cell { b:0,col:4000,row:0,cols:1,rows:1024 })
+    g.cells.push(Cell { b:1,col:0,row:1023,cols:4001,rows:1 })
+    g.cells.push(Cell { b:2,col:NONE,row:0,cols:1,rows:1024 })
+    g.cells.push(Cell { b:3,col:NONE,row:NONE,cols:1,rows:1024 })
+    g.cells.push(Cell { b:4,col:4000,row:NONE,cols:1,rows:1 })
+    place_cells(mut g,false,false,TRACK_LIMIT)
+    assert g.cells[2].col == 4001 && g.cells[2].row == 0
+    assert g.cells[3].col == 4002 && g.cells[3].row == 0
+    assert g.cells[4].col == 4000 && g.cells[4].row == 1024
+}
+
 test "rows past 1,024 can be named by number, up to 10,000" {
     let p = page()
     let g = grid_spec([.Size(px(50.0)),.Size(px(50.0))])

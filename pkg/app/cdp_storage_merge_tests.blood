@@ -58,7 +58,7 @@ test "broadcasts stay in their context and wait for a page that takes nothing" {
     let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
     defer p.close()
     provide { std.tasks.PoolTasks } { wire_frame(mut c, mut p, wire[0]) }
-    let reply = take_frame(mut c.tx)?
+    let .Some(reply) = take_frame(mut c.tx) else { assert false; return }
     let ack = std.json.decode_value_bytes(reply.body,32)?
     assert j_str(ack,"op") == "broadcast_taken" && j_num(ack,"size",0.0).to_u64() == size
 }

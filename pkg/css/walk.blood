@@ -970,7 +970,7 @@ pub fn Engine.restyle(mut e: Engine, mut doc: dom.Document, mut styles: Styles) 
         let .Attr { target,name,.. } = doc.changes[i] else { only = base.NO_NODE; break }
         if target != only || (name != base.atom.STYLE && name != base.atom.CLASS) { only = base.NO_NODE; break }
     }
-    if only.is_some() && (swept || e.shadows || !e.anims.is_empty() || styles.local_edits >= 256 || styles.of_node[only.ix] == NO_STYLE) { only = base.NO_NODE }
+    if only.is_some() && (swept || e.shadows || !e.anims.is_empty() || styles.local_edits >= 65536 || styles.of_node[only.ix] == NO_STYLE) { only = base.NO_NODE }
     let had_generated = only.is_some() && generated(styles,only)
     styles.walk += 1
     e.last_why = plan.why

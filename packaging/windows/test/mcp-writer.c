@@ -33,6 +33,7 @@ int main(int argc, char **argv) {
     CHECK(WriteFile(writer, payload, 4096, &n, NULL) && n == 4096);
     for (unsigned i = 0; i < CAP; ++i) payload[i] = (unsigned char)(i % 251);
     CHECK(blood_windows_fd_write(1, payload, sizeof(payload)) == CAP);
+    CHECK(blood_windows_fd_write(1, NULL, 0) == CAP);
     memset(payload, 255, sizeof(payload)); // the producer can reclaim its buffer
     CHECK(blood_windows_fd_write(1, payload, 1) == -1);
     CloseHandle(writer); // only the writer's duplicate remains
@@ -56,7 +57,7 @@ int main(int argc, char **argv) {
         CloseHandle(reader);
     } else if (!strcmp(argv[1], "broken")) {
         CloseHandle(reader);
-        while (blood_windows_fd_write(1, NULL, 0) == 0) Sleep(1);
+        while (blood_windows_fd_write(1, NULL, 0) >= 0) Sleep(1);
         CHECK(blood_windows_fd_write(1, payload, 1) == -2);
         blood_windows_output_stop();
     } else {

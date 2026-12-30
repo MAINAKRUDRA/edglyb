@@ -118,13 +118,13 @@ static DWORD WINAPI drain_output(void *unused) {
 }
 
 // Returns the accepted prefix, -1 for backpressure, -2 for terminal failure.
-// A zero-length poll also reports failure after the last enqueue.
+// A zero-length poll reports outstanding bytes (including in-flight I/O) or failure.
 long long blood_windows_fd_write(int fd, const unsigned char *data, size_t len) {
     if (fd != 1) return -2;
     AcquireSRWLockExclusive(&output.lock);
     long long result = -2;
     if (output.failed || output.closing) goto done;
-    if (!len) { result = 0; goto done; }
+    if (!len) { result = (long long)output.used; goto done; }
     if (!output.thread) {
         HANDLE self = GetCurrentProcess();
         if (!DuplicateHandle(self, GetStdHandle(STD_OUTPUT_HANDLE), self,

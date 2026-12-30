@@ -108,10 +108,10 @@ priv fn database_image(v: std.json.Value) -> web.DatabaseImage {
 }
 
 priv fn publish_databases(mut c: Cdp, mut p: web.Page) {
-    for item in mut p.host.tools.databases {
-        if !item.dirty { continue }
-        c.tell_front(database_frame(item))
-        item.dirty = false
+    for i in 0..p.host.tools.databases.len() {
+        if !p.host.tools.databases[i].dirty { continue }
+        c.tell_front(database_frame(p.host.tools.databases[i]))
+        p.host.tools.databases[i].dirty = false
     }
     p.host.tools.databases.retain { v => !v.body.is_empty() }
 }

@@ -771,3 +771,23 @@ t('sandbox popup requests and documents use the opening frame referrer', async (
     await tab.close();
   }
 });
+
+t('sandbox dialogs require allow-modals even with a dialog listener', async ({ page, base, eq }) => {
+  await page.goto(base + '/');
+  const dialogs = [];
+  page.on('dialog', d => {
+    dialogs.push(d.type());
+    return d.accept(d.type() === 'prompt' ? 'Jo' : undefined);
+  });
+  for (const allow of [false, true]) {
+    await page.setContent(`<iframe sandbox="allow-scripts allow-same-origin${allow ? ' allow-modals' : ''}" src="/dialogs"></iframe>`);
+    const child = page.frames()[1];
+    await child.click('#a');
+    eq(await child.evaluate(() => window.done), 1);
+    await child.click('#c');
+    const confirmed = await child.evaluate(() => window.r);
+    await child.click('#p');
+    const answer = await child.evaluate(() => window.r);
+    eq([dialogs, confirmed, answer], allow ? [['alert', 'confirm', 'prompt'], true, 'Jo'] : [[], false, null]);
+  }
+});

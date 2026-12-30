@@ -12,6 +12,7 @@ priv fn event_id(ev: net.Event) -> u64 {
         .Failed { id, .. } => id.raw
         .Cookies { id, .. } => id.raw
         .CookieList { id, .. } => id.raw
+        .CookieBatch(_) => 0
         .Fonts { id, .. } => id.raw
         .EncodedSize { id, .. } | .WsHandshake { id, .. } => id.raw
         .WsOpened { id, .. } => id.raw
@@ -22,6 +23,7 @@ priv fn event_id(ev: net.Event) -> u64 {
 
 /// Handle one event. Events of loads that were given up are dropped.
 pub fn Host.on_event(mut h: Host, move ev: net.Event) {
+    if ev is .CookieBatch(cookies) { h.publish_cookie_batch(cookies); return }
     if ev is .EncodedSize { .. } | .WsHandshake { .. } { return }
     let id = event_id(ev)
     if id == net.WIRE.raw {
@@ -51,6 +53,7 @@ pub fn Host.on_event(mut h: Host, move ev: net.Event) {
     }
     timing_event(mut h, id, doc, ev)
     if bound is .Some(b) {
+        if b.1 == API_WS && ev is .WsOpened { .. } { h.tools.cookies_dirty = true }
         if ev is .Head { head, .. } && essence(header(head, "content-type")) == "text/event-stream" {
             if h.loads.index_of_opt(id) is .Some(i) { h.loads.with_value_mut(i, { mut r => r.data_start = 0 }) }
         }
@@ -176,6 +179,10 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
                 h.view.referer_policy = move rule
             }
         }
+    }
+    // The header asks for the same as `<meta http-equiv=refresh>`, and comes before one.
+    if !attached && parse_refresh(header(head, "refresh")) is .Some(r) {
+        declare_refresh(mut h, r)
     }
     h.view.head = .Some(move head)
     if attached {
@@ -415,9 +422,18 @@ priv fn document_parsed(mut h: Host) {
     maybe_complete(mut h)
 }
 
+/// The delay counts from the end of the load, as in Chrome: nothing of the page is cut off.
+priv fn declare_refresh(mut h: Host, r: Refresh) {
+    let .Some(u) = h.resolve(r.url) else { return }
+    if h.view.phase is .Complete { h.view.refresh = .Some((r.seconds, u.clone())) } else { h.view.declared = .Some((r.seconds, u.clone())) }
+    h.view.arrival = .Replace
+}
+
 priv fn maybe_complete(mut h: Host) {
     if !(h.view.phase is .Interactive) || !h.view.scripts.dom_ready || h.view.pending > 0 { return }
     h.view.phase = .Complete
+    let declared = std.mem.take(mut h.view.declared)
+    if h.view.refresh.is_none() { h.view.refresh = move declared }
     h.platform.realm.timing.complete = elapsed_ms(h)
     if !h.o.scripts { reload_scroll(mut h) }
     // With scripts the child window and frame element receive load before
@@ -597,6 +613,7 @@ pub fn Window_stop(mut rt: js.Runtime) {
 
 priv fn stop_document(mut h: Host) {
     h.view.refresh = .None
+    h.view.declared = .None
     if h.view.phase is .Complete | .Failed | .Empty { return }
     let doc = h.at
     let ids: Vec<u64> = []

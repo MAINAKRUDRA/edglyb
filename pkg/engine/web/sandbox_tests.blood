@@ -211,3 +211,13 @@ test "restricted noopener popups stay sandboxed and named auxiliaries remember t
     assert !may_navigate_target(mut p.host, b, replaced)
     p.host.enter(0)
 }
+
+test "sandbox navigation uses the parent for its own script but the child for redirected Location operations" {
+    let p = sandbox_page("<iframe sandbox='allow-scripts allow-same-origin' srcdoc='<p>child'></iframe>")?
+    defer p.close()
+    let _ = p.evaluate("function go() { location.href = '#parent' }; 1")?
+    for op in ["parent.location.href = '#direct'", "parent.location.assign('#direct')"] {
+        assert p.evaluate("frames[0].eval(\"try { $op; 'allowed' } catch (e) { e.name }\")")? == "\"SecurityError\""
+    }
+    assert p.evaluate("frames[0].eval('parent.go()'); location.hash")? == "\"#parent\""
+}

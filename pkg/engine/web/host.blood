@@ -455,7 +455,7 @@ pub linear struct Host {
     pub o: PageOptions
     /// Index of the document now in `doc` and `view`: 0 is the page itself, others are frames.
     pub at: u32
-    /// Document a peer call came from while it runs in another frame's heap; `NO_SLOT` normally.
+    /// Caller of a redirected native operation. Suspended while running script in the target heap.
     pub nav_from: u32 = NO_SLOT
     /// Every other document, by index. The entry at `at` holds nothing of use.
     priv parked: Vec<Parked>

@@ -233,7 +233,8 @@ priv fn listed_languages(list: str) -> Vec<str> {
         let tag = base.own(part[..end].trim())
         let name = tag.replace("_", "-")
         let weight = 1.0
-        if part[end..].find("q=") is .Some(at) { weight = std.num.parse_f64(part[end+at+2..].trim()) ?? 1.0 }
+        let at = part[end..].find("q=") ?? part.len()
+        if at < part.len() { weight = std.num.parse_f64(part[end+at+2..].trim()) ?? 1.0 }
         // Intl refuses "*" and whatever else names no language. A weight of 0 says "not this one".
         if weight <= 0.0 || names.contains(name) || js.canonical_locale(name) == "" { continue }
         let i = names.len()

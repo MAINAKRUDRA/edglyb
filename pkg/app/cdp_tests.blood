@@ -163,7 +163,7 @@ test "Emulation.setEmulatedMedia resets omitted media features" {
 test "the languages of a list, the most wanted first" {
     for t in [("", ""), ("fr_FR", "fr-FR"), ("fr-FR,fr;q=0.9", "fr-FR fr"), (" de;q=0.8, en", "en de"), ("fr;q=0,de;q=1", "de")
         ("*", ""), ("fr_FR.UTF-8", ""), ("é,fr,fr;q=0.5", "fr"), ("a1,en;q=0.5,it; q=0.5,*;q=0.1", "en it")] {
-        std.test.assert_eq(t.0, std.text.join(listed_languages(t.0), " "), t.1)?
+        std.test.assert_eq(t.0, std.text.join(listed_languages(t.0), " "), t.1)
     }
 }
 

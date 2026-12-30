@@ -118,6 +118,31 @@ test "an IndexedDB deletion waits, and is not blocked by a connection that close
     assert win_eval(mut rt, "log.join()==='upgrade,AbortError'")? == js.TRUE
 }
 
+test "IndexedDB keeps waiting opens ahead of a new open when deletion resumes" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, "var log=[],first=indexedDB.open('d')")?
+    rt.run_jobs()?
+    let _ = win_eval(mut rt, """
+        var gone=indexedDB.deleteDatabase('d'),up=indexedDB.open('d',2);
+        gone.onblocked=()=>log.push('blocked');
+        gone.onsuccess=()=>log.push('deleted');
+        up.onupgradeneeded=e=>log.push('upgrade'+e.oldVersion);
+        up.onsuccess=()=>log.push('first'+up.result.version);
+        """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='blocked'")? == js.TRUE
+    let _ = win_eval(mut rt, """
+        first.result.close();
+        var later=indexedDB.open('d');
+        later.onsuccess=()=>log.push('later'+later.result.version);
+        """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='blocked,deleted,upgrade0,first2,later2'")? == js.TRUE
+}
+
 test "IndexedDB compound paths, renames, record options and unique indexes" {
     let rt = js.Runtime.new()?
     defer rt.close()

@@ -111,6 +111,8 @@ pub struct Cdp {
     transparent: bool = false
     /// The request a form or link makes, while `navigate` starts it.
     form: Option<net.Request> = .None
+    /// Why the page's own script or refresh goes elsewhere, while `navigate` starts it.
+    requested: str = ""
     bindings: Vec<BindingRec> = []
     target_insecure: bool = false
     parkable: bool = false

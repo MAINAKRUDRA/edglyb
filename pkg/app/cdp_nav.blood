@@ -61,6 +61,11 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         if cmd == 0 && c.form is .Some(req) {
             let reason = if req.method == "POST" { "formSubmissionPost" } else { "anchorClick" }
             c.emit(.Page, "Page.frameRequestedNavigation", "{\"frameId\":\"$fid\",\"reason\":\"$reason\",\"url\":${q(target)},\"disposition\":\"currentTab\"}")
+        } else if cmd == 0 && c.requested != "" {
+            // As Chrome does for `location` and a refresh: a client waiting on the action that ran
+            // the script learns that a navigation follows.
+            let reason = c.requested.clone()
+            c.emit(.Page, "Page.frameRequestedNavigation", "{\"frameId\":\"$fid\",\"reason\":\"$reason\",\"url\":${q(target)},\"disposition\":\"currentTab\"}")
         }
         c.started(0, target, loader)
         // The page may stop here for a prompt: what was said so far has to be out. Pages nobody touched
@@ -489,7 +494,9 @@ priv fn page_wishes(mut c: Cdp, mut p: web.Page) {
             c.frames[i].go = .None
             if i == 0 && c.nav is .Some(active) && active.cmd != 0 { continue }
             let repeat = url == c.frames[i].url
+            c.requested = "scriptInitiated"
             let _ = try navigate(mut c, mut p, i.to_u32(), url, source.url, 0, 0, repeat, source.policy)
+            c.requested = ""
         }
     }
 }

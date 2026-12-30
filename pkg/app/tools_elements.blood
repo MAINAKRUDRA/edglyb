@@ -109,7 +109,9 @@ priv fn tool_merge(h:web.Host,mut found:Vec<base.NodeId>,text:str) {
                 if k == i || found[k] != at { continue }
                 // Something around `x` that matches by nothing but the words of `x`.
                 let same = if tool_press(roles[k]) { tool_press(roles[i]) && said[k] == said[i] } else {
-                    !tool_field(roles[k]) && said[i] != "" && said[k].contains(said[i]) && tool_own_text(d,at,text) == ""
+                    // A generic ancestor can still be a keyboard target. Leave that lookup ambiguous.
+                    !tool_field(roles[k]) && !tool_interactive(d,at,roles[k]) &&
+                        said[i] != "" && said[k].contains(said[i]) && tool_own_text(d,at,text) == ""
                 }
                 if same { let _ = gone.insert(at.ix) }
             }

@@ -87,6 +87,8 @@ test "a text finds one control when only its own words or its label match too" {
         ("<label><input id=w type=checkbox> <span>Remember me</span></label>", "Remember", "w"),
         ("<h2><a id=w href=/z>News</a></h2>", "News", "w"),
         ("<div role=menuitem><a id=w href=/z>Open</a></div>", "Open", "w"),
+        ("<div aria-label=Save><span id=w>Save</span></div>", "Save", "w"),
+        ("<div tabindex=0 aria-label=Save onkeydown='save()'><span>Save</span></div>", "Save", "2"),
         ("<button>Save</button><button>Save</button>", "Save", "2"),
         ("<button><span>Save</span></button><p>Save</p>", "Save", "2"),
         ("<label>Name <input></label><label>Name <input></label>", "Name", "2"),

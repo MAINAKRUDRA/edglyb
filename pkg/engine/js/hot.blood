@@ -451,8 +451,28 @@ priv fn push_direct(mut rt: Runtime, args: u32, argc: u32, dst: u32) -> bool {
         DIRECT_SLOPPY if !this.is_nullish() => { return false }
         _ => { this = rt.intrinsics[rt.realm * INTRINSICS + P_GLOBAL] }
     }
+    let top = rt.top
+    let end = top + info.regs
+    let copied = std.num.min(info.prefix.to_u32(), argc)
+    let start = info.start + copied
+    let first_site = info.first_site
+    let env = Value { bits: rt.heap[f.ix() + 3] }
+    let reach = std.num.max(end, top + 256)
+    if reach.to_u64() > rt.stack.len() { rt.reserve_stack(reach) }
+    rt.top = end
+    // Written out as in `hot_run`: callbacks of sort, filter and the like all come through here.
+    rt.frames.items.push(Frame {
+        pc: start, base: top, first_site, func: number, dst, argc, args: args + 2
+        handler: rt.handlers.len().to_u32(), flags: 0, realm: rt.realm, new_target: UNDEFINED
+    })
+    for i in 0u32..copied { rt.stack[top + 5 + i] = rt.stack[args + 2 + i] }
+    let regs = rt.stack.items.slice_mut(top.to_u64(), top.to_u64() + 5)
+    regs[0] = UNDEFINED
+    regs[1] = env
+    regs[2] = this
+    regs[3] = f
+    regs[4] = UNDEFINED
     record_hit(mut rt, number)
-    direct_frame(mut rt, number, f, this, args + 2, argc, dst, NIL)
     true
 }
 
@@ -1256,8 +1276,10 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 } else if c & 0x7FFF_FFFF < 256 { y = regs[c & 255] }
                 else { return pc.to_u32() }
                 if held > 1 {
-                    // Identity decides `===` as soon as one side is an object, true, false, undefined or null.
-                    if k >= 14 && k < 16 && (y.tag() - TAG_SPECIAL < 2 || x.tag() - TAG_SPECIAL < 2) { held = if (x.bits == y.bits) == (k == 14) { 1 } else { 0 } }
+                    // Identity decides `===` as soon as one side is an object, true, false, undefined or null, and always when it holds for no number.
+                    if k >= 14 && k < 16 && (y.tag() - TAG_SPECIAL < 2 || x.tag() - TAG_SPECIAL < 2 || (x.bits == y.bits && !x.is_number())) {
+                        held = if (x.bits == y.bits) == (k == 14) { 1 } else { 0 }
+                    }
                     else { held = hot_relation(rt.heap, k, x, y) }
                 }
                 if held > 1 { return pc.to_u32() }

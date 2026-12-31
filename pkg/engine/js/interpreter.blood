@@ -212,8 +212,15 @@ priv fn new_instance(mut rt: Runtime, proto: Value, f: Value, names: u32, target
 
 /// The argument window belongs to the caller. A JS call pushes only a frame and a
 /// register window; callbacks through native code start another interpreter entry.
+@inline
 priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u32) needs { jsjit.RunGenerated } fails { Throw } {
     if target.is_undefined() && push_direct(mut rt, args, argc, dst) { return }
+    push_any(mut rt, args, argc, target, dst)?
+}
+
+/// The general case: compiles the function, makes the object of a constructor, binds `this`, starts activations.
+@inline(never)
+priv fn push_any(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u32) needs { jsjit.RunGenerated } fails { Throw } {
     let f = rt.stack[args]
     let caller_realm = rt.realm
     let number = rt.heap[f.ix() + 2].to_u32()

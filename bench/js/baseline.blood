@@ -4,7 +4,7 @@ priv fn measure(src:str, n:u64, stress:bool) -> u8 needs { jsjit.RunGenerated, E
     let host = web.Host.offline()?
     let rt = js.Runtime.with_host(move host)
     defer rt.close()
-    rt.set_deadline(std.perf.now_ns()+30000000000)
+    rt.set_deadline(std.perf.now_ns()+300000000000)
     try {
         let f = rt.eval_script(src,"baseline")?
         if n == 0 || rt.class_of(f) != js.CLASS_FUNCTION { return 2 }
@@ -81,6 +81,8 @@ priv fn codegen(args:Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     let rt = js.Runtime.with_host(move host)
     defer rt.close()
     rt.set_deadline(std.perf.now_ns()+30000000000)
+    // With a tier there is a lookup table to compile against.
+    js.init_tier(mut rt)
     let ran = try {
         if args.len() > 2 && args[2] != "-" { let _ = rt.eval_script(std.sys.Fs.read_text(args[2])?,"setup")? }
         let _ = rt.eval_script(std.sys.Fs.read_text(args[1])?,args[1])?
@@ -93,6 +95,7 @@ priv fn codegen(args:Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     let hex = args.len() > 3 && args[3] == "hex"
     let functions = 0u64
     let ops = 0u64
+    let failed = 0u64
     let bytes = 0u64
     let best = 0xffff_ffff_ffffu64
     let hash = 14695981039346656037u64
@@ -104,7 +107,17 @@ priv fn codegen(args:Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             let start = std.perf.now_ns()
             let plan = js.baseline_compile(rt,f,false,n.to_u32())
             ns += std.perf.now_ns()-start
-            if pass != 0 || plan.instructions == 0 { continue }
+            if pass != 0 { continue }
+            if plan.far != 0 {
+                failed += 1
+                std.sys.Stdio.eprintln("function $n: no jump at ${plan.far} of ${plan.asm64.bytes.len()}")
+                if hex {
+                    let line = std.bytes.Bytes.new()
+                    for x in plan.asm64.bytes { line.push_hex(x.to_u64(),2,.Lower) }
+                    std.sys.Stdio.eprintln("code ${line.to_str()?}")
+                }
+            }
+            if plan.instructions == 0 { continue }
             functions += 1
             ops += plan.instructions.to_u64()
             bytes += plan.asm64.bytes.len()
@@ -118,7 +131,7 @@ priv fn codegen(args:Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
         }
         best = std.num.min(best,ns)
     }
-    std.sys.Stdio.write_out("$functions functions, $ops bytecodes, $bytes bytes (${bytes*100/std.num.max(ops,1)} per 100), $best ns (${best/std.num.max(ops,1)} each), hash $hash\n")?
+    std.sys.Stdio.write_out("$functions functions, $failed failed, $ops bytecodes, $bytes bytes (${bytes*100/std.num.max(ops,1)} per 100), $best ns (${best/std.num.max(ops,1)} each), hash $hash\n")?
     0
     }
 }

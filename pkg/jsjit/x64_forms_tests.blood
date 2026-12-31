@@ -1128,13 +1128,14 @@ test "clang encodings, forms 960 to 1080" {
     m.imm32(11,4660); assert same(mut m,0x1234bb41,0x0,6) // movl $4660,%r11d
 }
 
-test "clang encodings, forms 1080 to 1137" {
+test "clang encodings, forms 1080 to 1166" {
     let m = X64.new()
     m.push(11); assert same(mut m,0x5341,0x0,2) // pushq %r11
     m.pop(11); assert same(mut m,0x5b41,0x0,2) // popq %r11
     m.jump_reg(11); assert same(mut m,0xe3ff41,0x0,3) // jmpq *%r11
     m.imm(0,0x1122334455667788); assert same(mut m,0x334455667788b848,0x1122,10) // movabsq $0x1122334455667788,%rax
     m.imm(6,0x1122334455667788); assert same(mut m,0x334455667788be48,0x1122,10) // movabsq $0x1122334455667788,%rsi
+    m.imm(10,0x1122334455667788); assert same(mut m,0x334455667788ba49,0x1122,10) // movabsq $0x1122334455667788,%r10
     m.div(6); assert same(mut m,0xf6f7,0x0,2) // divl %esi
     m.div(10); assert same(mut m,0xf2f741,0x0,3) // divl %r10d
     m.set(0,0); assert same(mut m,0xc0900f,0x0,3) // seto %al
@@ -1160,31 +1161,59 @@ test "clang encodings, forms 1080 to 1137" {
     m.scalar(89); assert same(mut m,0xc1590ff2,0x0,4) // mulsd %xmm1,%xmm0
     m.scalar(92); assert same(mut m,0xc15c0ff2,0x0,4) // subsd %xmm1,%xmm0
     m.scalar(94); assert same(mut m,0xc15e0ff2,0x0,4) // divsd %xmm1,%xmm0
-    m.int_to_double(0,0); assert same(mut m,0xc02a0ff2,0x0,4) // cvtsi2sd %eax,%xmm0
-    m.double_to_int(0,0); assert same(mut m,0xc02c0ff2,0x0,4) // cvttsd2si %xmm0,%eax
+    m.int_to_double(true,0,0); assert same(mut m,0xc02a0f48f2,0x0,5) // cvtsi2sdq %rax,%xmm0
+    m.double_to_int(true,0,0); assert same(mut m,0xc02c0f48f2,0x0,5) // cvttsd2si %xmm0,%rax
+    m.int_to_double(false,0,0); assert same(mut m,0xc02a0ff2,0x0,4) // cvtsi2sdl %eax,%xmm0
+    m.double_to_int(false,0,0); assert same(mut m,0xc02c0ff2,0x0,4) // cvttsd2si %xmm0,%eax
     m.to_double(0,0); assert same(mut m,0xc06e0f4866,0x0,5) // movq %rax,%xmm0
     m.from_double(0,0); assert same(mut m,0xc07e0f4866,0x0,5) // movq %xmm0,%rax
-    m.int_to_double(0,6); assert same(mut m,0xc62a0ff2,0x0,4) // cvtsi2sd %esi,%xmm0
-    m.double_to_int(6,0); assert same(mut m,0xf02c0ff2,0x0,4) // cvttsd2si %xmm0,%esi
+    m.int_to_double(true,0,6); assert same(mut m,0xc62a0f48f2,0x0,5) // cvtsi2sdq %rsi,%xmm0
+    m.double_to_int(true,6,0); assert same(mut m,0xf02c0f48f2,0x0,5) // cvttsd2si %xmm0,%rsi
+    m.int_to_double(false,0,6); assert same(mut m,0xc62a0ff2,0x0,4) // cvtsi2sdl %esi,%xmm0
+    m.double_to_int(false,6,0); assert same(mut m,0xf02c0ff2,0x0,4) // cvttsd2si %xmm0,%esi
     m.to_double(0,6); assert same(mut m,0xc66e0f4866,0x0,5) // movq %rsi,%xmm0
     m.from_double(6,0); assert same(mut m,0xc67e0f4866,0x0,5) // movq %xmm0,%rsi
-    m.int_to_double(0,10); assert same(mut m,0xc22a0f41f2,0x0,5) // cvtsi2sd %r10d,%xmm0
-    m.double_to_int(10,0); assert same(mut m,0xd02c0f44f2,0x0,5) // cvttsd2si %xmm0,%r10d
+    m.int_to_double(true,0,10); assert same(mut m,0xc22a0f49f2,0x0,5) // cvtsi2sdq %r10,%xmm0
+    m.double_to_int(true,10,0); assert same(mut m,0xd02c0f4cf2,0x0,5) // cvttsd2si %xmm0,%r10
+    m.int_to_double(false,0,10); assert same(mut m,0xc22a0f41f2,0x0,5) // cvtsi2sdl %r10d,%xmm0
+    m.double_to_int(false,10,0); assert same(mut m,0xd02c0f44f2,0x0,5) // cvttsd2si %xmm0,%r10d
     m.to_double(0,10); assert same(mut m,0xc26e0f4966,0x0,5) // movq %r10,%xmm0
     m.from_double(10,0); assert same(mut m,0xc27e0f4966,0x0,5) // movq %xmm0,%r10
     m.compare_double(0,0); assert same(mut m,0xc02e0f66,0x0,4) // ucomisd %xmm0,%xmm0
-    m.int_to_double(1,0); assert same(mut m,0xc82a0ff2,0x0,4) // cvtsi2sd %eax,%xmm1
-    m.double_to_int(0,1); assert same(mut m,0xc12c0ff2,0x0,4) // cvttsd2si %xmm1,%eax
+    m.compare_double(1,0); assert same(mut m,0xc82e0f66,0x0,4) // ucomisd %xmm0,%xmm1
+    m.sqrt(0,0); assert same(mut m,0xc0510ff2,0x0,4) // sqrtsd %xmm0,%xmm0
+    m.int_to_double(true,1,0); assert same(mut m,0xc82a0f48f2,0x0,5) // cvtsi2sdq %rax,%xmm1
+    m.double_to_int(true,0,1); assert same(mut m,0xc12c0f48f2,0x0,5) // cvttsd2si %xmm1,%rax
+    m.int_to_double(false,1,0); assert same(mut m,0xc82a0ff2,0x0,4) // cvtsi2sdl %eax,%xmm1
+    m.double_to_int(false,0,1); assert same(mut m,0xc12c0ff2,0x0,4) // cvttsd2si %xmm1,%eax
     m.to_double(1,0); assert same(mut m,0xc86e0f4866,0x0,5) // movq %rax,%xmm1
     m.from_double(0,1); assert same(mut m,0xc87e0f4866,0x0,5) // movq %xmm1,%rax
-    m.int_to_double(1,6); assert same(mut m,0xce2a0ff2,0x0,4) // cvtsi2sd %esi,%xmm1
-    m.double_to_int(6,1); assert same(mut m,0xf12c0ff2,0x0,4) // cvttsd2si %xmm1,%esi
+    m.int_to_double(true,1,6); assert same(mut m,0xce2a0f48f2,0x0,5) // cvtsi2sdq %rsi,%xmm1
+    m.double_to_int(true,6,1); assert same(mut m,0xf12c0f48f2,0x0,5) // cvttsd2si %xmm1,%rsi
+    m.int_to_double(false,1,6); assert same(mut m,0xce2a0ff2,0x0,4) // cvtsi2sdl %esi,%xmm1
+    m.double_to_int(false,6,1); assert same(mut m,0xf12c0ff2,0x0,4) // cvttsd2si %xmm1,%esi
     m.to_double(1,6); assert same(mut m,0xce6e0f4866,0x0,5) // movq %rsi,%xmm1
     m.from_double(6,1); assert same(mut m,0xce7e0f4866,0x0,5) // movq %xmm1,%rsi
-    m.int_to_double(1,10); assert same(mut m,0xca2a0f41f2,0x0,5) // cvtsi2sd %r10d,%xmm1
-    m.double_to_int(10,1); assert same(mut m,0xd12c0f44f2,0x0,5) // cvttsd2si %xmm1,%r10d
+    m.int_to_double(true,1,10); assert same(mut m,0xca2a0f49f2,0x0,5) // cvtsi2sdq %r10,%xmm1
+    m.double_to_int(true,10,1); assert same(mut m,0xd12c0f4cf2,0x0,5) // cvttsd2si %xmm1,%r10
+    m.int_to_double(false,1,10); assert same(mut m,0xca2a0f41f2,0x0,5) // cvtsi2sdl %r10d,%xmm1
+    m.double_to_int(false,10,1); assert same(mut m,0xd12c0f44f2,0x0,5) // cvttsd2si %xmm1,%r10d
     m.to_double(1,10); assert same(mut m,0xca6e0f4966,0x0,5) // movq %r10,%xmm1
     m.from_double(10,1); assert same(mut m,0xca7e0f4966,0x0,5) // movq %xmm1,%r10
     m.compare_double(0,1); assert same(mut m,0xc12e0f66,0x0,4) // ucomisd %xmm1,%xmm0
+    m.compare_double(1,1); assert same(mut m,0xc92e0f66,0x0,4) // ucomisd %xmm1,%xmm1
+    m.sqrt(0,1); assert same(mut m,0xc1510ff2,0x0,4) // sqrtsd %xmm1,%xmm0
     m.ret(); assert same(mut m,0xc3,0x0,1) // retq
+    m.stc(); assert same(mut m,0xf9,0x0,1) // stc
+    m.bit(true,0,30); assert same(mut m,0x1ee0ba0f48,0x0,5) // btq $30,%rax
+    m.flip_bit(true,0,31); assert same(mut m,0x1ff8ba0f48,0x0,5) // btcq $31,%rax
+    m.bit(true,10,30); assert same(mut m,0x1ee2ba0f49,0x0,5) // btq $30,%r10
+    m.flip_bit(true,10,31); assert same(mut m,0x1ffaba0f49,0x0,5) // btcq $31,%r10
+    m.bit(false,0,30); assert same(mut m,0x1ee0ba0f,0x0,4) // btl $30,%eax
+    m.flip_bit(false,0,31); assert same(mut m,0x1ff8ba0f,0x0,4) // btcl $31,%eax
+    m.bit(false,10,30); assert same(mut m,0x1ee2ba0f41,0x0,5) // btl $30,%r10d
+    m.flip_bit(false,10,31); assert same(mut m,0x1ffaba0f41,0x0,5) // btcl $31,%r10d
+    m.test_imm(0,4660); assert same(mut m,0x1234a9,0x0,5) // testl $4660,%eax
+    m.test_imm(6,4660); assert same(mut m,0x1234c6f7,0x0,6) // testl $4660,%esi
+    m.test_imm(10,4660); assert same(mut m,0x1234c2f741,0x0,7) // testl $4660,%r10d
 }

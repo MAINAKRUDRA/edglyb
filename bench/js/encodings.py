@@ -84,19 +84,26 @@ for r in (0, 1, 6, 10, 11):
     add(f'm.imm32({r},4660)', f'movl $4660,{name(r,False)}')
     add(f'm.push({r})', f'pushq %{R[r]}'); add(f'm.pop({r})', f'popq %{R[r]}')
     add(f'm.jump_reg({r})', f'jmpq *%{R[r]}')
-for r in (0, 6): add(f'm.imm({r},0x1122334455667788)', f'movabsq $0x1122334455667788,%{R[r]}')
+for r in (0, 6, 10): add(f'm.imm({r},0x1122334455667788)', f'movabsq $0x1122334455667788,%{R[r]}')
 for r in (6, 10): add(f'm.div({r})', f'divl {name(r,False)}')
 for i in range(16): add(f'm.set({i},0)', f'set{CC[i]} %al')
 add('m.zero_extend(0,0)', 'movzbl %al,%eax'); add('m.zero_extend(6,1)', 'movzbl %cl,%esi'); add('m.or_al(2)', 'orb $2,%al')
 for n, x in (('add', 0x58), ('mul', 0x59), ('sub', 0x5c), ('div', 0x5e)): add(f'm.scalar({x})', f'{n}sd %xmm1,%xmm0')
 for x in (0, 1):
     for r in (0, 6, 10):
-        add(f'm.int_to_double({x},{r})', f'cvtsi2sd {name(r,False)},%xmm{x}')
-        add(f'm.double_to_int({r},{x})', f'cvttsd2si %xmm{x},{name(r,False)}')
+        for w in (True, False):
+            add(f'm.int_to_double({b(w)},{x},{r})', f'cvtsi2sd{"q" if w else "l"} {name(r,w)},%xmm{x}')
+            add(f'm.double_to_int({b(w)},{r},{x})', f'cvttsd2si %xmm{x},{name(r,w)}')
         add(f'm.to_double({x},{r})', f'movq %{R[r]},%xmm{x}')
         add(f'm.from_double({r},{x})', f'movq %xmm{x},%{R[r]}')
-    add(f'm.compare_double(0,{x})', f'ucomisd %xmm{x},%xmm0')
-add('m.ret()', 'retq')
+    for y in (0, 1): add(f'm.compare_double({y},{x})', f'ucomisd %xmm{x},%xmm{y}')
+    add(f'm.sqrt(0,{x})', f'sqrtsd %xmm{x},%xmm0')
+add('m.ret()', 'retq'); add('m.stc()', 'stc')
+for w in (True, False):
+    for r in (0, 10):
+        add(f'm.bit({b(w)},{r},30)', f'bt{"q" if w else "l"} $30,{name(r,w)}')
+        add(f'm.flip_bit({b(w)},{r},31)', f'btc{"q" if w else "l"} $31,{name(r,w)}')
+for r in (0, 6, 10): add(f'm.test_imm({r},4660)', f'testl $4660,{name(r,False)}')
 
 def assemble(forms):
     """clang's bytes for each instruction, separated by labels."""
@@ -131,9 +138,9 @@ source = (root/'pkg/engine/js/baseline.blood').read_text()
 raw = [l.strip() for l in source.splitlines() if re.search(r'\bm\.(emit|word|bytes)\b', l)]
 assert not raw, ('raw bytes in the compiler', raw)
 # Every operation that emits an instruction is listed. x64_tests.blood
-# covers the three that take a label or a register slot.
+# covers those that take a label or a register slot.
 ops = set(re.findall(r'^pub fn X64\.(\w+)', (root/'pkg/jsjit/x64.blood').read_text(), re.M))
 ops -= set('emit word label bind resolve new used reserve_plan stamp'.split())
-missing = ops - {re.match(r'm\.(\w+)', c)[1] for c, _ in FORMS} - {'slot', 'jump', 'lea_label'}
+missing = ops - {re.match(r'm\.(\w+)', c)[1] for c, _ in FORMS} - {'slot', 'jump', 'hop', 'call', 'quad', 'lea_label'}
 assert not missing, ('no form listed for', missing)
 print(len(FORMS), 'forms passed')

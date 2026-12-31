@@ -397,6 +397,8 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                 pc += 3
             }
         }
+        // Leave compiled code what would have kept it here.
+        if step { learn(mut rt, frame, op, a, b, c) }
         let dst = base + a
         // A single opcode match for numeric operands. Keeping this here
         // matters: Blood 0.0.21 emitted calls even with @inline(always).

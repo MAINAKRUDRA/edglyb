@@ -51,6 +51,8 @@ priv const Q_SET_SIZE: u8 = 43
 priv const Q_PARSE_INT: u8 = 44
 priv const Q_ARRAY_SLICE: u8 = 45
 priv const Q_ARRAY_SORT: u8 = 46
+/// Object.is
+priv const Q_SAME: u8 = 47
 
 /// `rt.quick` has a place for the first 128 functions of the first 32 modules.
 priv const QUICK_SIZE: u64 = 4096
@@ -103,6 +105,8 @@ priv fn find_quick(mut rt: Runtime) needs { jsjit.RunGenerated } {
     note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("reduce")) ?? UNDEFINED, Q_REDUCE)
     note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("forEach")) ?? UNDEFINED, Q_FOR_EACH)
     let json_obj = rt.get(rt.global(), rt.key("JSON")) ?? UNDEFINED
+    let object = rt.get(rt.proto(P_OBJECT), js.sym.CONSTRUCTOR) ?? UNDEFINED
+    note_quick(mut rt, rt.get(object, rt.key("is")) ?? UNDEFINED, Q_SAME)
     if json_obj.is_object() {
         note_quick(mut rt, rt.get(json_obj, rt.key("parse")) ?? UNDEFINED, Q_JSON_PARSE)
         note_quick(mut rt, rt.get(json_obj, rt.key("stringify")) ?? UNDEFINED, Q_JSON_STRINGIFY)

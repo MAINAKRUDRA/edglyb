@@ -87,3 +87,30 @@ test "addresses of labels" {
     assert m.bytes.len() == expected.len()
     for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
 }
+
+/// clang: 1: movq 2f(%rip),%rsi; cmpq 2f(%rip),%r10; je 1b (rel8);
+/// jmp 1b (rel8); callq 1b; .p2align none; 2: .quad 0x1122334455667788
+test "constants behind the code, short jumps and calls" {
+    let m = X64.new()
+    let start = m.label()
+    let data = m.label()
+    m.bind(start)
+    m.load(true,RSI,pooled(data))
+    m.alu_load(CMP,true,R10,pooled(data))
+    m.hop(EQUAL,start)
+    m.hop(ALWAYS,start)
+    m.call(start)
+    m.bind(data)
+    m.quad(0x1122334455667788)
+    assert m.resolve()
+    let expected:[u8;31] = [0x48,0x8b,0x35,0x10,0,0,0,0x4c,0x3b,0x15,0x09,0,0,0,0x74,0xf0,0xeb,0xee,0xe8,0xe9,0xff,0xff,0xff,
+        0x88,0x77,0x66,0x55,0x44,0x33,0x22,0x11]
+    assert m.bytes.len() == expected.len()
+    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+    let far = X64.new()
+    let out = far.label()
+    far.hop(ALWAYS,out)
+    for _ in 0..200 { far.ret() }
+    far.bind(out)
+    assert !far.resolve()
+}

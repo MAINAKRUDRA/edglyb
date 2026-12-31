@@ -14,6 +14,10 @@ pub struct X64 {
     pub labels: Vec<u32> = []
     priv referenced: Vec<bool> = []
     priv patches: Vec<u32> = []
+    // Eight-bit displacements: position and label, in pairs.
+    priv shorts: Vec<u32> = []
+    /// When `resolve` fails: the position of the jump it couldn't make.
+    pub far: u32 = 0
 }
 
 pub const RAX:u8 = 0
@@ -80,6 +84,9 @@ pub struct Mem { pub base:u8, pub index:u8, pub disp:u32, pub far:bool }
 pub fn at(base:u8, disp:u32) -> Mem { Mem { base, index:4, disp, far:false } }
 @inline(always)
 pub fn indexed(base:u8, index:u8, disp:u32) -> Mem { Mem { base, index, disp, far:false } }
+/// The eight bytes at a label of this buffer: a constant next to the code.
+@inline(always)
+pub fn pooled(label:u32) -> Mem { Mem { base:16, index:4, disp:label, far:true } }
 @inline(always)
 pub fn indexed_far(base:u8, index:u8, disp:u32) -> Mem { Mem { base, index, disp, far:true } }
 
@@ -145,6 +152,13 @@ priv fn X64.form(mut m:X64, prefix:u8, wide:bool, escape:bool, code:u8, reg:u8, 
 @inline(never)
 @overflow(wrap)
 priv fn X64.form_mem(mut m:X64, prefix:u8, wide:bool, escape:bool, code:u8, reg:u8, rm:Mem) {
+    if rm.base == 16 {
+        // [rip+disp32]. Only for forms without an immediate after it.
+        let (y,k) = m.lead(prefix,wide,escape,code,reg,0,0)
+        m.put(y | ((5 | ((reg&7)<<3)).to_u64()<<k),(k>>3)+1)
+        m.reference(rm.disp)
+        return
+    }
     let (x,n) = m.lead(prefix,wide,escape,code,reg,if rm.index == 4 { 0 } else { rm.index },rm.base)
     let small = !rm.far && rm.disp+128 < 256
     let none = small && rm.disp == 0 && rm.base&7 != 5
@@ -161,12 +175,20 @@ priv fn X64.form_mem(mut m:X64, prefix:u8, wide:bool, escape:bool, code:u8, reg:
     if !small { m.put32(rm.disp) }
 }
 
+/// A 32-bit displacement to a label, filled in by `resolve`.
+@inline
+priv fn X64.reference(mut m:X64, id:u32) {
+    m.referenced[id] = true
+    m.patches.push(m.pos.to_u32())
+    m.put32(id)
+}
+
 // -- Moves
 
-/// movabs reg,x. Only the first eight registers.
+/// movabs reg,x
 @overflow(wrap)
 pub fn X64.imm(mut m:X64, reg:u8, x:u64) {
-    m.put(0x48 | ((0xb8+reg).to_u64()<<8),2)
+    m.put((0x48 | (reg>>3)).to_u64() | ((0xb8+(reg&7)).to_u64()<<8),2)
     m.put(x,8)
 }
 
@@ -254,6 +276,18 @@ pub fn X64.cmp_byte(mut m:X64, to:Mem, x:u8) { m.form_mem(0,false,false,0x80,CMP
 pub fn X64.test_byte(mut m:X64, to:Mem, x:u8) { m.form_mem(0,false,false,0xf6,0,to); m.put((x).to_u64(),1) }
 @inline
 pub fn X64.test(mut m:X64, wide:bool, a:u8, b:u8) { m.form(0,wide,false,0x85,b,a) }
+/// test dst32,x
+@inline
+pub fn X64.test_imm(mut m:X64, reg:u8, x:u32) {
+    if reg == RAX { m.put(0xa9,1) } else { m.form(0,false,false,0xf7,0,reg) }
+    m.put32(x)
+}
+/// bt reg,n: the bit goes to the carry flag.
+@inline
+pub fn X64.bit(mut m:X64, wide:bool, reg:u8, n:u8) { m.form(0,wide,true,0xba,4,reg); m.put(n.to_u64(),1) }
+/// btc reg,n: invert the bit.
+@inline
+pub fn X64.flip_bit(mut m:X64, wide:bool, reg:u8, n:u8) { m.form(0,wide,true,0xba,7,reg); m.put(n.to_u64(),1) }
 /// or al,x: completes a boolean from setcc.
 @inline
 pub fn X64.or_al(mut m:X64, x:u8) { m.put(0x0c | (x.to_u64()<<8),2) }
@@ -296,10 +330,12 @@ pub fn X64.div(mut m:X64, reg:u8) { m.form(0,false,false,0xf7,6,reg) }
 @inline
 pub fn X64.scalar(mut m:X64, op:u8) { m.form(0xf2,false,true,op,XMM0,XMM1) }
 @inline
-pub fn X64.int_to_double(mut m:X64, dst:u8, src:u8) { m.form(0xf2,false,true,0x2a,dst,src) }
+pub fn X64.int_to_double(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0xf2,wide,true,0x2a,dst,src) }
 /// cvttsd2si
 @inline
-pub fn X64.double_to_int(mut m:X64, dst:u8, src:u8) { m.form(0xf2,false,true,0x2c,dst,src) }
+pub fn X64.double_to_int(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0xf2,wide,true,0x2c,dst,src) }
+@inline
+pub fn X64.sqrt(mut m:X64, dst:u8, src:u8) { m.form(0xf2,false,true,0x51,dst,src) }
 @inline
 pub fn X64.to_double(mut m:X64, dst:u8, src:u8) { m.form(0x66,true,true,0x6e,dst,src) }
 @inline
@@ -322,19 +358,32 @@ pub fn X64.bind(mut m:X64, id:u32) { m.labels[id] = m.pos.to_u32() }
 /// Condition 16 denotes an unconditional jump.
 pub fn X64.jump(mut m:X64, cc:u8, id:u32) {
     if cc == ALWAYS { m.put(0xe9,1) } else { m.put(0x0f | ((0x80|cc).to_u64()<<8),2) }
+    m.reference(id)
+}
+
+/// A jump to a label at most 127 bytes away; `resolve` checks.
+pub fn X64.hop(mut m:X64, cc:u8, id:u32) {
+    m.put(if cc == ALWAYS { 0xeb } else { (0x70|cc).to_u64() },2)
     m.referenced[id] = true
-    m.patches.push(m.pos.to_u32())
-    m.put32(id)
+    m.shorts.push(m.pos.to_u32()-1)
+    m.shorts.push(id)
+}
+
+/// call label, for the routines a function keeps behind its own code.
+pub fn X64.call(mut m:X64, id:u32) {
+    m.put(0xe8,1)
+    m.reference(id)
 }
 
 /// lea reg,[rip+label]: the address of data or code in this buffer.
 @overflow(wrap)
 pub fn X64.lea_label(mut m:X64, reg:u8, id:u32) {
     m.put((0x48 | ((reg>>3)<<2)).to_u64() | (0x8d<<8) | ((5 | ((reg&7)<<3)).to_u64()<<16),3)
-    m.referenced[id] = true
-    m.patches.push(m.pos.to_u32())
-    m.put32(id)
+    m.reference(id)
 }
+
+/// Eight bytes of data.
+pub fn X64.quad(mut m:X64, x:u64) { m.put(x,8) }
 
 /// jmp reg
 @inline
@@ -344,6 +393,9 @@ pub fn X64.jump_reg(mut m:X64, reg:u8) { m.form(0,false,false,0xff,4,reg) }
 pub fn X64.jump_mem(mut m:X64, from:Mem) { m.form_mem(0,false,false,0xff,4,from) }
 @inline
 pub fn X64.ret(mut m:X64) { m.put(0xc3,1) }
+/// Set the carry flag: a routine's way to say no.
+@inline
+pub fn X64.stc(mut m:X64) { m.put(0xf9,1) }
 
 /// Turn label numbers into displacements and hand over the bytes.
 @overflow(wrap)
@@ -352,8 +404,17 @@ pub fn X64.resolve(mut m:X64) -> bool {
     if m.pos >= 0x8000_0000 { return false }
     for p in m.patches {
         let id = std.bytes.load_u32_le(m.code,p.to_u64())
-        if id >= m.labels.len() || m.labels[id] == 0xffff_ffff { return false }
+        if id >= m.labels.len() || m.labels[id] == 0xffff_ffff { m.far = p; return false }
         m.code.put_u32_le(p.to_u64(),m.labels[id]-p-4)
+    }
+    let i = 0u64
+    while i < m.shorts.len() {
+        let p = m.shorts[i]
+        let id = m.shorts[i+1]
+        let rel = m.labels[id]-p-1
+        if m.labels[id] == 0xffff_ffff || rel+128 >= 256 { m.far = p; m.code.truncate(m.pos); m.bytes = std.mem.take(mut m.code); return false }
+        m.code[p] = rel.to_u8()
+        i += 2
     }
     m.code.truncate(m.pos)
     m.bytes = std.mem.take(mut m.code)

@@ -6,8 +6,10 @@ pub fn main() -> u8 {
     let entered = std.perf.now_ns()
     provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, Sys, jsjit.Native } {
     let mode = std.sys.Env.var("BLOOD_JS_JIT") ?? ""
-    provide { std.Unsafe } { provide { jsjit.GeneratedABI } { provide { jsjit.PageProcess.Live, Generated } {
-        jsjit.GeneratedABI.allow(if mode is "" | "1" | "trace" { 1 } else { 0 })
+    let enabled = (mode == "baseline" || mode == "profile") && std.os.target() is .Linux && std.os.uname_arch() is .Some(.X86_64) && jsjit.Native.permitted() == 1
+    let knobs = jsjit.Tuning.parse(std.sys.Env.var("BLOOD_JS_TIER") ?? "")
+    provide { std.Unsafe } { provide { Enter, jsjit.Code, jsjit.Process } { provide { jsjit.PageProcess.Live, Machine.Live, Generated } {
+        jsjit.begin_process(enabled,mode == "profile",knobs)
         let args = std.os.args()
         if std.os.target() is .Windows && args.len() == 2 && args[0] == "__windows_root" {
             let der = std.enc.base64_decode_vec(args[1], .Standard) ?? return 2

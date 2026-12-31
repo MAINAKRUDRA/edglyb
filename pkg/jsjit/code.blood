@@ -1,0 +1,81 @@
+namespace jsjit
+
+pub shareable extern service Code {
+    fn map(addr:u64, size:u64, prot:i32, flags:i32, fd:i32, offset:u64) -> u64 = "mmap"
+    fn copy(addr:u64, @ptr bytes:[u8], size:u64) -> u64 = "memcpy"
+    fn protect(addr:u64, size:u64, prot:i32) -> i32 = "mprotect"
+    fn release(addr:u64, size:u64) -> i32 = "munmap"
+    @indirect fn run(fp:u64, mut regs:[u64], mut heap:[u64], fuel:u64) -> u64
+}
+
+/// One shot mapping for probes. The browser publishes through an Arena.
+pub fn publish(bytes:[u8]) -> u64 needs { Code } {
+    let n = bytes.len()
+    let p = Code.map(0,n,3,34,-1,0)
+    if p == 0xffff_ffff_ffff_ffff { return 0 }
+    let _ = Code.copy(p,bytes,n)
+    if Code.protect(p,n,5) != 0 {
+        let _ = Code.release(p,n)
+        return 0
+    }
+    p
+}
+
+/// Code is packed into chunks and lives until the whole arena is reset.
+pub const ARENA_CHUNK:u64 = 1048576
+pub const ARENA_CHUNKS:u64 = 32
+priv const PAGE:u64 = 4096
+
+/// All compiled code of one process. The provider of js's RunGenerated
+/// owns it, never a heap: a Runtime keeps addresses beside the generation
+/// they were published in and forgets them when that has passed.
+///
+/// JavaScript runs on one thread per process (the other threads of a page
+/// process are the old native worker, the command reader, the wire writer,
+/// the network, image decoding and WebGL), and generated code never calls
+/// out. So nothing executes in the arena while a function is published or
+/// the arena is reset, and the page shared by two functions may lose its
+/// execute permission for the length of a copy. No page is ever writable
+/// and executable at once.
+pub struct Arena {
+    priv chunks: Vec<u64> = []
+    /// Bytes used in the last chunk.
+    priv used: u64 = 1048576
+}
+
+pub fn Arena.new() -> Arena { Arena {} }
+
+pub fn Arena.mapped(a:Arena) -> u64 { a.chunks.len()*ARENA_CHUNK }
+
+/// The address of a copy of `bytes`, or 0 when the arena is full or the
+/// system refuses. After a refusal older code may have lost its execute
+/// permission, so the caller resets the arena before it runs anything.
+pub fn Arena.publish(mut a:Arena, bytes:[u8]) -> u64 needs { Code } {
+    let n = bytes.len()
+    if n == 0 || n > ARENA_CHUNK { return 0 }
+    if a.used+n > ARENA_CHUNK {
+        if a.chunks.len() >= ARENA_CHUNKS { return 0 }
+        let p = Code.map(0,ARENA_CHUNK,3,34,-1,0)
+        if p == 0xffff_ffff_ffff_ffff { return 0 }
+        a.chunks.push(p)
+        a.used = 0
+    }
+    let base = a.chunks[a.chunks.len()-1]
+    let at = a.used
+    let page = at/PAGE*PAGE
+    // Pages past the last function are still as they were mapped.
+    if at != page && Code.protect(base+page,PAGE,3) != 0 { return 0 }
+    let _ = Code.copy(base+at,bytes,n)
+    let end = (at+n+PAGE-1)/PAGE*PAGE
+    if Code.protect(base+page,end-page,5) != 0 { return 0 }
+    a.used = std.num.min((at+n+15)/16*16,ARENA_CHUNK)
+    base+at
+}
+
+/// Unmap everything. The caller moves on to the next generation before
+/// anybody can use an address again.
+pub fn Arena.reset(mut a:Arena) needs { Code } {
+    for p in a.chunks { let _ = Code.release(p,ARENA_CHUNK) }
+    a.chunks.clear()
+    a.used = ARENA_CHUNK
+}

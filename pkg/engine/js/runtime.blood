@@ -120,7 +120,7 @@ pub struct Def {
 @derive(Copy)
 pub struct Job { pub cause: web.Cause = web.Cause {}, pub kind: u8, pub a: Value, pub b: Value, pub c: Value, pub d: Value, pub realm: u32 }
 
-@derive(Copy)
+@repr(C) @derive(Copy)
 pub struct Frame {
     /// First register owned by this frame before tail argument shuffling.
     pub window: u32 = NIL
@@ -166,8 +166,7 @@ pub linear struct Runtime {
     pub stack: Vec<Value>
     /// First free place of `stack` while a native runs.
     pub top: u32
-    pub base: u32
-    pub pc: u32
+    pub tier: Vec<Vec<u64>> = []
     pub frames: Vec<Frame>
     // Packed fixed-stride kernel plans (`KERNEL_WORDS` u32s per entry, including
     // generation owner and slot). Keeping `Kernel`'s scalar fields out of `Runtime`'s
@@ -175,7 +174,8 @@ pub linear struct Runtime {
     priv kernels: Vec<u32> = []
     priv packet: Vec<u64> = []
     pub code: Vec<u32>
-    pub call_positions: Vec<(u32, u32)> = []
+    // Reuse the word-vector type in Runtime. High 32 bits: PC; low: source offset.
+    pub call_positions: Vec<u64> = []
     pub sites: Vec<Site> = []
     pub handlers: Vec<Handler> = []
     pub consts: Vec<Value>
@@ -336,6 +336,8 @@ pub linear struct Runtime {
     pub random: u64
     /// Set from supplied TZif bytes before running scripts. UTC unless configured.
     pub date_zone: js.date.Zone = js.date.Zone.utc()
+    /// First word of the table that compiled code looks properties up in (lookup.blood), or 0.
+    pub lookup: u32 = 0
 }
 
 // -- Arguments ------------------------------------------------------------------------------------

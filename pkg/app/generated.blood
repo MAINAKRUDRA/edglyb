@@ -1,10 +1,36 @@
 namespace app
 
+priv shareable extern service Enter {
+    @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64
+}
+
+/// `Enter` behind a safe service. Natives provide `Generated` again wherever they
+/// run, and only a root may provide a layer that names an extern service.
+pub shareable service Machine {
+    fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64
+}
+
+pub layer Machine.Live: Machine needs { Enter } {
+    fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64 {
+        Enter.run(fp,mut regs,mut heap,fuel,mut control,mut frames,metadata,targets)
+    }
+}
+
 /// The page's permission. A native runs under it again, so the scripts it calls back keep the permission at every depth.
 /// Here and not beside `RunGenerated.Off`: the engine holds no capability, and
 /// Blood charges a service's strongest layer to the package that defines it.
-priv layer Generated: jsjit.RunGenerated needs { jsjit.PageProcess } {
-    fn enter(code: jsjit.GeneratedEntry) -> Option<u64> { jsjit.PageProcess.enter(code) }
+/// No state here either: `jsjit.PageProcess` has it.
+priv layer Generated: jsjit.RunGenerated needs { jsjit.PageProcess, Machine } {
+    fn enabled() -> bool { jsjit.PageProcess.enabled() }
+    fn profiling() -> bool { jsjit.PageProcess.profiling() }
+    fn tuning() -> jsjit.Tuning { jsjit.PageProcess.tuning() }
+    fn generation() -> u64 { jsjit.PageProcess.generation() }
+    fn publish(bytes:[u8]) -> u64 { jsjit.PageProcess.publish(bytes) }
+    fn reset() { jsjit.PageProcess.reset() }
+    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64 {
+        if !jsjit.PageProcess.enabled() { return 0 }
+        Machine.run(fp,mut regs,mut heap,fuel,mut control,mut frames,metadata,targets)
+    }
     fn resident_bytes() -> Option<u64> { jsjit.PageProcess.resident_bytes() }
     fn native(mut rt: js.Runtime, module: u32, id: u32, base: u32, argc: u32) -> bool {
         provide { Generated } { js.invoke_native(mut rt, module, id, base, argc) }

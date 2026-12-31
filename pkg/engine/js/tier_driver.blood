@@ -1,0 +1,551 @@
+namespace js
+
+/// Native addresses are good in one generation of the provider's arena.
+/// `Runtime.tier` keeps the graph reachable from Runtime small enough for
+/// Blood access analysis: rows of words, not new collection types.
+///
+/// Rows: control words and per-function counters; function descriptors;
+/// native address per bytecode PC; heat per function; free; predecoded
+/// instructions; free; compile time of the running trial (profile only).
+/// The control words, whose byte offsets baseline.blood and the stubs in
+/// bench/js/abi know, are described in docs/JS-TIERS.md.
+pub const TW_HANDLER:u64 = 1
+pub const TW_HANDLER_ENV:u64 = 2
+pub const TW_DEPTH:u64 = 3
+pub const TW_TOP:u64 = 4
+pub const TW_LIMIT:u64 = 5
+pub const TW_HANDLERS:u64 = 6
+pub const TW_GLOBAL:u64 = 7
+pub const TW_CALLS:u64 = 9
+pub const TW_RETURNS:u64 = 10
+pub const TW_BASE:u64 = 11
+pub const TW_TARGET:u64 = 12
+pub const TW_EPOCH:u64 = 14
+pub const TW_REALM:u64 = 15
+pub const TW_CALL_STUB:u64 = 16
+pub const TW_RETURN_STUB:u64 = 17
+pub const TW_BUMP:u64 = 18
+pub const TW_BUMP_END:u64 = 19
+/// Five totals, by exit reason.
+pub const TW_EXITS:u64 = 20
+pub const TW_GENERATION:u64 = 25
+pub const TW_STRESS:u64 = 26
+pub const TW_FAILURES:u64 = 27
+pub const TW_REPORTED:u64 = 28
+pub const TW_BYTES:u64 = 29
+pub const TW_COMPILE_NS:u64 = 30
+pub const TW_OPS:u64 = 31
+pub const TW_LAUNCHER:u64 = 32
+pub const TW_LEFT_AT:u64 = 36
+pub const TW_ENTERED_AT:u64 = 37
+pub const TW_COMPILED:u64 = 38
+pub const TW_ENTRIES:u64 = 39
+pub const TW_RETIRED:u64 = 40
+/// Native bytecodes of closed windows and trials.
+pub const TW_ATTEMPTS:u64 = 41
+pub const TW_OUTER_HANDLER:u64 = 42
+pub const TW_OUTER_ENV:u64 = 43
+/// Four words per function follow.
+pub const TW_FUNCTIONS:u64 = 44
+pub const TF_WORDS:u64 = 4
+pub const TF_ATTEMPTS:u64 = 0
+pub const TF_ENTRIES:u64 = 1
+pub const TF_MISSES:u64 = 2
+pub const TF_TRIALS:u64 = 3
+
+priv const ROW_CONTROL:u64 = 0
+priv const ROW_FUNCS:u64 = 1
+priv const ROW_TARGETS:u64 = 2
+priv const ROW_HEAT:u64 = 3
+priv const ROW_DECODED:u64 = 5
+priv const ROW_TRIAL_NS:u64 = 7
+
+/// Descriptor of a function for the call stub, eight words.
+priv const TD_WORDS:u64 = 8
+priv const TD_START_REGS:u64 = 0
+priv const TD_SITES_PREFIX:u64 = 1
+priv const TD_REALM_MODE:u64 = 2
+priv const TD_CTOR_SHAPE:u64 = 3
+priv const TD_CTOR_SPILL:u64 = 4
+priv const TD_CTOR_PROTO:u64 = 5
+priv const TD_CTOR_HEAD:u64 = 6
+priv const TD_CALLS:u64 = 7
+
+/// Heat counts down to compilation. Compiled and refused functions stop.
+priv const HEAT_DONE:u64 = 0xffff_ffff_ffff_ffff
+/// Refused publications in a row before a runtime stops compiling.
+priv const PUBLISH_TRIES:u64 = 3
+
+pub fn init_tier(mut rt:Runtime) {
+    if !rt.tier.is_empty() { return }
+    rt.tier.push(Vec.filled<u64>(TW_FUNCTIONS,0))
+    for _ in 0..7 { rt.tier.push([]) }
+}
+
+/// The entry, call and return stubs, once per generation.
+priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
+    let m = jsjit.X64.new()
+    let profile = jsjit.RunGenerated.profiling()
+    if profile { m.stamp((TW_ENTERED_AT*8).to_u32()) }
+    // rdi = stack + 8*base; jmp [control+96]
+    m.emit([0x49,0x8b,0x41,(TW_BASE*8).to_u8(),0x48,0x8d,0x3c,0xc7,0x41,0xff,0x61,(TW_TARGET*8).to_u8()])
+    let call_at = m.bytes.len()
+    m.native_stub()
+    if profile {
+        // Both template failure exits end with a single RET.
+        m.bytes.truncate(m.bytes.len()-1)
+        m.stamp((TW_LEFT_AT*8).to_u32())
+        m.bytes.push(0xc3)
+    }
+    let ret_at = m.bytes.len()
+    m.return_stub()
+    if profile {
+        m.bytes.truncate(m.bytes.len()-1)
+        m.stamp((TW_LEFT_AT*8).to_u32())
+        m.bytes.push(0xc3)
+    }
+    let p = jsjit.RunGenerated.publish(m.bytes)
+    if p == 0 { return false }
+    rt.tier[ROW_CONTROL][TW_LAUNCHER] = p
+    rt.tier[ROW_CONTROL][TW_CALL_STUB] = p+call_at
+    rt.tier[ROW_CONTROL][TW_RETURN_STUB] = p+ret_at
+    true
+}
+
+/// Publish into the arena everybody shares. When it is full, begin a new
+/// generation: every heap notices, forgets its addresses and compiles
+/// what it still runs. Several refusals in a row end compilation here.
+priv fn publish_function(mut rt:Runtime, bytes:[u8]) -> u64 needs { jsjit.RunGenerated } {
+    while rt.tier[ROW_CONTROL][TW_FAILURES] < PUBLISH_TRIES {
+        if rt.tier[ROW_CONTROL][TW_LAUNCHER] != 0 || publish_stubs(mut rt) {
+            let p = jsjit.RunGenerated.publish(bytes)
+            if p != 0 {
+                rt.tier[ROW_CONTROL][TW_FAILURES] = 0
+                return p
+            }
+        }
+        jsjit.RunGenerated.reset()
+        forget_tier(mut rt)
+        rt.tier[ROW_CONTROL][TW_GENERATION] = jsjit.RunGenerated.generation()
+        rt.tier[ROW_CONTROL][TW_FAILURES] += 1
+    }
+    0
+}
+
+/// Drop every native address and what was counted for it. Functions that
+/// had code are one event from compiling again. The memory belongs to the
+/// arena, so there is nothing to release: `rt.tier = []` is always safe.
+pub fn forget_tier(mut rt:Runtime) {
+    if rt.tier.is_empty() { return }
+    rt.tier[ROW_CONTROL][TW_ATTEMPTS] = tier_attempts(rt)
+    for i in 0..rt.tier[ROW_FUNCS].len() { rt.tier[ROW_FUNCS][i] = 0 }
+    for i in 0..rt.tier[ROW_TARGETS].len() { rt.tier[ROW_TARGETS][i] = 0 }
+    for i in 0..rt.tier[ROW_HEAT].len() {
+        if rt.tier[ROW_HEAT][i] == HEAT_DONE { rt.tier[ROW_HEAT][i] = 1 }
+    }
+    for i in TW_FUNCTIONS..rt.tier[ROW_CONTROL].len() { rt.tier[ROW_CONTROL][i] = 0 }
+    for i in 0..rt.tier[ROW_TRIAL_NS].len() { rt.tier[ROW_TRIAL_NS][i] = 0 }
+    rt.tier[ROW_CONTROL][TW_LAUNCHER] = 0
+    rt.tier[ROW_CONTROL][TW_CALL_STUB] = 0
+    rt.tier[ROW_CONTROL][TW_RETURN_STUB] = 0
+}
+
+/// Move what was counted since the last time into the page's statistics.
+pub fn flush_tier(mut rt:Runtime) {
+    if rt.tier.is_empty() { return }
+    while rt.host.jit_stats.len() < 24 { rt.host.jit_stats.push(0) }
+    let attempts = tier_attempts(rt)
+    rt.host.jit_stats[9] += attempts-rt.tier[ROW_CONTROL][TW_REPORTED]
+    rt.tier[ROW_CONTROL][TW_REPORTED] = attempts
+    let words:[u64;11] = [TW_CALLS,TW_COMPILE_NS,TW_COMPILED,TW_BYTES,TW_OPS,TW_ENTRIES,TW_EXITS,TW_EXITS+1,TW_EXITS+2,TW_EXITS+3,TW_EXITS+4]
+    for i in 0..words.len() {
+        rt.host.jit_stats[10+i] += rt.tier[ROW_CONTROL][words[i]]
+        rt.tier[ROW_CONTROL][words[i]] = 0
+    }
+    rt.host.jit_stats[21] += rt.tier[ROW_CONTROL][TW_RETIRED]
+    rt.tier[ROW_CONTROL][TW_RETIRED] = 0
+}
+
+/// Compile function `n` for its own realm, which is the current one, with
+/// what its inline caches have seen so far.
+priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
+    let f = rt.funcs[n]
+    let trace = jsjit.RunGenerated.profiling()
+    if trace {
+        ensure_profile(mut rt.host.jit_stats)
+        while rt.tier[ROW_TRIAL_NS].len() <= n { rt.tier[ROW_TRIAL_NS].push(0) }
+    }
+    if rt.tier[ROW_CONTROL][TW_FAILURES] >= PUBLISH_TRIES { return }
+    if n > 262143 || rt.code.len() > 1048576 || f.end-f.start > 65536 {
+        if trace { refuse_trial(mut rt,n,5) }
+        return
+    }
+    let start = std.perf.now_ns()
+    let plan = baseline_compile(rt,f,trace,n)
+    let elapsed = std.perf.now_ns()-start
+    rt.tier[ROW_CONTROL][TW_COMPILE_NS] += elapsed
+    if plan.instructions == 0 {
+        if trace { refuse_trial(mut rt,n,7) }
+        return
+    }
+    // A chunk is never split: a larger function stays interpreted.
+    let p = if plan.asm64.bytes.len() > jsjit.ARENA_CHUNK { 0u64 } else { publish_function(mut rt,plan.asm64.bytes) }
+    if p == 0 {
+        if trace { refuse_trial(mut rt,n,8) }
+        return
+    }
+    if trace { rt.tier[ROW_TRIAL_NS][n] = elapsed+16 }
+    let counter = TW_FUNCTIONS+n.to_u64()*TF_WORDS
+    while rt.tier[ROW_CONTROL].len() < counter+TF_WORDS { rt.tier[ROW_CONTROL].push(0) }
+    rt.tier[ROW_CONTROL][TW_COMPILED] += 1
+    rt.tier[ROW_CONTROL][TW_BYTES] += plan.asm64.bytes.len()
+    rt.tier[ROW_CONTROL][TW_OPS] += plan.instructions.to_u64()
+    while rt.tier[ROW_TARGETS].len() < rt.code.len() { rt.tier[ROW_TARGETS].push(0) }
+    while rt.tier[ROW_DECODED].len() < rt.code.len()*3 { rt.tier[ROW_DECODED].push(0) }
+    for i in f.start..f.end {
+        let off = plan.asm64.labels[i-f.start]
+        if off >= plan.asm64.bytes.len() { continue }
+        let idx = i.to_u64()*3
+        let d = decode_base(rt,i)
+        let ins = rt.code[i].to_u64()
+        rt.tier[ROW_DECODED][idx] = ins | (d.a.to_u64()<<32)
+        rt.tier[ROW_DECODED][idx+1] = d.b.to_u64() | (d.c.to_u64()<<32)
+        rt.tier[ROW_DECODED][idx+2] = (ins&127) | (d.next.to_u64()<<32)
+        rt.tier[ROW_TARGETS][i] = p+off.to_u64()
+    }
+    let ix = n.to_u64()*TD_WORDS
+    while rt.tier[ROW_FUNCS].len() < ix+TD_WORDS { rt.tier[ROW_FUNCS].push(0) }
+    let mode = if f.kind is .Normal | .Method { if f.strict { 1u64 } else { 2u64 } }
+        else if f.kind is .Arrow && !rt.units[f.unit].tree.is_module { 3u64 } else { 0u64 }
+    rt.tier[ROW_FUNCS][ix+TD_START_REGS] = f.start.to_u64() | (f.regs.to_u64()<<32)
+    rt.tier[ROW_FUNCS][ix+TD_SITES_PREFIX] = f.first_site.to_u64() | (f.prefix.to_u64()<<32)
+    rt.tier[ROW_FUNCS][ix+TD_REALM_MODE] = rt.units[f.unit].realm.to_u64() | (mode<<32)
+    rt.tier[ROW_FUNCS][ix+TD_CALLS] = if plan.calls { 1 } else { 0 }
+    if f.ctor && f.kind is .Normal && f.slots <= 4 {
+        let fun = rt.stack[rt.frames[rt.frames.len()-1].base+3]
+        if rt.class_of(fun) != CLASS_FUNCTION || rt.heap[fun.ix()] & HF_LAZY != 0 { return }
+        let shape = rt.shape_of(fun.ix())
+        let pos = rt.find_prop(shape,js.sym.PROTOTYPE)
+        if pos == NIL || rt.shapes[shape].flags & SF_DICT != 0 { return }
+        let prop = rt.prop_at(shape,pos)
+        let inline_slots = rt.shapes[shape].inline_slots.to_u32()
+        if prop.flags & ACCESSOR != 0 || prop.slot < inline_slots { return }
+        let proto = rt.val(rt.slot_at(fun.ix(),shape,prop.slot))
+        if !proto.is_object() { return }
+        // The root shape is marked for good and marks its prototype, so
+        // this cell index cannot come to name another object.
+        let root = find_transition(rt,proto.ix()|0x8000_0000,0,(6<<16)|CLASS_OBJECT.to_u32())
+        if root == 0 { return }
+        rt.tier[ROW_FUNCS][ix+TD_CTOR_SHAPE] = shape.to_u64()
+        rt.tier[ROW_FUNCS][ix+TD_CTOR_SPILL] = (prop.slot-inline_slots+1).to_u64()
+        rt.tier[ROW_FUNCS][ix+TD_CTOR_PROTO] = proto.bits
+        rt.tier[ROW_FUNCS][ix+TD_CTOR_HEAD] = head(CLASS_OBJECT,root,6)
+    }
+}
+
+/// Whether the addresses at hand are of the arena's generation, after
+/// forgetting them if not.
+@inline
+priv fn tier_current(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
+    let now = jsjit.RunGenerated.generation()
+    if rt.tier[ROW_CONTROL][TW_GENERATION] == now { return true }
+    renew_tier(mut rt,now)
+    false
+}
+
+@cold
+priv fn renew_tier(mut rt:Runtime,now:u64) {
+    forget_tier(mut rt)
+    rt.tier[ROW_CONTROL][TW_GENERATION] = now
+}
+
+/// Cold interception points: activation entry, backedge and return.
+/// Realms and isolated worlds share the runtime and this cache. A function
+/// runs natively while its own realm is the current one; both stubs check
+/// the same before they move between functions.
+priv fn tier_ready(mut rt:Runtime,fi:u64,pc:u32,heat:bool) -> bool needs { jsjit.RunGenerated } {
+    let frame = rt.frames[fi]
+    let n = frame.func
+    let info = rt.funcs[n]
+    if frame.flags & FRAME_RESUMED != 0 || info.async_fn || info.generator ||
+        rt.host.tools.recording_coverage || rt.realm != rt.units[info.unit].realm ||
+        pc < info.start || pc >= info.end { return false }
+    if rt.tier.is_empty() { init_tier(mut rt) }
+    let _ = tier_current(mut rt)
+    if heat {
+        while rt.tier[ROW_HEAT].len() <= n { rt.tier[ROW_HEAT].push(jsjit.RunGenerated.tuning().heat) }
+        let left = rt.tier[ROW_HEAT][n]
+        if left != HEAT_DONE {
+            rt.tier[ROW_HEAT][n] = left-1
+            if left != 1 { return false }
+            if std.mem.size_of<Frame>() != 56 { return false }
+            tier_up(mut rt,n)
+            // Last, as beginning a new generation revives finished ones.
+            rt.tier[ROW_HEAT][n] = HEAT_DONE
+        }
+    }
+    if pc >= rt.tier[ROW_TARGETS].len() || rt.tier[ROW_TARGETS][pc] == 0 { return false }
+    rt.frames[fi].pc = pc
+    true
+}
+
+priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    let direct = true
+    let hot_edge = false
+    let sampled = 0u64
+    let profiling = jsjit.RunGenerated.profiling()
+    let window = jsjit.RunGenerated.tuning().window
+    let last = 0u64
+    let stamp = 0u64
+    loop {
+        let depth = rt.frames.len()
+        let frame = rt.frames[depth-1]
+        let n = frame.func
+        let pc = frame.pc
+        // Work done outside the generated code may have reset the arena.
+        if direct && !tier_current(mut rt) { direct = false }
+        let ptr = if direct || tier_ready(mut rt,depth-1,pc,hot_edge) { rt.tier[ROW_TARGETS][pc] } else { 0u64 }
+        let v = js.EMPTY
+        if ptr == 0 {
+            stamp = 0
+            v = if profiling { dispatch_mode<u64>(mut rt,entry)? } else { dispatch_mode<u16>(mut rt,entry)? }
+        } else {
+            // A leaf requires no spare records. None is a root until
+            // committed. No GC or callbacks during the indirect borrow.
+            if rt.tier[ROW_FUNCS][n.to_u64()*TD_WORDS+TD_CALLS] != 0 {
+                for _ in 0..std.num.min(4u64,15999u64.saturating_sub(depth)) { rt.frames.push(frame) }
+            }
+            let limit = std.num.min(rt.max_stack.to_u64(),rt.stack.len())
+            let control = std.mem.replace(mut rt.tier[ROW_CONTROL],[])
+            control[TW_ENTRIES] += 1
+            control[TW_FUNCTIONS+n.to_u64()*TF_WORDS+TF_ENTRIES] += 1
+            control[TW_DEPTH] = depth-entry
+            control[TW_TOP] = rt.top.to_u64()
+            control[TW_LIMIT] = limit
+            control[TW_HANDLERS] = rt.handlers.len()
+            let global = rt.global()
+            control[TW_GLOBAL] = global.bits
+            control[TW_BASE] = frame.base.to_u64()
+            control[TW_TARGET] = ptr
+            control[TW_EPOCH] = rt.epoch.to_u64()
+            control[TW_REALM] = rt.realm.to_u64()
+            control[TW_BUMP] = rt.bump.to_u64()
+            control[TW_BUMP_END] = rt.bump_end.to_u64()
+            let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
+            let launcher = control[TW_LAUNCHER]
+            let packet = jsjit.RunGenerated.enter(launcher,mut rt.stack,mut rt.heap,fuel,mut control,mut rt.frames[entry..],rt.tier[ROW_FUNCS],rt.tier[ROW_TARGETS])
+            if rt.entry.level != 0 { rt.handed += control[TW_BUMP]-rt.bump.to_u64() }
+            rt.bump = control[TW_BUMP].to_u32()
+            rt.tier[ROW_CONTROL] = move control
+            rt.frames.truncate(entry+rt.tier[ROW_CONTROL][TW_DEPTH])
+            rt.top = rt.tier[ROW_CONTROL][TW_TOP].to_u32()
+            if rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] != 0 {
+                baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_OUTER_HANDLER],rt.tier[ROW_CONTROL][TW_OUTER_ENV])
+                rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] = 0
+            }
+            if rt.tier[ROW_CONTROL][TW_HANDLER] != 0 {
+                baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_HANDLER],rt.tier[ROW_CONTROL][TW_HANDLER_ENV])
+                rt.tier[ROW_CONTROL][TW_HANDLER] = 0
+            }
+            let reason = (packet>>24)&255
+            rt.tier[ROW_CONTROL][TW_EXITS+reason] += 1
+            if profiling {
+                let started = rt.tier[ROW_CONTROL][TW_ENTERED_AT]
+                if stamp != 0 && started >= stamp {
+                    rt.host.jit_stats[last+2] += 1
+                    rt.host.jit_stats[last+3] += started-stamp
+                }
+                let at = (packet>>32).to_u32()
+                let op = decode_base(rt,at).op
+                last = profile_bucket(mut rt.host.jit_stats,at,op,reason)
+                rt.host.jit_stats[last+1] += 1
+                stamp = rt.tier[ROW_CONTROL][TW_LEFT_AT]
+            }
+            let live = rt.frames.len()-1
+            rt.frames[live].pc = (packet>>32).to_u32()
+            if reason != 0 {
+                let owner_id = rt.frames[live].func
+                let base = TW_FUNCTIONS+owner_id.to_u64()*TF_WORDS
+                rt.tier[ROW_CONTROL][base+TF_MISSES] += 1
+                if rt.tier[ROW_CONTROL][base+TF_MISSES] >= window { judge_trial(mut rt,owner_id,base) }
+            }
+            if rt.no_gc == 0 && rt.tier[ROW_CONTROL][TW_STRESS] != 0 && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
+            sampled += 1
+            if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
+            if reason == 0 && rt.frames[live].flags == 0 && rt.handlers.len() == rt.frames[live].handler {
+                let ret = rt.frames[live]
+                let dst = rt.tier[ROW_DECODED][ret.pc.to_u64()*3]>>32
+                let result = rt.stack[ret.base.to_u64()+dst]
+                rt.top = if ret.window == NIL { ret.base } else { ret.window }
+                rt.frames.truncate(live)
+                if live == entry { return result }
+                rt.stack[ret.dst] = result
+                rt.realm = rt.frames[live-1].realm
+            } else if !resume_builtin(mut rt,(packet>>32).to_u32())? {
+                v = dispatch_mode<u8>(mut rt,entry)?
+            }
+        }
+        if !v.is_empty() {
+            return v
+        }
+        let now = rt.frames.len()
+        // An unchanged activation resumes through its published PC.
+        // Revalidate after calls and returns, even if a tail call kept
+        // the depth. A zero target means the trial was just retired.
+        direct = ptr == 0 || (now == depth && rt.frames[now-1].func == n && rt.realm == frame.realm &&
+            !rt.host.tools.recording_coverage && rt.frames[now-1].pc < rt.tier[ROW_TARGETS].len())
+        hot_edge = ptr != 0 && (now > depth || (now == depth && (rt.frames[now-1].func != n || rt.frames[now-1].pc <= pc)))
+    }
+    js.UNDEFINED
+}
+
+
+/// Bounded, open-addressed site profile. Overflow bucket is explicit.
+/// Each tuple is key, exits, paired re-entries, inclusive TSC ticks.
+priv fn profile_bucket(mut stats:Vec<u64>,pc:u32,op:u32,reason:u64) -> u64 {
+    if stats.len() < 24+4097*4 {
+        while stats.len() < 24+4097*4 { stats.push(0) }
+    }
+    let key = (pc.to_u64()<<16) | (op.to_u64()<<8) | (reason+1)
+    let h = pc.to_u64()*2654435761 + reason*131
+    for probe in 0..32 {
+        let i = 24+((h+probe)&4095)*4
+        if stats[i] == 0 || stats[i] == key { stats[i] = key; return i }
+    }
+    let overflow = 24u64+4096*4
+    stats[overflow] = 0xffff_ffff_ffff
+    overflow
+}
+
+/// Closed windows are summed; open ones still count in their own slots.
+pub fn tier_attempts(rt:Runtime) -> u64 {
+    let count = rt.tier[ROW_CONTROL][TW_ATTEMPTS]
+    let i = TW_FUNCTIONS
+    while i < rt.tier[ROW_CONTROL].len() { count += rt.tier[ROW_CONTROL][i+TF_ATTEMPTS]; i += TF_WORDS }
+    count
+}
+
+/// Only called on the Blood side of the entry boundary. Suspended
+/// activations carry absolute bytecode PCs, never machine return PCs.
+@cold
+priv fn retire_tier(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated } {
+    let f = rt.funcs[n]
+    if jsjit.RunGenerated.profiling() { record_trial(mut rt,n,2) }
+    for pc in f.start..f.end { rt.tier[ROW_TARGETS][pc] = 0 }
+    for i in 0..TD_WORDS { rt.tier[ROW_FUNCS][n.to_u64()*TD_WORDS+i] = 0 }
+    rt.tier[ROW_CONTROL][TW_RETIRED] += 1
+    close_window(mut rt,counter)
+    // The interpreter has filled the sites on the paths that missed: compile
+    // again with those a few times before leaving the function alone.
+    let trials = rt.tier[ROW_CONTROL][counter+TF_TRIALS]+1
+    let limits = jsjit.RunGenerated.tuning()
+    if trials < limits.trials {
+        rt.tier[ROW_CONTROL][counter+TF_TRIALS] = trials
+        rt.tier[ROW_HEAT][n] = 1
+    } else {
+        rt.tier[ROW_CONTROL][counter+TF_TRIALS] = 0
+        rt.tier[ROW_HEAT][n] = limits.cooldown+limits.heat
+    }
+}
+
+priv fn close_window(mut rt:Runtime,counter:u64) {
+    rt.tier[ROW_CONTROL][TW_ATTEMPTS] += rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS]
+    rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS] = 0
+    rt.tier[ROW_CONTROL][counter+TF_MISSES] = 0
+}
+
+/// A window of side exits is full. Native code pays while the bytecodes it
+/// ran save more than its exits cost; the next window starts from nothing,
+/// so a function that was good for a long time is judged by what it does now.
+@cold
+priv fn judge_trial(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated } {
+    let worth = rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS]
+    let paid = rt.tier[ROW_CONTROL][counter+TF_MISSES]*jsjit.RunGenerated.tuning().exit_cost
+    if paid > worth { retire_tier(mut rt,n,counter) } else { close_window(mut rt,counter) }
+}
+
+/// Only consume an exit if every guard preceding an observable effect
+/// has succeeded. A miss can still enter the original arm unchanged.
+priv fn resume_builtin(mut rt:Runtime,pc:u32) -> bool needs { jsjit.RunGenerated } fails { Throw } {
+    let i = pc.to_u64()*3
+    let tail = rt.tier[ROW_DECODED][i+2]
+    let op = tail.to_u32()
+    if (op != CALL && op != INVOKE && op != BARE_CALL) || rt.fuel <= 1 { return false }
+    let fi = rt.frames.len()-1
+    let frame = rt.frames[fi]
+    let pair = rt.tier[ROW_DECODED][i+1]
+    let dst = frame.base+(rt.tier[ROW_DECODED][i]>>32).to_u32()
+    let window = frame.base+pair.to_u32()
+    let argc = (pair>>32).to_u32()
+    let value = rt.stack[window]
+    let f = value
+    let param = 0u32
+    if op == INVOKE {
+        let site = frame.first_site+argc
+        let hit = cached_slot(mut rt,site,value,true)
+        if hit == 0 || hit == NIL { return false }
+        f = rt.val(hit)
+        window = frame.base+rt.sites[site].scratch.to_u32()
+        param = rt.sites[site].parameter.to_u32()
+        argc = if param == 0 { 0 } else { 1 }
+    }
+    if rt.class_of(f) != CLASS_NATIVE { return false }
+    let q = quick_number(rt,f)
+    if !((q >= Q_LOWER && q <= Q_STARTS) || q == Q_SLICE || (q >= Q_SET_ADD && q <= Q_MAP_HAS) ||
+        q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY || q == Q_RX_TEST || q == Q_RX_EXEC || q == Q_JOIN || q == Q_REPLACE) { return false }
+    rt.frames[fi].pc = (tail>>32).to_u32()
+    if op == INVOKE {
+        rt.stack[window] = f
+        rt.stack[window+1] = value
+        if param != 0 { rt.stack[window+2] = rt.stack[frame.base+param-1] }
+    } else if op == BARE_CALL { rt.stack[window+1] = UNDEFINED }
+    rt.fuel -= 1
+    let result = quick_call(mut rt,q,window,argc)?
+    if result.is_empty() { result = native_window(mut rt,f,window+2,argc)? }
+    rt.stack[dst] = result
+    true
+}
+
+/// Diagnostic suffix after the fixed-size site hash table: 10 fetch
+/// counts, 10 decision counts, then (trials, native work, compile ns)
+/// for 8 logarithmic work bins. Not reachable from the plain loop.
+priv const PROFILE_START:u64 = 16412
+priv fn ensure_profile(mut stats:Vec<u64>) {
+    while stats.len() < PROFILE_START+44 { stats.push(0) }
+}
+
+priv fn refuse_trial(mut rt:Runtime,n:u32,reason:u64) {
+    rt.tier[ROW_TRIAL_NS][n] = reason
+    rt.host.jit_stats[PROFILE_START+10+reason] += 1
+}
+
+priv fn record_trial(mut rt:Runtime,n:u32,reason:u64) {
+    let cost = rt.tier[ROW_TRIAL_NS][n]
+    if cost < 16 { return }
+    let offset = TW_FUNCTIONS+n.to_u64()*TF_WORDS
+    let work = rt.tier[ROW_CONTROL][offset+TF_ATTEMPTS]-rt.tier[ROW_CONTROL][offset+TF_MISSES]
+    let bin = 0u64
+    let limit = 1u64
+    while bin < 7 && work >= limit { bin += 1; limit *= 8 }
+    let at = PROFILE_START+20+bin*3
+    rt.host.jit_stats[at] += 1
+    rt.host.jit_stats[at+1] += work
+    rt.host.jit_stats[at+2] += cost-16
+    if reason == 2 || work < 512 { refuse_trial(mut rt,n,reason) }
+    else { rt.tier[ROW_TRIAL_NS][n] = 0 }
+}
+
+priv fn profile_cold(mut rt:Runtime,frame:Frame) needs { jsjit.RunGenerated } {
+    let n = frame.func
+    ensure_profile(mut rt.host.jit_stats)
+    let reason = 0u64
+    if frame.flags & FRAME_RESUMED != 0 || rt.funcs[n].generator || rt.funcs[n].async_fn { reason = 3 }
+    else if !rt.tier.is_empty() {
+        if n < rt.tier[ROW_TRIAL_NS].len() {
+            let code = rt.tier[ROW_TRIAL_NS][n]
+            if code >= 16 { reason = 9 }
+            else if code > 2 || (n < rt.tier[ROW_HEAT].len() && rt.tier[ROW_HEAT][n] > jsjit.RunGenerated.tuning().heat) { reason = code }
+        }
+    }
+    rt.host.jit_stats[PROFILE_START+reason] += 1
+}

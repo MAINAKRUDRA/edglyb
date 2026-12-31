@@ -97,8 +97,8 @@ priv fn stack_position(rt: Runtime, f: Frame, info: Func) -> u32 {
     while lo < hi {
         let mid = (lo + hi) / 2
         let pair = rt.call_positions[mid]
-        if pair.0 == f.pc { return pair.1 }
-        if pair.0 < f.pc { lo = mid + 1 } else { hi = mid }
+        if pair >> 32 == f.pc { return pair.to_u32() }
+        if pair >> 32 < f.pc { lo = mid + 1 } else { hi = mid }
     }
     rt.units[info.unit].tree.funcs[info.index].from
 }

@@ -1,35 +1,78 @@
 namespace jsjit
 
-/// Only the compiler may mint an entry, and only for a live executable
-/// mapping of its own code. No public constructor from a page-supplied word.
-pub struct GeneratedEntry {
-    priv address: u64
+/// The state of process.c.
+pub shareable extern service Process {
+    fn begin(words: [u64]) = "bb_process_begin"
+    fn setting(i: u32) -> u64 = "bb_process_setting"
+    fn settings(mut out: [u64]) = "bb_process_settings"
+    fn generation() -> u64 = "bb_process_generation"
+    fn renew() = "bb_process_renew"
+    fn take(mut arena: [u64]) = "bb_process_take"
+    fn put(arena: [u64]) = "bb_process_put"
 }
 
-pub shareable extern service GeneratedABI {
-    @indirect fn enter(fp: u64) -> u64
-    /// Once, by the program's root. A setting of the process and not state of a layer: that would
-    /// travel as a hidden argument through every function of the engine.
-    fn allow(on: i32) = "bb_generated_allow"
-    fn allowed() -> i32 = "bb_generated_allowed"
+/// Once, by the program's root and before a page exists. Until then the tier is off.
+pub fn begin_process(on: bool, profile: bool, knobs: Tuning) needs { Process } {
+    Process.begin([if on { 1 } else { 0 }, if profile { 1 } else { 0 }, knobs.heat, knobs.exit_cost, knobs.window, knobs.trials, knobs.cooldown])
 }
 
 /// What a page's own process does for the engine. Wired only by a root with
 /// FFI; the layer of `RunGenerated` it provides forwards to this. An operation
 /// is opaque to its callers, so the engine stays free of the raw ABI: Blood
 /// lets only a root provide a layer whose body reaches an extern service, and
-/// natives re-provide `RunGenerated` each time they run.
+/// natives re-provide `RunGenerated` each time they run. Neither layer has
+/// state: see process.c.
 pub shareable service PageProcess {
-    /// Enters published code where the platform allows it; `.None` means stay in the interpreter.
-    fn enter(code: GeneratedEntry) -> Option<u64>
+    fn enabled() -> bool
+    fn profiling() -> bool
+    fn tuning() -> Tuning
+    fn generation() -> u64
+    fn publish(bytes: [u8]) -> u64
+    fn reset()
     /// `std.perf.rss_bytes`, which wires a private extern service of its own.
     fn resident_bytes() -> Option<u64>
 }
 
-pub layer PageProcess.Live: PageProcess needs { GeneratedABI } {
-    fn enter(code: GeneratedEntry) -> Option<u64> {
-        if code.address == 0 || GeneratedABI.allowed() != 1 { return .None }
-        .Some(GeneratedABI.enter(code.address))
+pub layer PageProcess.Live: PageProcess needs { Process, Code } {
+    fn enabled() -> bool { Process.setting(0) != 0 }
+    fn profiling() -> bool { Process.setting(1) != 0 }
+    fn tuning() -> Tuning {
+        let w: [u64; 7] = [0; 7]
+        Process.settings(mut w)
+        Tuning { heat: w[2], exit_cost: w[3], window: w[4], trials: w[5], cooldown: w[6] }
+    }
+    fn generation() -> u64 { Process.generation() }
+    fn publish(bytes: [u8]) -> u64 {
+        if Process.setting(0) == 0 { return 0 }
+        let a = take_arena()
+        let at = Arena.publish(mut a, bytes)
+        put_arena(a)
+        at
+    }
+    fn reset() {
+        let a = take_arena()
+        Arena.reset(mut a)
+        put_arena(a)
+        Process.renew()
     }
     fn resident_bytes() -> Option<u64> { std.perf.rss_bytes() }
+}
+
+/// Words: how many chunks, the bytes used in the last one, their addresses.
+priv fn take_arena() -> Arena needs { Process } {
+    let w: [u64; 34] = [0; 34]
+    Process.take(mut w)
+    let a = Arena.new()
+    if w[0] == 0 { return a }
+    for i in 0..w[0] { a.chunks.push(w[2 + i]) }
+    a.used = w[1]
+    a
+}
+
+priv fn put_arena(a: Arena) needs { Process } {
+    let w: [u64; 34] = [0; 34]
+    w[0] = a.chunks.len()
+    w[1] = a.used
+    for i in 0..a.chunks.len() { w[2 + i] = a.chunks[i] }
+    Process.put(w)
 }

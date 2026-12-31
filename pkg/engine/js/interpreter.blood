@@ -211,6 +211,9 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
     let number = rt.heap[f.ix() + 2].to_u32()
     if rt.funcs[number].start == NIL {
         let started = if rt.host.o.timings { std.perf.now_ns() } else { 0 }
+        // Shapes of its object literals are fixed here, so its own realm has to be the current one.
+        rt.realm = rt.units[rt.funcs[number].unit].realm
+        defer { rt.realm = caller_realm }
         compile(mut rt, number)?
         if rt.host.o.timings { rt.host.clock.add("js compile", (std.perf.now_ns() - started) / 1000) }
     }
@@ -325,22 +328,75 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs 
 @inline(never)
 @overflow(wrap)
 priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage {
+        // An ordinary entry stays in the interpreter until an actual
+        // published target exists. No setup, mapping or step per fetch.
+        let fi = rt.frames.len()-1
+        let start = rt.frames[fi].pc
+        if !tier_ready(mut rt,fi,start,true) {
+            let value = if jsjit.RunGenerated.profiling() { dispatch_mode<u64>(mut rt,entry)? } else { dispatch_mode<u16>(mut rt,entry)? }
+            if !value.is_empty() { return value }
+        }
+        return tier_dispatch(mut rt,entry)?
+    }
+    dispatch_mode<u32>(mut rt,entry)?
+}
+
+/// Distinct machine entries, one source for every opcode. A runtime
+/// flag survived even @inline(always) in the linked browser.
+@inline(never)
+@overflow(wrap)
+priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let fi = rt.frames.len() - 1
     let frame = rt.frames[fi]
     let base = frame.base
     let pc = frame.pc
+    let step = std.mem.same_type<T,u8>()
+    let trace = std.mem.same_type<T,u64>()
+    let cold = std.mem.same_type<T,u16>() || trace
+    let first = true
     loop {
-        let ins = rt.code[pc]
-        pc += 1
-        let op = ins & 127
-        let a = (ins >> 8) & 255
-        let b = (ins >> 16) & 255
-        let c = ins >> 24
-        if ins & 128 != 0 {
-            a = rt.code[pc]
-            b = rt.code[pc + 1]
-            c = rt.code[pc + 2]
-            pc += 3
+        if step {
+            if !first {
+                rt.frames[fi].pc = pc
+                return EMPTY
+            }
+            first = false
+            // Leave compiled code what would have kept it here.
+            learn(mut rt, fi)
+        }
+        if trace { profile_cold(mut rt,frame) }
+        let ins = 0u32
+        let op = 0u32
+        let a = 0u32
+        let b = 0u32
+        let c = 0u32
+        if step {
+            // The packet PC indexes the immutable descriptor installed
+            // with this mapping. No second VM fetch or wide decode.
+            let idx = pc.to_u64()*3
+            let lhs = rt.tier[ROW_DECODED][idx]
+            let rhs = rt.tier[ROW_DECODED][idx+1]
+            let next = rt.tier[ROW_DECODED][idx+2]
+            ins = lhs.to_u32()
+            a = (lhs>>32).to_u32()
+            b = rhs.to_u32()
+            c = (rhs>>32).to_u32()
+            op = next.to_u32()
+            pc = (next>>32).to_u32()
+        } else {
+            ins = rt.code[pc]
+            pc += 1
+            op = ins & 127
+            a = (ins >> 8) & 255
+            b = (ins >> 16) & 255
+            c = ins >> 24
+            if ins & 128 != 0 {
+                a = rt.code[pc]
+                b = rt.code[pc + 1]
+                c = rt.code[pc + 2]
+                pc += 3
+            }
         }
         let dst = base + a
         // A single opcode match for numeric operands. Keeping this here
@@ -445,6 +501,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                     rt.frames[fi].pc = pc
                     if binary(mut rt, 16, left, right)? == TRUE { pc = b }
                 }
+                if cold && pc == b && tier_ready(mut rt,fi,pc,true) { return EMPTY }
             }
             STEP_LOCAL => {
                 let x = rt.stack[dst]
@@ -474,6 +531,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                 rt.realm = frame.realm
                 base = frame.base
                 pc = frame.pc
+                if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
             }
             REJECT_ASYNC => {
                 let g = frame.new_target
@@ -510,6 +568,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                             rt.refuel()
                         }
                     }
+                    if cold && b < pc && tier_ready(mut rt,fi,b,true) { return EMPTY }
                     pc = b
                 }
             }
@@ -586,6 +645,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                             rt.stack[base + ((c >> 8) & 255)] = limit
                             rt.fuel -= 1
                             pc = if next < limit.as_int() { b + 5 } else { rt.code[b + 3] }
+                            if cold && next < limit.as_int() && tier_ready(mut rt,fi,pc,true) { return EMPTY }
                         }
                     }
                     continue
@@ -615,6 +675,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                         rt.frames[fi].pc = pc
                         if binary(mut rt, 18, left, right)? == TRUE { pc = b }
                     }
+                    if cold && pc == b && tier_ready(mut rt,fi,pc,true) { return EMPTY }
                     continue
                 }
                 if (ins >> 8) & 255 == SWITCH {
@@ -891,7 +952,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                 let kind = if f.is_object() { (rt.heap[f.ix()] >> 32).to_u8() } else { 0 }
                 if kind == CLASS_FUNCTION {
                     let n = rt.heap[f.ix() + 2].to_u32()
-                    if op != NEW && rt.units[rt.funcs[n].unit].realm == rt.realm && (rt.funcs[n].leaf != 0 || rt.funcs[n].expression.op != 0) &&
+                    if !step && op != NEW && rt.units[rt.funcs[n].unit].realm == rt.realm && (rt.funcs[n].leaf != 0 || rt.funcs[n].expression.op != 0) &&
                         fi < 16383 && rt.top.to_u64() + rt.funcs[n].regs.to_u64() <= rt.max_stack {
                         let from = (base + b + 2).to_u64()
                         let v = if rt.funcs[n].leaf != 0 {
@@ -911,7 +972,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                             continue
                         }
                     }
-                    if op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
+                    if !step && op != NEW && rt.funcs[n].scalar != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm {
                         let v = scalar_call(mut rt, f, n, base + b + 2, c)?
                         if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
                     }
@@ -954,6 +1015,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                             fi += 1
                             base = top
                             pc = frame.pc
+                            if cold && tier_ready(mut rt,fi,pc,true) { return EMPTY }
                             continue
                         }
                         push_frame(mut rt, args, c, target, dst)?
@@ -962,6 +1024,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                     frame = rt.frames[fi]
                     base = frame.base
                     pc = frame.pc
+                    if cold && tier_ready(mut rt,fi,pc,true) { return EMPTY }
                 } else if kind == CLASS_NATIVE {
                     if op != NEW {
                         let q = quick_number(rt, f)
@@ -994,13 +1057,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                                 continue
                             }
                         } else if q != 0 {
-                            let v = if (q >= Q_LOWER && q <= Q_STARTS) || q == Q_SLICE { quick_string(mut rt, q, base + b, c)? }
-                                else if q >= Q_SET_ADD && q <= Q_MAP_HAS { quick_table(mut rt, q, base + b, c)? }
-                                else if q == Q_RX_TEST || q == Q_RX_EXEC { quick_rx(mut rt, q, base + b, c)? }
-                                else if q == Q_JOIN { quick_join(mut rt, base + b, c)? }
-                                else if q == Q_REPLACE { quick_replace(mut rt, base + b, c)? }
-                                else if q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY { quick_json(mut rt, q, base + b, c)? }
-                                else { quick_native(mut rt, q, base + b, c) }
+                            let v = quick_call(mut rt,q,base+b,c)?
                             if !v.is_empty() { rt.stack[dst] = v; continue }
                         } else if (rt.heap[f.ix() + 2] & (NATIVE_NODE_METHOD.to_u64() << 36)) != 0 &&
                             !rt.worlds && rt.realm == rt.host.bindings.realm &&
@@ -1023,6 +1080,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                         frame = rt.frames[fi]
                         base = frame.base
                         pc = frame.pc
+                        if cold && tier_ready(mut rt,fi,pc,true) { return EMPTY }
                     } else {
                         let result = native_window(mut rt, f, base + b + 2, c, target)?
                         rt.stack[dst] = result
@@ -1049,6 +1107,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                         rt.realm = frame.realm
                         base = frame.base
                         pc = frame.pc
+                        if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
                         continue
                     }
                     if frame.flags == FRAME_CONSTRUCT && rt.funcs[frame.func].kind != js.ast.FuncKind.DerivedConstructor {
@@ -1061,6 +1120,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                         rt.realm = frame.realm
                         base = frame.base
                         pc = frame.pc
+                        if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
                         continue
                     }
                 }
@@ -1130,6 +1190,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerate
                 rt.realm = frame.realm
                 base = frame.base
                 pc = frame.pc
+                if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
             }
             RAISE => {
                 if b == 1 { fail rt.reference_error("Invalid left-hand side in assignment") }
@@ -1735,3 +1796,13 @@ priv fn tail_return(code: [u32], at: u32, result: u32) -> bool {
     }
     false
 }
+
+@inline(always)
+priv fn quick_call(mut rt:Runtime,q:u8,window:u32,argc:u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    if (q >= Q_LOWER && q <= Q_STARTS) || q == Q_SLICE { quick_string(mut rt, q, window, argc)? }
+    else if q >= Q_SET_ADD && q <= Q_MAP_HAS { quick_table(mut rt, q, window, argc)? }
+    else if q == Q_RX_TEST || q == Q_RX_EXEC { quick_rx(mut rt, q, window, argc)? }
+    else if q == Q_JOIN { quick_join(mut rt, window, argc)? }
+    else if q == Q_REPLACE { quick_replace(mut rt, window, argc)? }
+    else if q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY { quick_json(mut rt, q, window, argc)? }
+    else { quick_native(mut rt, q, window, argc) }}

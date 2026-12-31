@@ -118,6 +118,18 @@ priv fn screen(v: Vertex, s: State) -> Vertex {
 priv fn edge(a: Vertex, b: Vertex, x: simd<f32,4>, y: simd<f32,4>) -> simd<f32,4> {
     (x-splat(a.x))*splat(a.y-b.y)+(y-splat(a.y))*splat(b.x-a.x)
 }
+/// The samples in `mask` that pass the depth test, for a depth that the shader doesn't set.
+priv fn visible(t: Target, s: State, mask: u32, at: u32, z: simd<f32,4>) -> u32 {
+    let depth = z.to_array()
+    let seen: u32 = 0
+    for j in 0u32..4 {
+        if (mask & (1 << j)) == 0 { continue }
+        let d = clamp(depth[j])
+        let kept = if t.depth_bits == 32 { d } else { depth_kept(d,t.depth_bits) }
+        if compare(s.compare,kept,t.depth[at+j/2*t.w+j%2]) { seen |= 1 << j }
+    }
+    seen
+}
 priv fn inclusive(a: Vertex, b: Vertex) -> bool {
     a.y > b.y || (a.y == b.y && a.x > b.x)
 }
@@ -153,12 +165,16 @@ priv struct Triangle {
 priv struct Strip { target: Target, used: i64, stop: DrawStop }
 
 priv fn strip(t: Target, s: State, p: Program, seed: Machine, tri: Triangle, tex: Textures, budget: i64, y: i32) -> Strip {
+    // The last batch may have fewer than four.
+    if y >= tri.top { return Strip { target:Target {},used:0,stop:.Done } }
     let part = tri
     part.bottom = std.num.max(y,tri.bottom)
     part.top = std.num.min(y+16,tri.top)
     let stride = t.w.to_u64()*4
     let color = t.color.slice(y.to_u64()*stride,part.top.to_u64()*stride)
-    let local = Target { w:t.w,h:(part.top-y).to_u32(),format:t.format,opaque:t.opaque,color:move color }
+    let local = Target { w:t.w,h:(part.top-y).to_u32(),format:t.format,opaque:t.opaque,depth_bits:t.depth_bits,color:move color }
+    // Without the test, depth isn't written either.
+    if s.depth && !t.depth.is_empty() { local.depth = t.depth.slice(y.to_u64()*t.w.to_u64(),part.top.to_u64()*t.w.to_u64()) }
     let m = Machine { r:seed.r.clone() }
     let left = budget
     let stop = rows(mut local,s,p,mut m,part,tex,mut left,y.to_u32())
@@ -167,7 +183,7 @@ priv fn strip(t: Target, s: State, p: Program, seed: Machine, tri: Triangle, tex
 
 priv fn strips(mut t: Target, s: State, p: Program, seed: Machine, tri: Triangle, tex: Textures, mut fuel: i64) -> DrawStop needs { std.tasks.Tasks } {
     let y = tri.bottom & ~1
-    while y+64 <= tri.top {
+    while y < tri.top {
         if s.until != 0 && std.perf.now_ns() >= s.until { return .Deadline }
         let budget = fuel/4
         let (a,b,c,d) = all {
@@ -177,13 +193,18 @@ priv fn strips(mut t: Target, s: State, p: Program, seed: Machine, tri: Triangle
             strip(t,s,p,seed,tri,tex,budget,y+48)
         }
         // An uneven workload can exceed a strip's share. Finish that
-        // batch and the tail serially with the original draw budget.
+        // batch and the rest serially with the original draw budget.
         if a.stop is .Fuel || b.stop is .Fuel || c.stop is .Fuel || d.stop is .Fuel { break }
         if a.stop is .Deadline || b.stop is .Deadline || c.stop is .Deadline || d.stop is .Deadline { return .Deadline }
         for band in [move a,move b,move c,move d] {
             fuel -= band.used
+            if band.target.h == 0 { break }
             t.samples = t.samples.wrapping_add(band.target.samples)
             t.color.copy_from_slice(y.to_u64()*t.w.to_u64()*4,band.target.color,0,band.target.color.len())
+            if s.write_z && !band.target.depth.is_empty() {
+                let from = y.to_u64()*t.w.to_u64()
+                for i in 0..band.target.depth.len() { t.depth[from+i] = band.target.depth[i] }
+            }
             y += 16
         }
     }
@@ -218,6 +239,8 @@ priv fn rows(mut t: Target, s: State, p: Program, mut m: Machine, tri: Triangle,
     let tile_y = (bottom & ~1).to_u32()
     let dx = std.simd.f32x4.from_array([0.5,1.5,0.5,1.5])
     let dy = std.simd.f32x4.from_array([0.5,0.5,1.5,1.5])
+    // A stencil operation may count the samples that fail the depth test.
+    let early = s.depth && !t.depth.is_empty() && !p.fragment.sets_depth && !(s.stencil && !t.stencil.is_empty())
     let ty = tile_y
     while ty < top.to_u32() {
         let tx = tile_x
@@ -247,8 +270,10 @@ priv fn rows(mut t: Target, s: State, p: Program, mut m: Machine, tri: Triangle,
                     }
                     fuel -= 4
                     if fuel < 0 { return .Fuel }
+                    let z = (ea*splat(a.z)+eb*splat(b.z)+ec*splat(c.z))*inv+splat(slope)
+                    // Nothing of a hidden quad is written, so it needn't be shaded.
+                    if early && mask != 0 { mask = visible(t,s,mask,(iy-origin)*t.w+ix,z) }
                     if mask != 0 {
-                        let z = (ea*splat(a.z)+eb*splat(b.z)+ec*splat(c.z))*inv+splat(slope)
                         let u = ea*splat(a.w)
                         let v = eb*splat(b.w)
                         let w = ec*splat(c.w)

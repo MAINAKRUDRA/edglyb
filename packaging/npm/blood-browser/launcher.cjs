@@ -14,7 +14,7 @@ const SCOPE = '@context-dot-dev/blood-browser';
 // The oldest glibc the Linux programs run on: packaging/glibc.
 const MIN_GLIBC = '2.28';
 const MIN_GLIBC_SYSTEMS = 'Ubuntu 20.04, Debian 10, RHEL 8, Amazon Linux 2023 or newer';
-const DOCKER = 'docker run --rm ghcr.io/context-dot-dev/blood-browser';
+const DOCKER = 'docker run --rm --pull=always ghcr.io/context-dot-dev/blood-browser';
 
 function fail(message) {
   process.stderr.write(NAME + ': ' + message + '\n');
@@ -91,7 +91,8 @@ function program() {
 
 // When the program can't start at all, the system tells us why with a code, not a message of its own.
 function explain(error, bin) {
-  if (process.platform === 'linux' && error.code === 'ENOENT' && fs.existsSync(bin)) {
+  if (error.code === 'ENOENT' && !fs.existsSync(bin)) fail(bin + ' is missing. Reinstall ' + SCOPE + '.');
+  if (process.platform === 'linux' && error.code === 'ENOENT') {
     // The program exists but its loader doesn't: an unusual libc.
     fail('this system has no glibc loader for the program. It needs glibc ' + MIN_GLIBC + ' or later (' + MIN_GLIBC_SYSTEMS + ').');
   }
@@ -127,9 +128,19 @@ const args = process.argv.slice(2);
 // and stop the program when the shell or package manager above has gone. Started from a shell or a supervisor
 // directly (a global install), become the program, so that nothing stays in between.
 const managed = Boolean(process.env.npm_config_user_agent || process.env.npm_lifecycle_event || process.env.npm_execpath);
-if (process.platform !== 'win32' && typeof process.execve === 'function' && !managed) {
+// Only an eligible, due opt-in needs to wait for the executable to close.
+let update;
+if (!managed && process.env.BLOOD_BROWSER_AUTO_UPDATE === '1' &&
+    process.env.CI === undefined && process.env.BLOOD_BROWSER_NO_UPDATE_NOTIFIER === undefined) {
+  try {
+    update = require('./update.cjs').pending(bin);
+  } catch {} // Optional maintenance must never prevent launching the browser.
+}
+if (process.platform !== 'win32' && typeof process.execve === 'function' && !managed && !update) {
   // Become the program: no Node process stays in between.
   try {
+    // Node can abort on execve failure before the catch runs. Diagnose missing files and lost execute bits first.
+    fs.accessSync(bin, fs.constants.X_OK);
     process.execve(bin, [bin, ...args], process.env);
   } catch (error) {
     explain(error, bin);
@@ -180,6 +191,9 @@ child.on('exit', (code, signal) => {
   if (process.platform === 'win32' && code === 0xC000001D) {
     process.stderr.write(NAME + ': the program stopped on an illegal instruction. Either this processor has no AVX2 ' +
       '(the program needs x86-64-v3: Intel Haswell, AMD Excavator or newer), or the program crashed.\n');
+  }
+  if (code === 0 && update) {
+    try { update(); } catch {}
   }
   process.exit(code ?? 1);
 });

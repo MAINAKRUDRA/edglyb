@@ -377,6 +377,8 @@ pub struct ComputedStyle {
     pub align_self: Align
     pub justify_items: Align
     pub justify_self: Align
+    /// Which of the six are `safe`: bit 0 for `justify-content`, and so on in this order.
+    pub safe: u8 = 0
     pub row_gap: Dim
     pub column_gap: Dim
     pub grid: Option<std.Box<GridStyle>>
@@ -486,6 +488,8 @@ pub struct Styles {
     /// Root-relative font units use this face even inside a different family.
     pub root_face: u32 = NO_STYLE
     pub exprs: Vec<LenExpr>
+    /// By hash: the number of each of `exprs`.
+    pub expr_ids: Map<(u64, u64), Vec<u32>> = Map.new()
     pub strings: Vec<str>
     /// `dom.Document.version` these were computed for.
     pub version: u64

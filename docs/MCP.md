@@ -1,7 +1,7 @@
 # Blood Browser MCP
 
-For the client registration commands see [Claude Code, Codex and
-Cursor](../apps/web/content/docs/mcp.mdx). The [server guide](../apps/web/content/docs/mcp-server.mdx)
+For client setup see [Claude Code, Codex, Cursor and
+Pi Roam](../apps/web/content/docs/mcp.mdx). The [server guide](../apps/web/content/docs/mcp-server.mdx)
 shows a JavaScript client reading a heading and saving a PNG, and how
 to authenticate over HTTP. The [tool reference](../apps/web/content/docs/mcp-tools.mdx)
 comes from the live server. All three pages are tested against the browser.
@@ -76,8 +76,17 @@ provider. The tests use a local search endpoint, not a live provider.
   require an operator-selected `--download-dir`, with a subdirectory per
   HTTP browser. Files are created exclusively, not overwritten.
 - For local stdio only, grant a named environment variable for an exact
-  HTTPS origin with `--secret NAME=https://example.org`. HTTP is permitted
-  only for a loopback test origin. Pass the name as `secret` to `fill`,
+  HTTPS origin with `--secret NAME=https://example.org`. On Linux, an
+  explicitly opted-in Secret Service item may instead be read with
+  `--secret-service NAME=https://example.org`. After flag validation, stdio MCP
+  resolves every opted-in item once at startup through `/usr/bin/secret-tool`,
+  then retains it only in a private in-memory exact `(origin, name)` cache for
+  that MCP process. There is no per-fill lookup. The total startup lookup budget
+  is five seconds across grants; when that budget is exhausted, MCP still
+  starts and grants not yet resolved are unavailable for that session. Restart
+  MCP to refresh cached values. It uses fixed `blood-browser`, `NAME`, and
+  exact-origin attributes, with no shell and no secret in arguments. Credentials
+  must be nonempty and at most 4,096 bytes; unavailable items fail closed. HTTP is permitted only for a loopback test origin. Pass the name as `secret` to `fill`,
   not the value. Literal password fills are refused. The browser does not
   copy the launching environment into page processes. Once a secret is
   used, images and arbitrary evaluation are disabled for that browser,
@@ -86,7 +95,8 @@ provider. The tests use a local search endpoint, not a live provider.
   send it to a server, or transform it; text redaction cannot prevent a
   malicious recipient from disclosing it. Never put secrets in other
   tool arguments, URLs, prompts or debug logs.
-- 2 MiB maximum request, 8 MiB maximum base64 screenshot, normally 8,000
+- 2 MiB maximum request (a larger one gets an error and the server keeps
+  running), 8 MiB maximum base64 screenshot, normally 8,000
   bytes per text page (up to 64,000, rounded to code point boundaries).
   Calls default to 30 seconds; `timeoutMs` is capped at 60 seconds. Up to
   64 browser contexts with a 15-minute idle lifetime on HTTP. The front

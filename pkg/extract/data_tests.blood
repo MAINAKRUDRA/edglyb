@@ -18,6 +18,14 @@ test "repeated fields query each scope with their own first or all setting" {
     assert select(d, spec) == r#"{"rows":[{"first":"one","each":["one","two"],"bad":null},{"first":null,"each":[],"bad":null},{"first":"three","each":["three"],"bad":null}]}"#
 }
 
+test "array limits apply per field and per parent even for the same selector" {
+    let d = page("<section><b>A</b><b>B</b></section><section><b>C</b></section><section><b>D</b></section>")
+    let spec = r#"{"rows":{"selector":"section","all":true,"limit":2,"fields":{"one":{"selector":"b","list":true,"limit":1},"each":{"selector":"b","all":true},"none":{"all":true,"limit":0}}}}"#
+    assert select(d, spec) == r#"{"rows":[{"one":["A"],"each":["A","B"],"none":[]},{"one":["C"],"each":["C"],"none":[]}]}"#
+    let edge = r#"{"zero":{"selector":"b","all":true,"limit":0},"bad":{"selector":"b","all":true,"limit":-1},"first":{"selector":"b","limit":0}}"#
+    assert select(d, edge) == r#"{"zero":[],"bad":null,"first":"A"}"#
+}
+
 test "nested fields still match outside selector cache limits" {
     let d = page("<section><b>A</b></section><section><b>B</b></section>")
     let prefix = r#"{"rows":{"selector":"section","all":true,"fields":{"#

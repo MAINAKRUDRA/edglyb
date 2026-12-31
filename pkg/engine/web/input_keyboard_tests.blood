@@ -447,3 +447,18 @@ test "insertText fits the remaining UTF-16 budget after replacing a selection" {
     assert p.evaluate("!z.validity.tooLong && z.checkValidity()")? == "true"
     assert p.evaluate("z.removeAttribute('maxlength');z.setAttribute('minlength','5');!z.validity.tooShort && z.checkValidity()")? == "true"
 }
+
+test "input: Enter keeps bold inside a run but not at its end before plain text" {
+    let p = input_page("<div id=e contenteditable></div>")?
+    defer p.close()
+    // Split immediately after 'one', then type in the new block.
+    for (html, want) in [
+        ("<p><b>one</b>two</p>", "<p><b>one</b></p><p>Xtwo</p>"),
+        ("<b>one</b>two", "<b>one</b><div>Xtwo</div>"),
+        ("<p><b>onetwo</b></p>", "<p><b>one</b></p><p><b>Xtwo</b></p>")] {
+        let _ = p.evaluate("e.innerHTML='$html';e.focus();getSelection().collapse(e.querySelector('b').firstChild,3)")?
+        p.press("Enter")?
+        p.press("X")?
+        assert p.evaluate("e.innerHTML")? == "\"$want\""
+    }
+}

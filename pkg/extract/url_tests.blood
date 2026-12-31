@@ -50,6 +50,27 @@ test "links deduplicate Unicode and ACE host spellings" {
     assert got[0].internal
 }
 
+test "a single slash after the base scheme keeps the authority" {
+    let b = "https://shop.test:8443/menu/list"
+    assert absolute("https:/tea", b) == "https://shop.test:8443/tea"
+    assert absolute("HTTPS:\\tea?q#x", b) == "https://shop.test:8443/tea?q#x"
+    assert absolute("https:tea", b) == "https://shop.test:8443/menu/tea"
+    assert absolute("https://other.test/tea", b) == "https://other.test/tea"
+    assert absolute("http:/other.test/tea", b) == "http://other.test/tea"
+}
+
+test "only exact inert schemes are treated as inert" {
+    let b = parse_base("https://example.com/")
+    for inert in ["javascript:alert(1)", "JAVASCRIPT:void(0)", "data:text/plain,hi", "blob:https://example.com/1", "vbscript:x"] {
+        let out = std.bytes.Bytes.new()
+        assert resolve(mut out, b, inert) is .Inert
+    }
+    for other in ["javascri:foo", "javascrixx:foo", "javascriptx:foo"] {
+        let out = std.bytes.Bytes.new()
+        assert resolve(mut out, b, other) is .Other
+    }
+}
+
 test "links, Markdown and fields write a query in the encoding of the page" {
     let d = html.parse(b"<meta charset=gbk><a href='/\xD6\xD0?q=\xD6\xD0\xCE\xC4#\xD6\xD0'>Search</a>", html.Options {})
     d.url = "http://a.test/"
@@ -85,15 +106,6 @@ test "only the query of a web address depends on the encoding" {
         d.encoding = base.own(t.0)
         std.test.assert_eq("${t.0} ${t.1}", url_value(base_of(d, ""), t.1), t.2)
     }
-}
-
-test "a single slash after the base scheme keeps the authority" {
-    let b = "https://shop.test:8443/menu/list"
-    assert absolute("https:/tea", b) == "https://shop.test:8443/tea"
-    assert absolute("HTTPS:\\tea?q#x", b) == "https://shop.test:8443/tea?q#x"
-    assert absolute("https:tea", b) == "https://shop.test:8443/menu/tea"
-    assert absolute("https://other.test/tea", b) == "https://other.test/tea"
-    assert absolute("http:/other.test/tea", b) == "http://other.test/tea"
 }
 
 test "fragment and empty references inherit the encoded query of a raw base" {

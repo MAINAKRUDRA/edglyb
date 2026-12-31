@@ -58,3 +58,14 @@ test "Selection.toString keeps positioned text inside the surrounding line" {
     assert p.evaluate("s.style.position='fixed'; selected.toString()")? == "\"A xyz.\""
     assert p.evaluate("s.style.position='static'; s.style.cssFloat='left'; selected.toString()")? == "\"A xyz.\""
 }
+
+test "Selection.toString retains selected breaks and crosses nested paragraph edges" {
+    let p = input_page("<div id=a>a<br>b</div><div id=b><p><span style='display:block'>one</span></p><p><span style='display:block'>two</span></p></div><div id=c>A<p></p>B</div><div id=d>A<span hidden><b>bad</b></span>B</div>")?
+    defer p.close()
+    let _ = p.evaluate("var s=getSelection(), both=()=>[s.toString(),s.getRangeAt(0).toString()].join('|')")?
+    assert p.evaluate("s.setBaseAndExtent(a,1,a,2);both()")? == "\"\\n|\""
+    assert p.evaluate("s.setBaseAndExtent(a,0,a,2);both()")? == "\"a\\n|a\""
+    assert p.evaluate("s.selectAllChildren(b);both()")? == "\"one\\n\\ntwo|onetwo\""
+    assert p.evaluate("s.selectAllChildren(c);both()")? == "\"A\\nB|AB\""
+    assert p.evaluate("s.selectAllChildren(d);both()")? == "\"AB|AbadB\""
+}

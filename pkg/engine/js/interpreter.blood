@@ -1343,7 +1343,9 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             } else {
                 let key = rt.stack[base + b]
                 let k = rt.to_key(key)?
-                if op == DEFINE { rt.define(x, k, value) }
+                if op == DEFINE {
+                    if !append_plain(mut rt, x, k, value) { rt.define(x, k, value) }
+                }
                 else {
                     let d = Desc {
                         get: if op == ACCESS { value } else { UNDEFINED }
@@ -1648,8 +1650,19 @@ priv fn resolve_name(mut rt: Runtime, env: Value, key: Key) -> (Value, u32) need
 priv fn elements(mut rt: Runtime, list: Value) -> Vec<Value> needs { jsjit.RunGenerated } fails { Throw } {
     let n = rt.length_of(list)?
     if n > rt.max_stack { fail rt.range_error("Too many arguments") }
-    let args: Vec<Value> = []
-    for i in 0..n {
+    let args: Vec<Value> = Vec.with_capacity(n)
+    let start: u64 = 0
+    if rt.is_dense(list) {
+        let data = rt.elems(list.ix())
+        while start < n {
+            let item = rt.list_get(data, start.to_u32())
+            if item.is_empty() { break }
+            args.push(item)
+            start += 1
+        }
+    }
+    // A hole may run an inherited getter and invalidate the list.
+    for i in start..n {
         let v = index_fast(mut rt, list, Value.int(i.to_i32()))
         args.push(if v.is_empty() { rt.get(list, Key.index(i.to_u32()))? } else { v })
     }
@@ -1661,6 +1674,24 @@ priv fn key_omitted(mut rt: Runtime, list: u32, n: u32, k: Key) -> bool needs { 
         if rt.to_key(rt.list_get(list, i))? == k { return true }
     }
     false
+}
+
+/// An existing transition from a shared shape proves the key absent
+/// and identifies the new slot. Leave replacements and overflow to Define.
+@inline
+priv fn append_plain(mut rt: Runtime, dst: Value, key: Key, value: Value) -> bool {
+    let o = dst.ix()
+    let h = rt.heap[o]
+    if (h >> 32).to_u8() != CLASS_OBJECT || h & (HF_LAZY | HF_NO_EXTEND) != 0 || !key.is_string() { return false }
+    let from = h.to_u32()
+    let s = rt.shapes[from]
+    if s.flags & SF_DICT != 0 || s.hidden != 0 || s.count >= s.inline_slots { return false }
+    let to = find_transition(rt, from, key.bits, PLAIN)
+    if to == 0 { return false }
+    rt.shape_changes(o)
+    rt.set_shape(o, to)
+    rt.set_val(o + 2 + s.count, value)
+    true
 }
 
 priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) needs { jsjit.RunGenerated } fails { Throw } {
@@ -1694,7 +1725,9 @@ priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) ne
                     for i in 0u32..ss.count {
                         let pr = rt.tables[ss.table].props[i]
                         if pr.flags & ENUMERABLE != 0 {
-                            rt.create(dst, Key { bits: pr.key }, Value { bits: rt.heap[so + 2 + pr.slot] })?
+                            let k = Key { bits: pr.key }
+                            let val = rt.val(so + 2 + pr.slot)
+                            if !append_plain(mut rt, dst, k, val) { rt.create(dst, k, val)? }
                         }
                     }
                     return
@@ -1727,7 +1760,7 @@ priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) ne
                 if !k.is_string() { continue }
                 if omit_n > 0 && key_omitted(mut rt, omit_list, omit_n, k)? { continue }
                 let val = rt.val(rt.slot_at(at, shape, p.slot))
-                rt.create(dst, k, val)?
+                if !append_plain(mut rt, dst, k, val) { rt.create(dst, k, val)? }
             }
             if has_symbols {
                 for i in 0u32..s.count {

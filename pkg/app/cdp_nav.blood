@@ -434,6 +434,7 @@ priv const IDLE_AFTER: u64 = 500_000_000
 priv fn next_look(c: Cdp, p: web.Page) -> u64 {
     let now = std.perf.now_ns()
     let far = now + 3_600_000_000_000
+    if c.leave_by != 0 { far = c.leave_by }
     for f in c.frames { if f.live && f.go is .Some(g) { far = std.num.min(far, std.num.max(now, g.0)) } }
     if c.tools.seq != 0 {
         let when = if c.tools.ready > now { c.tools.ready } else { now + 10_000_000 }

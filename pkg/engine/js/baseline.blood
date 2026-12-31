@@ -2215,18 +2215,29 @@ priv fn guess_scoped(rt:Runtime, env:u64, levels:u32, slot:u32) -> u64 {
 
 // -- Control
 
-/// Spend a unit of fuel on the way back to the start of a loop.
-priv fn Lower.turn(mut c:Lower) {
+/// Spend a unit of fuel on the way back to the start of a loop, which is
+/// `length` words of code long.
+priv fn Lower.turn(mut c:Lower, length:u32) {
     if c.poll == NIL { c.poll = c.m.label() }
     let poll = c.poll
     c.m.alu_imm(jsjit.CMP,false,R8,1)
     c.m.jump(NOT_ABOVE,poll)
     c.m.dec(false,R8)
-    if !c.profile { c.count() }
+    if !c.profile { c.count(std.num.clamp(length*3/4,1u32,100u32)) }
 }
 
+/// What an entry or a turn of a loop adds to the attempts word: 1, so that
+/// the word counts blocks, or with this set about as many bytecodes as the
+/// code it begins has. The second is what a rule needs that weighs exits
+/// against bytecodes, as `Tuning.exit_cost` does. Which of the two it is
+/// has to be agreed with tier_driver.blood.
+priv const BLOCK_LENGTHS:bool = false
+
 /// Count an entry or a turn of a loop for the retirement rule.
-priv fn Lower.count(mut c:Lower) { c.m.inc_mem(true,jsjit.at(R9,352+c.id*32)) }
+priv fn Lower.count(mut c:Lower, length:u32) {
+    let at = jsjit.at(R9,352+c.id*32)
+    if BLOCK_LENGTHS && !c.profile { c.m.alu_mem(jsjit.ADD,true,at,length) } else { c.m.inc_mem(true,at) }
+}
 
 /// The cases of a SWITCH by type, each group a binary search.
 priv fn Lower.switch(mut c:Lower, rt:Runtime, f:Func, a:u32, other:u32, pc:u32, mask:u32) -> bool {
@@ -2813,7 +2824,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
                 c.m.jump(ALWAYS,again)
                 c.m.bind(done)
             } else if c3 != 0 { return 1 }
-            if b < d.next { c.turn() }
+            if b < d.next { c.turn(d.next-std.num.min(b,d.next)) }
             c.m.slot(true,RAX,a)
             c.m.slot(false,RAX,1)
             c.m.jump(ALWAYS,target)
@@ -2862,7 +2873,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.m.load(false,RAX,low(a))
             if op == LOOP_LT { c.m.inc(false,RAX) } else { c.m.dec(false,RAX) }
             c.m.jump(OVERFLOW,miss)
-            c.turn()
+            c.turn(d.next-std.num.min(b,d.next))
             c.m.mov(false,R11,RAX)
             c.store_int(a)
             c.int_op(jsjit.CMP,R11,y)
@@ -2891,7 +2902,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             }
             if back {
                 if cc != ALWAYS { c.m.hop(cc ^ 1,skip) }
-                c.turn()
+                c.turn(d.next-std.num.min(b,d.next))
                 c.m.jump(ALWAYS,target)
             } else if b != d.next || cc != ALWAYS { c.m.jump(cc,target) }
             c.m.bind(skip)
@@ -3062,7 +3073,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
         c.m.bind(pc-f.start)
         // The driver's profile subtracts exits from this word and divides
         // by it, so with profiling on it counts bytecodes, not blocks.
-        if profile { c.count() } else if pc == entry { c.count() }
+        if profile { c.count(1) } else if pc == entry { c.count(std.num.clamp((f.end-entry)/2,1u32,60u32)) }
         let reason = c.instruction(rt,f,d)
         if reason <= 1 {
             c.m.imm32(RAX,pc)

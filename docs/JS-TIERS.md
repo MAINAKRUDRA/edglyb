@@ -97,6 +97,9 @@ enters the function (at the bytecode after the copied arguments, which every
 call passes) and one at each loop back-edge. A retirement rule must compare
 exits with blocks: at about 700 instructions an exit and 110 saved per
 bytecode, a function is worth keeping up to roughly two exits per block.
+Blocks alone can't tell a loop of five bytecodes from one of a hundred, so
+no ratio suits both; `BLOCK_LENGTHS` in baseline.blood makes each block add
+its length instead, at the same cost, which fits a rule in bytecodes.
 With `BLOOD_JS_JIT=profile` the word counts every bytecode as it used to,
 since the profile divides by it and subtracts exits from it.
 

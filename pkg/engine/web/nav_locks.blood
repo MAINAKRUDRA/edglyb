@@ -11,22 +11,10 @@ priv struct LockEntry {
     priv name: str
     priv mode: LockMode
     priv held: bool = false
+    priv started: bool = false
 }
 
-priv struct LockCallback {
-    priv id: u32
-    /// Its callback has been called: from then on a signal changes nothing.
-    priv started: bool = false
-    priv promise: js.Root
-    priv callback: js.Root
-    priv signal: js.Root
-}
 priv struct LockQueue { next: u32 = 0, entries: Vec<LockEntry> = [] }
-priv struct LockClient {
-    client: str = ""
-    entries: Vec<LockCallback> = []
-    notifications: Vec<u32> = []
-}
 
 priv const LOCK_TASK: u32 = 0x7ffffffd
 
@@ -63,19 +51,24 @@ pub fn LockManager_request_2(mut rt: js.Runtime, name: str, options: LockOptions
         return promise
     }
     // Names this document only as long as it lives.
-    if rt.host.platform.realm.locks.client.is_empty() {
+    if rt.host.platform.realm.lock_client.is_empty() {
         let bytes = random_bytes(mut rt, 16) ?? []
         // Without a random source (no page around it) the time will do: nothing else sees this name.
         let t = now()
         while bytes.len() < 16 { bytes.push(t.to_u8()); t = t.rotate_right(8) }
-        rt.host.platform.realm.locks.client = std.enc.hex_str(bytes)
+        rt.host.platform.realm.lock_client = std.enc.hex_str(bytes)
     }
     let signal = if has_signal { wrap_abort_signal(mut rt, options.signal) } else { js.UNDEFINED }
     let id = rt.host.platform.locks.next
     rt.host.platform.locks.next = id.wrapping_add(1)
-    let task = LockCallback { id, promise: rt.root(promise), callback: rt.root(callback), signal: rt.root(signal) }
-    rt.host.platform.realm.locks.entries.push(move task)
-    let entry = LockEntry { id, doc: rt.host.at, origin: origin.clone(), name: base.own(name), mode: options.mode, client: rt.host.platform.realm.locks.client.clone() }
+    let p = rt.root(promise)
+    let cb = rt.root(callback)
+    let sig = rt.root(signal)
+    rt.host.platform.realm.lock_ids.push(id)
+    rt.host.platform.realm.lock_promises.push(p)
+    rt.host.platform.realm.lock_callbacks.push(cb)
+    rt.host.platform.realm.lock_signals.push(sig)
+    let entry = LockEntry { id, doc: rt.host.at, origin: origin.clone(), name: base.own(name), mode: options.mode, client: rt.host.platform.realm.lock_client.clone() }
     if options.steal {
         steal_lock(mut rt, origin, name)
         rt.host.platform.locks.entries.insert(0, move entry) catch { _ => () }
@@ -115,13 +108,13 @@ priv fn grant_locks(mut rt: js.Runtime, origin: str, name: str) {
 priv fn notify_lock_client(mut h: Host, doc: u32, id: u32) {
     let back = h.at
     h.enter(doc)
-    h.platform.realm.locks.notifications.push(id)
+    h.platform.realm.lock_notifications.push(id)
     h.schedule(.Platform, LOCK_TASK, 0, false)
     h.enter(back)
 }
 
 priv fn lock_notification(mut rt: js.Runtime) {
-    let id = rt.host.platform.realm.locks.notifications.remove(0) catch { _ => return }
+    let id = rt.host.platform.realm.lock_notifications.remove(0) catch { _ => return }
     if lock_at(rt, id).is_none() { reject_stolen(mut rt, id) }
     else { win_job(mut rt, 20, [js.Value.uint(id.to_u64())], 0) }
 }
@@ -145,15 +138,18 @@ priv fn lock_at(rt: js.Runtime, id: u32) -> Option<u64> {
 }
 
 priv fn lock_callback_at(rt: js.Runtime, id: u32) -> Option<u64> {
-    rt.host.platform.realm.locks.entries.find_index { e => e.id == id }
+    rt.host.platform.realm.lock_ids.find_index { e => e == id }
 }
 
 priv fn take_lock_callback(mut rt: js.Runtime, i: u64) -> js.Value {
-    let e = rt.host.platform.realm.locks.entries.remove(i) catch { _ => return js.UNDEFINED }
-    let p = rt.rooted(e.promise)
-    rt.unroot(e.promise)
-    rt.unroot(e.callback)
-    rt.unroot(e.signal)
+    let _ = rt.host.platform.realm.lock_ids.remove(i) catch { _ => return js.UNDEFINED }
+    let promise = rt.host.platform.realm.lock_promises.remove(i) catch { _ => return js.UNDEFINED }
+    let callback = rt.host.platform.realm.lock_callbacks.remove(i) catch { _ => return js.UNDEFINED }
+    let signal = rt.host.platform.realm.lock_signals.remove(i) catch { _ => return js.UNDEFINED }
+    let p = rt.rooted(promise)
+    rt.unroot(promise)
+    rt.unroot(callback)
+    rt.unroot(signal)
     p
 }
 
@@ -198,10 +194,10 @@ priv fn lock_turn(mut rt: js.Runtime, id: u32, f: js.Value, result: js.Value) {
     if id == 21 { let p = drop_lock(mut rt, i); rt.resolve(p, result); return }
     if id == 22 { let p = drop_lock(mut rt, i); rt.reject(p, result); return }
     let .Some(j) = lock_callback_at(rt, number.as_num().to_u32()) else { return }
-    rt.host.platform.realm.locks.entries[j].started = true
+    rt.host.platform.locks.entries[i].started = true
     let h = add_lock(mut rt, Lock { name: rt.host.platform.locks.entries[i].name.clone(), mode: rt.host.platform.locks.entries[i].mode })
     let lock = wrap_lock(mut rt, h)
-    let callback = rt.rooted(rt.host.platform.realm.locks.entries[j].callback)
+    let callback = rt.rooted(rt.host.platform.realm.lock_callbacks[j])
     let settled = try rt.call(callback, js.UNDEFINED, [lock])
     let promise = match settled {
         .Ok(v) => rt.promise_of(v) catch { js.Throw { v: e } => { let p = rt.new_promise(); rt.reject(p, e); p } }
@@ -214,13 +210,14 @@ priv fn lock_turn(mut rt: js.Runtime, id: u32, f: js.Value, result: js.Value) {
 
 /// A request that still waits ends with its signal. One that was granted goes on.
 priv fn locks_aborted(mut rt: js.Runtime, signal: js.Value) {
-    let i = rt.host.platform.realm.locks.entries.len()
+    let i = rt.host.platform.realm.lock_callbacks.len()
     while i != 0 {
         i -= 1
-        if i >= rt.host.platform.realm.locks.entries.len() { continue }
-        if rt.host.platform.realm.locks.entries[i].started || rt.rooted(rt.host.platform.realm.locks.entries[i].signal) != signal { continue }
+        if i >= rt.host.platform.realm.lock_callbacks.len() { continue }
+        if rt.rooted(rt.host.platform.realm.lock_signals[i]) != signal { continue }
         let reason = AbortSignal_reason(rt, Handle { ix: unwrap(rt, signal).ix })
-        let .Some(j) = lock_at(rt, rt.host.platform.realm.locks.entries[i].id) else { continue }
+        let .Some(j) = lock_at(rt, rt.host.platform.realm.lock_ids[i]) else { continue }
+        if rt.host.platform.locks.entries[j].started { continue }
         let p = drop_lock(mut rt, j)
         rt.reject(p, reason)
     }

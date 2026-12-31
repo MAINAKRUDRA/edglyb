@@ -4,8 +4,6 @@ import assert from 'node:assert/strict';
 import { withPage } from '../platform/browser.mjs';
 
 const ZONE = '[Intl.DateTimeFormat().resolvedOptions().timeZone, new Date(0).getHours()]';
-// From another window: an array of its realm doesn't come back by value.
-const TEXT = `JSON.stringify(${ZONE})`;
 const TOKYO = ['Asia/Tokyo', 9];
 const NEW_YORK = ['America/New_York', 19];
 const UTC = ['UTC', 0];
@@ -36,14 +34,20 @@ await started('Asia/Tokyo', async ({ page, send, evaluate }) => {
   assert.deepEqual(await evaluate(`(() => {
     const f = document.createElement('iframe');
     document.body.append(f);
-    return f.contentWindow.eval(${JSON.stringify(TEXT)});
-  })()`), JSON.stringify(TOKYO));
+    const win = f.contentWindow;
+    return [win.Intl.DateTimeFormat().resolvedOptions().timeZone, new win.Date(0).getHours()];
+  })()`), TOKYO);
   assert.deepEqual(await evaluate(`new Promise((ok, no) => {
-    const w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(`postMessage(${ZONE})`)}])));
+    const w = new Worker(URL.createObjectURL(new Blob([
+      'postMessage([Intl.DateTimeFormat().resolvedOptions().timeZone, new Date(0).getHours()])'
+    ])));
     w.onmessage = e => ok(e.data);
     w.onerror = () => no(Error('worker'));
   })`), TOKYO);
-  assert.deepEqual(await evaluate(`open('about:blank').eval(${JSON.stringify(TEXT)})`), JSON.stringify(TOKYO));
+  assert.deepEqual(await evaluate(`(() => {
+    const win = open('about:blank');
+    return [win.Intl.DateTimeFormat().resolvedOptions().timeZone, new win.Date(0).getHours()];
+  })()`), TOKYO);
 
   // A client's zone wins, for its own page only, and clearing it brings the default back.
   await page('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });

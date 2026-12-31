@@ -6,6 +6,9 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// Every run enters over a poisoned stack: see poison_entry in tier_driver.blood.
+process.env.BLOOD_JS_TIER = (process.env.BLOOD_JS_TIER ?? '') + ' poison=1';
+
 const methods = ['forEach', 'map', 'filter', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'reduce', 'reduceRight', 'flatMap'];
 // Everything a callback sees and everything that comes out, as text. `make` gives a fresh receiver, `act` is
 // what the callback does besides; each runs often enough to be compiled.
@@ -95,6 +98,7 @@ let bad = 0;
 // Those node prints otherwise on purpose: Blood's natives do not appear in stacks.
 const own = new Set(['frames']);
 // This node looks through short arrays in another order than Chrome 151, so these are held against the native only.
+let compiled = 0, entered = 0;
 const apart = (name) => /^(sort|toSorted) /.test(name);
 try {
   // One factory for many cases keeps this to seconds; a mismatch names its case.
@@ -110,6 +114,8 @@ try {
       let mine;
       try { mine = (await run(process.argv[2], ['baseline', file, '2', ...process.argv.slice(3)], { maxBuffer: 1 << 28 })).stdout; }
       catch (e) { console.log(`FAILED ${part[0][0]} .. ${part[part.length - 1][0]}: ${String(e.stderr || e).slice(0, 300)}`); bad++; continue; }
+      const counts = mine.trim().split('\t').slice(-14).map(Number);
+      compiled += counts[3]; entered += counts.slice(6, 11).reduce((x, y) => x + y, 0);
       const a = mine.replace(/^gc[^\n]*\n/gm, '').replace(/(\t\d+){14}\n?$/, '').split('\n'), b = (0, eval)(script)().split('\n');
       part.forEach((c, k) => {
         if (own.has(c[0])) { console.log(c[0], a[k]); return; }
@@ -118,5 +124,7 @@ try {
     }
   }));
 } finally { rmSync(dir, { recursive: true }); }
-console.log(`${cases.length} cases, ${bad} differ`);
+console.log(`${cases.length} cases, ${bad} differ, ${compiled} bytecodes compiled, ${entered} entries`);
+// Agreement says nothing about compiled code that never ran.
+if (!compiled || !entered) { console.log('FAILED: no compiled code ran'); bad++; }
 process.exit(bad ? 1 : 0);

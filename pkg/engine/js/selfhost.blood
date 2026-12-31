@@ -853,13 +853,12 @@ priv fn selfhost_published(mut c: Lower, callback: u32) {
     c.m.cmp_byte(cell(RAX, 4), CLASS_FUNCTION)
     c.m.jump(NOT_EQUAL, miss)
     c.m.load(false, RSI, cell(RAX, 16))
-    c.m.shift(jsjit.SHL, true, RSI, 3)
-    c.m.lea(R10, jsjit.at(RSI, 7))
-    c.m.alu_load(jsjit.CMP, true, R10, jsjit.at(RSP, 40))
+    // Descriptors are a region of the control slice, as for the call stub.
+    c.m.alu_load(jsjit.CMP, true, RSI, control(TW_FUNCS.to_u32()))
     c.m.jump(NOT_BELOW, miss)
-    c.m.shift(jsjit.SHL, true, RSI, 3)
-    c.m.alu_load(jsjit.ADD, true, RSI, jsjit.at(RSP, 32))
-    c.m.alu_mem(jsjit.CMP, false, jsjit.at(RSI, 20), 0)
+    c.m.load(true, R10, control(TW_FUNCS_AT.to_u32()))
+    c.m.lea(R10, jsjit.indexed(R10, RSI, 0))
+    c.m.alu_mem(jsjit.CMP, false, jsjit.indexed(R9, R10, (TD_REALM_MODE * 8 + 4).to_u32()), 0)
     c.m.jump(EQUAL, miss)
 }
 

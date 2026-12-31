@@ -7,6 +7,9 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// Every run enters over a poisoned stack: see poison_entry in tier_driver.blood.
+process.env.BLOOD_JS_TIER = (process.env.BLOOD_JS_TIER ?? '') + ' poison=1';
+
 // Code outlives runtimes, and runtimes hold more than one realm.
 // `cases` leaves these out; any other word picks cases by name.
 if (!process.argv[3]) for (const mode of ['lifetime', 'realms'])
@@ -50,6 +53,7 @@ const cases = [
   ['constructor results', '(()=>{class P{constructor(v){this.v=v;if(v%5===0)return {v:-1}}}class Q{constructor(v){this.v=v;if(v%3===0)return}}function R(v){this.v=v;if(v%4===0)return 7;if(v%4===1)return [v]}class S extends P{constructor(v){super(v);this.w=this.v+1}}class T extends P{constructor(v){super(v);if(v%6===0)return {w:3}}}return ()=>{let t=0,e=0;for(let i=0;i<400;i++){t+=new P(i).v+new Q(i).v;const r=new R(i);t+=Array.isArray(r)?r[0]:r.v;t+=new S(i).w;const x=new T(i);t+=x.w===undefined?x.v:x.w;try{P(i)}catch(q){e++}}return t+":"+e}})()'],
   ['driver tail calls', '(()=>{function deep(n,a){if(n===0)return a;return n&1?deep(n-1,a+n):wide(n-1,a,1,2,3)}function wide(n,a,b,c,d){return deep(n,a+b+c+d)}function viaTry(n){try{return deep(n,0)}finally{n++}}class C{static go(n){return deep(n,n)}}return ()=>{let t=0;for(let i=0;i<120;i++)t+=deep(i,0)+viaTry(i)+C.go(i)+[i].map(x=>deep(x,1))[0];return t}})()'],
   ['another activation at the same depth', '(()=>{function a(o,i){let k=i*3;const v=b(o,i);return v+k+o.x}function b(o,i){let q=i+1;return q+o.y}function c(o,i){let z=i*7;return z-o.x+a(o,i)}const os=[{x:1,y:2},{y:1,x:2},{z:0,x:3,y:4},{w:0,x:5,y:6},{v:0,y:7,x:8},{u:0,x:9,y:1}];return ()=>{let t=0;for(let i=0;i<900;i++){t+=a(os[i%6],i);t+=b(os[i%5],i);t+=c(os[i%4],i)}return t}})()'],
+  ['callbacks that are not compiled', '(()=>{const a=Array.from({length:70},(_,i)=>i);const fs=['+Array.from({length:240},(_,i)=>'(x,i)=>{if(x&1)n+=x*'+(i%7)+';else n-=i}').join(',')+'];let n=0,k=0;return ()=>{n=0;k=0;for(const f of fs){a.forEach(f);k++}return n+":"+k}})()'],
   ['poll', '()=>{let x=0;for(let i=0;i<4096;i++)x+=i;return x}'],
 ];
 
@@ -178,6 +182,8 @@ async function worker(n) {
       const fields = stdout.trim().split('\t');
       assert.equal(fields[0], want, name);
       if (name === 'poll') assert.ok(+fields[11] > 0);
+      // Each is asked about once and handed to the native, not called from the loop 70 times.
+      if (name.startsWith('callbacks that') && !/heat=[13]\b/.test(process.env.BLOOD_JS_TIER)) assert.ok(+fields[7] + +fields[8] + +fields[9] + +fields[10] < 4000, 'callbacks handed back: ' + fields.slice(6, 12));
       if (name.startsWith('tail call')) assert.ok(+fields[8] < 600, 'tail calls stay native');
       if (name === 'call') assert.ok(+fields[13] > 2000 && +fields[14] > 2000);
       console.log('ok', name);

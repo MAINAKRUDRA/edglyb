@@ -247,11 +247,11 @@ priv fn input_wheel(mut rt: js.Runtime, n: base.NodeId, pt: base.Point, delta: b
     wheel_scroll(mut rt.host, n, delta)
 }
 
-/// How far a page key goes, with `tall` pixels in sight: an eighth of them stays, but at most 40.
-priv fn page_step(tall: f32) -> f32 { std.f32.max(tall * 0.875, tall - 40.0) }
+/// How far a page key goes, with `tall` pixels in sight: keep one eighth in sight, as on Linux Chromium.
+priv fn page_step(tall: f32) -> f32 { std.f32.max(1.0, (tall * 0.875).floor()) }
 
 /// Scroll the nearest thing around `n` that can move by `delta` and `pages`, the viewport last. False when nothing does.
-priv fn wheel_scroll(mut h: Host, n: base.NodeId, delta: base.Point, pages: f32 = 0.0) -> bool {
+priv fn wheel_scroll(mut h: Host, n: base.NodeId, delta: base.Point, pages: f32 = 0.0, by: bool = true) -> bool {
     h.ensure_layout()
     let at = n
     while at.is_some() {
@@ -264,10 +264,11 @@ priv fn wheel_scroll(mut h: Host, n: base.NodeId, delta: base.Point, pages: f32 
             let down = delta.y + pages * page_step(port.h)
             let x = if s.overflow_x is .Auto | .Scroll { old.x + delta.x } else { old.x }
             let y = if s.overflow_y is .Auto | .Scroll { old.y + down } else { old.y }
-            let end = snapped_end(mut h, .Box(at), base.Point { x, y }, true)
+            let end = snapped_end(mut h, .Box(at), base.Point { x, y }, by)
             if scroll_to(mut h, .Box(at), end) { return true }
         }
-        at = h.doc.at(at).parent
+        let slot = slot_of(h, at)
+        at = if slot.is_some() { slot } else { flat_parent(h.doc, at) }
     }
     // The viewport takes both overflow axes from one source. Borrow body
     // only when the root has visible overflow on both axes; otherwise the
@@ -329,7 +330,7 @@ priv fn key_scroll(mut h: Host, k: KeyStroke) -> bool {
     let from = input_focused(h)
     if from.is_none() { from = h.view.clicked }
     if from.is_none() || from.ix >= h.doc.nodes.len() || !connected(h.doc, from) { from = h.doc.root }
-    let _ = wheel_scroll(mut h, from, delta, pages)
+    let _ = wheel_scroll(mut h, from, delta, pages, k.key != "Home" && k.key != "End")
     true
 }
 

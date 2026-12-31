@@ -430,11 +430,12 @@ test "insertText fits the remaining UTF-16 budget after replacing a selection" {
 }
 
 test "input: keys scroll the page as far as in Chromium" {
+    assert page_step(960.0) == 840.0 && page_step(765.0) == 669.0
     let p = input_page("<style>body{margin:0}</style><div style='width:3000px;height:5000px'></div>")?
     defer p.close()
     p.click_at(200.0, 200.0)?
     for (key, want) in [
-        ("End", "100,4360"), ("Home", "100,0"), ("PageDown", "100,1600"), ("PageUp", "100,400"), ("Space", "100,1600"), ("Shift+Space", "100,400"),
+        ("End", "100,4360"), ("Home", "100,0"), ("PageDown", "100,1560"), ("PageUp", "100,440"), ("Space", "100,1560"), ("Shift+Space", "100,440"),
         ("ArrowDown", "100,1040"), ("ArrowUp", "100,960"), ("ArrowLeft", "60,1000"), ("ArrowRight", "140,1000"), ("Control+Home", "100,0"),
         ("Control+ArrowDown", "100,1000"), ("Shift+PageDown", "100,1000"), ("Alt+PageDown", "100,1000"), ("Enter", "100,1000")
     ] {
@@ -468,8 +469,8 @@ test "input: keys that a focused control uses do not scroll, the others do" {
         ("<input id=x type=radio name=r checked><input type=radio name=r>", "ArrowDown", "0"), ("<input id=x type=radio>", "Space", "0"),
         ("<input id=x type=checkbox>", "Space", "0"), ("<input id=x type=range>", "End", "0"), ("<input id=x type=range>", "ArrowDown", "0"),
         ("<button id=x>go</button>", "Space", "0"), ("<details><summary id=x>more</summary>text</details>", "Space", "0"),
-        ("<input id=x value=abc>", "PageDown", "600"), ("<button id=x>go</button>", "ArrowDown", "40"), ("<input id=x type=checkbox>", "PageDown", "600"),
-        ("<a id=x href='#'>link</a>", "Space", "600")
+        ("<input id=x value=abc>", "PageDown", "560"), ("<button id=x>go</button>", "ArrowDown", "40"), ("<input id=x type=checkbox>", "PageDown", "560"),
+        ("<a id=x href='#'>link</a>", "Space", "560")
     ] {
         let p = input_page("$markup<div style='height:5000px'></div>")?
         defer p.close()
@@ -495,4 +496,25 @@ test "input: keys scroll the box around the last click first, and the focus goes
     p.press("ArrowUp")?
     p.press("ArrowDown")?
     assert p.evaluate("box.scrollTop+','+scrollY")? == "\"800,40\""
+}
+
+test "input: keys follow the shadow host and the assigned slot to the scrolling box" {
+    let p = input_page("<div id=box style='height:200px;overflow:auto'><div id=h></div><div style='height:900px'></div></div><div style='height:4000px'></div>")?
+    defer p.close()
+    let _ = p.evaluate("let r=h.attachShadow({mode:'open'});r.innerHTML='<a href=#>link</a>';r.firstChild.focus()")?
+    p.press("ArrowDown")?
+    assert p.evaluate("box.scrollTop+','+scrollY")? == "\"40,0\""
+    let _ = p.evaluate("box.scrollTop=0;h.innerHTML='<a href=#>link</a>';h.shadowRoot.innerHTML='<div style=height:120px;overflow:auto><slot></slot><div style=height:900px></div></div>';h.firstChild.focus()")?
+    p.press("ArrowDown")?
+    assert p.evaluate("h.shadowRoot.firstChild.scrollTop+','+scrollY")? == "\"40,0\""
+}
+
+test "input: Home and End skip intermediate mandatory stops" {
+    let p = input_page("<style>#box{height:100px;overflow:auto;scroll-snap-type:y mandatory}section{height:100px;scroll-snap-align:start;scroll-snap-stop:always}</style><div tabindex=0 id=box><section>A</section><section>B</section><section>C</section></div>")?
+    defer p.close()
+    let _ = p.evaluate("box.focus()")?
+    p.press("End")?
+    assert p.evaluate("box.scrollTop")? == "200"
+    p.press("Home")?
+    assert p.evaluate("box.scrollTop")? == "0"
 }

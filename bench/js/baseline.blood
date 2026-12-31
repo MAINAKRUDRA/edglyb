@@ -108,7 +108,7 @@ priv fn codegen(args:Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             let f = rt.funcs[n]
             if f.start == 0xffff_ffff || f.generator || f.async_fn { continue }
             let start = std.perf.now_ns()
-            let plan = js.baseline_compile(rt,f,false,n.to_u32())
+            let plan = js.baseline_compile(rt,f,false,n.to_u32(),true)
             ns += std.perf.now_ns()-start
             if pass != 0 { continue }
             if plan.far != 0 {

@@ -160,12 +160,12 @@ pub fn Runtime.call_open(mut rt: Runtime, f: Value, this: Value, args: [Value]) 
 /// runtime's stack or in objects there. Garbage of one turn can then go during the next. Without effect
 /// when somebody else is waiting between the native and the script before it.
 pub fn Runtime.call_rooted(mut rt: Runtime, f: Value, this: Value, args: [Value]) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    if jsjit.RunGenerated.enabled() && rt.no_gc == rt.entry.level + 1 {
-        let v = call_compiled(mut rt, f, this, args)?
-        if !v.is_empty() { return v }
-    }
     let v = call_leaf(mut rt, f, args, this)
     if !v.is_empty() { return v }
+    if jsjit.RunGenerated.enabled() && rt.no_gc == rt.entry.level + 1 {
+        v = call_compiled(mut rt, f, this, args)?
+        if !v.is_empty() { return v }
+    }
     if rt.no_gc != rt.entry.level + 1 { return apply(mut rt, f, this, args, UNDEFINED)? }
     // `apply` publishes the callback arguments before entering `execute`.
     // Tell it this rooted native is the one boundary where a pending request

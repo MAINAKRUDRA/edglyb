@@ -37,9 +37,11 @@ pub struct Tuning {
     /// running of the same bytecode, when the driver runs it and goes back.
     /// Three times that when the interpreter goes on from there. 0 keeps
     /// every function.
-    pub exit_cost: u64 = 300
-    /// Machine instructions a bytecode saves by running compiled.
-    pub saves: u64 = 110
+    pub exit_cost: u64 = 200
+    /// Machine instructions that a bytecode saves by running compiled, as
+    /// the compiler counts them: a block adds its length in words, and runs
+    /// about 0.44 of that. The interpreter spends 130 on one, the code 20.
+    pub saves: u64 = 48
     /// Side exits, by their cost, before a function is judged.
     pub window: u64 = 256
     /// Compilations with the sites of the day before a cooldown.

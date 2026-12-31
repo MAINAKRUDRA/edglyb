@@ -86,6 +86,9 @@ priv const HEAT_DONE:u64 = 0xffff_ffff_ffff_ffff
 /// Never compiled: activations of this function are resumed or cannot start
 /// in generated code.
 priv const HEAT_NEVER:u64 = 0xffff_ffff_ffff_fffe
+/// Machine instructions that a native call and its return save over the
+/// interpreter's, for the function called.
+priv const CALL_SAVES:u64 = 700
 /// Refused publications in a row before a runtime stops compiling.
 priv const PUBLISH_TRIES:u64 = 3
 
@@ -268,7 +271,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     rt.tier[ROW_CONTROL][ix+TD_START_REGS] = f.start.to_u64() | (f.regs.to_u64()<<32)
     rt.tier[ROW_CONTROL][ix+TD_SITES_PREFIX] = f.first_site.to_u64() | (f.prefix.to_u64()<<32)
     rt.tier[ROW_CONTROL][ix+TD_REALM_MODE] = rt.units[f.unit].realm.to_u64() | (mode<<32)
-    rt.tier[ROW_CONTROL][ix+TD_CALLS] = if plan.calls { 1 } else { 0 }
+    rt.tier[ROW_CONTROL][ix+TD_CALLS] = 0
     if f.ctor && f.kind is .Normal && f.slots <= 4 {
         let fun = rt.stack[rt.frames[rt.frames.len()-1].base+3]
         if rt.class_of(fun) != CLASS_FUNCTION || rt.heap[fun.ix()] & HF_LAZY != 0 { return }
@@ -390,8 +393,8 @@ priv fn target_word(c:[u64],pc:u32) -> u64 {
 priv fn call_compiled(mut rt:Runtime,f:Value,this:Value,args:[Value]) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if rt.class_of(f) != CLASS_FUNCTION || rt.tier.is_empty() { return EMPTY }
     let n = rt.heap[f.ix()+2].to_u32()
-    // Those a leaf needs no frame for are quicker still.
-    if rt.funcs[n].start == NIL || rt.funcs[n].leaf != 0 || !heat_event(mut rt.tier[ROW_HEAT],n,true) { return EMPTY }
+    // `call_leaf` runs a single expression without a frame, quicker still.
+    if rt.funcs[n].start == NIL || rt.funcs[n].leaf != 0 || rt.funcs[n].callback || !heat_event(mut rt.tier[ROW_HEAT],n,true) { return EMPTY }
     if n >= rt.tier[ROW_HEAT].len() { return EMPTY }
     if rt.tier[ROW_HEAT][n] != HEAT_DONE { rt.tier[ROW_HEAT][n] = 1 }
     let strict = rt.funcs[n].strict
@@ -483,10 +486,10 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
         let func = rt.frames[fi].func
         let calls = tier_calls(rt,func)
         loop {
-            // Room for native calls, also those of a caller that a leaf
-            // returns to. None is a root until committed, and nothing
+            // Room for native calls, also those of the caller that this may
+            // return to. None is a root until committed, and nothing
             // collects or calls back during the borrow.
-            let spares = calls || fi > entry
+            let spares = calls || (fi > entry && tier_calls(rt,rt.frames[fi-1].func))
             if spares { for _ in 0..std.num.min(4u64,15998u64.saturating_sub(fi)) { let spare = rt.frames[fi]; rt.frames.push(spare) } }
             let bump = rt.bump.to_u64()
             let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
@@ -547,9 +550,13 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             }
             let next = STEP_OTHER
             if reason == 0 {
-                if rt.frames[fi].flags == 0 && rt.handlers.len() == rt.frames[fi].handler {
+                let flags = rt.frames[fi].flags
+                if rt.handlers.len() == rt.frames[fi].handler &&
+                    (flags == 0 || (flags == FRAME_CONSTRUCT && !(rt.funcs[func].kind is .DerivedConstructor))) {
                     let dst = rt.tier[ROW_DECODED][at.to_u64()*3]>>32
                     let result = rt.stack[base+dst.to_u32()]
+                    // A constructor gives its object unless it returns one.
+                    if flags != 0 && !result.is_object() { result = rt.stack[base+2] }
                     let args = rt.frames[fi].window
                     let to = rt.frames[fi].dst
                     rt.top = if args == NIL { base } else { args }
@@ -562,7 +569,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
                 }
             } else {
                 if misses >= window { judge_trial(mut rt,func) }
-                next = tier_step(mut rt,step_at(rt.tier[ROW_DECODED],at,fi,base))?
+                next = tier_step(mut rt,step_at(rt.tier[ROW_DECODED],at,fi,base,misses <= window>>2))?
             }
             if next == STEP_OTHER {
                 // The interpreter goes on from here to its next event.
@@ -635,7 +642,12 @@ priv fn move_miss(mut c:[u64],from:u32,to:u32,cost:u64) -> u64 {
 @inline(always)
 priv fn settings(c:[u64]) -> (u64,bool) { (c[TW_POLICY],c[TW_STRESS] != 0) }
 
-/// Whether function `n` can call natively, and so needs spare frames.
+/// Function `n` has called a script function through the driver.
+@overflow(wrap)
+priv fn note_calls(mut c:[u64],n:u32) { c[c[TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_CALLS] = 1 }
+
+/// Whether function `n` calls script functions, and so needs spare frames.
+/// Most calls of many functions are of built-ins, which need none.
 @inline
 priv fn tier_calls(rt:Runtime,n:u32) -> bool {
     rt.tier[ROW_CONTROL][rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_CALLS] != 0
@@ -701,17 +713,20 @@ priv fn retire_tier(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated
 priv fn close_window(mut rt:Runtime,counter:u64) {
     rt.tier[ROW_CONTROL][TW_ATTEMPTS] += rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS]
     rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS] = 0
+    rt.tier[ROW_CONTROL][counter+TF_ENTRIES] = 0
     rt.tier[ROW_CONTROL][counter+TF_MISSES] = 0
 }
 
 /// A window of side exits is full. Compiled code pays while the bytecodes it
-/// ran save more machine instructions than its exits cost; the next window
+/// ran and the calls it took natively save more machine instructions than its
+/// exits cost; the next window
 /// starts from nothing, so a function that was good for a long time is judged
 /// by what it does now.
 @cold
 priv fn judge_trial(mut rt:Runtime,n:u32) needs { jsjit.RunGenerated } {
     let counter = TW_FUNCTIONS+n.to_u64()*TF_WORDS
-    let saved = rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS]*jsjit.RunGenerated.tuning().saves
+    let saved = rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS]*jsjit.RunGenerated.tuning().saves+
+        rt.tier[ROW_CONTROL][counter+TF_ENTRIES]*CALL_SAVES
     if rt.tier[ROW_CONTROL][counter+TF_MISSES] > saved { retire_tier(mut rt,n,counter) } else { close_window(mut rt,counter) }
 }
 

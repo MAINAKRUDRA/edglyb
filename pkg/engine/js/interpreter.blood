@@ -203,6 +203,16 @@ priv fn new_instance(mut rt: Runtime, proto: Value, f: Value, names: u32, target
     Value.object(rt.new_cell(shape))
 }
 
+/// Shapes of a function's object literals are fixed when its bytecode is made, so its own realm has to be the
+/// current one, whoever calls it first.
+@cold
+priv fn compile_at_home(mut rt: Runtime, number: u32) needs { jsjit.RunGenerated } fails { Throw } {
+    let realm = rt.realm
+    rt.realm = rt.units[rt.funcs[number].unit].realm
+    defer { rt.realm = realm }
+    compile(mut rt, number)?
+}
+
 /// The argument window belongs to the caller. A JS call pushes only a frame and a
 /// register window; callbacks through native code start another interpreter entry.
 priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u32) needs { jsjit.RunGenerated } fails { Throw } {
@@ -211,10 +221,7 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
     let number = rt.heap[f.ix() + 2].to_u32()
     if rt.funcs[number].start == NIL {
         let started = if rt.host.o.timings { std.perf.now_ns() } else { 0 }
-        // Shapes of its object literals are fixed here, so its own realm has to be the current one.
-        rt.realm = rt.units[rt.funcs[number].unit].realm
-        defer { rt.realm = caller_realm }
-        compile(mut rt, number)?
+        compile_at_home(mut rt, number)?
         if rt.host.o.timings { rt.host.clock.add("js compile", (std.perf.now_ns() - started) / 1000) }
     }
     let info = rt.funcs[number]

@@ -89,13 +89,14 @@ resumable functions, cross-realm activations and switch tables. Merely
 having other realms or a CDP session is not a veto.
 
 Policy is in jsjit.Tuning, which BLOOD_JS_TIER overrides for experiments
-("heat=64 exit=300 saves=110 window=256 trials=4 cooldown=65536"). A function compiles
+("heat=64 exit=200 saves=48 window=256 trials=4 cooldown=65536"). A function compiles
 after `heat` calls and backedges in the interpreter, including OSR at a loop
 latch, when its inline caches are warm. Every side exit is charged to it in
 machine instructions: `exit` when the driver runs the operation and goes back
 in, three times that when the interpreter goes on from there. When `window`
 exits' worth have come together it is judged, and given up if they cost more
-than its native bytecodes since the last judgement saved, at `saves` each. It
+than its native bytecodes since the last judgement saved, at `saves` each, and
+the calls it took natively, at 700 each. It
 then compiles again at once, with the sites as the interpreter has filled them, `trials` times in
 all, before a cooldown. Heat and the control words live in the Runtime, not
 in JS objects. Runtime.trade swaps them with their owner; checkpoints start
@@ -127,7 +128,7 @@ The control row has the control words, then from word 44 four counters per
 function (native bytecodes and side exits of this window, native calls in,
 trials), then eight descriptor words per function (start/regs,
 first_site/prefix, realm/mode, constructor shape, spill offset, prototype, new
-object header, whether it calls), then a native address per bytecode position.
+object header, whether it has called a script function through the driver), then a native address per bytecode position.
 The constants TW_*, TF_* and TD_* in tier_driver.blood name them.
 
 | Word | Meaning |

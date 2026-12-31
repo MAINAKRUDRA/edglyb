@@ -8,16 +8,20 @@ priv const STEP_FRAME: u32 = 0xffff_fffe
 
 /// Operands of the instruction generated code left at, as they were decoded
 /// when it was compiled. Registers are places in the stack.
+///
+/// `learn`: early in a window of exits, note facts that would have kept the
+/// code here. An operation without a compiled form leaves every time, and
+/// looking for a remedy each time would cost more than the exit.
 @derive(Copy)
-priv struct Step { fi:u64, base:u32, ins:u32, op:u32, dst:u32, b:u32, c:u32, next:u32 }
+priv struct Step { fi:u64, base:u32, ins:u32, op:u32, dst:u32, b:u32, c:u32, next:u32, learn:bool }
 
 @inline(always)
 @overflow(wrap)
-priv fn step_at(row:[u64],pc:u32,fi:u64,base:u32) -> Step {
+priv fn step_at(row:[u64],pc:u32,fi:u64,base:u32,learn:bool) -> Step {
     let at = pc.to_u64()*3
     let words = row[at..at+3]
     Step { fi, base, ins:words[0].to_u32(), op:words[2].to_u32(), dst:base+(words[0]>>32).to_u32()
-        b:words[1].to_u32(), c:(words[1]>>32).to_u32(), next:(words[2]>>32).to_u32() }
+        b:words[1].to_u32(), c:(words[1]>>32).to_u32(), next:(words[2]>>32).to_u32(), learn }
 }
 
 /// Run one instruction and say where to go on, by the functions that the
@@ -47,7 +51,7 @@ priv fn step_rest(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fai
         if op == SWITCH { return switch_target(rt,rt.stack[dst],next,b,c) }
         if op == NATIVE_ITER || op == NATIVE_MASK || op == NATIVE_LOOP || op == LOOP_ENV || op == LOOP_GT { return STEP_OTHER }
     }
-    if op == DEL || op == FOR_KEYS || op == ENUM_NEXT { learn(mut rt,s) }
+    if s.learn && (op == DEL || op == FOR_KEYS || op == ENUM_NEXT) { learn(mut rt,s) }
     match op {
         LOOP_LT | STEP_LOCAL | AWAIT_VALUE | REJECT_ASYNC | PAUSE | PAUSE_DELEGATE | MOV | LOAD | ARG |
         JMP | JF | JT | JNULL | JDEF | JEMPTY | SCOPED | SET_SCOPED | ENUM_NEXT | DIRECT | RET | RESUME | RAISE => { return STEP_OTHER }
@@ -120,7 +124,7 @@ priv fn step_binary(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } f
     let branch = op == JFCMP
     if branch && c == NIL { return STEP_OTHER }
     // `in` and `instanceof`
-    if op >= BIN+20 && op < UN { learn(mut rt,s) }
+    if s.learn && op >= BIN+20 && op < UN { learn(mut rt,s) }
     let k = if branch { s.ins>>24 } else { op-BIN }
     let x = rt.stack[if branch { dst } else { base+b }]
     let y = operand(rt,base,c)
@@ -138,7 +142,7 @@ priv fn step_binary(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } f
 priv fn step_property(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
     let Step { fi, base, op, dst, b, c, next, .. } = s
     let read = op == GET
-    learn(mut rt,s)
+    if s.learn { learn(mut rt,s) }
     let site = rt.frames[fi].first_site+c
     let o = rt.stack[base+b]
     let slot = cached_slot(mut rt,site,o,read)
@@ -184,11 +188,8 @@ priv fn step_call(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fai
         argc = if param == 0 { 0 } else { 1 }
     }
     let kind = rt.class_of(f)
-    if op == INVOKE || (op == CALL && c != 0 && kind == CLASS_NATIVE) { learn(mut rt,s) }
-    if kind == CLASS_FUNCTION {
-        // A call in tail position reuses this activation.
-        if op != NEW && rt.funcs[rt.frames[fi].func].strict && tail_return(rt.code,next,dst-base) { return STEP_OTHER }
-    } else if kind != CLASS_NATIVE { return STEP_OTHER }
+    if s.learn && (op == INVOKE || (op == CALL && c != 0 && kind == CLASS_NATIVE)) { learn(mut rt,s) }
+    if kind != CLASS_FUNCTION && kind != CLASS_NATIVE { return STEP_OTHER }
     rt.frames[fi].pc = next
     if op == INVOKE {
         rt.stack[window] = f
@@ -198,7 +199,22 @@ priv fn step_call(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fai
     rt.fuel -= 1
     let target = if op == NEW { f } else { UNDEFINED }
     if kind == CLASS_FUNCTION {
-        push_frame(mut rt,window,argc,target,dst)?
+        // Next time it may call natively: that takes spare frames.
+        let caller = rt.frames[fi].func
+        note_calls(mut rt.tier[ROW_CONTROL],caller)
+        if op != NEW && rt.funcs[caller].strict && rt.frames[fi].flags == 0 && rt.handlers.len() == rt.frames[fi].handler &&
+            tail_return(rt.code,next,dst-base) {
+            // In tail position it takes this activation's place, as the
+            // interpreter does it: never over our caller's registers.
+            let own = rt.frames[fi].window
+            let to = rt.frames[fi].dst
+            let start = if own == NIL { base } else { own }
+            for i in 0..argc+2 { rt.stack[start+i] = rt.stack[window+i] }
+            rt.frames.truncate(fi)
+            rt.top = start+argc+2
+            push_frame(mut rt,start,argc,UNDEFINED,to)?
+            rt.frames[fi].window = start
+        } else { push_frame(mut rt,window,argc,target,dst)? }
         return STEP_FRAME
     }
     let result = EMPTY
@@ -218,7 +234,7 @@ priv fn step_call(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fai
 priv fn step_index(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
     let Step { base, op, dst, b, c, next, .. } = s
     let read = op == INDEX
-    if !rt.stack[base+c].is_int() { learn(mut rt,s) }
+    if s.learn && !rt.stack[base+c].is_int() { learn(mut rt,s) }
     if !read {
         if set_index_fast(mut rt,rt.stack[base+b],rt.stack[base+c],rt.stack[dst]) { return next }
         return step_slow_op(mut rt,s)?
@@ -233,7 +249,7 @@ priv fn step_index(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fa
 priv fn step_top(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
     let Step { fi, base, op, dst, b, c, next, .. } = s
     let read = op == TOP
-    learn(mut rt,s)
+    if s.learn { learn(mut rt,s) }
     let unit = rt.funcs[rt.frames[fi].func].unit
     let slot = top_slot(rt,unit,rt.stack[base+1],b,c)
     if slot != 0 && (if read { !rt.units[unit].bindings[b].accessor } else { rt.units[unit].bindings[b].writable }) {

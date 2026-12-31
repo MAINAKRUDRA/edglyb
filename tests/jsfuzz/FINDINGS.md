@@ -2,24 +2,50 @@
 
 ## Now: perf/js-tiers d8f3d3c
 
-**Running unattended** since 31 December, 22:15 UTC: ~/fuzz-runs/d8f3d3c/c, started by
+**Running unattended** since 31 December, 22:51 UTC, all in ~/fuzz-runs/d8f3d3c/d, started by
 
-    tests/jsfuzz/campaign.sh ~/builds/blood-browser-d8f3d3c ~/fuzz-runs/d8f3d3c/c 500000000
+    TESTING=~/builds/blood-browser-aa9e606-testing PROBE=~/builds/jsprobe-aa9e606-testing \
+      tests/jsfuzz/campaign.sh ~/builds/blood-browser-d8f3d3c ~/fuzz-runs/d8f3d3c/d 700000000
 
-- eval/: six workers. Every program runs under BLOOD_JS_JIT=0, under baseline with BLOOD_JS_TIER empty, `exit=0`
-  and `heat=1 exit=0`, and in node (every third program that needs a page: Chrome).
-- pages/: one worker. Loads, reloads, history, popups and isolated worlds over CDP, the three settings in turn.
-- It uses its own copy of the tools (c/tools), so the checkout may be rebased. The same command resumes it;
-  `touch c/eval/STOP c/pages/STOP` ends it. Do not start it twice.
-- Look: `node tests/jsfuzz/browser.mjs stats DIR/eval`, `cat DIR/pages/stats-*.json`; reduce:
-  `BROWSER=~/builds/blood-browser-d8f3d3c tests/jsfuzz/triage.sh DIR/eval 3 55` (KIND=compiler for the tier only).
-  Statistics call a difference `compiler-notes` when only a message, stack or depth differs, as with C2.
-- Expected again: C2, C3 (as a timeout or a heap limit), and the text of built-ins with symbol names (not a bug).
+| Part | Binary | What | Workers |
+|---|---|---|---:|
+| eval | blood-browser-d8f3d3c | interpreter, then default, `exit=0`, `heat=1 exit=0`; node, or Chrome for a third of the page programs | 3 |
+| stress | blood-browser-aa9e606-testing | interpreter of d8f3d3c, then one of eight settings with gc=, arena= and constant retirement, by seed | 3 |
+| pages | blood-browser-d8f3d3c | loads, reloads, history, popups, isolated worlds over CDP; the three settings in turn | 1 |
+| direct | jsprobe-aa9e606-testing | functions passed directly between realms, 40 runtimes on one arena, ten settings; node | 1 |
 
-**Build wanted**, on the evaluator: branch `fuzz-testing` in ~/blood-browser, commit aa9e606, one commit on d8f3d3c
-(the same as tests/jsfuzz/testing.patch). The browser, and jsprobe (`blood build jsprobe.main`). It adds gc=N,
-arena=N and defect=N to BLOOD_JS_TIER, all off by default. Scoped `blood check pkg/engine/js pkg/jsjit` passes;
-it has not been built.
+- `~/fuzz-runs/look.sh DIR` prints counts and every difference with its seed and setting.
+- `tests/jsfuzz/campaign.sh stop DIR` ends it; the start command resumes it and refuses to run twice.
+- It uses its own copy of the tools (DIR/tools), so the checkout may be rebased.
+- Reduce: `BROWSER=... tests/jsfuzz/triage.sh DIR/eval 3 55`; for stress add `TIERED=` the testing build and
+  `SETTINGS=seed TIERS=` the setting printed.
+- Until they are fixed C2 (`compiler-notes`) and C3 (heap limit or timeout in the tier only) will come again.
+- Finished: d8f3d3c/a, b and c, about 125,000 programs. c alone 93,900 with C2 once and C3 once, nothing else.
+
+### Planted defects in the rewritten lowering (aa9e606)
+
+| N | Guard left out | Noticed at first | With the kinds added for it |
+|---:|---|---:|---:|
+| 0 | none, the control | 1 of 1,000, a timeout of the slowest setting | 0 of 1,000 |
+| 1 | overflow of int32 + | 15 of 1,000 | |
+| 9 | order of the waiting handlers | 165 of 1,000 | |
+| 22 | realm check in the return stub | 0 from a page; 89 of 400 in `direct` | |
+| 23 | realm check in the call stub | 0 from a page; 205 of 400 in `direct` | |
+| 24 | own addresses forgotten at an arena reset | 317 of 1,000 | |
+| 25 | addresses forgotten when another heap reset it | 9 of 1,000 | |
+| 26 | entry only in the function's own realm | 0 of 400 in `direct`; it seems never to be needed | |
+| 31 | epoch of a prototype hit in an inline cache | 9 of 1,000 | 12 of 300 (`getters`) |
+| 32 | epoch of an added property, inline cache | 0 of 1,000 | 134 of 300 (`adds`) |
+| 33 | epoch of an inlined getter | 0 of 1,000 | 46 of 400 (`getters`) |
+| 34 | epoch in lookup table reads | 49 of 1,000 | |
+| 35 | epoch in lookup table adds | 3 of 1,000 | |
+| 36 | epoch in lookup table instanceof | 3 of 1,000 | |
+| 37 | epoch in lookup table for-in | 4 of 1,000 | |
+| 38 | watched object in a lookup table add | 0 of 1,000 | 120 of 300 (`adds`) |
+| 40 | >>> above int32 | 1 of 1,000 | |
+
+The control's one is subtracted from no row; 33 also had only that one. Defect 13 of the first study is the same
+guard as 38, so that gap is closed. Campaigns a, b and c ran without `getters` and `adds`; d has them.
 
 ### C3. Compiled + makes a rope of any two strings, however short. Open
 
@@ -64,7 +90,8 @@ LOOK_INSTANCE entries are keyed by the cell index of the constructor and guarded
 the constructor is collected and another function takes its cell, the epoch has not moved, so the entry would
 answer for the new one (also when that has its own Symbol.hasInstance). Five probes with dying constructors
 (cases/probes/inst-*.js; WeakRefs confirm 360 of 360 died) never hit a reused cell in time. The comment in
-lookup.blood argues this for the keys of absent properties, not for constructors. The stress build will show it.
+lookup.blood argues this for the keys of absent properties, not for constructors. With the testing build and a
+collection at every exit (gc=1) four thousand short-lived constructors still give no wrong answer.
 
 ### Checked and equal in all three settings
 

@@ -50,6 +50,24 @@ test "conic and variable alpha gradients use the sampled primitive path" {
     assert varying_alpha([raster.Stop { at:0.0,color:base.TRANSPARENT },raster.Stop { at:1.0,color:base.BLACK }])
 }
 
+test "a further page does not prepare the whole document for painting again" {
+    let d = html.parse(std.bytes.of_str("<body>${"<div style='height:20px'></div>".repeat(2000)}"),html.Options {})
+    let paper = Paper {}
+    let db = fonts.FontDb.new()
+    let e = css.Engine.new(css.Media { print:true })
+    let st = e.style_all(mut d)
+    let t = layout.run(d,st,mut db,Map.new(),layout.Options { viewport:paper.viewport() })
+    let used: Vec<u64> = []
+    for ranges in ["1",""] {
+        let before = std.perf.heap_bytes()
+        let bytes = pdf(mut t,d,mut st,mut db,paint.Images.new(),Options { paper,title:"",ranges:ranges.clone() })?
+        used.push(std.perf.heap_bytes()-before)
+        assert std.text.from_utf8_lossy(bytes).contains(if ranges == "" { "/Count 4" } else { "/Count 1 " })
+    }
+    let further = used[1]-used[0]
+    assert further < 1_000_000
+}
+
 test "PDF Catalog emits HTML language only when present" {
     for language in [" en-CA ", "", "   ", "en--US", "en) /Names"] {
         let d = dom.Document.new()

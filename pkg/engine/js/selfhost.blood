@@ -633,7 +633,17 @@ priv const SORT_COMPILED: u32 = 32
 priv fn sorts_here(rt: Runtime, o: Value, f: Value) -> bool {
     if rt.class_of(o) != CLASS_ARRAY || rt.class_of(f) != CLASS_FUNCTION { return false }
     let n = rt.array_len(o.ix())
-    n >= SORT_COMPILED && n <= 1_000_000 && rt.funcs[rt.hidden(f, 0).ix()].leaf == 0
+    if n < SORT_COMPILED || n > 1_000_000 { return false }
+    let info = rt.funcs[rt.hidden(f, 0).ix()]
+    if info.leaf != 0 { return false }
+    // Two fields and their difference, while both are small integers: `sort_order` reads them without a call.
+    if !info.callback || info.prefix != 2 { return true }
+    let .Some(sites) = compare_sites(rt, info.start + 2, info.end, info.first_site) else { return true }
+    let list = rt.elems(o.ix())
+    if rt.list_cap(list) < 2 { return true }
+    let x = field_slot(rt, rt.list_get(list, 0), sites.0)
+    let y = field_slot(rt, rt.list_get(list, 1), sites.1)
+    x == 0 || y == 0 || !rt.val(x).is_int() || !rt.val(y).is_int()
 }
 
 /// `$native()`. Compiled code goes on by itself if the callback is compiled. The interpreter goes on only

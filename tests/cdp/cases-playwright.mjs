@@ -46,6 +46,8 @@ t('navigation preserves the response streamed during pagehide', async ({ context
   const fixture = createServer((req, res) => {
     if (req.url === '/before') {
       res.writeHead(200, { 'Content-Type': 'text/html' }).end(before);
+    } else if (req.url === '/redirect') {
+      res.writeHead(302, { Location: '/next' }).end();
     } else if (req.url === '/next') {
       next = res;
       next.writeHead(200, { 'Content-Type': 'text/html' });
@@ -72,11 +74,18 @@ t('navigation preserves the response streamed during pagehide', async ({ context
   try {
     const cdp = await context.newCDPSession(page);
     const { revision } = await cdp.send('Browser.getVersion');
-    for (const sendPrefixOnly of [true, false]) {
+    const lifecycle = [];
+    page.on('framenavigated', frame => lifecycle.push(frame.url()));
+    page.on('domcontentloaded', () => lifecycle.push('domcontentloaded'));
+    page.on('load', () => lifecycle.push('load'));
+    for (const [path, sendPrefixOnly] of [['/next', true], ['/next', false], ['/redirect', true], ['/redirect', false]]) {
       split = sendPrefixOnly;
       releasedDuringPagehide = false;
       await page.goto(origin + '/before');
-      await page.goto(origin + '/next', { timeout: 3000 });
+      lifecycle.length = 0;
+      const response = await page.goto(origin + path, { timeout: 3000 });
+      eq(lifecycle, [origin + '/next', 'domcontentloaded', 'load']);
+      if (path === '/redirect') eq(response.request().redirectedFrom().url(), origin + path);
       if (revision.startsWith('blood-browser')) eq(releasedDuringPagehide, true);
       eq(await page.title(), 'Next');
       eq(await page.locator('p').allTextContents(), ['first', 'last']);

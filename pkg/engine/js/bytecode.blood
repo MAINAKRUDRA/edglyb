@@ -361,7 +361,7 @@ fn Builder.jump(mut b: Builder, op: u32, x: u32) -> u32 {
 
 fn Builder.patch(mut b: Builder, at: u32) { b.code[at] = b.here() }
 
-priv fn Builder.load(mut b: Builder, r: u32, v: Value) {
+fn Builder.load(mut b: Builder, r: u32, v: Value) {
     let n = b.constant(v)
     // The intrinsic pool alone exceeds 255 entries. Use both free
     // operand bytes for the index, rather than four words per literal.

@@ -63,6 +63,29 @@ const extra = {
   frames: `function named() { 'use strict'; return [1].map(function inner() { return new Error('x').stack; }); } const s = named()[0].split('\\n').slice(1).map((l) => l.trim().split(' ')[1]); log.push(s[0].endsWith('inner'), s.length > 1 && s[1].endsWith('named'), /map/.test(s.join()));
     const thrown = (() => { try { [].reduce((a) => a); } catch (e) { return e.stack; } })(); log.push(/reduce \\(/.test(thrown));`,
 };
+// Sorting: the pairs a comparator is asked about and what comes out, for lengths around every limit, for orders
+// that make long runs and gallops, and for comparators that keep no order at all.
+const orders = {
+  random: '(i) => (i * 7919 + 13) % 1009', rising: '(i) => i', falling: '(i) => -i', equal: '() => 1', saw: '(i) => i % 37', blocks: '(i) => (i >> 5) % 3 * 1000 + i % 32',
+  halves: '(i) => i < len / 2 ? i * 2 : (i - (len >> 1)) * 2 + 1', gallop: '(i) => i < len * 0.7 ? i + 500 : i - len',
+};
+const comparators = {
+  plain: '(x, y) => x.k - y.k', greater: '(x, y) => x.k > y.k', constant: '() => 1', minus: '() => -1', nan: '() => NaN', text: '(x, y) => String(x.k - y.k)',
+  noise: '(() => { let z = 5; return () => (z = (z * 1103515245 + 12345) & 0x7fffffff) % 3 - 1; })()', coarse: '(x, y) => (x.k >> 4) - (y.k >> 4)', object: '(x, y) => ({ valueOf: () => y.k - x.k })',
+};
+for (const [o, order] of Object.entries(orders)) for (const [c, compare] of Object.entries(comparators)) for (const m of ['sort', 'toSorted']) {
+  cases.push([`${m} ${o} ${c}`, `for (const len of [2, 3, 15, 16, 17, 63, 64, 65, 200, 700]) { const key = ${order}, a = Array.from({ length: len }, (_, i) => ({ k: key(i), i })); let h = 0, calls = 0; const cmp = ${compare};
+    const r = a.${m}((x, y) => { calls++; h = (Math.imul(h, 31) + x.i * 1009 + y.i) | 0; return cmp(x, y); }); let g = 0; for (const x of r) g = (Math.imul(g, 33) + x.i) | 0; log.push(len + ':' + calls + ':' + h + ':' + g + (r === a)); }`]);
+}
+extra.sorting = `const f = (x, y) => x - y; const show2 = (a) => show(a) + a.length; for (const m of ['sort', 'toSorted']) {
+    log.push(show2([3, , 1, undefined, 2][m]((x, y) => y - x)), show2([3, 1][m]()), show2([undefined, , undefined][m](() => 1)), show2([1.5, -0, 0, NaN][m]((x, y) => x < y ? -1 : 1)));
+    for (const bad of [null, 1, {}, 'x']) try { [1, 2][m](bad); } catch (e) { log.push(e.name); } for (const t of [null, undefined]) try { [][m].call(t, () => 1); } catch (e) { log.push(e.name); }
+    log.push(show(Array.prototype[m].call({ length: 3, 0: 3, 1: 1, 2: 2 }, (x, y) => x > y ? 1 : -1)), Array.prototype[m].length, String(Array.prototype[m]));
+    try { [3, 2, 1, 5][m]((x, y) => { if (x === 1 || y === 1) throw new RangeError('no'); return x > y ? 1 : -1; }); } catch (e) { log.push(e.message); }
+    try { [1, 2][m](() => 1n); } catch (e) { log.push(e.name); } try { [1, 2][m](() => Symbol()); } catch (e) { log.push(e.name); }
+    const live = [5, 4, 3, 2, 1]; log.push(show2(live[m]((x, y) => { live.length = 2; live.push(9); return x < y ? -1 : 1; })), show2(live)); const frozen = Object.freeze([2, 1]); try { log.push(show2(frozen[m]((x, y) => x < y ? -1 : 1))); } catch (e) { log.push(e.name); }
+    const get = [3, 2, 1]; Object.defineProperty(get, 1, { get() { log.push('get'); return 7; }, set(v) { log.push('set ' + v); }, configurable: true }); log.push(show2(get[m]((x, y) => x < y ? -1 : 1))); }
+  const big = Array.from({ length: 3000 }, (_, i) => (i * 7919) % 3001); log.push(big.sort((x, y) => x < y ? -1 : x > y ? 1 : 0).every((x, i) => i === 0 || big[i - 1] < x));`;
 for (const [name, text] of Object.entries(extra)) cases.push([name, text]);
 
 const dir = mkdtempSync(join(tmpdir(), 'selfhost-'));
@@ -71,6 +94,8 @@ const text = ([, body]) => `(() => { ${show}
 let bad = 0;
 // Those node prints otherwise on purpose: Blood's natives do not appear in stacks.
 const own = new Set(['frames']);
+// This node looks through short arrays in another order than Chrome 151, so these are held against the native only.
+const apart = (name) => /^(sort|toSorted) /.test(name);
 try {
   // One factory for many cases keeps this to seconds; a mismatch names its case.
   const step = 24, parts = [];
@@ -88,7 +113,7 @@ try {
       const a = mine.replace(/^gc[^\n]*\n/gm, '').replace(/(\t\d+){14}\n?$/, '').split('\n'), b = (0, eval)(script)().split('\n');
       part.forEach((c, k) => {
         if (own.has(c[0])) { console.log(c[0], a[k]); return; }
-        if (a[k] !== b[k] && ++bad < 12) console.log(`DIFFERS ${c[0]}\n  blood ${a[k]?.slice(0, 400)}\n  node  ${b[k]?.slice(0, 400)}`);
+        if (a[k] !== b[k] && !apart(c[0]) && ++bad < 12) console.log(`DIFFERS ${c[0]}\n  blood ${a[k]?.slice(0, 400)}\n  node  ${b[k]?.slice(0, 400)}`);
       });
     }
   }));

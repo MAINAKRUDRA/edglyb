@@ -31,15 +31,223 @@
 /// | `$species(o, n)` | ArraySpeciesCreate |
 /// | `$type_error(text)` | throws one of the function's realm |
 /// | `$native()` | the result of the native, or nothing to go on here |
+/// | `$sort()` | the same for sorting: goes on only for ordinary arrays with a comparator worth it |
+/// | `$list(n)` | a private array of `n` times undefined |
+/// | `$number(v)` | ToNumber |
+/// | `$store(o, a, n)` | give array `o` the first `n` elements of the private `a`, and holes for the rest |
+/// | `name(...)` | a call of another function of the same text |
 ///
 /// Such a function has no property sites, and `Func.first_site` is NIL to say so. That is also how the
 /// rest of the engine knows it: it's in no stack, script list or coverage.
 namespace js
 
 /// `on` is the intrinsic that has the method.
-priv struct Selfhosted { name: str, len: u32, on: u32 = P_ARRAY, text: str }
+/// The first function of the text, and of `more`, is the built-in; they call the others by name.
+priv struct Selfhosted { name: str, len: u32, on: u32 = P_ARRAY, text: str, more: str = "" }
 
-priv const SELFHOSTED: [Selfhosted; 14] = [
+priv const TIM_SORT: str = r#"
+    // The steps of `tim_sort`, in lib_sort.blood, which says why.
+    function tim(compare, a, n) {
+        if (n < 2) return;
+        if (n < 16) { insert(compare, a, 0, 0, n); return; }
+        // What is sorted and waits to be merged. Its borders get deeper, so there are few.
+        const base = $list(64), length = $list(64), border = $list(64);
+        let runs = 0, win = 7, shift = 0, rest = 0, low = 0;
+        while (n >> shift >= 64) shift++;
+        while (low < n) {
+            rest += n;
+            const least = rest >> shift;
+            rest -= least << shift;
+            let m = count(compare, a, low, n);
+            if (m < least) {
+                const left = n - low, force = least < left ? least : left;
+                insert(compare, a, low, low + m, low + force);
+                m = force;
+            }
+            if (runs > 0) {
+                const depth = deep(base[runs - 1], length[runs - 1], m, n);
+                while (runs > 1 && border[runs - 2] > depth) {
+                    win = merge(compare, a, base, length, border, runs, runs - 2, win);
+                    runs--;
+                }
+                border[runs - 1] = depth;
+            }
+            base[runs] = low; length[runs] = m; border[runs] = 0;
+            runs++;
+            low += m;
+        }
+        while (runs > 1) {
+            let i = runs - 2;
+            if (i > 0 && length[i - 1] < length[i + 1]) i--;
+            win = merge(compare, a, base, length, border, runs, i, win);
+            runs--;
+        }
+    }
+    function deep(start, len, next, n) {
+        let l = 2 * start + len, r = l + len + next, depth = 0;
+        while (true) {
+            depth++;
+            if (l >= n) { l -= n; r -= n; } else if (r >= n) return depth;
+            l += l;
+            r += r;
+        }
+    }
+    function count(compare, a, low, high) {
+        if (low + 1 === high) return 1;
+        let at = low + 2;
+        if ($number($call(compare, void 0, a[low + 1], a[low])) < 0) {
+            while (at < high && $number($call(compare, void 0, a[at], a[at - 1])) < 0) at++;
+            for (let l = low, r = at - 1; l < r; l++) { const v = a[l]; a[l] = a[r]; a[r] = v; r--; }
+        } else {
+            while (at < high && !($number($call(compare, void 0, a[at], a[at - 1])) < 0)) at++;
+        }
+        return at - low;
+    }
+    function insert(compare, a, low, start, high) {
+        for (let i = start === low ? start + 1 : start; i < high; i++) {
+            const pivot = a[i];
+            let l = low, r = i;
+            while (l < r) {
+                const mid = l + (r - l >> 1);
+                if ($number($call(compare, void 0, pivot, a[mid])) < 0) r = mid; else l = mid + 1;
+            }
+            for (let k = i; k > l; k--) a[k] = a[k - 1];
+            a[l] = pivot;
+        }
+    }
+    function before(compare, x, key, left) {
+        if (left) { if ($number($call(compare, void 0, x, key)) < 0) return true; return false; }
+        if ($number($call(compare, void 0, key, x)) < 0) return false;
+        return true;
+    }
+    function gallop(compare, a, key, base, len, hint, left) {
+        let last = 0, offset = 1;
+        if (before(compare, a[base + hint], key, left)) {
+            const most = len - hint;
+            while (offset < most && before(compare, a[base + hint + offset], key, left)) {
+                last = offset;
+                offset = offset * 2 + 1;
+                if (offset > most) offset = most;
+            }
+            if (offset > most) offset = most;
+            offset += hint;
+            last += hint + 1;
+        } else {
+            const most = hint + 1;
+            while (offset < most && !before(compare, a[base + hint - offset], key, left)) {
+                last = offset;
+                offset = offset * 2 + 1;
+                if (offset > most) offset = most;
+            }
+            if (offset > most) offset = most;
+            const from = hint + 1 - offset;
+            offset = hint - last;
+            last = from;
+        }
+        while (last < offset) {
+            const mid = last + (offset - last >> 1);
+            if (before(compare, a[base + mid], key, left)) last = mid + 1; else offset = mid;
+        }
+        return offset;
+    }
+    function merge(compare, a, bases, lengths, borders, runs, at, win) {
+        let from = bases[at], la = lengths[at], lb = lengths[at + 1];
+        const base = bases[at + 1];
+        lengths[at] = la + lb;
+        borders[at] = borders[at + 1];
+        for (let k = at + 1; k < runs - 1; k++) { bases[k] = bases[k + 1]; lengths[k] = lengths[k + 1]; borders[k] = borders[k + 1]; }
+        const skip = gallop(compare, a, a[base], from, la, 0, false);
+        from += skip;
+        la -= skip;
+        if (la === 0) return win;
+        lb = gallop(compare, a, a[from + la - 1], base, lb, lb - 1, true);
+        if (lb === 0) return win;
+        if (la <= lb) return rising(compare, a, from, la, base, lb, win);
+        return falling(compare, a, from, la, base, lb, win);
+    }
+    function piece(a, from, n) {
+        const out = $list(n);
+        for (let i = 0; i < n; i++) out[i] = a[from + i];
+        return out;
+    }
+    function rising(compare, a, from, la, base, lb, win) {
+        const temp = piece(a, from, la);
+        let dest = from, i = 0, j = base, wins = 0, losses = 0, galloping = false, again = false;
+        a[dest] = a[j];
+        dest++; j++; lb--;
+        while (lb > 0 && la > 1) {
+            if (!galloping) {
+                if ($number($call(compare, void 0, a[j], temp[i])) < 0) { a[dest] = a[j]; j++; lb--; losses++; wins = 0; }
+                else { a[dest] = temp[i]; i++; la--; wins++; losses = 0; }
+                dest++;
+                if (lb > 0 && la > 1 && (wins >= win || losses >= win)) { galloping = true; again = true; win++; }
+                continue;
+            }
+            if (!again && wins < 7 && losses < 7) { win++; galloping = false; wins = 0; losses = 0; continue; }
+            again = false;
+            win = win > 2 ? win - 1 : 1;
+            wins = gallop(compare, temp, a[j], i, la, 0, false);
+            for (let k = 0; k < wins; k++) a[dest + k] = temp[i + k];
+            dest += wins; i += wins; la -= wins;
+            if (la <= 1) break;
+            a[dest] = a[j];
+            dest++; j++; lb--;
+            if (lb === 0) break;
+            losses = gallop(compare, a, temp[i], j, lb, 0, true);
+            for (let k = 0; k < losses; k++) a[dest + k] = a[j + k];
+            dest += losses; j += losses; lb -= losses;
+            if (lb === 0) break;
+            a[dest] = temp[i];
+            dest++; i++; la--;
+        }
+        if (lb === 0 || la === 0) { for (let k = 0; k < la; k++) a[dest + k] = temp[i + k]; }
+        else {
+            for (let k = 0; k < lb; k++) a[dest + k] = a[j + k];
+            a[dest + lb] = temp[i];
+        }
+        return win;
+    }
+    function falling(compare, a, from, la, base, lb, win) {
+        const temp = piece(a, base, lb);
+        let dest = base + lb - 1, i = from + la - 1, j = lb, wins = 0, losses = 0, galloping = false, again = false;
+        a[dest] = a[i];
+        la--;
+        while (la > 0 && lb > 1) {
+            if (!galloping) {
+                dest--;
+                if ($number($call(compare, void 0, temp[j - 1], a[i - 1])) < 0) { i--; a[dest] = a[i]; la--; wins++; losses = 0; }
+                else { j--; a[dest] = temp[j]; lb--; losses++; wins = 0; }
+                if (la > 0 && lb > 1 && (wins >= win || losses >= win)) { galloping = true; again = true; win++; }
+                continue;
+            }
+            if (!again && wins < 7 && losses < 7) { win++; galloping = false; wins = 0; losses = 0; continue; }
+            again = false;
+            win = win > 2 ? win - 1 : 1;
+            wins = la - gallop(compare, a, temp[j - 1], from, la, la - 1, false);
+            for (let k = 0; k < wins; k++) { dest--; i--; a[dest] = a[i]; }
+            la -= wins;
+            if (la === 0) break;
+            dest--; j--;
+            a[dest] = temp[j];
+            lb--;
+            if (lb === 1) break;
+            losses = lb - gallop(compare, temp, a[i - 1], 0, lb, lb - 1, true);
+            for (let k = 0; k < losses; k++) { dest--; j--; a[dest] = temp[j]; }
+            lb -= losses;
+            if (lb <= 1) break;
+            dest--; i--;
+            a[dest] = a[i];
+            la--;
+        }
+        if (la === 0 || lb === 0) { for (let k = 0; k < lb; k++) { dest--; j--; a[dest] = temp[j]; } }
+        else {
+            for (let k = 0; k < la; k++) { dest--; i--; a[dest] = a[i]; }
+            a[dest - 1] = temp[j - 1];
+        }
+        return win;
+    }"#
+
+priv const SELFHOSTED: [Selfhosted; 16] = [
     Selfhosted { name: "forEach", len: 1, text: r#"function f(callback, receiver) {
         const native = $native(); if (!$absent(native)) return native;
         const o = $object(this), n = $length(o);
@@ -223,25 +431,38 @@ priv const SELFHOSTED: [Selfhosted; 14] = [
             $call(callback, receiver, v, k, o);
         }
     }"# }
+    Selfhosted { name: "sort", len: 1, text: r#"function f(compare) {
+        const native = $sort(); if (!$absent(native)) return native;
+        const n = $length(this), a = $list(n);
+        let size = 0, rest = 0;
+        for (let i = 0; i < n; i++) {
+            const v = $element(this, i);
+            if (!$absent(v)) if (v === void 0) rest++; else { a[size] = v; size++; }
+        }
+        tim(compare, a, size);
+        // Past the sorted ones, the list still has the undefined it was made of.
+        $store(this, a, size + rest);
+        return this;
+    }"#, more: TIM_SORT }
+    Selfhosted { name: "toSorted", len: 1, text: r#"function f(compare) {
+        const native = $sort(); if (!$absent(native)) return native;
+        const n = $length(this), a = $list(n);
+        let size = 0;
+        for (let i = 0; i < n; i++) {
+            const v = this[i];
+            if (v !== void 0) { a[size] = v; size++; }
+        }
+        tim(compare, a, size);
+        return a;
+    }"#, more: TIM_SORT }
 ]
 
-/// In `rt.quick`, natives with a number from here on have text at that place of `SELFHOSTED`. Those the
-/// older tiers know keep their own numbers.
+/// In `rt.quick`, natives with a number from here on have text at that place of `SELFHOSTED`. The older tiers
+/// know four of them by name.
 priv const Q_SELFHOSTED: u8 = 64
-
-priv fn selfhosted_at(q: u8) -> u64 {
-    match q {
-        Q_FOR_EACH => 0
-        Q_PROJECT => 1
-        Q_FILTER => 2
-        Q_REDUCE => 9
-        _ => if q >= Q_SELFHOSTED { (q - Q_SELFHOSTED).to_u64() } else { SELFHOSTED.len() }
-    }
-}
 
 priv fn number_selfhosted(mut rt: Runtime) needs { jsjit.RunGenerated } {
     for i in 0..SELFHOSTED.len() {
-        if SELFHOSTED[i].on == P_ARRAY && SELFHOSTED[i].name is "forEach" | "map" | "filter" | "reduce" { continue }
         let f = rt.get(rt.proto(SELFHOSTED[i].on), rt.key(SELFHOSTED[i].name)) ?? UNDEFINED
         note_quick(mut rt, f, Q_SELFHOSTED + i.to_u8())
     }
@@ -261,6 +482,10 @@ priv const SH_CLASS: u32 = 154
 priv const SH_NEXT: u32 = 155
 priv const SH_KEY: u32 = 156
 priv const SH_VALUE: u32 = 157
+priv const SH_SORT: u32 = 158
+priv const SH_LIST: u32 = 159
+priv const SH_NUMBER: u32 = 160
+priv const SH_STORE: u32 = 161
 
 /// Whether function `n` has its text here.
 @inline
@@ -284,9 +509,10 @@ priv const SELFHOST_LENGTH: u32 = 64
 @inline(never)
 priv fn selfhost(mut rt: Runtime, f: Value, this: Value) -> bool needs { jsjit.RunGenerated } fails { Throw } {
     if !jsjit.RunGenerated.enabled() || rt.host.tools.recording_coverage || rt.host.jit.is_some() || rt.class_of(f) != CLASS_NATIVE { return false }
-    let at = selfhosted_at(quick_number(rt, f))
+    let q = quick_number(rt, f)
     let o = f.ix()
-    if at >= SELFHOSTED.len() || rt.shapes[rt.shape_of(o)].hidden != 6 { return false }
+    if q < Q_SELFHOSTED || rt.shapes[rt.shape_of(o)].hidden != 6 { return false }
+    let at = (q - Q_SELFHOSTED).to_u64()
     let raw = rt.hidden(f, 0)
     let realm = (raw.bits >> 40).to_u32() & 255
     if realm != rt.realm { return false }
@@ -298,19 +524,27 @@ priv fn selfhost(mut rt: Runtime, f: Value, this: Value) -> bool needs { jsjit.R
         rt.set_hidden(f, 5, Value.raw(count))
         return false
     }
-    let tree = js.parse.parse(SELFHOSTED[at].text, .Script, js.parse.Options { strict: true }) catch {
+    let tree = js.parse.parse("${SELFHOSTED[at].text}${SELFHOSTED[at].more}", .Script, js.parse.Options { strict: true }) catch {
         js.ast.SyntaxError { message, .. } => { fail rt.syntax_error(message) }
     }
     // What `length` says. The optional parameter doesn't count.
     tree.funcs[1].arity = SELFHOSTED[at].len
     let first = link_unit(mut rt, move tree, "native code")
     let n = first + 1
-    rt.funcs[first].first_site = NIL
-    rt.funcs[n].first_site = NIL
-    rt.funcs[n].ctor = false
-    rt.funcs[n].kind = .Method
-    // The top level never runs, so the syntax can go as soon as the function is compiled.
-    rt.units[rt.funcs[n].unit].compiled = 1
+    let unit = rt.funcs[n].unit
+    let last = first + rt.units[unit].tree.funcs.len().to_u32()
+    for i in first..last {
+        rt.funcs[i].first_site = NIL
+        rt.funcs[i].ctor = false
+        rt.funcs[i].kind = .Method
+    }
+    // The top level never runs, so the syntax can go as soon as the functions are compiled. The others are
+    // constants of the text: their names stand for them.
+    rt.units[unit].compiled = 1
+    for i in n + 1..last {
+        let helper = closure(mut rt, i, rt.realms[rt.realm].lexical)
+        rt.units[unit].names[rt.units[unit].tree.funcs[i - first].name] = helper
+    }
     compile(mut rt, n)?
     let name = rt.hidden(f, 1)
     rt.shape_changes(o)
@@ -352,15 +586,23 @@ priv fn selfhost_suits(mut rt: Runtime, f: Value, turns: u64) -> bool {
     false
 }
 
+/// Whether the text sorts `o`: an array of some length, but nothing that needs care, and no comparator the
+/// native has a shortcut for. `f` is a function.
+priv fn sorts_here(rt: Runtime, o: Value, f: Value) -> bool {
+    if rt.class_of(o) != CLASS_ARRAY || rt.class_of(f) != CLASS_FUNCTION { return false }
+    let n = rt.array_len(o.ix())
+    n > 1 && n <= 1_000_000 && rt.funcs[rt.hidden(f, 0).ix()].leaf == 0
+}
+
 /// `$native()`. Compiled code goes on by itself if the callback is compiled. The interpreter goes on only
 /// where the loop will soon be compiled code again: on its own it is slower than the native.
-priv fn selfhost_native(mut rt: Runtime, frame: Frame) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+priv fn selfhost_native(mut rt: Runtime, frame: Frame, sort: bool = false) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let n = frame.func.to_u64()
     if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !rt.tier.is_empty() &&
         (rt.tier[0][32] == 0 || rt.tier[0][28] == rt.realm.to_u64()) && (n >= rt.tier[3].len() || rt.tier[3][n] <= 3) {
         let this = rt.stack[frame.args - 1]
         let turns = if rt.class_of(this) == CLASS_ARRAY { rt.array_len(this.ix()).to_u64() } else { 1 }
-        if selfhost_suits(mut rt, if frame.argc > 0 { rt.stack[frame.args] } else { UNDEFINED }, turns) { return EMPTY }
+        if selfhost_suits(mut rt, if frame.argc > 0 { rt.stack[frame.args] } else { UNDEFINED }, turns) && (!sort || (frame.argc > 0 && sorts_here(rt, this, rt.stack[frame.args]))) { return EMPTY }
     }
     if rt.depth >= rt.max_depth || (rt.recursion_guard && rt.depth >= rt.native_limit) {
         fail rt.range_error("Maximum call stack size exceeded")
@@ -384,7 +626,7 @@ priv fn selfhost_native(mut rt: Runtime, frame: Frame) -> Value needs { jsjit.Ru
 /// The instructions, where compiled code doesn't do them itself.
 priv fn selfhost_op(mut rt: Runtime, frame: Frame, op: u32, x: Value, b: u32, c: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let base = frame.base
-    if op == SH_NATIVE { return selfhost_native(mut rt, frame)? }
+    if op == SH_NATIVE || op == SH_SORT { return selfhost_native(mut rt, frame, op == SH_SORT)? }
     if op == SH_ARGC { return Value.uint(frame.argc.to_u64()) }
     let o = rt.stack[base + b]
     match op {
@@ -413,6 +655,29 @@ priv fn selfhost_op(mut rt: Runtime, frame: Frame, op: u32, x: Value, b: u32, c:
             array_alloc(mut rt, ctor, rt.stack[base + c].as_num().to_u64())?
         }
         SH_THROW => { fail rt.type_error(rt.to_utf8(o)) }
+        SH_LIST => {
+            let n = o.ix()
+            let v = rt.new_array_sized(n)
+            // Longer than arrays get a list for at once, it still needs one.
+            if n > 0 && rt.elems(v.ix()) == 0 { let list = rt.new_list(n); set_elems(mut rt, v.ix(), list) }
+            let list = rt.elems(v.ix())
+            for i in 0u32..n { rt.list_set(list, i, UNDEFINED) }
+            v
+        }
+        SH_NUMBER => Value.num(rt.to_number(o)?)
+        SH_STORE => {
+            let a = rt.stack[base + c]
+            let n = rt.array_len(a.ix())
+            let size = x.ix()
+            let list = free_list(rt, o, n.to_u64())
+            for i in 0u32..n {
+                let v = if i < size { rt.list_get(rt.elems(a.ix()), i) } else { EMPTY }
+                if list != 0 { rt.list_set(list, i, v); continue }
+                if i % 256 == 0 { rt.poll()? }
+                if i < size { rt.set(o, Key.index(i), v)? } else { delete_required(mut rt, o, Key.index(i))? }
+            }
+            x
+        }
         SH_CLASS => {
             if rt.class_of(o).to_u32() != c { fail rt.type_error("Incompatible collection receiver") }
             o
@@ -457,12 +722,24 @@ priv fn selfhost_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
         b.emit(CALL, dst, f, args.len().to_u32() - 2)
         return
     }
+    if !name.starts_with("$$") {
+        let f = b.reg()
+        let _ = b.reg()
+        b.load(f, u.names[u.tree.nodes[n.a].a])
+        for x in args { let r = b.reg(); expr(mut b, u, x, r) }
+        b.emit(BARE_CALL, dst, f, args.len().to_u32())
+        return
+    }
     let regs: [u32; 3] = [0; 3]
     if args.len() > 3 { b.error = "Too many operands"; return }
     for i in 0..args.len() { regs[i] = selfhost_register(mut b, u, args[i]) }
     if name is "$$map" | "$$set" { b.emit(SH_CLASS, dst, regs[0], (if name == "$$map" { CLASS_MAP } else { CLASS_SET }).to_u32()); return }
     if name == "$$create" { b.emit(SH_CREATE, regs[2], regs[0], regs[1]); return }
+    if name == "$$store" { b.emit(SH_STORE, regs[2], regs[0], regs[1]); return }
     let op = match name {
+        "$$sort" => SH_SORT
+        "$$list" => SH_LIST
+        "$$number" => SH_NUMBER
         "$$native" => SH_NATIVE
         "$$object" => SH_OBJECT
         "$$length" => SH_LENGTH
@@ -532,6 +809,12 @@ priv fn selfhost_lower(mut m: jsjit.X64, rt: Runtime, f: Func, d: BaselineOp, mi
             check_tag(mut m, false, TAG_OBJECT)
             m.jump(5, miss)
             m.slot(false, 0, a)
+        }
+        SH_NUMBER => {
+            m.slot(true, 0, d.b)
+            check_tag(mut m, false, TAG_INT)
+            m.jump(7, miss)
+            if a != d.b { m.slot(false, 0, a) }
         }
         SH_LENGTH => {
             selfhost_object(mut m, d.b, miss)

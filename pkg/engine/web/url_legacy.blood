@@ -2,9 +2,6 @@
 /// form submissions, but never URLSearchParams or a script's new URL().
 namespace web
 
-/// Keep the web cache type used by form submission; the encoder itself is shared with extract.
-priv struct LegacyIndex { name: str, table: html.LegacyIndex }
-
 priv fn legacy_index(mut h: Host, label: str) -> u32 {
     if label is "UTF-8" | "utf-8" | "" { return NO_SLOT }
     let name = html.encoding_name(label) ?? "UTF-8"
@@ -13,14 +10,14 @@ priv fn legacy_index(mut h: Host, label: str) -> u32 {
     }
     let .Some(e) = html.legacy_table(name) else { return NO_SLOT }
     let id = h.network.encodings.len().to_u32()
-    h.network.encodings.push(LegacyIndex { name: e.name.clone(), table: move e })
+    h.network.encodings.push(move e)
     id
 }
 
-priv fn legacy_encode(e: LegacyIndex, text: str, form: bool) -> str { html.legacy_encode(e.table,text,form) }
+priv fn legacy_encode(e: html.LegacyIndex, text: str, form: bool) -> str { html.legacy_encode(e,text,form) }
 
 /// The same as the bytes themselves, for a form that isn't sent URL-encoded.
-priv fn legacy_bytes(e: LegacyIndex, text: str) -> Vec<u8> { net.percent_bytes(std.bytes.of_str(legacy_encode(e, text, true).replace("+", " "))) }
+priv fn legacy_bytes(e: html.LegacyIndex, text: str) -> Vec<u8> { net.percent_bytes(std.bytes.of_str(legacy_encode(e, text, true).replace("+", " "))) }
 
 priv fn legacy_href(mut rt: js.Runtime, node: base.NodeId) -> str {
     let raw = base.own(ha(rt.host.doc,node,"href"))

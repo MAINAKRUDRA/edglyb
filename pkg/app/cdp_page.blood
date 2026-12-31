@@ -258,7 +258,6 @@ priv fn settle_until(mut c: Cdp, mut p: web.Page, leave: bool) {
         // before commit. Send committed state before answering: a client
         // may close this temporary target as soon as the reply arrives.
         publish_storage(mut c, mut p)
-        publish_databases(mut c, mut p)
         if c.waits.is_empty() || !p.host.database_commit_pending() { check_waits(mut c, mut p) }
         if leave {
             if c.frames.any({ f => f.live && f.worker != 0 }) { sync_workers(mut c, mut p, true) }
@@ -532,6 +531,7 @@ priv fn has_session(c: Cdp, ix: u32) -> bool {
 /// Which window a frame from the front process is for: its session's, or the one it names.
 priv fn tab_for(tabs: Vec<Cdp>, f: [u8]) -> u64 {
     if f.len() < 5 { return tabs.len() }
+    if f[0] == FRAME_CTL && std.bytes.starts_with(f[5..], "{\"op\":\"database") { return 0 }
     let n = std.bytes.load_u32_le(f, 1)
     if f[0] == FRAME_CDP || f[0] == web.FRAME_QUEUED || f[0] == FRAME_DRIVER { return tabs.find_index({ c => has_session(c, n) }) ?? tabs.len() }
     let v = std.json.decode_value_bytes(f[5..], 512) catch { std.json.Bad { .. } => return tabs.len() }
@@ -604,6 +604,10 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
 
 priv fn wire_frame(mut c: Cdp, mut p: web.Page, f: [u8]) needs { std.tasks.Tasks } {
     if f.len() < 5 { return }
+    if f[0] == FRAME_CTL && std.bytes.starts_with(f[5..], "{\"op\":\"database") {
+        p.host.take_database_frame(f[5..])
+        return
+    }
     let session = f[1].to_u32() | (f[2].to_u32() << 8) | (f[3].to_u32() << 16) | (f[4].to_u32() << 24)
     let v = std.json.decode_value_bytes(f[5..], 512) catch { std.json.Bad { .. } => { c.damaged = true; return } }
     if f[0] == FRAME_TOOL { tool_enter(mut c,mut p,v); return }
@@ -720,15 +724,6 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value)
         }
         "cookies" => {
             p.load_cookies(cookies_of(j_at(v, "list")))
-        }
-        "database" => {
-            // Local connections restored from this delivery share a starting
-            // point. It is not a continuation of any earlier local writer.
-            p.host.tools.database_revision += 1
-            let item = database_image(v)
-            item.chain = p.host.tools.database_revision
-            item.revision = item.chain
-            let _ = web.replace_image(mut p.host.tools.databases, move item)
         }
         "permissions" => load_grants(mut p, v)
         "storage_change" => p.host.receive_storage_change(j_str(v,"origin"),storage_change_value(j_at(v,"key")),storage_change_value(j_at(v,"old")),storage_change_value(j_at(v,"value")),j_str(v,"url"),j_bool(v,"notify",true))

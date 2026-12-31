@@ -1,0 +1,595 @@
+/// A row of an object store as text: its key and its value, with everything
+/// that structured clone keeps. The text is a JSON list of cells. Cell 0 is
+/// the key and cell 1 the value, and a cell names the cells it holds by their
+/// place in the list, so cycles and aliases stay and neither writing nor
+/// reading recurses. Nothing here calls page code.
+///
+/// The text is on disk. Names in it are words of the web platform or of this
+/// file, never numbers of the engine, and they keep their meaning.
+namespace web
+
+priv const ROW_MAX: u64 = 67_108_864
+priv const ROW_CELLS: u64 = 2_000_000
+priv const ROW_DEPTH: u32 = 1000
+
+/// One value. Without `t` it's a string (`s`), a number (`n`), an array
+/// (`length`; `i` are its items from 0 up to the first hole) or a plain
+/// object; `k` and `v` are the names and values of the other properties.
+///
+///     undefined null true false NaN Infinity -Infinity
+///     same                     cell 1 only: the value is the key's own object
+///     bigint -bigint           big: 64-bit digits, the lowest first
+///     boxed                    i: the primitive inside
+///     Date                     n, or nothing when it's invalid
+///     RegExp                   s: source, flags
+///     Error TypeError ...      s: its own message, i: the cause
+///     Map Set                  i: keys or members, v: values of a Map
+///     ArrayBuffer              b, max when resizable
+///     DataView Int8Array ...   i: the buffer, off, size (none: it follows the buffer)
+///     Blob File                b, mime, name, place, modified
+///     FileList                 i
+///     DOMException             name, s: message
+///     DOMPoint DOMRect ...     i: four numbers. DOMMatrix: sixteen, and flat
+///     DOMQuad                  i: four points
+///     ImageData                w, h, format, space, i: the pixel array
+///     ImageBitmap              w, h, space, layers, b: premultiplied RGBA
+///     CryptoKey                see idb_crypto.blood
+///
+/// `b` is Base64. A text with a lone surrogate is written as `storage_text` does.
+/// The writer lists cells in the order it met them, level by level, and names a
+/// cell's `i` before its `v`; the reader takes nothing else, which is how it
+/// knows the nesting without following it.
+@derive(std.Json)
+priv struct RowCell {
+    @std.Json(omit_empty) t: str = ""
+    @std.Json(omit_empty) s: Option<str> = .None
+    @std.Json(omit_empty) n: Option<f64> = .None
+    @std.Json(omit_empty) length: Option<u32> = .None
+    @std.Json(omit_empty) i: Vec<u32> = []
+    @std.Json(omit_empty) k: Vec<str> = []
+    @std.Json(omit_empty) v: Vec<u32> = []
+    @std.Json(omit_empty) b: str = ""
+    @std.Json(omit_empty) big: Vec<u64> = []
+    @std.Json(omit_empty) flags: str = ""
+    @std.Json(omit_empty) max: Option<u64> = .None
+    @std.Json(omit_empty) off: Option<u64> = .None
+    @std.Json(omit_empty) size: Option<u64> = .None
+    @std.Json(omit_empty) mime: str = ""
+    @std.Json(omit_empty) name: str = ""
+    @std.Json(omit_empty) place: str = ""
+    @std.Json(omit_empty) modified: Option<i64> = .None
+    @std.Json(omit_empty) flat: Option<bool> = .None
+    @std.Json(omit_empty) w: Option<u32> = .None
+    @std.Json(omit_empty) h: Option<u32> = .None
+    @std.Json(omit_empty) format: str = ""
+    @std.Json(omit_empty) space: str = ""
+    @std.Json(omit_empty) layers: Option<bool> = .None
+    @std.Json(omit_empty) hash: str = ""
+    @std.Json(omit_empty) curve: str = ""
+    @std.Json(omit_empty) form: str = ""
+    @std.Json(omit_empty) usages: Vec<str> = []
+    @std.Json(omit_empty) extractable: Option<bool> = .None
+}
+
+priv const ROW_ERRORS: [str; 7] = ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError"]
+priv const ROW_ERROR_PROTOS: [u32; 7] = [js.P_ERROR, js.P_TYPE_ERROR, js.P_RANGE_ERROR, js.P_REFERENCE_ERROR, js.P_SYNTAX_ERROR, js.P_URI_ERROR, js.P_EVAL_ERROR]
+
+priv fn row_error(name: str) -> Option<u32> {
+    for j in 0..7 { if ROW_ERRORS[j] == name { return .Some(ROW_ERROR_PROTOS[j]) } }
+    .None
+}
+
+priv struct RowPack {
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Cell `i` is `vals[i]`: written in this order, which is level by level.
+    vals: Vec<js.Value> = []
+    seen: Map<u32, u32> = Map.new()
+    /// The cells being written are as deep as a row may go.
+    deep: bool = false
+}
+
+priv fn row_room(p: RowPack, n: u64) fails { NotFound } {
+    if n > ROW_MAX || p.out.len() + n > ROW_MAX { fail NotFound {} }
+}
+
+/// The place of `v` in the list: a new one, unless it's an object met before.
+priv fn row_edge(mut p: RowPack, v: js.Value) -> u32 fails { NotFound } {
+    if v.is_object() && p.seen.lookup(v.ix()) is .Some(i) { return i }
+    if p.deep || p.vals.len() >= ROW_CELLS { fail NotFound {} }
+    let i = p.vals.len().to_u32()
+    if v.is_object() { p.seen.insert(v.ix(), i) }
+    p.vals.push(v)
+    i
+}
+
+priv fn row_text(mut rt: js.Runtime, p: RowPack, v: js.Value) -> str fails { NotFound, js.Throw } {
+    row_room(p, rt.str_len(v).to_u64())?
+    storage_text(mut rt, v)?
+}
+
+priv fn row_bytes(p: RowPack, data: [u8]) -> str fails { NotFound } {
+    row_room(p, data.len() / 3 * 4)?
+    std.enc.base64_str(data, .Standard)
+}
+
+priv fn row_numbers(mut p: RowPack, mut c: RowCell, xs: [f64]) fails { NotFound } {
+    for x in xs { c.i.push(row_edge(mut p, js.Value.num(x))?) }
+}
+
+priv fn row_host(mut rt: js.Runtime, mut p: RowPack, r: Ref, mut c: RowCell) fails { NotFound } {
+    c.t = base.own(IFACES[r.cls].name)
+    match r.cls {
+        CLS_BLOB | CLS_FILE => {
+            let b: view Blob = rt.host.slots.blob.at[r.ix]
+            // A chosen file that wasn't there has no bytes to keep.
+            if b.gone { fail NotFound {} }
+            c.b = row_bytes(p, b.data)?
+            c.mime = b.mime.clone()
+            c.name = b.name.clone()
+            c.place = b.place.clone()
+            if r.cls == CLS_FILE { c.modified = .Some(b.modified) }
+        }
+        CLS_FILE_LIST => for j in 0..rt.host.slots.file_list.at[r.ix].files.len() {
+            let file = rt.host.slots.file_list.at[r.ix].files[j]
+            c.i.push(row_edge(mut p, file)?)
+        }
+        CLS_DOM_EXCEPTION => {
+            let e: view DOMException = rt.host.slots.dom_exception.at[r.ix]
+            c.name = e.name.clone()
+            c.s = .Some(e.message.clone())
+        }
+        CLS_DOM_POINT | CLS_DOM_POINT_READ_ONLY => {
+            let q: view DOMPointReadOnly = rt.host.slots.dom_point_read_only.at[r.ix]
+            row_numbers(mut p, mut c, [q.x, q.y, q.z, q.w])?
+        }
+        CLS_DOM_RECT | CLS_DOM_RECT_READ_ONLY => {
+            let q: view DOMRectReadOnly = rt.host.slots.dom_rect_read_only.at[r.ix]
+            row_numbers(mut p, mut c, [q.x, q.y, q.width, q.height])?
+        }
+        CLS_DOM_MATRIX | CLS_DOM_MATRIX_READ_ONLY => {
+            let m = rt.host.slots.dom_matrix_read_only.at[r.ix]
+            row_numbers(mut p, mut c, m.m)?
+            if m.flat { c.flat = .Some(true) }
+        }
+        CLS_DOM_QUAD => for j in 0..4 {
+            let q = rt.host.slots.dom_quad.at[r.ix].p[j]
+            c.i.push(row_edge(mut p, q)?)
+        }
+        CLS_IMAGE_DATA => {
+            let d = rt.host.slots.image_data.at[r.ix]
+            c.w = .Some(d.w)
+            c.h = .Some(d.h)
+            c.format = base.own(d.format.text())
+            c.space = base.own(d.space.text())
+            c.i.push(row_edge(mut p, d.bytes)?)
+        }
+        CLS_IMAGE_BITMAP => {
+            cv_transferable(rt, r)?
+            let b: view ImageBitmap = rt.host.slots.image_bitmap.at[r.ix]
+            c.w = .Some(b.bm.w)
+            c.h = .Some(b.bm.h)
+            c.space = base.own(b.space.text())
+            c.b = row_bytes(p, b.bm.px)?
+            if b.open_layers { c.layers = .Some(true) }
+        }
+        CLS_CRYPTO_KEY => key_cell(rt, r.ix, mut c)?
+        _ => fail NotFound {}
+    }
+}
+
+priv fn row_object(mut rt: js.Runtime, mut p: RowPack, v: js.Value, mut c: RowCell) fails { NotFound, js.Throw } {
+    let kind = rt.class_of(v)
+    match kind {
+        js.CLASS_OBJECT | js.CLASS_ARRAY => {
+            if kind == js.CLASS_ARRAY { c.length = .Some(rt.array_len(v.ix())) }
+            let size: u64 = 0
+            let keys = rt.own_keys(v.ix())?
+            for key in keys {
+                if key.is_symbol() { continue }
+                let .Some(d) = rt.get_own(v.ix(), key)? else { continue }
+                if d.flags & js.ENUMERABLE == 0 { continue }
+                if d.is_accessor() { fail NotFound {} }
+                if kind == js.CLASS_ARRAY && c.k.is_empty() && key.is_index() && key.ix().to_u64() == c.i.len() {
+                    c.i.push(row_edge(mut p, d.value)?)
+                } else {
+                    let name = storage_text(mut rt, rt.key_value(key))?
+                    size += name.len()
+                    c.k.push(move name)
+                    c.v.push(row_edge(mut p, d.value)?)
+                }
+                size += 8
+                row_room(p, size)?
+            }
+        }
+        js.CLASS_MAP | js.CLASS_SET => {
+            c.t = if kind == js.CLASS_MAP { "Map" } else { "Set" }
+            let pairs = js.clone_pairs(rt, v)
+            row_room(p, pairs.len() * 8)?
+            for pair in pairs { c.i.push(row_edge(mut p, pair.0)?) }
+            if kind == js.CLASS_MAP { for pair in pairs { c.v.push(row_edge(mut p, pair.1)?) } }
+        }
+        js.CLASS_DATE => {
+            c.t = "Date"
+            let time = rt.hidden(v, 0).as_num()
+            if time.is_finite() { c.n = .Some(time) }
+        }
+        js.CLASS_REGEXP => {
+            c.t = "RegExp"
+            c.s = .Some(row_text(mut rt, p, rt.hidden(v, 0))?)
+            c.flags = row_text(mut rt, p, rt.hidden(v, 1))?
+        }
+        js.CLASS_ERROR => {
+            // By what it inherits from: its `name` is the page's to redefine.
+            let proto = rt.plain_proto(v)
+            c.t = "Error"
+            for j in 0..7 { if rt.proto(ROW_ERROR_PROTOS[j]) == proto { c.t = ROW_ERRORS[j] } }
+            if rt.get_own(v.ix(), js.sym.MESSAGE)? is .Some(d) && !d.is_accessor() && d.value.is_string() {
+                c.s = .Some(row_text(mut rt, p, d.value)?)
+            }
+            let cause = rt.key("cause")
+            if rt.get_own(v.ix(), cause)? is .Some(d) && !d.is_accessor() { c.i.push(row_edge(mut p, d.value)?) }
+        }
+        js.CLASS_NUMBER | js.CLASS_BOOLEAN | js.CLASS_STRING | js.CLASS_BIGINT => {
+            c.t = "boxed"
+            c.i.push(row_edge(mut p, rt.hidden(v, 0))?)
+        }
+        js.CLASS_ARRAY_BUFFER => {
+            c.t = "ArrayBuffer"
+            let span = js.platform_span(rt, v) ?? fail NotFound {}
+            c.b = row_bytes(p, rt.buffers[span.0].view_of()[span.1..span.1 + span.2])?
+            let max = rt.hidden(v, 1)
+            if !max.is_undefined() { c.max = .Some(max.as_num().to_u64()) }
+        }
+        js.CLASS_TYPED_ARRAY | js.CLASS_DATA_VIEW => {
+            if js.platform_span(rt, v).is_none() { fail NotFound {} }
+            c.t = js.row_view_name(rt, v)
+            c.i.push(row_edge(mut p, rt.hidden(v, 0))?)
+            c.off = .Some(rt.hidden(v, 1).as_num().to_u64())
+            let size = rt.hidden(v, 2)
+            if !size.is_undefined() { c.size = .Some(size.as_num().to_u64()) }
+        }
+        js.CLASS_HOST | js.CLASS_HOST_EXOTIC => row_host(mut rt, mut p, unwrap(rt, v), mut c)?
+        _ => fail NotFound {}
+    }
+}
+
+priv fn row_cell(mut rt: js.Runtime, mut p: RowPack, v: js.Value) -> RowCell fails { NotFound, js.Throw } {
+    let c = RowCell {}
+    if v.is_undefined() { c.t = "undefined" }
+    else if v.is_null() { c.t = "null" }
+    else if v.is_bool() { c.t = if v == js.TRUE { "true" } else { "false" } }
+    else if v.is_number() {
+        let x = v.as_num()
+        // JSON has no word for the others.
+        if x.is_finite() { c.n = .Some(x) } else { c.t = if x != x { "NaN" } else if x > 0.0 { "Infinity" } else { "-Infinity" } }
+    } else if v.is_string() { c.s = .Some(row_text(mut rt, p, v)?) }
+    else if v.is_bigint() {
+        let digits = rt.bigint_digits(v)
+        row_room(p, digits.len() * 8)?
+        c.t = if rt.bigint_negative(v) { "-bigint" } else { "bigint" }
+        c.big = std.slice.to_vec(digits)
+    } else if v.is_object() { row_object(mut rt, mut p, v, mut c)? }
+    else { fail NotFound {} }
+    c
+}
+
+/// The text of a row. The values are copies that structured clone made, so
+/// they hold no getters and no proxies. `NotFound`: it can't be kept, for its
+/// size, its depth or a part that has no stored form.
+priv fn pack_row(mut rt: js.Runtime, key: js.Value, value: js.Value) -> str fails { NotFound, js.Throw } {
+    let p = RowPack {}
+    let _ = row_edge(mut p, key)?
+    let same = value.is_object() && p.seen.contains(value.ix())
+    if value.is_object() && !same { p.seen.insert(value.ix(), 1) }
+    p.vals.push(value)
+    p.out.push_byte('[')
+    let level: u64 = 2
+    let depth: u32 = 0
+    let i: u64 = 0
+    while i < p.vals.len() {
+        if i == level {
+            depth += 1
+            level = p.vals.len()
+            p.deep = depth >= ROW_DEPTH
+        }
+        let v = p.vals[i]
+        let cell = if i == 1 && same { RowCell { t: "same" } } else { row_cell(mut rt, mut p, v)? }
+        if i > 0 { p.out.push_byte(',') }
+        p.out.push_str(std.json.encode(cell))
+        row_room(p, 1)?
+        i += 1
+    }
+    p.out.push_byte(']')
+    p.out.to_str() ?? fail NotFound {}
+}
+
+/// What a cell still needs once every cell has a value.
+priv struct RowLater {
+    at: u32
+    t: str
+    i: Vec<u32>
+    k: Vec<str>
+    v: Vec<u32>
+    off: u64
+    size: Option<u64>
+    flat: bool
+    /// Its value was made from its cells, which is all it needed.
+    made: bool = false
+}
+
+/// Counts the cells that `edges` are the first to name. A row names a new cell
+/// only as the next one, and none deeper than a row may go.
+priv fn row_reach(edges: Vec<u32>, mut reached: u64, deep: bool) fails { NotFound } {
+    for e in edges {
+        if e.to_u64() < reached { continue }
+        if e.to_u64() > reached || deep || reached >= ROW_CELLS { fail NotFound {} }
+        reached += 1
+    }
+}
+
+priv fn row_data(text: str) -> Vec<u8> fails { NotFound } {
+    std.enc.base64_decode_vec(text, .Standard) ?? fail NotFound {}
+}
+
+/// The value of a cell that needs no other cell to exist. Undefined for one that does.
+priv fn row_make(mut rt: js.Runtime, mut c: RowCell) -> js.Value fails { NotFound, js.Throw } {
+    match c.t {
+        "" => {
+            if c.s is .Some(s) { return storage_js(mut rt, s) }
+            if c.n is .Some(x) { return js.Value.num(x) }
+            let .Some(n) = c.length else { return rt.new_object() }
+            if c.i.len() > n.to_u64() { fail NotFound {} }
+            // Room for what the text holds, not for what it claims.
+            let a = rt.new_array_sized(c.i.len().to_u32())
+            if c.i.len() < n.to_u64() { rt.set(a, js.sym.LENGTH, js.Value.uint(n.to_u64()))? }
+            a
+        }
+        "undefined" => js.UNDEFINED
+        "null" => js.NULL
+        "true" => js.TRUE
+        "false" => js.FALSE
+        "NaN" => js.Value.num(std.f64.NAN)
+        "Infinity" => js.Value.num(std.f64.from_bits(0x7FF0_0000_0000_0000))
+        "-Infinity" => js.Value.num(std.f64.from_bits(0xFFF0_0000_0000_0000))
+        "bigint" | "-bigint" => {
+            if !c.big.is_empty() && c.big[c.big.len() - 1] == 0 { fail NotFound {} }
+            rt.new_bigint(c.t == "-bigint", c.big)
+        }
+        "Date" => {
+            let time = c.n ?? std.f64.NAN
+            if time == time && (time.abs() > 8.64e15 || time.floor() != time) { fail NotFound {} }
+            let d = rt.new_object_with(rt.proto(js.P_DATE), js.CLASS_DATE, 1)
+            rt.set_hidden(d, 0, js.Value.num(time + 0.0))
+            d
+        }
+        "RegExp" => {
+            let source = storage_js(mut rt, c.s ?? fail NotFound {})
+            let flags = rt.str(c.flags)
+            rt.new_regexp(source, flags) ?? fail NotFound {}
+        }
+        "Map" => js.clone_container(mut rt, js.CLASS_MAP)
+        "Set" => js.clone_container(mut rt, js.CLASS_SET)
+        "ArrayBuffer" => {
+            let data = row_data(c.b)?
+            let size = data.len()
+            let buf = rt.bytes_object(move data, false)?
+            if c.max is .Some(max) {
+                if max < size || max > 0x7fff_ffff { fail NotFound {} }
+                rt.set_hidden(buf, 1, js.Value.uint(max))
+            }
+            buf
+        }
+        "Blob" | "File" => {
+            let data = row_data(c.b)?
+            rt.charge(data.len())
+            let blob = Blob { data: move data, mime: std.mem.take(mut c.mime), name: std.mem.take(mut c.name), place: std.mem.take(mut c.place), modified: c.modified ?? 0 }
+            let h = rt.host.slots.blob.add(move blob, if c.t == "File" { CLS_FILE } else { CLS_BLOB })
+            wrap_blob(mut rt, h)
+        }
+        "FileList" => {
+            let h = add_file_list(mut rt, FileList {})
+            wrap_file_list(mut rt, h)
+        }
+        "DOMException" => {
+            let h = add_dom_exception(mut rt, DOMException { name: std.mem.take(mut c.name), message: std.mem.take(mut c.s) ?? "" })
+            wrap_dom_exception(mut rt, h)
+        }
+        "DOMQuad" => {
+            if c.i.len() != 4 { fail NotFound {} }
+            let h = add_dom_quad(mut rt, DOMQuad {})
+            wrap_dom_quad(mut rt, h)
+        }
+        "ImageData" => {
+            let format = ImageDataPixelFormat.parse(c.format) ?? fail NotFound {}
+            let space = PredefinedColorSpace.parse(c.space) ?? fail NotFound {}
+            if c.i.len() != 1 { fail NotFound {} }
+            let h = add_image_data(mut rt, ImageData { w: c.w ?? 0, h: c.h ?? 0, format, space })
+            wrap_image_data(mut rt, h)
+        }
+        "ImageBitmap" => {
+            let space = PredefinedColorSpace.parse(c.space) ?? fail NotFound {}
+            let w = c.w ?? 0
+            let h = c.h ?? 0
+            let px = row_data(c.b)?
+            if w == 0 || h == 0 || px.len() % 4 != 0 || px.len() / 4 != w.to_u64() * h.to_u64() { fail NotFound {} }
+            rt.charge(px.len())
+            let slot = add_image_bitmap(mut rt, ImageBitmap { space, bm: raster.Bitmap { w, h, px: move px }, open_layers: c.layers == .Some(true) })
+            wrap_image_bitmap(mut rt, slot)
+        }
+        "CryptoKey" => live_key(mut rt, mut c)?
+        _ => {
+            // Made in `row_late` or an error; either has cells, or it's no kind at all.
+            if row_error(c.t) is .Some(which) {
+                let e = rt.new_error(which, "")
+                if c.s is .Some(s) { rt.define_flags(e, js.sym.MESSAGE, storage_js(mut rt, s), js.HIDDEN) }
+                else { let _ = rt.delete(e, js.sym.MESSAGE)? }
+                return e
+            }
+            if c.i.is_empty() { fail NotFound {} }
+            js.UNDEFINED
+        }
+    }
+}
+
+priv fn row_number(out: Vec<js.Value>, l: RowLater, j: u64) -> f64 fails { NotFound } {
+    let x = out[l.i[j]]
+    if !x.is_number() { fail NotFound {} }
+    x.as_num()
+}
+
+/// The value of a cell that is made from other cells, all of which have theirs.
+priv fn row_late(mut rt: js.Runtime, out: Vec<js.Value>, l: RowLater) -> Option<js.Value> fails { NotFound, js.Throw } {
+    let readonly = l.t.ends_with("ReadOnly")
+    match l.t {
+        "" | "Map" | "Set" | "FileList" | "DOMQuad" | "ImageData" => .None
+        "boxed" => {
+            let x = out[l.i[0]]
+            if l.i.len() != 1 || x.is_object() || x.is_nullish() { fail NotFound {} }
+            .Some(rt.to_object(x)?)
+        }
+        "DOMPoint" | "DOMPointReadOnly" => {
+            if l.i.len() != 4 { fail NotFound {} }
+            let q = DOMPointReadOnly { x: row_number(out, l, 0)?, y: row_number(out, l, 1)?, z: row_number(out, l, 2)?, w: row_number(out, l, 3)? }
+            let h = rt.host.slots.dom_point_read_only.add(move q, if readonly { CLS_DOM_POINT_READ_ONLY } else { CLS_DOM_POINT })
+            .Some(wrap_dom_point_read_only(mut rt, h))
+        }
+        "DOMRect" | "DOMRectReadOnly" => {
+            if l.i.len() != 4 { fail NotFound {} }
+            let q = DOMRectReadOnly { x: row_number(out, l, 0)?, y: row_number(out, l, 1)?, width: row_number(out, l, 2)?, height: row_number(out, l, 3)? }
+            let h = rt.host.slots.dom_rect_read_only.add(move q, if readonly { CLS_DOM_RECT_READ_ONLY } else { CLS_DOM_RECT })
+            .Some(wrap_dom_rect_read_only(mut rt, h))
+        }
+        "DOMMatrix" | "DOMMatrixReadOnly" => {
+            if l.i.len() != 16 { fail NotFound {} }
+            let m = DOMMatrixReadOnly { flat: l.flat }
+            for j in 0..16 { m.m[j] = row_number(out, l, j)? }
+            let h = rt.host.slots.dom_matrix_read_only.add(m, if readonly { CLS_DOM_MATRIX_READ_ONLY } else { CLS_DOM_MATRIX })
+            .Some(wrap_dom_matrix_read_only(mut rt, h))
+        }
+        _ => {
+            if row_error(l.t).is_some() { return .None }
+            if l.i.len() != 1 { fail NotFound {} }
+            .Some(js.restore_row_view(mut rt, out[l.i[0]], l.off, l.size, l.t)?)
+        }
+    }
+}
+
+/// Gives a cell what it holds. Everything has its value by now.
+priv fn row_link(mut rt: js.Runtime, out: Vec<js.Value>, l: RowLater) fails { NotFound, js.Throw } {
+    let o = out[l.at]
+    let r = unwrap(rt, o)
+    if l.k.len() != (if l.t == "" { l.v.len() } else { 0 }) { fail NotFound {} }
+    match l.t {
+        "" => {
+            let kind = rt.class_of(o)
+            if kind != js.CLASS_ARRAY && (kind != js.CLASS_OBJECT || !l.i.is_empty()) { fail NotFound {} }
+            for j in 0..l.i.len() { rt.create(o, js.Key.index(j.to_u32()), out[l.i[j]])? }
+            for j in 0..l.k.len() {
+                let key = if l.k[j].starts_with(STORAGE_TAG) {
+                    let name = storage_js(mut rt, l.k[j])
+                    rt.key_of(name)
+                } else { rt.key(l.k[j]) }
+                rt.create(o, key, out[l.v[j]]) catch { js.Throw { .. } => fail NotFound {} }
+            }
+        }
+        "Map" | "Set" => {
+            if l.v.len() != (if l.t == "Map" { l.i.len() } else { 0 }) { fail NotFound {} }
+            for j in 0..l.i.len() { js.row_insert(mut rt, o, out[l.i[j]], out[if l.t == "Map" { l.v[j] } else { l.i[j] }])? }
+        }
+        "FileList" => for e in l.i {
+            if !l.v.is_empty() || unwrap(rt, out[e]).cls != CLS_FILE { fail NotFound {} }
+            rt.host.slots.file_list.at[r.ix].files.push(out[e])
+        }
+        "DOMQuad" => for j in 0..4 {
+            let cls = unwrap(rt, out[l.i[j]]).cls
+            if !l.v.is_empty() || (cls != CLS_DOM_POINT && cls != CLS_DOM_POINT_READ_ONLY) { fail NotFound {} }
+            rt.host.slots.dom_quad.at[r.ix].p[j] = out[l.i[j]]
+        }
+        "ImageData" => {
+            let d = rt.host.slots.image_data.at[r.ix]
+            let s = js.pixel_span(rt, out[l.i[0]]) ?? fail NotFound {}
+            let n = if s.half { s.bytes / 2 } else { s.bytes }
+            if !l.v.is_empty() || s.half != (d.format is .RgbaFloat16) || n == 0 || n % 4 != 0 || n / 4 != d.w.to_u64() * d.h.to_u64() { fail NotFound {} }
+            rt.host.slots.image_data.at[r.ix].bytes = out[l.i[0]]
+        }
+        _ => {
+            if row_error(l.t).is_none() || l.i.len() != 1 || !l.v.is_empty() { fail NotFound {} }
+            let cause = rt.key("cause")
+            rt.define_flags(o, cause, out[l.i[0]], js.HIDDEN)
+        }
+    }
+}
+
+/// The key and the value of a row, from a text that nobody has checked: it
+/// may come from a damaged file or from another process. `NotFound`: it isn't
+/// a row. Values made before that was found are left to the collector.
+priv fn live_row(mut rt: js.Runtime, body: str) -> (js.Value, js.Value) fails { NotFound, js.Throw } {
+    let bytes: [u8] = body
+    if bytes.len() > ROW_MAX || bytes.len() < 2 || bytes[0] != '[' { fail NotFound {} }
+    let out: Vec<js.Value> = []
+    let later: Vec<RowLater> = []
+    let at: u64 = 1
+    let reached: u64 = 2
+    let level: u64 = 2
+    let depth: u32 = 0
+    loop {
+        let i = out.len()
+        if i == reached { fail NotFound {} }
+        if i == level {
+            depth += 1
+            level = reached
+        }
+        let c = RowCell.from_json(bytes, mut at) ?? fail NotFound {}
+        row_reach(c.i, mut reached, depth >= ROW_DEPTH)?
+        row_reach(c.v, mut reached, depth >= ROW_DEPTH)?
+        let v = if i == 1 && c.t == "same" && c.i.is_empty() { out[0] } else { row_make(mut rt, mut c)? }
+        out.push(v)
+        if !c.i.is_empty() || !c.k.is_empty() || !c.v.is_empty() {
+            later.push(RowLater { at: i.to_u32(), t: std.mem.take(mut c.t), i: std.mem.take(mut c.i), k: std.mem.take(mut c.k), v: std.mem.take(mut c.v), off: c.off ?? 0, size: c.size, flat: c.flat == .Some(true) })
+        }
+        if at >= bytes.len() { fail NotFound {} }
+        at += 1
+        if bytes[at - 1] == ']' { break }
+        if bytes[at - 1] != ',' { fail NotFound {} }
+    }
+    if at != bytes.len() || out.len() != reached { fail NotFound {} }
+    for l in mut later {
+        if row_late(mut rt, out, l)? is .Some(v) {
+            out[l.at] = v
+            l.made = true
+        }
+    }
+    for l in later { if !l.made { row_link(mut rt, out, l)? } }
+    (out[0], out[1])
+}
+
+namespace js
+
+/// What a view is called in a stored row: its constructor.
+pub fn row_view_name(rt: Runtime, v: Value) -> str {
+    base.own(if rt.class_of(v) == CLASS_DATA_VIEW { "DataView" } else { TYPED_NAMES[rt.hidden(v, 3).ix()] })
+}
+
+/// A view of a stored row, which nobody has checked. Without `size` it follows
+/// its buffer, as only a view of a resizable one does.
+pub fn restore_row_view(mut rt: Runtime, buf: Value, off: u64, size: Option<u64>, name: str) -> Value fails { NotFound } {
+    let data = name == "DataView"
+    let kind: u32 = 0
+    while !data && TYPED_NAMES[kind] != name {
+        kind += 1
+        if kind == 12 { fail NotFound {} }
+    }
+    let n = size ?? 0
+    if rt.class_of(buf) != CLASS_ARRAY_BUFFER || off > 0x7fff_ffff || n > 0x7fff_ffff || off % WIDTHS[kind] != 0 || n % WIDTHS[kind] != 0 ||
+        (size.is_none() && rt.hidden(buf, 1).is_undefined()) { fail NotFound {} }
+    let proto = rt.proto(if data { P_DATA_VIEW } else { P_INT8_ARRAY + kind })
+    new_view(mut rt, proto, buf, off, if size.is_some() { Value.uint(n) } else { UNDEFINED }, kind, data) ?? fail NotFound {}
+}
+
+/// An entry of a stored Map or Set. A key that's there already isn't a row's.
+pub fn row_insert(mut rt: Runtime, o: Value, k: Value, v: Value) fails { NotFound, Throw } {
+    let zero = k.is_number() && k.as_num() == 0.0
+    let key = if zero { Value.int(0) } else { k }
+    if ordered_find(mut rt, o, key) != 0 { fail NotFound {} }
+    ordered_insert(mut rt, o, key, if zero && v.bits == k.bits { key } else { v })?
+}

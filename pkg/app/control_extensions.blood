@@ -79,7 +79,7 @@ priv fn read_addon(v:std.json.Value) -> (Addon,str) needs { std.sys.Fs } fails {
     (Addon { scripts, id, path, name, version, incognito, worker, module, popup, html }, move source)
 }
 
-priv fn drop_addon(mut f:Front, id:str) needs { std.sys.Host, std.sys.ProcSys, Sys } {
+priv fn drop_addon(mut f:Front, id:str) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     f.addons.retain { a => a.id != id }
     for i in 0..f.targets.len() {
         if f.targets[i].live && f.targets[i].addon == id { close_target(mut f,i.to_u32()) }

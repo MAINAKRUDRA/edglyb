@@ -1,0 +1,314 @@
+/// A profile has one append-only log per database. The profile lock covers
+/// them all. Only the first use of an origin looks for its directory.
+namespace app
+
+priv const IDB_MAGIC: str = "blood-idb 1\n"
+priv const IDB_SLACK: u64 = 1_048_576
+priv const IDB_TICK: u64 = 1_000_000_000
+// Allow for JSON quoting and one last large change before compaction.
+priv const IDB_RECORD_MAX: u64 = 4 * web.ORIGIN_MAX + IDB_SLACK
+priv const IDB_LOG_MAX: u64 = 2 * IDB_RECORD_MAX
+
+/// A log to sync at `due`, or to write anew when an append failed.
+priv struct PendingLog { origin: str, name: str, due: u64, rewrite: bool = false, wait: u64 = IDB_TICK }
+
+priv fn idb_hash(text: str) -> str { std.enc.hex_str(std.crypto.sha256(text)) }
+priv fn idb_leaf(name: str) -> str { "${idb_hash(name)}.log" }
+
+/// Open one component at a time. The profile itself may be a symlink.
+priv fn idb_child(parent: std.os.DirFd, name: str, create: bool) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = parent.open_dir_at_nofollow(name) catch {
+        std.os.Errno { code } => {
+            if !create || code != std.os.ENOENT { fail std.os.Errno { code } }
+            parent.mkdir_at_bytes(name, 448)?
+            parent.sync()?
+            parent.open_dir_at_nofollow(name)?
+        }
+    }
+    errdefer std.os.DirFd.close_quiet(move dir)
+    if std.sys.stat_mode(dir.borrow().fstat()?) & 4095 != 448 { fail std.os.Errno { code: std.os.EINVAL } }
+    move dir
+}
+
+priv fn idb_directory(profile: str, origin: str, create: bool) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    let root = std.os.DirFd.open_dir(profile)?
+    defer std.os.DirFd.close_quiet(move root)
+    let all = idb_child(root, "blood-idb", create)?
+    defer std.os.DirFd.close_quiet(move all)
+    idb_child(all, idb_hash(origin), create)?
+}
+
+priv fn idb_regular(st: std.sys.CStat) -> bool {
+    std.sys.stat_mode(st) == (0x8000 | 384) && std.sys.stat_nlink(st) == 1 && std.sys.stat_size(st) >= 0
+}
+
+priv fn idb_file(dir: std.os.DirFd, leaf: str, flags: i32) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = dir.open_at_bytes(leaf, flags | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC, 384)?
+    errdefer std.os.close_quiet(move fd)
+    if !idb_regular(fd.fstat()?) { fail std.os.Errno { code: std.os.EINVAL } }
+    move fd
+}
+
+priv fn idb_header(body: [u8], first: bool) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    if first { b.push_str(IDB_MAGIC) }
+    b.push_u32_le(body.len().to_u32())
+    b.push_u32_le(std.hash.crc32(body))
+    b
+}
+
+/// Stage in the locked profile. Only renameat may cross into the pinned
+/// origin directory, even if someone swaps a directory for a link.
+priv fn idb_replace(profile: str, dir: std.os.DirFd, leaf: str, bytes: [u8]) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    let root = std.os.DirFd.open_dir(profile)?
+    defer std.os.DirFd.close_quiet(move root)
+    let nonce = hex_id()
+    if nonce.is_empty() { fail std.os.Errno { code: std.os.EINVAL } }
+    let temp = ".blood-idb-$nonce"
+    errdefer { let _ = try root.unlink_at(temp, 0) }
+    std.os.replace_file(std.path.join(profile, temp), bytes, .Synced)?
+    root.rename_at_bytes(temp, dir, leaf)?
+    dir.sync()?
+}
+
+priv fn idb_whole(profile: str, dir: std.os.DirFd, leaf: str, image: web.DatabaseImage) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    let body = std.json.encode(web.DatabaseNote { op: "database", change: web.image_change(image) })
+    if body.len() > IDB_RECORD_MAX { fail std.os.Errno { code: std.os.EINVAL } }
+    let all = idb_header(body, true)
+    all.push_str(body)
+    idb_replace(profile, dir, leaf, all)?
+}
+
+priv fn idb_unlink(dir: std.os.DirFd, leaf: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let st = dir.fstatat(leaf, std.os.AT_SYMLINK_NOFOLLOW) catch {
+        std.os.Errno { code } => if code == std.os.ENOENT { return } else { fail std.os.Errno { code } }
+    }
+    if !idb_regular(st) { fail std.os.Errno { code: std.os.EINVAL } }
+    dir.unlink_at(leaf, 0)?
+}
+
+/// On a short write leave the last complete record as the end of the log.
+/// A later change can't be appended until a whole image has repaired it.
+priv fn idb_append(ctx: Context, pending: PendingLog, body: [u8], first: bool) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    let dir = idb_directory(ctx.idb_dir, pending.origin, true)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let leaf = idb_leaf(pending.name)
+    let at = web.find_image(ctx.databases, pending.origin, pending.name)
+    let .Some(i) = at else { idb_unlink(dir, leaf)?; idb_unlink(dir, "$leaf.damaged")?; return }
+    let flags = std.os.O_WRONLY | std.os.O_APPEND
+    if first { flags |= std.os.O_CREAT | std.os.O_EXCL }
+    let fd = idb_file(dir, leaf, flags)?
+    defer std.os.close_quiet(move fd)
+    let size = std.sys.stat_size(fd.fstat()?).to_u64()
+    if !first && size < IDB_MAGIC.len() { fail std.os.Errno { code: std.os.EINVAL } }
+    if body.len() > IDB_RECORD_MAX || size + body.len() + 8 > IDB_LOG_MAX {
+        idb_whole(ctx.idb_dir, dir, leaf, ctx.databases[i])?
+        return
+    }
+    let head = idb_header(body, first)
+    errdefer { let _ = try std.sys.Fs.truncate(fd, size) }
+    std.os.write_all(fd, head)?
+    std.os.write_all(fd, body)?
+}
+
+priv fn idb_failed(mut log: PendingLog) needs { std.sys.Stdio } {
+    if !log.rewrite { std.sys.Stdio.eprintln("blood-browser: cannot save IndexedDB log, will retry") }
+    log.rewrite = true
+}
+
+/// Its place in the list of logs to sync, unless the disk isn't for it.
+priv fn idb_touch(mut ctx: Context, origin: str, name: str) -> Option<u64> {
+    if ctx.idb_dir == "" { return .None }
+    if !ctx.idb_blocked.is_empty() {
+        let leaf = idb_leaf(name)
+        if ctx.idb_blocked.any({ p => p.0 == origin && (p.1 == "" || p.1 == leaf) }) { return .None }
+    }
+    if ctx.idb_pending.find_index({ p => p.origin == origin && p.name == name }) is .Some(i) { return .Some(i) }
+    let due = std.perf.now_ns() + IDB_TICK
+    ctx.idb_pending.push(PendingLog { origin: base.own(origin), name: base.own(name), due })
+    if ctx.idb_due == 0 || due < ctx.idb_due { ctx.idb_due = due }
+    .Some(ctx.idb_pending.len() - 1)
+}
+
+priv fn idb_save(mut ctx: Context, origin: str, name: str, body: [u8], first: bool) needs { std.sys.Host, std.os.Libc } {
+    let at = idb_touch(mut ctx, origin, name) ?? return
+    if ctx.idb_pending[at].rewrite && web.find_image(ctx.databases, origin, name).is_some() { return }
+    if (try idb_append(ctx, ctx.idb_pending[at], body, first)).is_err() { idb_failed(mut ctx.idb_pending[at]) }
+}
+
+priv fn idb_rewrite(mut ctx: Context, origin: str, name: str) {
+    if idb_touch(mut ctx, origin, name) is .Some(i) { ctx.idb_pending[i].rewrite = true }
+}
+
+priv fn idb_flush(ctx: Context, log: PendingLog) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    let dir = idb_directory(ctx.idb_dir, log.origin, true)?
+    defer std.os.DirFd.close_quiet(move dir)
+    let leaf = idb_leaf(log.name)
+    let at = web.find_image(ctx.databases, log.origin, log.name)
+    let .Some(i) = at else {
+        if log.rewrite { idb_unlink(dir, leaf)?; idb_unlink(dir, "$leaf.damaged")? }
+        dir.sync()?
+        return
+    }
+    if log.rewrite {
+        let st = try dir.fstatat(leaf, std.os.AT_SYMLINK_NOFOLLOW)
+        if st is .Ok(s) && !idb_regular(s) { fail std.os.Errno { code: std.os.EINVAL } }
+        if st is .Err(e) && e.code != std.os.ENOENT { fail std.os.Errno { code: e.code } }
+        idb_whole(ctx.idb_dir, dir, leaf, ctx.databases[i])?
+        return
+    }
+    let fd = idb_file(dir, leaf, std.os.O_WRONLY)?
+    defer std.os.close_quiet(move fd)
+    if std.sys.stat_size(fd.fstat()?).to_u64() > 2 * ctx.databases[i].bytes + IDB_SLACK {
+        idb_whole(ctx.idb_dir, dir, leaf, ctx.databases[i])?
+    } else {
+        std.os.sync(fd)?
+        dir.sync()?
+    }
+}
+
+/// Sync what is due, or `all` at exit. What fails is tried again less and
+/// less often: a full disk mustn't keep the front process busy.
+priv fn idb_sync(mut ctx: Context, all: bool) needs { std.sys.Host, std.os.Libc } {
+    let pending = std.mem.take(mut ctx.idb_pending)
+    ctx.idb_due = 0
+    for log in move pending {
+        if all || log.due <= std.perf.now_ns() {
+            if (try idb_flush(ctx, log)).is_ok() { continue }
+            idb_failed(mut log)
+            log.due = std.perf.now_ns() + log.wait
+            log.wait = std.num.min(2 * log.wait, 64 * IDB_TICK)
+        }
+        if ctx.idb_due == 0 || log.due < ctx.idb_due { ctx.idb_due = log.due }
+        ctx.idb_pending.push(move log)
+    }
+}
+
+priv fn finish_databases(mut f: Front, ctx: u64) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+    if f.contexts[ctx].idb_dir == "" { return }
+    let until = std.perf.now_ns() + 2_000_000_000
+    for t in 0..f.targets.len() {
+        if f.targets[t].fd >= 0 && f.targets[t].ctx == f.contexts[ctx].id && !f.targets[t].idb_origins.is_empty() { drain_page(mut f, t, until) }
+    }
+    idb_sync(mut f.contexts[ctx], true)
+}
+
+priv struct Replay { images: Vec<web.DatabaseImage> = [], good: u64 = 0, damaged: bool = false }
+
+/// Stop at the first bad record. A short header or short payload at EOF
+/// means the last append was interrupted. The sender number belongs to a previous process.
+priv fn idb_replay(bytes: [u8], origin: str, leaf: str) -> Replay {
+    let out = Replay {}
+    if !std.bytes.starts_with(bytes, IDB_MAGIC) {
+        out.damaged = !std.bytes.starts_with(IDB_MAGIC, bytes)
+        return out
+    }
+    let at = IDB_MAGIC.len()
+    while bytes.len() - at >= 8 {
+        let size = std.bytes.load_u32_le(bytes, at).to_u64()
+        let crc = std.bytes.load_u32_le(bytes, at + 4)
+        at += 8
+        if size > IDB_RECORD_MAX || size == 0 { out.damaged = true; break }
+        if size > bytes.len() - at { break }
+        let body = bytes[at..at + size]
+        if std.hash.crc32(body) != crc { out.damaged = true; break }
+        let note = std.json.decode_bytes<web.DatabaseNote>(body) catch { _ => { out.damaged = true; break } }
+        let first = out.images.is_empty()
+        if note.op != "database" || note.change.origin != origin || note.change.version == 0 || note.change.name.len() > 65_536
+            || first && (!note.change.whole || idb_leaf(note.change.name) != leaf)
+            || !first && out.images[0].name != note.change.name {
+            out.damaged = true
+            break
+        }
+        if !idb_fits(out.images, note.change) || !web.apply_change(mut out.images, move note.change, 0) {
+            out.damaged = true
+            break
+        }
+        at += size
+        out.good = at
+    }
+    out
+}
+
+/// Keep one damaged original beside the good prefix. The log itself is
+/// replaced last, so a crash on the way leaves it to be repaired again.
+priv fn idb_repair(profile: str, dir: std.os.DirFd, leaf: str, all: [u8], good: [u8]) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    idb_replace(profile, dir, "$leaf.damaged", all)?
+    if good.is_empty() { dir.unlink_at(leaf, 0)? } else { idb_replace(profile, dir, leaf, good)? }
+}
+
+/// Remove an origin's databases, also the ones that can't be read.
+priv fn idb_wipe(mut ctx: Context, origin: str) needs { std.sys.Host, std.os.Libc } {
+    ctx.idb_pending.retain { p => p.origin != origin }
+    ctx.idb_blocked.retain { p => p.0 != origin }
+    if ctx.idb_dir == "" { return }
+    try {
+        let dir = idb_directory(ctx.idb_dir, origin, false)?
+        defer std.os.DirFd.close_quiet(move dir)
+        // Whatever they are: this removes a link, not what it points to.
+        for entry in dir.list_dir()? { let _ = try dir.unlink_at(entry.name, 0) }
+        dir.sync()?
+        if !dir.list_dir()?.is_empty() { fail std.os.Errno { code: std.os.EINVAL } }
+    } catch { std.os.Errno { code } => if code != std.os.ENOENT { std.sys.Stdio.eprintln("blood-browser: cannot remove IndexedDB profile data") } }
+}
+
+/// Take over a locked profile: staged files of a crash go.
+priv fn idb_open(mut ctx: Context, profile: str) needs { std.sys.Host, std.os.Libc } {
+    ctx.idb_dir = base.own(profile)
+    try {
+        let root = std.os.DirFd.open_dir(profile)?
+        defer std.os.DirFd.close_quiet(move root)
+        for entry in root.list_dir()? { if entry.name.starts_with(".blood-idb-") && entry.name.len() == 43 { idb_unlink(root, entry.name)? } }
+    } catch { std.os.Errno { .. } => {} }
+}
+
+priv fn idb_read(mut ctx: Context, origin: str, dir: std.os.DirFd, leaf: str)
+    needs { std.sys.Host, std.os.Libc } fails { std.os.Errno, std.sys.IoError } {
+    let fd = idb_file(dir, leaf, std.os.O_RDWR)?
+    defer std.os.close_quiet(move fd)
+    let len = std.sys.stat_size(fd.fstat()?).to_u64()
+    let bytes = std.bytes.Bytes.new()
+    let size = std.num.min(len, IDB_LOG_MAX)
+    if std.sys.Fs.read_at(fd, 0, size, mut bytes)? != size { fail std.os.Errno { code: std.os.EINVAL } }
+    let replay = idb_replay(bytes, origin, leaf)
+    let retry = false
+    if replay.damaged || len > size {
+        std.sys.Stdio.eprintln("blood-browser: damaged IndexedDB log, keeping its good records")
+        retry = (try idb_repair(ctx.idb_dir, dir, leaf, bytes, bytes.view_range(0, replay.good))).is_err()
+    } else if replay.good == 0 {
+        dir.unlink_at(leaf, 0)?
+    } else if replay.good != size {
+        retry = (try std.sys.Fs.truncate(fd, replay.good)).is_err() || (try std.os.sync(fd)).is_err()
+    }
+    let image = replay.images.pop() ?? return
+    if web.images_size(ctx.databases, origin) + image.bytes > 2 * web.ORIGIN_MAX { fail std.os.Errno { code: std.os.EINVAL } }
+    // A failed repair still leaves a usable prefix in memory. Don't
+    // append behind damage, where the next reader would never see it.
+    if retry { idb_rewrite(mut ctx, image.origin, image.name) }
+    ctx.databases.push(move image)
+}
+
+/// Never turn a failed read into a new, empty database on disk. Changes
+/// to that database stay in memory for this session.
+priv fn idb_block(mut ctx: Context, origin: str, leaf: str) needs { std.sys.Stdio } {
+    ctx.idb_blocked.push((base.own(origin), base.own(leaf)))
+    std.sys.Stdio.eprintln("blood-browser: cannot read IndexedDB profile data, keeping changes in memory")
+}
+
+priv fn idb_load(mut ctx: Context, origin: str) needs { std.sys.Host, std.os.Libc } {
+    if ctx.idb_dir == "" || ctx.idb_loaded.contains(origin) || !idb_origin(origin) { return }
+    ctx.idb_loaded.push(base.own(origin))
+    let dir = idb_directory(ctx.idb_dir, origin, false) catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { idb_block(mut ctx, origin, "") }
+            return
+        }
+    }
+    defer std.os.DirFd.close_quiet(move dir)
+    let entries = dir.list_dir() catch { _ => { idb_block(mut ctx, origin, ""); return } }
+    for entry in entries {
+        if entry.name.len() != 68 || !entry.name.ends_with(".log") { continue }
+        if web.count_images(ctx.databases, origin) >= 2 * web.DATABASES_MAX { idb_block(mut ctx, origin, entry.name); continue }
+        idb_read(mut ctx, origin, dir, entry.name) catch { _ => idb_block(mut ctx, origin, entry.name) }
+    }
+}

@@ -221,9 +221,13 @@ pub fn Page.storage_registry(mut p: Page, origin: str, caches: bool, remove: Opt
                 let root = p.host.platform.realm.databases.shift_remove(name)
                 if root is .Some(r) { p.unroot(doc,r) }
             }
-            if !names.contains(name) { names.push(name.clone()) }
+            if !p.host.tools.on && !names.contains(name) { names.push(name.clone()) }
         }
     }
+    if !clear && remove.is_none() { load_databases(mut p.host, origin) }
+    for v in p.host.tools.databases { if v.origin == origin && !names.contains(v.name) { names.push(v.name.clone()) } }
+    if clear { erase_databases(mut p.host, origin, .None) }
+    else if remove is .Some(k) { erase_databases(mut p.host, origin, .Some(k.clone())) }
     names.sort()
     names
 }

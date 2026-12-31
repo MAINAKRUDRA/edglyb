@@ -85,6 +85,11 @@ pub linear struct Tools {
     pub storage_index: Map<(str,str),u64> = Map.new()
     pub storage_sequence: u64 = 0
     pub databases: Vec<DatabaseImage> = []
+    /// By origin and "", how many bytes its databases may have, once it asked for them. By origin
+    /// and "-" with a database's name, the number under which this page sent its deletion.
+    pub database_marks: Map<(str,str),u64> = Map.new()
+    /// The number of changes sent.
+    pub database_sent: u64 = 0
     /// Stays with the live page across restores, including database deletions.
     pub database_revision: u64 = 0
     /// Pages to open in processes of their own.
@@ -708,6 +713,19 @@ priv fn quoted(s: str) -> str {
     b.to_str() ?? "\"\""
 }
 
+/// Frames that came while a script waited for something else, such as cookies. Whoever
+/// waits for the front process from here on puts later ones straight into `wire`.
+pub fn wire_backlog(mut h: Host) {
+    if !h.backlog.any({ e => e is .WsMessage { id, .. } && id == net.WIRE }) { return }
+    let all = std.mem.take(mut h.backlog)
+    for e in move all {
+        match move e {
+            .WsMessage { id, text, bytes } => if id == net.WIRE { h.tools.wire.push(move bytes) } else { h.backlog.push(.WsMessage { id, text, bytes: move bytes }) }
+            other => h.backlog.push(move other)
+        }
+    }
+}
+
 /// Open a dialog and wait for its answer, with the page standing still as it does in Chrome. Nobody
 /// to ask means it's dismissed. Other messages that come meanwhile wait their turn.
 /// Whether scripts of document `doc` have run, or anything else that needs its heap.
@@ -730,6 +748,7 @@ pub fn ask_dialog(mut h: Host, kind: str, message: str, fallback: str) -> Dialog
     if !early { tell_all(h.tools, window, "Page.javascriptDialogOpening", opening) }
     let answered = false
     let preloads: u64 = 0
+    wire_backlog(mut h)
     while !answered {
         let ev = match move h.io.next_until(now() + 3_600_000_000_000) { .Some(e) => move e, .None => break }
         match move ev {
@@ -850,6 +869,7 @@ priv fn announce_window(mut h: Host, window: u32) -> bool {
 priv fn hold_window(mut h: Host, window: u32) {
     if !announce_window(mut h, window) { return }
     let preloads: u64 = 0
+    wire_backlog(mut h)
     loop {
         let ev = match move h.io.next_until(now() + 3_600_000_000_000) { .Some(e) => move e, .None => break }
         match move ev {

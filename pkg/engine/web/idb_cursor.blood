@@ -196,7 +196,7 @@ priv fn apply_read(mut rt:js.Runtime, db:u32, s:u32, request:js.Value, source:js
             let keys = index_keys(mut rt, value, path, multi)?
             for item in move keys {
                 if idb_contains(range,item.1) {
-                    if rows.len() >= 262144 { fail rt.range_error("Index scan too large") }
+                    if rows.len() >= 1_000_000 { fail rt.range_error("Index scan too large") }
                     rows.push(IdbHit { key: item.0, primary, value, bytes: move item.1, ordinal: i })
                 }
             }

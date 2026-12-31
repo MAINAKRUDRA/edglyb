@@ -50,6 +50,12 @@ priv struct Context {
     names: Map<str, str> = Map.new()
     grants: str = "[]"
     databases: Vec<web.DatabaseImage> = []
+    idb_dir: str = ""
+    idb_loaded: Vec<str> = []
+    /// Unreadable logs stay untouched. An empty leaf means the directory itself.
+    idb_blocked: Vec<(str, str)> = []
+    idb_pending: Vec<PendingLog> = []
+    idb_due: u64 = 0
     /// Authoritative `localStorage` contents by origin, updated by page mutations.
     storage: Map<str, Map<str,str>>
 }
@@ -88,6 +94,9 @@ priv struct Target {
     tag: u64 = 0
     /// A popup lives in its opener's process: the target that started it, and its number there.
     host: Option<u64> = .None
+    /// On the transport owner, even after the original window closes.
+    idb_origins: Set<str> = Set.new()
+    idb_sent: u64 = 0
     win: u32 = 0
     rx: std.bytes.Bytes
     tx: std.bytes.Bytes
@@ -664,13 +673,31 @@ priv fn answered(mut s: Sess, body: [u8]) {
 priv fn page_event(mut f: Front, t: u64, ev: std.sys.PollEvent) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     if ev.writable { flush_page(mut f, t) }
     if !(ev.readable || ev.hangup || ev.error) { return }
+    let _ = page_input(mut f, t, false)
+}
+
+/// Take what a page that ends still has to say about its databases. Its writer thread
+/// may be at it, so until 5 ms without anything new after a whole frame.
+priv fn drain_page(mut f: Front, t: u64, until: u64) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+    let quiet: u64 = 0
+    while std.perf.now_ns() < until && (quiet < 5 || !f.targets[t].rx.is_empty()) {
+        if page_input(mut f, t, true) { quiet = 0; continue }
+        quiet += 1
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+}
+
+/// Whether anything came.
+priv fn page_input(mut f: Front, t: u64, draining: bool) -> bool needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     let gone = false
+    let came = false
     for _k in 0..16 {
         let n: i64 = try { Sys.recv(f.targets[t].fd, mut f.scratch.slice_mut(0, 262_144), MSG_DONTWAIT)? } catch {
             std.os.Errno { code } => if code == std.os.EAGAIN || code == std.os.EINTR { -1 } else { 0 }
         }
         if n < 0 { break }
         if n == 0 { gone = true; break }
+        came = true
         f.targets[t].rx.push_bytes(f.scratch.view_range(0, n.to_u64()))
         if n < 262_144 { break }
     }
@@ -687,11 +714,19 @@ priv fn page_event(mut f: Front, t: u64, ev: std.sys.PollEvent) needs { std.sys.
         let session = std.bytes.load_u32_le(f.targets[t].rx, at + 5)
         let from = at + FRAME_HEAD
         at = end
+        // Database traffic belongs to the process. Window zero may already be gone.
+        if kind == FRAME_CTL && std.bytes.starts_with(f.targets[t].rx.view_range(from, end), "{\"op\":\"database") {
+            let rx = std.mem.replace(mut f.targets[t].rx, std.bytes.Bytes.new())
+            page_control(mut f, t, rx.view_range(from, end))
+            f.targets[t].rx = move rx
+            continue
+        }
+        if draining { continue }
         if f.targets[t].install.is_some() {
             let body = std.slice.to_vec(f.targets[t].rx.view_range(from, end))
             f.targets[t].rx.consume(end)
             install_finish(mut f, t, body)
-            return
+            return came
         }
         if kind == FRAME_CTL {
             let body = std.slice.to_vec(f.targets[t].rx.view_range(from, end))
@@ -719,17 +754,20 @@ priv fn page_event(mut f: Front, t: u64, ev: std.sys.PollEvent) needs { std.sys.
     }
     // Closing a peer may have replaced the buffer.
     if at != 0 && at <= f.targets[t].rx.len() { f.targets[t].rx.consume(at) }
-    if gone {
+    if gone && draining { f.targets[t].rx = std.bytes.Bytes.new() }
+    if gone && !draining {
         f.targets[t].discard = true
-        if f.targets[t].install.is_some() { install_finish(mut f,t,[]); return }
+        if f.targets[t].install.is_some() { install_finish(mut f,t,[]); return came }
         for i in 0..f.targets.len() { if i != t && f.targets[i].live && host_of(f, i) == t { page_crashed(mut f, i) } }
         if f.targets[t].live { page_crashed(mut f, t) }
         if f.targets[t].fd >= 0 { stop_page(mut f, t) }
     }
+    came
 }
 
 /// Stop a page process. The dead are collected in the main loop.
 priv fn stop_page(mut f: Front, t: u64) needs { std.sys.Poll, std.sys.ProcSys, Sys } {
+    forget_databases(mut f, t)
     if f.targets[t].waiting {
         f.queue.retain { w => w.t != t }
         f.targets[t].waiting = false
@@ -831,6 +869,12 @@ priv fn front_loop(mut f: Front, profile:str, listeners: Vec<std.os.Fd>, signals
                 profile_save(f, profile)
             } else if (wait ?? 1_000_000_000) > 100_000_000 { wait = .Some(100_000_000) }
         }
+        for ctx in mut f.contexts {
+            if ctx.idb_due == 0 { continue }
+            let now = std.perf.now_ns()
+            if now >= ctx.idb_due { idb_sync(mut ctx, false); idb_evict(mut ctx, f.targets) }
+            if ctx.idb_due != 0 { wait = .Some(std.num.min(wait ?? std.u64.MAX, ctx.idb_due - now)) }
+        }
         if f.cfg.tool_policy.enabled && !f.browsers.is_empty() {
             let interval: u64 = if f.browsers.any({ b => b.seq != 0 }) { 30_000_000 } else { 5_000_000_000 }
             if (wait ?? std.u64.MAX) > interval { wait = .Some(interval) }
@@ -914,6 +958,7 @@ priv fn serve_profile(move cfg: CdpConfig, profile:str) -> u8 needs { std.sys.Ho
     // Session 0 is nobody, so 0 can mean "none".
     f.sessions.push(Sess { live: false, sid: "", kind: .Browser, peer: std.u64.MAX })
     f.contexts.push(Context { id: hex_id(), storage: Map.new(), names: Map.new() })
+    if profile != "" { idb_open(mut f.contexts[0], f.cfg.user_data_dir) }
     profile_load(mut f.contexts[0],profile)
     if listens {
         let listen_fd = listeners[0].borrow().raw_fd()
@@ -966,6 +1011,7 @@ priv fn serve_profile(move cfg: CdpConfig, profile:str) -> u8 needs { std.sys.Ho
         }
     }
     let end = try front_loop(mut f, profile, listeners, signals)
+    for ctx in 0..f.contexts.len() { finish_databases(mut f, ctx) }
     profile_save(f,profile)
     if end is .Err(e) { fail e }
     0

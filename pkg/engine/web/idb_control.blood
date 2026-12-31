@@ -1,70 +1,24 @@
-/// The worker that Playwright uses to restore storage is temporary. Keep
-/// committed databases with the context, never JS handles or a disk path.
-/// A graph, rather than JSON.stringify, preserves cycles, aliases, sparse
-/// arrays and binary data and never calls page code (including toJSON).
+/// Databases of a page under a controller. What is committed lives outside
+/// the heaps, in the browser context: `Tools.databases` is this process's
+/// copy. Each heap follows that copy between its transactions, and a commit
+/// goes to it and to the front process before scripts hear `complete`.
 namespace web
 
-pub struct DatabaseImage {
-    pub origin: str
-    pub name: str
-    pub body: str
-    pub dirty: bool = false
-    // Page-local only. A controller delivery or a failed publication breaks
-    // the chain: neither establishes continuity with a live local handle.
-    pub chain: u64 = 0
-    pub revision: u64 = 0
-}
+/// The front's answer to a page that uses an origin's databases for the first time.
+@derive(std.Json)
+priv struct DatabaseList { op: str, origin: str, room: u64, list: Vec<DatabaseNote> = [] }
 
-priv const IMAGE_MAX: u64 = 4_194_304
-priv const CELL_MAX: u64 = 50_000
+/// The front has every change of this process up to number `sent`.
+@derive(std.Json)
+priv struct DatabaseSeen { op: str, sent: u64, origin: str, room: u64 }
 
-/// Replace the old copy, including on deletion. Both the context and its
-/// page replicas have a hard byte and entry bound.
-pub fn replace_image(mut images: Vec<DatabaseImage>, move item: DatabaseImage) -> bool {
-    if item.origin == "null" || item.origin.is_empty() || item.origin.len() > 4096 || item.name.len() > 65_536 { return false }
-    let cost = item.body.len() + item.name.len()
-    let count: u64 = 0
-    for other in images {
-        if other.name != item.name || other.origin != item.origin {
-            count += 1
-            cost += other.name.len() + other.body.len()
-        }
-    }
-    if count >= 128 || cost > 8_388_608 || item.body.len() > IMAGE_MAX { return false }
-    let name = item.name.clone()
-    let origin = item.origin.clone()
-    images.retain { v => v.name != name || v.origin != origin }
-    if item.dirty || !item.body.is_empty() { images.push(move item) }
-    true
-}
-
+/// `StoreChange.schema`.
 @derive(std.Json)
-priv struct SavedDb { version: u64, stores: Vec<SavedStore> = [], cells: Vec<SavedCell> = [] }
+priv struct StoreSchema { path: Option<SavedPath> = .None, auto: bool = false, indexes: Vec<IndexSchema> = [] }
 @derive(std.Json)
-priv struct SavedStore {
-    name: str
-    path: Option<SavedPath> = .None
-    auto: bool
-    next: u64
-    indexes: Vec<SavedIndex> = []
-    rows: Vec<SavedRow> = []
-}
-@derive(std.Json)
-priv struct SavedRow { key: u32, value: u32 }
-@derive(std.Json)
-priv struct SavedIndex { name: str, path: SavedPath, unique: bool, multi: bool }
+priv struct IndexSchema { name: str, path: SavedPath, unique: bool, multi: bool }
 @derive(std.Json)
 priv enum SavedPath { Text(str), Parts(Vec<str>) }
-@derive(std.Json)
-priv enum SavedCell {
-    Undef, Null, Bool(bool), Number(u64), Text(str), Date(u64), Buffer(str)
-    Big { neg: bool, limbs: Vec<u64> }
-    Resizable { bytes: str, max: u64 }
-    View { buffer: u32, off: u64, size: u64, kind: u32, data: bool, tracking: bool }
-    Blob { data: str, mime: str, name: str, modified: i64, file: bool }
-    Object { size: Option<u32>, names: Vec<str>, values: Vec<u32> }
-    Collection { map: bool, keys: Vec<u32>, values: Vec<u32> }
-}
 
 priv fn saved_path(path: TextOrTextList) -> SavedPath {
     match path { .Text(s) => .Text(s.clone()), .TextList(list) => .Parts(list.clone()) }
@@ -72,370 +26,283 @@ priv fn saved_path(path: TextOrTextList) -> SavedPath {
 priv fn live_path(path: SavedPath) -> TextOrTextList {
     match path { .Text(s) => .Text(s.clone()), .Parts(list) => .TextList(list.clone()) }
 }
-
-priv struct Pack {
-    nodes: Vec<SavedCell> = []
-    seen: Map<u32, u32> = Map.new()
-    remaining: u64 = IMAGE_MAX
+priv fn store_schema(store: IdbStore) -> str {
+    let out = StoreSchema { auto: store.auto }
+    if store.path is .Some(path) { out.path = .Some(saved_path(path)) }
+    for ix in store.indexes { out.indexes.push(IndexSchema { name: ix.name.clone(), path: saved_path(ix.path), unique: ix.unique, multi: ix.multi }) }
+    std.json.encode(out)
 }
 
-priv fn spend(mut b: Pack, n: u64) fails { NotFound } {
-    if n > b.remaining { fail NotFound {} }
-    b.remaining -= n
+/// The origin whose databases the current document shares with its context, or "".
+priv fn db_origin(h: Host) -> str {
+    if !h.tools.on || h.view.opaque_origin { return "" }
+    let origin = h.storage_origin(h.at)
+    if origin == "null" { "" } else { origin }
 }
 
-priv fn pack_cell(mut rt: js.Runtime, mut b: Pack, v: js.Value, depth: u32) -> u32 fails { NotFound, js.Throw } {
-    if v.is_object() && b.seen.lookup(v.ix()) is .Some(i) { return i }
-    if depth > 96 || b.nodes.len() >= CELL_MAX { fail NotFound {} }
-    spend(mut b, 32)?
-    let i = b.nodes.len().to_u32()
-    b.nodes.push(.Undef)
-    if v.is_object() { b.seen.insert(v.ix(), i) }
-    let item = pack_value(mut rt, mut b, v, depth + 1)?
-    b.nodes[i] = move item
-    i
+/// Ask the front process for an origin's databases, once, with the page
+/// standing still as it does for a dialog. Pages that never ask never pay.
+priv fn load_databases(mut h: Host, origin: str) {
+    if origin.is_empty() || h.tools.out.is_none() || h.tools.database_marks.contains((base.own(origin), "")) { return }
+    h.tools.database_marks.insert((base.own(origin), ""), ORIGIN_MAX)
+    wire_backlog(mut h)
+    h.tools.tell_front(0, "{\"op\":\"databases\",\"origin\":${quoted(origin)}}")
+    let stop = now() + 3_600_000_000_000
+    loop {
+        let ev = match move h.io.next_until(stop) {
+            .Some(e) => move e
+            // An empty frame ends the page. It must not write without knowing what there is.
+            .None => { h.tools.wire.push([]); break }
+        }
+        match move ev {
+            .WsMessage { id, text, bytes } => {
+                if id != net.WIRE { h.backlog.push(.WsMessage { id, text, bytes: move bytes }); continue }
+                let gone = bytes.is_empty()
+                if !gone && take_databases(mut h, origin, bytes) { return }
+                h.tools.wire.push(move bytes)
+                if gone { break }
+            }
+            other => h.backlog.push(move other)
+        }
+    }
+    h.note("IndexedDB: the browser did not send the databases of this origin")
 }
 
-priv fn pack_value(mut rt: js.Runtime, mut b: Pack, v: js.Value, depth: u32) -> SavedCell fails { NotFound, js.Throw } {
-    if v.is_undefined() { return .Undef }
-    if v.is_null() { return .Null }
-    if v.is_bool() { return .Bool(v == js.TRUE) }
-    if v.is_number() { return .Number(v.as_num().to_bits()) }
-    if v.is_string() {
-        let s = rt.to_utf8(v)
-        spend(mut b, s.len())?
-        return .Text(move s)
-    }
-    if v.is_bigint() {
-        let words = rt.bigint_digits(v)
-        spend(mut b, words.len() * 22)?
-        return .Big { neg: rt.bigint_negative(v), limbs: std.slice.to_vec(words) }
-    }
-    let c = rt.class_of(v)
-    match c {
-        js.CLASS_OBJECT | js.CLASS_ARRAY => {
-            let size: Option<u32> = .None
-            if c == js.CLASS_ARRAY {
-                let n = rt.array_len(v.ix())
-                spend(mut b, n.to_u64() * 8)?
-                size = .Some(n)
-            }
-            let names: Vec<str> = []
-            let values: Vec<u32> = []
-            let keys = rt.own_keys(v.ix())?
-            for key in keys {
-                if key.is_symbol() { continue }
-                let .Some(desc) = rt.get_own(v.ix(), key)? else { continue }
-                if desc.flags & js.ENUMERABLE == 0 { continue }
-                if desc.is_accessor() { fail NotFound {} }
-                let name = rt.key_text(key)
-                spend(mut b, name.len() + 8)?
-                names.push(move name)
-                values.push(pack_cell(mut rt, mut b, desc.value, depth)?)
-            }
-            .Object { size, names, values }
-        }
-        js.CLASS_DATE => .Date(rt.hidden(v, 0).as_num().to_bits())
-        js.CLASS_ARRAY_BUFFER => {
-            let span = js.platform_span(rt, v) ?? fail NotFound {}
-            spend(mut b, span.2 * 2)?
-            let bytes = std.enc.base64_str(rt.buffers[span.0].view_of()[span.1..span.1+span.2], .Standard)
-            let limit = rt.hidden(v, 1)
-            if limit.is_undefined() { .Buffer(move bytes) }
-            else { .Resizable { bytes: move bytes, max: limit.as_num().to_u64() } }
-        }
-        js.CLASS_TYPED_ARRAY | js.CLASS_DATA_VIEW => {
-            let source = rt.hidden(v, 0)
-            let span = js.platform_span(rt, v) ?? fail NotFound {}
-            let buffer = pack_cell(mut rt, mut b, source, depth)?
-            .View { buffer, off: span.1, size: span.2, kind: rt.hidden(v, 3).ix(), data: c == js.CLASS_DATA_VIEW, tracking: rt.hidden(v, 2).is_undefined() }
-        }
-        js.CLASS_HOST | js.CLASS_HOST_EXOTIC => {
-            let r = unwrap(rt, v)
-            if r.cls != CLS_BLOB && r.cls != CLS_FILE { fail NotFound {} }
-            let blob: view Blob = rt.host.slots.blob.at[r.ix]
-            spend(mut b, ((blob.data.len() + 2) / 3) * 4 + blob.mime.len() + blob.name.len() + 64)?
-            .Blob { data: std.enc.base64_str(blob.data, .Standard), mime: blob.mime.clone(), name: blob.name.clone(), modified: blob.modified, file: r.cls == CLS_FILE }
-        }
-        js.CLASS_MAP | js.CLASS_SET => {
-            let keys: Vec<u32> = []
-            let values: Vec<u32> = []
-            for pair in js.clone_pairs(rt, v) {
-                spend(mut b, 16)?
-                keys.push(pack_cell(mut rt, mut b, pair.0, depth)?)
-                if c == js.CLASS_MAP { values.push(pack_cell(mut rt, mut b, pair.1, depth)?) }
-            }
-            .Collection { map: c == js.CLASS_MAP, keys, values }
-        }
-        _ => fail NotFound {}
-    }
+priv fn take_databases(mut h: Host, origin: str, frame: [u8]) -> bool {
+    if frame.len() < 5 || frame[0] != FRAME_FRONT || !std.bytes.starts_with(frame[5..], "{\"op\":\"databases\"") { return false }
+    let all = std.json.decode_bytes<DatabaseList>(frame[5..]) ?? return false
+    if all.origin != origin { return false }
+    h.tools.database_marks.insert((base.own(origin), ""), all.room)
+    while move (try all.list.pop()) is .Ok(note) { take_change(mut h.tools, move note) }
+    true
 }
 
-/// Other write transactions may still be active on disjoint stores.
-/// A controller snapshot must not publish their provisional rows or
-/// auto-increment counters. The committing writer has dropped its undo.
-priv fn snapshot_store(rt:js.Runtime, db:u32, store:u32, writer:u32) -> view IdbStore from { rt } {
-    if writer != NO_SLOT && rt.host.slots.idb_transaction.at[writer].undo.get_view(store) is .Some(old) {
-        return old
-    }
-    rt.host.slots.idb_database.at[db].stores[store]
+/// A change of another page, by way of the front.
+priv fn take_change(mut t: Tools, move note: DatabaseNote) {
+    // We deleted or made the database anew after that.
+    if (t.database_marks.lookup((note.change.origin.clone(), "-${note.change.name}")) ?? 0) > note.sent { return }
+    t.database_revision += 1
+    let _ = apply_change(mut t.databases, move note.change, t.database_revision, 0, note.sent)
 }
 
-priv fn pack_db(mut rt: js.Runtime, ix: u32) -> str fails { NotFound, js.Throw } {
-    let b = Pack {}
-    let snapshot = SavedDb { version: rt.host.slots.idb_database.at[ix].version }
-    for i in 0..rt.host.slots.idb_database.at[ix].stores.len() {
-        let writer = NO_SLOT
-        for tx in rt.host.slots.idb_database.at[ix].transactions {
-            let t = unwrap(rt,tx).ix
-            if rt.host.slots.idb_transaction.at[t].undo.contains(i.to_u32()) { writer=t; break }
-        }
-        let store: view IdbStore = snapshot_store(rt,ix,i.to_u32(),writer)
-        if store.deleted { continue }
-        spend(mut b, store.name.len() + 128)?
-        let out = SavedStore { name: store.name.clone(), auto: store.auto, next: store.next }
-        if store.path is .Some(path) { out.path = .Some(saved_path(path)) }
-        for index in store.indexes {
-            spend(mut b, index.name.len() + 80)?
-            out.indexes.push(SavedIndex { name: index.name.clone(), path: saved_path(index.path), unique: index.unique, multi: index.multi })
-        }
-        let count = store.rows.len()
-        for j in 0..count {
-            let row: view IdbRow = snapshot_store(rt,ix,i.to_u32(),writer).rows[j]
-            let k = row.key
-            let v = row.value
-            spend(mut b, 32)?
-            let key = pack_cell(mut rt, mut b, k, 0)?
-            let value = pack_cell(mut rt, mut b, v, 0)?
-            out.rows.push(SavedRow { key, value })
-        }
-        snapshot.stores.push(move out)
-    }
-    snapshot.cells = std.mem.take(mut b.nodes)
-    let body = std.json.encode(snapshot)
-    if body.len() > IMAGE_MAX { fail NotFound {} }
-    body
+/// What the front process says about databases, outside `load_databases`.
+pub fn Host.take_database_frame(mut h: Host, body: [u8]) {
+    if std.bytes.starts_with(body, "{\"op\":\"database_seen\"") {
+        let v = std.json.decode_bytes<DatabaseSeen>(body) ?? return
+        forget_marks(mut h.tools.databases, v.sent)
+        h.tools.database_marks.retain { k, n => k.1 == "" || n > v.sent }
+        // Only a page that has the origin's databases: this mark is what says so.
+        if h.tools.database_marks.contains((v.origin.clone(), "")) { h.tools.database_marks.insert((v.origin.clone(), ""), v.room) }
+    } else if (try std.json.decode_bytes<DatabaseNote>(body)) is .Ok(note) && note.op == "database" { take_change(mut h.tools, move note) }
 }
 
-priv fn restore_idb_blob(mut rt: js.Runtime, move data: Vec<u8>, move mime: str, move name: str, modified: i64, file: bool) -> Handle {
-    let blob = Blob { data: move data, mime: move mime, name: move name, modified }
-    if file { rt.host.slots.blob.add(move blob, CLS_FILE) } else { add_blob(mut rt, move blob) }
+priv fn same_idb_schema(a: IDBDatabase, b: DatabaseImage) -> bool {
+    let i: u64 = 0
+    for x in a.stores {
+        if x.deleted { continue }
+        if i >= b.stores.len() || x.name != b.stores[i].name || store_schema(x) != b.stores[i].schema { return false }
+        i += 1
+    }
+    a.version == b.version && i == b.stores.len()
 }
 
-priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>) -> Vec<js.Value> fails { NotFound, js.Throw } {
-    let out: Vec<js.Value> = []
-    if cells.len() > CELL_MAX { fail NotFound {} }
-    let lengths: u64 = 0
-    for cell in cells {
-        let v: js.Value = match cell {
-            .Undef | .View { .. } => js.UNDEFINED
-            .Null => js.NULL
-            .Bool(yes) => if yes { js.TRUE } else { js.FALSE }
-            .Number(bits) => js.Value.num(std.f64.from_bits(bits))
-            .Text(s) => rt.str(s)
-            .Big { neg, limbs } => rt.new_bigint(neg, limbs)
-            .Date(bits) => {
-                let d = rt.new_object_with(rt.proto(js.P_DATE), js.CLASS_DATE, 1)
-                rt.set_hidden(d, 0, js.Value.num(std.f64.from_bits(bits)))
-                d
-            }
-            .Buffer(s) => {
-                let bytes = std.enc.base64_decode_vec(s, .Standard) ?? fail NotFound {}
-                rt.bytes_object(move bytes, false)?
-            }
-            .Resizable { bytes, max } => {
-                let raw = std.enc.base64_decode_vec(bytes, .Standard) ?? fail NotFound {}
-                if max < raw.len() || max > 0x7fffffff { fail NotFound {} }
-                let buf = rt.bytes_object(move raw, false)?
-                rt.set_hidden(buf, 1, js.Value.uint(max))
-                buf
-            }
-            .Blob { data, mime, name, modified, file } => {
-                let data = std.enc.base64_decode_vec(data, .Standard) ?? fail NotFound {}
-                let h = restore_idb_blob(mut rt, move data, mime.clone(), name.clone(), modified, file)
-                wrap_blob(mut rt, h)
-            }
-            .Object { size, .. } => if size is .Some(n) {
-                lengths += n.to_u64()
-                if lengths > IMAGE_MAX / 8 { fail NotFound {} }
-                rt.new_array_sized(n)
-            } else { rt.new_object() }
-            .Collection { map, .. } => js.clone_container(mut rt, if map { js.CLASS_MAP } else { js.CLASS_SET })
+/// Rows of an image that changed after `seen`, as values of this heap.
+priv fn live_rows(mut rt: js.Runtime, image: u64, store: u64, seen: u64) -> Vec<IdbRow> {
+    let texts: Vec<RowChange> = []
+    for row in rt.host.tools.databases[image].stores[store].rows { if row.rev > seen && !row.gone { texts.push(RowChange { k: row.k.clone(), v: row.v.clone() }) } }
+    let out: Vec<IdbRow> = []
+    for text in texts {
+        let row: Option<IdbRow> = try {
+            let (key, value) = live_row(mut rt, text.v)?
+            IdbRow { key, bytes: idb_bytes(mut rt, key)?, value }
         }
-        out.push(v)
-    }
-    // First allocate all identities, then attach edges, including cycles.
-    for i in 0..cells.len() {
-        if cells[i] is .View { buffer, off, size, kind, data, tracking } {
-            let buf = out.get(buffer.to_u64())?
-            out[i] = js.restore_idb_view(mut rt, buf, off, size, kind, data, tracking)?
-        }
-    }
-    for i in 0..cells.len() {
-        match cells[i] {
-            .Object { names, values, .. } => for j in 0..names.len() {
-                let k = rt.key(names[j])
-                let x = out.get(values.get(j)?.to_u64())?
-                rt.create(out[i], k, x)?
-            }
-            .Collection { map, keys, values } => for j in 0..keys.len() {
-                let k = out.get(keys[j].to_u64())?
-                let x = if map { out.get(values.get(j)?.to_u64())? } else { k }
-                js.clone_insert(mut rt, out[i], k, x)?
-            }
-            _ => {}
-        }
+        if move row is .Some(r) && std.enc.base64_str(r.bytes, .Standard) == text.k { out.push(move r) }
+        else { rt.host.note("IndexedDB: a stored record is damaged and was left out") }
     }
     out
 }
 
-priv fn decode_database(mut rt: js.Runtime, name: str, body: str) -> IDBDatabase fails { NotFound, js.Throw } {
-    let data = std.json.decode<SavedDb>(body) ?? fail NotFound {}
-    let live = live_cells(mut rt, data.cells)?
-    let db = IDBDatabase { name: base.own(name), version: data.version, closed: true }
-    for s in data.stores {
-        let store = IdbStore { name: s.name.clone(), next: s.next, auto: s.auto }
-        if s.path is .Some(path) { store.path = .Some(live_path(path)) }
-        for ix in s.indexes { store.indexes.push(IdbIndexDef { name: ix.name.clone(), path: live_path(ix.path), unique: ix.unique, multi: ix.multi }) }
-        for r in s.rows {
-            let key = live.get(r.key.to_u64())?
-            let bytes = idb_bytes(mut rt, key)?
-            store.rows.push(IdbRow { key, bytes, value: live.get(r.value.to_u64())? })
+/// Bring this heap's copy up to what the context has, unless a transaction
+/// still works on it. When it was deleted, or upgraded by another page,
+/// connections here close and the next `open` starts from the new one.
+priv fn follow_database(mut rt: js.Runtime, db: u32) {
+    let current: view IDBDatabase = rt.host.slots.idb_database.at[db]
+    if current.version == 0 || !current.transactions.is_empty() || current.upgrade.is_object() { return }
+    let origin = db_origin(rt.host)
+    if origin.is_empty() { return }
+    let seen = current.seen
+    let at = find_image(rt.host.tools.databases, origin, current.name)
+    if at is .Some(i) && rt.host.tools.databases[i].rev == seen { return }
+    let same = if at is .Some(i) { rt.host.tools.databases[i].born == current.born && same_idb_schema(current, rt.host.tools.databases[i]) } else { false }
+    if !same {
+        let name = current.name.clone()
+        rt.host.slots.idb_database.at[db].closed = true
+        // An old connection must not take the place of a database opened since.
+        if rt.host.platform.realm.databases.lookup(name) is .Some(root) && unwrap(rt, rt.rooted(root)).ix == db {
+            let _ = rt.host.platform.realm.databases.remove(name)
+            rt.unroot(root)
         }
-        db.stores.push(move store)
+        return
     }
-    db
+    let i = at ?? return
+    let j: u64 = 0
+    for s in 0..rt.host.slots.idb_database.at[db].stores.len() {
+        // Stores that an upgrade here deleted keep their place, for the wrappers that name it.
+        if rt.host.slots.idb_database.at[db].stores[s].deleted { continue }
+        follow_store(mut rt, db, s, i, j, seen)
+        j += 1
+    }
+    rt.host.slots.idb_database.at[db].seen = rt.host.tools.databases[i].rev
+    rt.host.slots.idb_database.at[db].made = rt.host.tools.databases[i].made
 }
 
-priv fn unpack_db(mut rt: js.Runtime, name: str, body: str, chain: u64, revision: u64) fails { NotFound, js.Throw } {
-    let db = decode_database(mut rt, name, body)?
-    db.image_chain = chain
-    db.image_revision = revision
+priv fn follow_store(mut rt: js.Runtime, db: u32, s: u64, image: u64, store: u64, seen: u64) {
+    let from: view StoreImage = rt.host.tools.databases[image].stores[store]
+    let next = from.next
+    let keep: Set<str> = Set.new()
+    let erased = from.erased > seen
+    if erased { for row in from.rows { if !row.gone { let _ = keep.insert(row.k.clone()) } } }
+    let rows: Vec<IdbRow> = if from.rev > seen { live_rows(mut rt, image, store, seen) } else { [] }
+    rt.host.slots.idb_database.at[db].stores[s].next = next
+    if erased { rt.host.slots.idb_database.at[db].stores[s].rows.retain { row => keep.contains(std.enc.base64_str(row.bytes, .Standard)) } }
+    for row in rows { set_row(mut rt.host.slots.idb_database.at[db].stores[s], row.clone()) }
+}
+
+/// The database `name` as the context has it, made in this heap when it isn't there yet.
+priv fn bring_database(mut rt: js.Runtime, name: str) {
+    let origin = db_origin(rt.host)
+    load_databases(mut rt.host, origin)
+    if rt.host.platform.realm.databases.lookup(name) is .Some(root) {
+        let db = unwrap(rt, rt.rooted(root)).ix
+        follow_database(mut rt, db)
+    }
+    if rt.host.platform.realm.databases.contains(name) { return }
+    let i = find_image(rt.host.tools.databases, origin, name) ?? return
+    let image: view DatabaseImage = rt.host.tools.databases[i]
+    let db = IDBDatabase { name: base.own(name), version: image.version, made: image.made, born: image.born, seen: image.rev, closed: true }
+    for s in image.stores {
+        let schema: StoreSchema = std.json.decode(s.schema) ?? {
+            rt.host.note("IndexedDB: a stored object store is damaged and was left out")
+            continue
+        }
+        let store = IdbStore { name: s.name.clone(), next: s.next, auto: schema.auto }
+        if schema.path is .Some(path) { store.path = .Some(live_path(path)) }
+        for ix in schema.indexes { store.indexes.push(IdbIndexDef { name: ix.name.clone(), path: live_path(ix.path), unique: ix.unique, multi: ix.multi }) }
+        db.stores.push(move store)
+    }
+    for j in 0..db.stores.len() {
+        let rows = live_rows(mut rt, i, j, 0)
+        rows.sort_by { a, b => std.slice.cmp(a.bytes, b.bytes) }
+        db.stores[j].rows = move rows
+    }
     let h = add_idb_database(mut rt, move db)
     let value = wrap_idb_database(mut rt, h)
     let root = rt.root(value)
     rt.host.platform.realm.databases.insert(base.own(name), root)
 }
 
-priv fn db_origin(h: Host) -> str {
-    if !h.tools.on || h.view.opaque_origin { return "null" }
-    h.storage_origin(h.at)
+/// Hand a committed change to this process's copy and to the front. It is
+/// sent before the script goes on: what a page was told is stored is on its way.
+priv fn publish_change(mut h: Host, move change: DatabaseChange) {
+    h.tools.database_revision += 1
+    h.tools.database_sent += 1
+    let sent = h.tools.database_sent
+    if change.version == 0 { h.tools.database_marks.insert((change.origin.clone(), "-${change.name}"), sent) }
+    let note = DatabaseNote { op: "database", sent, change }
+    h.tools.tell_front(0, std.json.encode(note))
+    let _ = apply_change(mut h.tools.databases, move note.change, h.tools.database_revision, sent)
 }
 
-priv fn same_idb_path(a: TextOrTextList, b: TextOrTextList) -> bool {
-    if a is .Text(x) && b is .Text(y) { return x == y }
-    if a is .TextList(xs) && b is .TextList(ys) { return xs == ys }
-    false
-}
-
-priv fn same_store_path(a: Option<TextOrTextList>, b: Option<TextOrTextList>) -> bool {
-    if a is .Some(x) && b is .Some(y) { return same_idb_path(x, y) }
-    a is .None && b is .None
-}
-
-priv fn same_idb_schema(a: IDBDatabase, b: IDBDatabase) -> bool {
-    if a.version != b.version { return false }
-    let i: u64 = 0
-    for x in a.stores {
-        if x.deleted { continue }
-        if i >= b.stores.len() { return false }
-        let y: view IdbStore = b.stores[i]
-        i += 1
-        if x.name != y.name || !same_store_path(x.path, y.path) || x.auto != y.auto || x.indexes.len() != y.indexes.len() { return false }
-        for j in 0..x.indexes.len() {
-            let l: view IdbIndexDef = x.indexes[j]
-            let r: view IdbIndexDef = y.indexes[j]
-            if l.name != r.name || !same_idb_path(l.path, r.path) || l.unique != r.unique || l.multi != r.multi { return false }
-        }
-    }
-    i == b.stores.len()
-}
-
-/// Page and worker have separate JS heaps but share the local image list.
-/// Follow only an unbroken sequence of commits descended from this handle.
-/// Decode into temporary stores; preserve the wrapper and any active work.
-priv fn refresh_database(mut rt: js.Runtime, db: u32) {
-    let current: view IDBDatabase = rt.host.slots.idb_database.at[db]
-    if current.image_chain == 0 || current.image_revision == rt.host.tools.database_revision ||
-        !current.transactions.is_empty() || current.upgrade.is_object() { return }
-    let origin = db_origin(rt.host)
-    if origin == "null" { return }
-    for img in rt.host.tools.databases {
-        if img.chain != current.image_chain || img.revision <= current.image_revision ||
-            img.name != current.name || img.origin != origin || img.body.is_empty() { continue }
-        let revision = img.revision
-        let name = img.name.clone()
-        let body = img.body.clone()
-        let next = decode_database(mut rt, name, body) ?? return
-        if !same_idb_schema(rt.host.slots.idb_database.at[db], next) { return }
-        // pack_db skips deleted stores. Keep their slots so that existing
-        // object store wrappers still refer to the same indices.
-        let i: u64 = 0
-        for store in mut rt.host.slots.idb_database.at[db].stores {
-            if store.deleted { continue }
-            store.next = next.stores[i].next
-            store.rows = std.mem.take(mut next.stores[i].rows)
-            i += 1
-        }
-        rt.host.slots.idb_database.at[db].image_revision = revision
+/// Delete one database of `origin`, or all, whichever page or heap made them.
+priv fn erase_databases(mut h: Host, origin: str, name: Option<str>) {
+    if !h.tools.on { return }
+    if name is .Some(n) {
+        publish_change(mut h, DatabaseChange { origin: base.own(origin), name: n.clone(), version: 0 })
         return
     }
+    h.tools.tell_front(0, "{\"op\":\"database_clear\",\"origin\":${quoted(origin)}}")
+    h.tools.database_revision += 1
+    h.tools.databases.retain { v => v.origin != origin }
 }
 
-priv fn restore_databases(mut rt: js.Runtime) {
-    if rt.host.tools.databases.is_empty() { return }
+/// The rows that a transaction leaves changed, from what it noted to be able to go back.
+priv fn changed_store(mut rt: js.Runtime, db: u32, tx: u32, u: u64) -> StoreChange fails { NotFound, js.Throw } {
+    let name = rt.host.slots.idb_transaction.at[tx].undo[u].name.clone()
+    let clear = rt.host.slots.idb_transaction.at[tx].undo[u].deleted
+    let s = rt.host.slots.idb_database.at[db].stores.find_index({ s => !s.deleted && s.name == name }) ?? fail NotFound {}
+    let out = StoreChange { name, clear, next: rt.host.slots.idb_database.at[db].stores[s].next }
+    for i in 0..rt.host.slots.idb_transaction.at[tx].undo[u].rows.len() {
+        let bytes = rt.host.slots.idb_transaction.at[tx].undo[u].rows[i].bytes.clone()
+        let k = std.enc.base64_str(bytes, .Standard)
+        let (at, there) = row_place(rt.host.slots.idb_database.at[db].stores[s].rows, bytes)
+        if there {
+            let row = rt.host.slots.idb_database.at[db].stores[s].rows[at].clone()
+            out.put.push(RowChange { v: pack_row(mut rt, row.key, row.value)?, k: move k })
+        } else if !clear { out.del.push(move k) }
+    }
+    out
+}
+
+priv fn whole_store(mut rt: js.Runtime, db: u32, s: u32) -> StoreChange fails { NotFound, js.Throw } {
+    let store: view IdbStore = rt.host.slots.idb_database.at[db].stores[s]
+    let out = StoreChange { name: store.name.clone(), schema: store_schema(store), next: store.next }
+    for i in 0..store.rows.len() {
+        let row = rt.host.slots.idb_database.at[db].stores[s].rows[i].clone()
+        out.put.push(RowChange { k: std.enc.base64_str(row.bytes, .Standard), v: pack_row(mut rt, row.key, row.value)? })
+    }
+    out
+}
+
+/// Store what a finished transaction did. A failure is the transaction's: it
+/// aborts, so that a page never takes for stored what a restart would lose.
+priv fn commit_database(mut rt: js.Runtime, db: u32, tx: u32) fails { js.Throw } {
     let origin = db_origin(rt.host)
-    if origin == "null" { return }
-    for i in 0..rt.host.tools.databases.len() {
-        let img: view DatabaseImage = rt.host.tools.databases[i]
-        if img.origin != origin || img.body.is_empty() || rt.host.platform.realm.databases.contains(img.name) { continue }
-        let name = img.name.clone()
-        let body = img.body.clone()
-        let chain = img.chain
-        let revision = img.revision
-        unpack_db(mut rt, name, body, chain, revision) catch { _ => rt.host.note("IndexedDB snapshot could not be restored") }
+    if origin.is_empty() { return }
+    let live: view IDBDatabase = rt.host.slots.idb_database.at[db]
+    let name = live.name.clone()
+    let seen = live.seen
+    let change = DatabaseChange { origin: origin.clone(), name: name.clone(), version: live.version, made: live.made, whole: rt.host.slots.idb_transaction.at[tx].mode == "versionchange" }
+    let work: Option<()> = try {
+        if change.whole {
+            for s in 0..rt.host.slots.idb_database.at[db].stores.len() {
+                if !rt.host.slots.idb_database.at[db].stores[s].deleted { change.stores.push(whole_store(mut rt, db, s.to_u32())?) }
+            }
+        } else {
+            for u in 0..rt.host.slots.idb_transaction.at[tx].undo.len() {
+                let store = changed_store(mut rt, db, tx, u)?
+                if store.clear || !store.put.is_empty() || !store.del.is_empty() { change.stores.push(move store) }
+            }
+        }
     }
-}
-
-priv fn publish_database(mut rt: js.Runtime, db: u32, deleted: bool) {
-    rt.host.tools.database_revision += 1
-    let origin = db_origin(rt.host)
-    if origin == "null" { return }
-    let name = rt.host.slots.idb_database.at[db].name.clone()
-    let body = if deleted { "" } else { pack_db(mut rt, db) ?? "" }
-    if !deleted && body.is_empty() { rt.host.note("IndexedDB snapshot too large or unsupported") }
-    let revision = rt.host.tools.database_revision
-    let prior = rt.host.slots.idb_database.at[db].image_revision
-    let chain = revision
-    for img in rt.host.tools.databases {
-        if img.origin == origin && img.name == name && img.revision == prior && img.chain != 0 &&
-            img.chain == rt.host.slots.idb_database.at[db].image_chain { chain = img.chain }
+    if work.is_none() { fail win_error(mut rt, "DataCloneError", "A record of this transaction can't be stored") }
+    if !change.whole && change.stores.is_empty() { return }
+    let at = find_image(rt.host.tools.databases, origin, name)
+    let base = change.made
+    let have = if at is .Some(i) { rt.host.tools.databases[i].made } else { 0 }
+    if at is .Some(i) && have != base && (base == 0 || rt.host.tools.databases[i].born == rt.host.slots.idb_database.at[db].born) && same_idb_schema(rt.host.slots.idb_database.at[db], rt.host.tools.databases[i]) {
+        // Another page or worker made the same one meanwhile: add to that.
+        change.whole = false
+        change.made = have
+    } else if change.whole && (have == base || base == 0) {
+        change.made = std.perf.now_ns()
+        change.base = base
+    } else if have != base || at.is_none() {
+        fail win_error(mut rt, "InvalidStateError", "Another page has deleted or upgraded this database")
     }
-    // Never refresh over local rows which could not be published. A stale
-    // writer, recreate or external replacement starts a separate chain.
-    if body.is_empty() { chain = 0 }
-    rt.host.slots.idb_database.at[db].image_chain = 0
-    if replace_image(mut rt.host.tools.databases, DatabaseImage { origin, name, body, dirty: true, chain, revision }) {
-        rt.host.slots.idb_database.at[db].image_chain = chain
-        rt.host.slots.idb_database.at[db].image_revision = revision
-    } else {
-        rt.host.note("IndexedDB context snapshot limit reached")
+    let made = change.made
+    let (more, less) = change_cost(rt.host.tools.databases, change)
+    let room = rt.host.tools.database_marks.lookup((origin.clone(), "")) ?? ORIGIN_MAX
+    if more > less && images_size(rt.host.tools.databases, origin) + more - less > room ||
+        at.is_none() && (count_images(rt.host.tools.databases, origin) >= DATABASES_MAX || name.len() > 65_536) {
+        fail win_error(mut rt, "QuotaExceededError", "The databases of this origin are full")
     }
+    // Rows of others that came during the transaction are still to be read: `follow_database`.
+    let current = change.whole || at is .Some(i) && rt.host.tools.databases[i].rev == seen
+    rt.host.slots.idb_database.at[db].made = made
+    publish_change(mut rt.host, move change)
+    if current { rt.host.slots.idb_database.at[db].seen = rt.host.tools.database_revision }
+    if find_image(rt.host.tools.databases, origin, name) is .Some(i) { rt.host.slots.idb_database.at[db].born = rt.host.tools.databases[i].born }
 }
-
-namespace js
-
-pub fn restore_idb_view(mut rt: Runtime, buf: Value, off: u64, size: u64, kind: u32, data: bool, tracking: bool) -> Value fails { Throw } {
-    if rt.class_of(buf) != CLASS_ARRAY_BUFFER || kind >= WIDTHS.len() { fail rt.type_error("Invalid stored view") }
-    if !data && (off % WIDTHS[kind] != 0 || size % WIDTHS[kind] != 0) { fail rt.type_error("Invalid stored view size") }
-    let proto = rt.proto(if data { P_DATA_VIEW } else { P_INT8_ARRAY + kind })
-    // A length-tracking view follows future resizes, even when a fixed
-    // view of the same buffer had exactly the same length at commit.
-    let bytes = if tracking { UNDEFINED } else { Value.uint(size) }
-    new_view(mut rt, proto, buf, off, bytes, kind, data)?
-}
-
-namespace web
 
 pub fn Host.database_commit_pending(h: Host) -> bool {
     h.scheduler.alarms.any({ a => a.kind is .DatabaseCommit })

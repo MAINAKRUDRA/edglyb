@@ -1,4 +1,4 @@
-/// Cookies and `localStorage`, which the pages of a browser context share through the front process.
+/// Cookies, IndexedDB and `localStorage`, which the pages of a browser context share through the front process.
 namespace app
 
 priv fn load_storage(mut p: web.Page, origin: str, items: std.json.Value) {
@@ -99,42 +99,135 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
     }
 }
 
-priv fn database_frame(item: web.DatabaseImage) -> str {
-    "{\"op\":\"database\",\"origin\":${q(item.origin)},\"name\":${q(item.name)},\"body\":${q(item.body)}}"
+priv fn idb_origin(origin: str) -> bool {
+    !(origin is "" | "null" | "://") && origin_of(origin) == origin
 }
 
-priv fn database_image(v: std.json.Value) -> web.DatabaseImage {
-    web.DatabaseImage { origin: j_str(v, "origin"), name: j_str(v, "name"), body: j_str(v, "body") }
+priv fn idb_room(images: Vec<web.DatabaseImage>, origin: str) -> u64 {
+    let free = web.CONTEXT_MAX - std.num.min(web.images_size(images, ""), web.CONTEXT_MAX)
+    std.num.min(web.ORIGIN_MAX, free + web.images_size(images, origin))
 }
 
-priv fn publish_databases(mut c: Cdp, mut p: web.Page) {
-    publish_dirty(mut c, mut p.host.tools.databases)
+priv fn forget_databases(mut f: Front, t: u64) {
+    f.targets[t].idb_sent = 0
+    if f.targets[t].idb_origins.is_empty() { return }
+    f.targets[t].idb_origins = Set.new()
+    let ctx = find_context(f, f.targets[t].ctx) ?? return
+    idb_evict(mut f.contexts[ctx], f.targets)
 }
 
-priv fn publish_dirty(mut c: Cdp, mut images: Vec<web.DatabaseImage>) {
-    for item in mut images {
-        if !item.dirty { continue }
-        c.tell_front(database_frame(item))
-        item.dirty = false
+/// A profile can read an idle origin again. Keep any session-only data
+/// and anything still awaiting a successful write.
+priv fn idb_evict(mut ctx: Context, targets: Vec<Target>) {
+    if ctx.idb_dir == "" { return }
+    let loaded = std.mem.take(mut ctx.idb_loaded)
+    loaded.retain { origin =>
+        ctx.idb_pending.any({ p => p.origin == origin }) || ctx.idb_blocked.any({ p => p.0 == origin })
+            || targets.any({ t => t.fd >= 0 && t.ctx == ctx.id && t.idb_origins.contains(origin) })
     }
-    images.retain { v => !v.body.is_empty() }
+    ctx.databases.retain { d => loaded.contains(d.origin) }
+    ctx.idb_loaded = move loaded
 }
 
-/// Sent before the first navigation. Keep the per-origin contents opaque
-/// to the front process, which only shares them with the same context.
-priv fn send_databases(mut f: Front, ctx: u64, t: u64) needs { std.sys.Poll, Sys } {
-    for i in 0..f.contexts[ctx].databases.len() {
-        let msg = database_frame(f.contexts[ctx].databases[i])
-        control(mut f, t, msg)
+/// A first subscriber gets a snapshot and then every change in socket order.
+priv fn open_databases(mut f: Front, ctx: u64, t: u64, origin: str) needs { std.sys.Host, std.os.Libc, Sys } {
+    let room: u64 = 0
+    let list = ""
+    if idb_origin(origin) {
+        idb_load(mut f.contexts[ctx], origin)
+        let _ = f.targets[t].idb_origins.insert(base.own(origin))
+        room = idb_room(f.contexts[ctx].databases, origin)
+        for image in f.contexts[ctx].databases {
+            if image.origin != origin { continue }
+            if !list.is_empty() { list.push(",") }
+            list.push(std.json.encode(web.DatabaseNote { op: "database", sent: f.targets[t].idb_sent, change: web.image_change(image) }))
+        }
     }
+    to_page(mut f, t, FRAME_CTL, 0, "{\"op\":\"databases\",\"origin\":${q(origin)},\"room\":$room,\"list\":[$list]}")
 }
 
-priv fn share_database(mut f: Front, ctx: u64, from: u64, v: std.json.Value) needs { std.sys.Poll, Sys } {
-    if !web.replace_image(mut f.contexts[ctx].databases, database_image(v)) { return }
-    let msg = v.encode()
+priv fn idb_prefix(sent: u64) -> str { "{\"op\":\"database\",\"sent\":$sent,\"change\":" }
+
+/// Only the prefix depends on the receiver. Copy the rows straight from
+/// the incoming socket buffer into each subscriber's outgoing buffer.
+priv fn forward_database(mut f: Front, ctx: u64, from: u64, origin: str, tail: [u8]) needs { std.sys.Poll, Sys } {
     for i in 0..f.targets.len() {
-        if i != from && f.targets[i].live && f.targets[i].ctx == f.contexts[ctx].id { control(mut f, i, msg) }
+        let target: view Target = f.targets[i]
+        if i == from || target.fd < 0 || target.host.is_some() || target.ctx != f.contexts[ctx].id || !target.idb_origins.contains(origin) { continue }
+        let prefix = idb_prefix(target.idb_sent)
+        f.targets[i].tx.push_u32_le((5 + prefix.len() + tail.len()).to_u32())
+        f.targets[i].tx.push_byte(FRAME_CTL)
+        f.targets[i].tx.push_u32_le(0)
+        f.targets[i].tx.push_str(prefix)
+        f.targets[i].tx.push_bytes(tail)
+        owe_page(mut f, i)
     }
+}
+
+/// Pages check their room before committing. Leave space for commits that
+/// crossed with the news of how much is left.
+priv fn idb_fits(images: Vec<web.DatabaseImage>, change: web.DatabaseChange) -> bool {
+    if change.version == 0 { return true }
+    if web.find_image(images, change.origin, change.name).is_none() && web.count_images(images, change.origin) >= 2 * web.DATABASES_MAX { return false }
+    let (more, less) = web.change_cost(images, change)
+    // A profile can hold more than a context may add to. Taking away is always fine.
+    if more <= less { return true }
+    web.images_size(images, change.origin) + more <= 2 * web.ORIGIN_MAX + less &&
+        web.images_size(images, "") + more <= web.CONTEXT_MAX + web.ORIGIN_MAX + less
+}
+
+priv fn receive_database(mut f: Front, ctx: u64, t: u64, move note: web.DatabaseNote, body: [u8])
+    needs { std.sys.Host, std.os.Libc, Sys } {
+    let origin = note.change.origin.clone()
+    let name = note.change.name.clone()
+    let prefix = idb_prefix(note.sent)
+    if !idb_origin(origin) || name.len() > 65_536 || !std.bytes.starts_with(body, prefix) { return }
+    f.targets[t].idb_sent = note.sent
+    idb_load(mut f.contexts[ctx], origin)
+    let at = web.find_image(f.contexts[ctx].databases, origin, name)
+    let news = note.sent % 256 == 0 || body.len() > 1_048_576
+    if web.stale_change(f.contexts[ctx].databases, note.change) {
+        // Its page hears, or has heard, what took its place.
+    } else if !idb_fits(f.contexts[ctx].databases, note.change) {
+        std.sys.Stdio.eprintln("blood-browser: IndexedDB quota exceeded, refusing change")
+        refuse_database(mut f, ctx, origin, name)
+        news = true
+    } else if web.apply_change(mut f.contexts[ctx].databases, move note.change, 0) {
+        idb_save(mut f.contexts[ctx], origin, name, body, at.is_none())
+        forward_database(mut f, ctx, t, origin, body[prefix.len()..])
+    }
+    if news {
+        let room = idb_room(f.contexts[ctx].databases, origin)
+        to_page(mut f, t, FRAME_CTL, 0, "{\"op\":\"database_seen\",\"sent\":${note.sent},\"origin\":${q(origin)},\"room\":$room}")
+    }
+}
+
+/// The writer has the refused change already. Give the database a new
+/// identity, so that nothing else based on that change counts, and send
+/// every page what there is.
+priv fn refuse_database(mut f: Front, ctx: u64, origin: str, name: str) needs { std.sys.Host, std.os.Libc, Sys } {
+    let change = web.DatabaseChange { origin: base.own(origin), name: base.own(name), version: 0 }
+    if web.find_image(f.contexts[ctx].databases, origin, name) is .Some(i) {
+        f.contexts[ctx].databases[i].made = std.perf.now_ns()
+        change = web.image_change(f.contexts[ctx].databases[i])
+    }
+    let all = "${idb_prefix(0)}${std.json.encode(change)}}"
+    if change.whole { idb_save(mut f.contexts[ctx], origin, name, all, false) }
+    forward_database(mut f, ctx, std.u64.MAX, origin, std.bytes.of_str(all)[idb_prefix(0).len()..])
+}
+
+priv fn clear_databases(mut f: Front, ctx: u64, origin: str) needs { std.sys.Host, std.os.Libc, Sys } {
+    if !idb_origin(origin) { return }
+    let names: Vec<str> = []
+    for v in f.contexts[ctx].databases { if v.origin == origin { names.push(v.name.clone()) } }
+    f.contexts[ctx].databases.retain { v => v.origin != origin }
+    // The page that asked too: it may have heard of one since.
+    for name in names {
+        let change = web.DatabaseChange { origin: base.own(origin), name: name.clone(), version: 0 }
+        forward_database(mut f, ctx, std.u64.MAX, origin, "${std.json.encode(change)}}")
+    }
+    idb_wipe(mut f.contexts[ctx], origin)
+    idb_evict(mut f.contexts[ctx], f.targets)
 }
 
 /// Publish before replying to evaluate: a restore target may be closed

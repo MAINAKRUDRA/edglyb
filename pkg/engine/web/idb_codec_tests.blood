@@ -1,0 +1,460 @@
+namespace web
+
+/// `value` of heap `a` as a row, read in heap `b` as the global `v`. `checks`
+/// is a script there that gives a list of booleans: all of them hold.
+priv fn codec_trip(mut a: js.Runtime, mut b: js.Runtime, value: js.Value, checks: str) -> bool fails { NotFound, js.Throw } {
+    let text = pack_row(mut a, js.Value.int(1), value)?
+    let (k, v) = live_row(mut b, text)?
+    b.define_global("v", v)
+    let wrong = win_eval(mut b, "(${checks}).indexOf(false)")?
+    if wrong != js.Value.int(-1) || k != js.Value.int(1) {
+        let _ = dbg(b.to_text(wrong) ?? "")
+        let _ = dbg(text)
+        return false
+    }
+    true
+}
+
+/// The same for what `expr` makes in `a`, copied as a transaction copies it.
+priv fn codec_eval(mut a: js.Runtime, mut b: js.Runtime, expr: str, checks: str) -> bool fails { NotFound, js.Throw } {
+    let value = win_eval(mut a, "structuredClone(${expr})")?
+    codec_trip(mut a, mut b, value, checks)?
+}
+
+priv fn codec_refused(mut rt: js.Runtime, text: str) -> bool {
+    let refused = try { let _ = live_row(mut rt, text)?; false } catch { NotFound {} => true, js.Throw { .. } => false }
+    if !refused { let _ = dbg(text.clone()) }
+    refused
+}
+
+priv fn pack_refused(mut rt: js.Runtime, value: js.Value) -> bool {
+    try { let _ = pack_row(mut rt, js.Value.int(1), value)?; false } catch { NotFound {} => true, js.Throw { .. } => true }
+}
+
+test "idb codec writes plain rows as plain JSON" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    let value = win_eval(mut a, "structuredClone({id:7,tags:['a',,'é'],at:new Date(5)})")?
+    assert pack_row(mut a, js.Value.int(1), value)? == r#"[{"n":1.0},{"k":["id","tags","at"],"v":[2,3,4]},{"n":7.0},{"length":3,"i":[5],"k":["2"],"v":[6]},{"t":"Date","n":5.0},{"s":"a"},{"s":"é"}]"#
+}
+
+test "idb codec keeps primitives, objects and sparse arrays between two heaps" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    assert codec_eval(mut a, mut b, r#"(()=>{
+        let arr=[1,,3]; arr.extra='x'; arr[9]='far';
+        let big=[]; big.length=4000000000;
+        let o={u:undefined,n:null,t:true,f:false,nums:[0,-0,1.5,NaN,Infinity,-Infinity,5e-324,1e21,4294967296,-7,0.1+0.2,1.7976931348623157e308],
+            texts:['','abc','é☃😀','a\u0000b'],ints:[0n,-1n,123456789012345678901234567890n,-(2n**200n)],arr,big,
+            names:{'':1,'5':2,'a b':3,'é':4,length:5,constructor:6}};
+        Object.defineProperty(o,'__proto__',{value:7,enumerable:true,writable:true,configurable:true});
+        return o})()"#, r#"[v.u===undefined && 'u' in v, v.n===null, v.t===true, v.f===false,
+        [0,-0,1.5,NaN,Infinity,-Infinity,5e-324,1e21,4294967296,-7,0.1+0.2,1.7976931348623157e308].every((x,i)=>Object.is(x,v.nums[i])) && v.nums.length===12,
+        v.texts.join('|')==='|abc|é☃😀|a\u0000b', v.ints[0]===0n && v.ints[1]===-1n && v.ints[2]===123456789012345678901234567890n && v.ints[3]===-(2n**200n),
+        Array.isArray(v.arr) && v.arr.length===10 && !(1 in v.arr) && v.arr[2]===3 && v.arr.extra==='x' && v.arr[9]==='far' && Object.keys(v.arr).join()==='0,2,9,extra',
+        v.big.length===4000000000 && Object.keys(v.big).length===0,
+        Object.keys(v.names).join()==='5,,a b,é,length,constructor' && v.names['']===1 && v.names.constructor===6,
+        Object.hasOwn(v,'__proto__') && Object.getPrototypeOf(v)===Object.prototype && Object.keys(v).length===11]"#)?
+}
+
+test "idb codec keeps dates, patterns, errors with causes and boxed primitives" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    assert codec_eval(mut a, mut b, r#"({d:new Date(86400000),bad:new Date(NaN),re:/a+b/gi,
+        e:new RangeError('r',{cause:new TypeError('t')}),plain:new Error('m'),none:(()=>{let e=new SyntaxError('x');delete e.message;return e})(),
+        kinds:[new EvalError('1'),new URIError('2'),new ReferenceError('3')],
+        boxed:[new Number(-0),new String('x'),new Boolean(false),Object(7n)],dom:new DOMException('gone','NotFoundError')})"#,
+        r#"[v.d instanceof Date && v.d.getTime()===86400000, isNaN(v.bad.getTime()) && v.bad instanceof Date,
+        v.re instanceof RegExp && v.re.source==='a+b' && v.re.flags==='gi' && v.re.lastIndex===0 && v.re.test('xAAB'),
+        v.e instanceof RangeError && v.e.message==='r' && v.e.cause instanceof TypeError && v.e.cause.message==='t' && !Object.keys(v.e).length,
+        Object.getPrototypeOf(v.plain)===Error.prototype && v.plain.message==='m' && !('cause' in v.plain),
+        v.none instanceof SyntaxError && !Object.hasOwn(v.none,'message'),
+        v.kinds[0] instanceof EvalError && v.kinds[1] instanceof URIError && v.kinds[2] instanceof ReferenceError && v.kinds[2].message==='3',
+        typeof v.boxed[0]==='object' && Object.is(v.boxed[0].valueOf(),-0), v.boxed[1] instanceof String && v.boxed[1].valueOf()==='x',
+        v.boxed[2] instanceof Boolean && v.boxed[2].valueOf()===false, typeof v.boxed[3]==='object' && v.boxed[3].valueOf()===7n,
+        v.dom instanceof DOMException && v.dom.name==='NotFoundError' && v.dom.message==='gone' && v.dom.code===8]"#)?
+}
+
+test "idb codec keeps maps, sets, cycles and aliases, also between key and value" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    assert codec_eval(mut a, mut b, r#"(()=>{
+        let shared={x:1}, m=new Map([[1,'a'],['k',shared],[shared,NaN],[-0,'zero']]), s=new Set([1,'a',shared,m]);
+        let o={m,s,one:shared,two:shared,list:[shared,shared]}; o.self=o; m.set('me',m); s.add(s); o.list.push(o.list);
+        return o})()"#, r#"[v.self===v, v.one===v.two && v.list[0]===v.one && v.list[1]===v.one && v.list[2]===v.list,
+        v.m instanceof Map && v.m.size===5 && [...v.m.keys()].slice(0,2).join()==='1,k', v.m.get(1)==='a' && v.m.get('k')===v.one,
+        isNaN(v.m.get(v.one)) && v.m.get(0)==='zero' && v.m.get('me')===v.m,
+        v.s instanceof Set && v.s.size===5 && v.s.has(1) && v.s.has('a') && v.s.has(v.one) && v.s.has(v.m) && v.s.has(v.s) && [...v.s][0]===1]"#)?
+    // A key takes part in the same graph: an array key, and a value that is the key itself.
+    let _ = win_eval(mut a, "var key=[1,'a',new Date(5),new Uint8Array([1,2]).buffer], both={n:1}; both.self=both; var row={key}")?
+    let key = win_eval(mut a, "key")?
+    let row = win_eval(mut a, "row")?
+    let text = pack_row(mut a, key, row)?
+    let (k, v) = live_row(mut b, text)?
+    b.define_global("k", k)
+    b.define_global("v", v)
+    assert win_eval(mut b, "v.key===k && k[0]===1 && k[1]==='a' && k[2].getTime()===5 && new Uint8Array(k[3])[1]===2 && k.length===4")? == js.TRUE
+    let both = win_eval(mut a, "both")?
+    let text = pack_row(mut a, both, both)?
+    let (k, v) = live_row(mut b, text)?
+    b.define_global("k", k)
+    b.define_global("v", v)
+    assert win_eval(mut b, "k===v && v.self===v && v.n===1")? == js.TRUE
+}
+
+test "idb codec keeps buffers and every view of them, resizable and length-tracking too" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    assert codec_eval(mut a, mut b, r#"(()=>{
+        let b=new ArrayBuffer(16); new Uint8Array(b).set([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]);
+        let r=new ArrayBuffer(8,{maxByteLength:64}); new Uint8Array(r)[7]=9;
+        return {b,all:[Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,Int32Array,Uint32Array,BigInt64Array,BigUint64Array,Float16Array,Float32Array,Float64Array].map(T=>new T(b,8,8/T.BYTES_PER_ELEMENT)),
+            dv:new DataView(b,3,5),r,track:new Uint16Array(r,2),trackdv:new DataView(r,4),empty:new ArrayBuffer(0),whole:new Uint8Array([7,8,9])}})()"#,
+        r#"[v.b instanceof ArrayBuffer && v.b.byteLength===16 && !v.b.resizable && new Uint8Array(v.b).join()==='1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16',
+        v.all.map(x=>x.constructor.name).join()==='Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,Int32Array,Uint32Array,BigInt64Array,BigUint64Array,Float16Array,Float32Array,Float64Array',
+        v.all.every(x=>x.buffer===v.b && x.byteOffset===8 && x.byteLength===8), v.all[5][0]===0x0c0b0a09 && v.all[7][0]===0x100f0e0d0c0b0a09n && v.all[1].length===8,
+        v.dv instanceof DataView && v.dv.buffer===v.b && v.dv.byteOffset===3 && v.dv.byteLength===5 && v.dv.getUint8(0)===4,
+        v.r.resizable && v.r.maxByteLength===64 && v.r.byteLength===8 && new Uint8Array(v.r)[7]===9,
+        v.track.buffer===v.r && v.track.length===3 && v.trackdv.byteLength===4, (v.r.resize(16), v.track.length===7 && v.trackdv.byteLength===12),
+        v.empty.byteLength===0 && !v.empty.resizable, v.whole.join()==='7,8,9' && v.whole.buffer.byteLength===3]"#)?
+}
+
+test "idb codec keeps blobs, files, geometry and image data" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    assert codec_eval(mut a, mut b, r#"(()=>{
+        let quad=new DOMQuad({x:1},{x:2},{x:3},{x:4});
+        return {blob:new Blob(['abc'],{type:'text/plain'}),file:new File(['de'],'n.txt',{type:'a/b',lastModified:7}),
+            rect:new DOMRect(1,2,3,4),rro:new DOMRectReadOnly(5,6,7,8),pt:new DOMPoint(1,2,3,NaN),pro:new DOMPointReadOnly(-0,Infinity),
+            m:new DOMMatrix([1,2,3,4,5,6]),m3:new DOMMatrixReadOnly([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]),quad,p1:quad.p1,
+            img:new ImageData(new Uint8ClampedArray([1,2,3,4,5,6,7,8]),1,2)}})()"#,
+        r#"[v.blob instanceof Blob && !(v.blob instanceof File) && v.blob.size===3 && v.blob.type==='text/plain',
+        v.file instanceof File && v.file.name==='n.txt' && v.file.lastModified===7 && v.file.type==='a/b' && v.file.size===2,
+        v.rect instanceof DOMRect && v.rect.x===1 && v.rect.height===4, v.rro.constructor===DOMRectReadOnly && v.rro.width===7 && v.rro.y===6,
+        v.pt instanceof DOMPoint && v.pt.z===3 && isNaN(v.pt.w), v.pro.constructor===DOMPointReadOnly && Object.is(v.pro.x,-0) && v.pro.y===Infinity && v.pro.w===1,
+        v.m instanceof DOMMatrix && v.m.is2D && v.m.e===5 && v.m.f===6, v.m3.constructor===DOMMatrixReadOnly && !v.m3.is2D && v.m3.m44===16 && v.m3.m13===3,
+        v.quad instanceof DOMQuad && v.quad.p3.x===3 && v.quad.p1 instanceof DOMPoint && v.quad.p1===v.p1,
+        v.img instanceof ImageData && v.img.width===1 && v.img.height===2 && v.img.data instanceof Uint8ClampedArray && v.img.data.join()==='1,2,3,4,5,6,7,8' && v.img.colorSpace==='srgb']"#)?
+    let blob = win_eval(mut b, "v.blob")?
+    assert std.bytes.eq(b.host.slots.blob.at[unwrap(b, blob).ix].data, b"abc")
+    // No script makes these two.
+    let file = win_eval(mut a, "var file=new File(['x'],'a.txt'); file")?
+    let h = add_file_list(mut a, FileList { files: [file] })
+    let list = wrap_file_list(mut a, h)
+    assert codec_trip(mut a, mut b, list, "[v instanceof FileList, v.length===1, v[0] instanceof File && v[0].name==='a.txt' && v.item(0)===v[0]]")?
+    let h = add_image_bitmap(mut a, ImageBitmap { bm: raster.Bitmap { w: 1, h: 2, px: [1, 2, 3, 4, 5, 6, 7, 8] }, space: .DisplayP3 })
+    let bitmap = wrap_image_bitmap(mut a, h)
+    assert codec_trip(mut a, mut b, bitmap, "[v instanceof ImageBitmap, v.width===1 && v.height===2]")?
+    let made = win_eval(mut b, "v")?
+    let kept: view ImageBitmap = b.host.slots.image_bitmap.at[unwrap(b, made).ix]
+    assert std.bytes.eq(kept.bm.px, b"\x01\x02\x03\x04\x05\x06\x07\x08") && kept.space is .DisplayP3 && !kept.tainted
+}
+
+test "idb codec keeps lone surrogates in strings, names and messages" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    assert codec_eval(mut a, mut b, r#"({a:'\ud800',b:'x\udc00y',['k\ud83d']:1,ok:'\ud83d\ude00',tag:'\u0000u16:AAAA',mark:'\ufffd',re:/\udc00/,m:new Map([['\ud800',1]])})"#,
+        r#"[v.a==='\ud800' && v.a.length===1, v.b==='x\udc00y', Object.keys(v)[2]==='k\ud83d' && v['k\ud83d']===1, v.ok==='\ud83d\ude00', v.tag==='\u0000u16:AAAA',
+        v.mark==='\ufffd', v.re.source==='\\udc00', v.m.get('\ud800')===1]"#)?
+    // Structured clone reads a message as UTF-8, so this one comes straight from the page.
+    let e = win_eval(mut a, r#"var err=new Error('\udfff'); err"#)?
+    assert codec_trip(mut a, mut b, e, r#"[v.message==='\udfff']"#)?
+    let plain = win_eval(mut a, "'héllo 😀'")?
+    assert pack_row(mut a, js.Value.int(1), plain)? == r#"[{"n":1.0},{"s":"héllo 😀"}]"#
+}
+
+test "idb codec never asks the page what an error is called" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    let e = win_eval(mut a, "var ran=0, err=new TypeError('x'); Object.defineProperty(TypeError.prototype,'name',{get(){ran++;return 'Error'}}); err")?
+    assert codec_trip(mut a, mut b, e, "[v instanceof TypeError, v.message==='x']")?
+    assert win_eval(mut a, "ran===0")? == js.TRUE
+}
+
+test "idb codec keeps a row as deep as a copy may be and no deeper" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    let _ = win_eval(mut a, "function chain(n){let top={}, x=top; for(let i=0;i<n;i++){x.a={};x=x.a} return top}")?
+    let fits = win_eval(mut a, "chain(1000)")?
+    let text = pack_row(mut a, js.Value.int(1), fits)?
+    let (_, v) = live_row(mut b, text)?
+    b.define_global("v", v)
+    assert win_eval(mut b, "var n=0; for(let x=v;x.a;x=x.a)n++; n===1000")? == js.TRUE
+    let deep = win_eval(mut a, "chain(1001)")?
+    assert pack_refused(mut a, deep)
+    // The same row, as a text that some other writer made.
+    let long = std.bytes.Bytes.new()
+    long.push_str(r#"[{"n":1}"#)
+    for i in 0u64..1002 { long.push_str(",{\"k\":[\"a\"],\"v\":[${i + 2}]}") }
+    long.push_str(r#",{"n":2}]"#)
+    assert codec_refused(mut b, long.to_str()?)
+}
+
+test "idb codec refuses what can't be kept" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    for expr in ["Symbol('s')", "(()=>1)", "new WeakMap()", "({get x(){return 1}})", "new SharedArrayBuffer(8)", "document", "[1,{f(){}}]",
+        "(()=>{let b=new ArrayBuffer(8);b.transfer();return b})()", "new Proxy({},{})", "Promise.resolve(1)"] {
+        let value = win_eval(mut a, expr)?
+        if !pack_refused(mut a, value) {
+            let _ = dbg(expr.clone())
+            assert false
+        }
+    }
+}
+
+test "idb codec reads no malformed text as a row" {
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    // What a row is: these are read.
+    for text in [r#"[{"n":1},{"n":2}]"#, r#"[{"n":1},{"k":["a"],"v":[1]}]"#, r#"[{"n":1},{"length":4294967295}]"#, r#"[{"n":1},{"k":["a","b"],"v":[2,2],"more":[{}]},{"s":"x"}]"#,
+        r#"[{"n":1},{"t":"Uint16Array","i":[2],"off":2,"size":4},{"t":"ArrayBuffer","b":"AAAAAAAAAAA="}]"#] {
+        let (k, _) = live_row(mut b, text)?
+        assert k == js.Value.int(1)
+    }
+    for text in ["", "[", "[]", "{}", "null", "[1,2]", r#"[{"n":1}]"#, r#"[{"n":1},{"n":2}"#, r#"[{"n":1},{"n":2}] "#, r#"[{"n":1},{"n":2}]x"#, r#"[{"n":1},{"n":2},]"#,
+        r#"[{"n":1} {"n":2}]"#, r#"[{"n":1},{"n":2},{"n":3}]"#, r#"[{"n":1},{"n":"2"}]"#, r#"[{"n":1},{"n":1e999}]"#, r#"[{"n":1},{"s":7}]"#, r#"[{"n":1},{"t":"nope"}]"#,
+        r#"[{"n":1},{"t":"nope","i":[0]}]"#, r#"[{"t":"same"},{"n":1}]"#, r#"[{"n":1},{"t":"same","i":[0]}]"#,
+        // Cells that aren't there, aren't named, or aren't named in order.
+        r#"[{"n":1},{"k":["a"],"v":[5]}]"#, r#"[{"n":1},{"k":["a"],"v":[2]}]"#, r#"[{"n":1},{"k":["a","b"],"v":[3,2]},{"n":1},{"n":2}]"#, r#"[{"n":1},{"k":["a"],"v":[-1]}]"#,
+        r#"[{"n":1},{"k":["a"],"v":[]}]"#, r#"[{"n":1},{"k":[],"v":[0]}]"#, r#"[{"n":1},{"i":[0]}]"#, r#"[{"n":1},{"s":"x","k":["a"],"v":[0]}]"#, r#"[{"n":1},{"t":"Date","n":1,"i":[0]}]"#,
+        r#"[{"n":1},{"length":1,"i":[0,0]}]"#, r#"[{"n":1},{"length":2,"k":["length"],"v":[0]}]"#,
+        r#"[{"n":1},{"t":"bigint","big":[1,0]}]"#, r#"[{"n":1},{"t":"bigint","big":[-1]}]"#, r#"[{"n":1},{"t":"Date","n":1e300}]"#, r#"[{"n":1},{"t":"Date","n":0.5}]"#,
+        r#"[{"n":1},{"t":"RegExp","s":"("}]"#, r#"[{"n":1},{"t":"RegExp","s":"a","flags":"zz"}]"#, r#"[{"n":1},{"t":"RegExp"}]"#,
+        r#"[{"n":1},{"t":"boxed","i":[1]}]"#, r#"[{"n":1},{"t":"boxed","i":[2]},{"t":"null"}]"#, r#"[{"n":1},{"t":"boxed","i":[0,0]}]"#, r#"[{"n":1},{"t":"TypeError","i":[0,0]}]"#,
+        r#"[{"n":1},{"t":"Map","i":[0,0],"v":[0,0]}]"#, r#"[{"n":1},{"t":"Map","i":[0],"v":[]}]"#, r#"[{"n":1},{"t":"Set","i":[0],"v":[0]}]"#, r#"[{"n":1},{"t":"Set","i":[0,0]}]"#,
+        r#"[{"n":1},{"t":"Set","i":[2,3]},{"n":0},{"n":-0.0}]"#, r#"[{"n":1},{"t":"Set","i":[0],"k":["a"]}]"#,
+        r#"[{"n":1},{"t":"ArrayBuffer","b":"!!"}]"#, r#"[{"n":1},{"t":"ArrayBuffer","b":"AAAA","max":2}]"#, r#"[{"n":1},{"t":"ArrayBuffer","b":"AAAA","max":4294967296}]"#,
+        r#"[{"n":1},{"t":"Uint32Array","i":[2],"off":1,"size":4},{"t":"ArrayBuffer","b":"AAAAAAAAAAA="}]"#, r#"[{"n":1},{"t":"Uint32Array","i":[2],"size":6},{"t":"ArrayBuffer","b":"AAAAAAAAAAA="}]"#,
+        r#"[{"n":1},{"t":"Uint8Array","i":[2],"size":400},{"t":"ArrayBuffer","b":"AAAAAAAAAAA="}]"#, r#"[{"n":1},{"t":"DataView","i":[2],"off":9,"size":0},{"t":"ArrayBuffer","b":"AAAAAAAAAAA="}]"#,
+        r#"[{"n":1},{"t":"Uint8Array","i":[2],"off":18446744073709551615,"size":18446744073709551615},{"t":"ArrayBuffer","b":"AAAAAAAAAAA="}]"#,
+        r#"[{"n":1},{"t":"Uint8Array","i":[2]},{"t":"ArrayBuffer","b":"AAAAAAAAAAA="}]"#, r#"[{"n":1},{"t":"Uint8Array","i":[0],"size":0}]"#, r#"[{"n":1},{"t":"Uint8Array","i":[1],"size":0}]"#,
+        r#"[{"n":1},{"t":"Uint7Array","i":[2],"size":0},{"t":"ArrayBuffer","b":""}]"#, r#"[{"n":1},{"t":"Uint8Array","i":[2,2],"size":0},{"t":"ArrayBuffer","b":""}]"#,
+        r#"[{"n":1},{"t":"Blob","b":"*"}]"#, r#"[{"n":1},{"t":"FileList","i":[2]},{"t":"Blob","b":""}]"#, r#"[{"n":1},{"t":"FileList","i":[0]}]"#,
+        r#"[{"n":1},{"t":"DOMPoint","i":[0,0,0]}]"#, r#"[{"n":1},{"t":"DOMPoint","i":[0,0,0,2]},{"s":"1"}]"#, r#"[{"n":1},{"t":"DOMRect","i":[0,0,0,0,0]}]"#, r#"[{"n":1},{"t":"DOMMatrix","i":[0,0,0,0,0,0]}]"#,
+        r#"[{"n":1},{"t":"DOMQuad","i":[0,0,0,0]}]"#, r#"[{"n":1},{"t":"DOMQuad","i":[2,2,2]},{"t":"DOMPoint","i":[0,0,0,0]}]"#, r#"[{"n":1},{"t":"DOMQuad","i":[2,2,2,2]},{"t":"DOMRect","i":[0,0,0,0]}]"#,
+        r#"[{"n":1},{"t":"ImageData","w":1,"h":1,"format":"rgba-unorm8","space":"srgb"}]"#, r#"[{"n":1},{"t":"ImageData","w":1,"h":1,"format":"rgba-unorm8","space":"srgb","i":[0]}]"#,
+        r#"[{"n":1},{"t":"ImageData","w":2,"h":1,"format":"rgba-unorm8","space":"srgb","i":[2]},{"t":"Uint8ClampedArray","i":[3],"off":0,"size":4},{"t":"ArrayBuffer","b":"AAAAAA=="}]"#,
+        r#"[{"n":1},{"t":"ImageData","w":1,"h":1,"format":"rgba-unorm8","space":"srgb","i":[2]},{"t":"Uint8Array","i":[3],"off":0,"size":4},{"t":"ArrayBuffer","b":"AAAAAA=="}]"#,
+        r#"[{"n":1},{"t":"ImageData","w":1,"h":1,"format":"rgba-float16","space":"srgb","i":[2]},{"t":"Uint8ClampedArray","i":[3],"off":0,"size":4},{"t":"ArrayBuffer","b":"AAAAAA=="}]"#,
+        r#"[{"n":1},{"t":"ImageData","w":0,"h":0,"format":"rgba-unorm8","space":"srgb","i":[2]},{"t":"Uint8ClampedArray","i":[3],"off":0,"size":0},{"t":"ArrayBuffer","b":""}]"#,
+        r#"[{"n":1},{"t":"ImageData","w":1,"h":1,"format":"png","space":"srgb","i":[0]}]"#,
+        r#"[{"n":1},{"t":"ImageBitmap","w":1,"h":2,"space":"srgb","b":"AAAAAA=="}]"#, r#"[{"n":1},{"t":"ImageBitmap","w":0,"h":0,"space":"srgb","b":""}]"#,
+        r#"[{"n":1},{"t":"ImageBitmap","w":4294967295,"h":4294967295,"space":"srgb","b":"AAAAAA=="}]"#, r#"[{"n":1},{"t":"ImageBitmap","w":1,"h":1,"space":"cmyk","b":"AAAAAA=="}]"#] {
+        assert codec_refused(mut b, text)
+    }
+    // And one of each, as it should be: the texts above differ from these in what's wrong with them.
+    for text in [r#"[{"n":1},{"t":"ImageData","w":1,"h":1,"format":"rgba-unorm8","space":"srgb","i":[2]},{"t":"Uint8ClampedArray","i":[3],"off":0,"size":4},{"t":"ArrayBuffer","b":"AAAAAA=="}]"#,
+        r#"[{"n":1},{"t":"ImageBitmap","w":1,"h":1,"space":"srgb","b":"AAAAAA=="}]"#, r#"[{"n":1},{"t":"DOMQuad","i":[2,2,2,2]},{"t":"DOMPoint","i":[0,0,0,0]}]"#,
+        r#"[{"n":1},{"t":"FileList","i":[2]},{"t":"File","b":""}]"#, r#"[{"n":1},{"t":"Set","i":[0,2]},{"n":2}]"#, r#"[{"n":1},{"t":"bigint","big":[18446744073709551615,1]}]"#] {
+        let (k, _) = live_row(mut b, text)?
+        assert k == js.Value.int(1)
+    }
+}
+
+priv const CODEC_KEYS: str = r#"var s=crypto.subtle, raw=new Uint8Array(16).map((_,i)=>i+1), iv=new Uint8Array(12), msg=new Uint8Array([1,2,3]), res=[], out, ran=0;
+    const hex=b=>Array.from(new Uint8Array(b)).join(), no=(p,name)=>p.then(()=>false,e=>e.name===name);
+    const check=f=>f().catch(e=>res.push('threw '+e));"#
+
+/// What `out` holds in `a` after its jobs, as the row's value `v` in `b`.
+priv fn codec_keys(mut a: js.Runtime, mut b: js.Runtime) -> str fails { NotFound, js.Throw } {
+    a.run_jobs()?
+    let value = win_eval(mut a, "structuredClone(out)")?
+    let text = pack_row(mut a, js.Value.int(1), value)?
+    let (_, v) = live_row(mut b, text)?
+    b.define_global("v", v)
+    text
+}
+
+priv fn codec_passed(mut b: js.Runtime, count: i32) -> bool fails { js.Throw } {
+    b.run_jobs()?
+    let passed = win_eval(mut b, "res.length===${count} && res.every(x=>x===true)")? == js.TRUE
+    if !passed {
+        let got = win_eval(mut b, "res.join()")?
+        let _ = dbg(b.to_text(got) ?? "")
+    }
+    passed
+}
+
+test "idb codec keeps secret keys working and as extractable as they were" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    let _ = win_eval(mut a, CODEC_KEYS)?
+    let _ = win_eval(mut a, r#"Promise.all([s.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']), s.importKey('raw',raw,'AES-GCM',true,['encrypt']),
+        s.importKey('raw',raw,{name:'HMAC',hash:'SHA-256'},false,['sign','verify']), s.importKey('raw',raw,'PBKDF2',false,['deriveBits']),
+        s.importKey('raw',raw,'HKDF',false,['deriveBits','deriveKey']), s.importKey('raw',new Uint8Array(32),'AES-KW',true,['wrapKey','unwrapKey'])])
+        .then(k=>out={gcm:k[0],open:k[1],hmac:k[2],pb:k[3],hk:k[4],kw:k[5]})"#)?
+    let _ = win_eval(mut b, CODEC_KEYS)?
+    // Nothing of the page is asked while a key is made again.
+    let _ = win_eval(mut b, "for (const n of ['hash','name','length']) Object.defineProperty(Object.prototype,n,{get(){ran++},configurable:true})")?
+    let text = codec_keys(mut a, mut b)?
+    assert win_eval(mut b, "ran===0")? == js.TRUE
+    let _ = win_eval(mut b, "for (const n of ['hash','name','length']) delete Object.prototype[n]")?
+    // The algorithm and usages objects of the page are not in the text.
+    assert !text.contains("algorithm") && !text.contains("permissions") && text.contains(r#""usages":["encrypt","decrypt"]"#)
+    let _ = win_eval(mut b, r#"check(async()=>{
+        const gcm=await s.importKey('raw',raw,'AES-GCM',false,['encrypt']), alg={name:'AES-GCM',iv};
+        res.push(hex(await s.encrypt(alg,v.gcm,msg))===hex(await s.encrypt(alg,gcm,msg)));
+        res.push(hex(await s.decrypt(alg,v.gcm,await s.encrypt(alg,gcm,msg)))===hex(msg));
+        res.push(await no(s.exportKey('raw',v.gcm),'InvalidAccessError') && await no(s.exportKey('jwk',v.gcm),'InvalidAccessError'));
+        res.push(v.gcm instanceof CryptoKey && v.gcm.extractable===false && v.gcm.type==='secret' && v.gcm.algorithm.name==='AES-GCM' && v.gcm.algorithm.length===128 && v.gcm.usages.join()==='encrypt,decrypt');
+        res.push(v.open.extractable && hex(await s.exportKey('raw',v.open))===hex(raw) && v.open.usages.join()==='encrypt');
+        res.push(await no(s.decrypt(alg,v.open,new Uint8Array(19)),'InvalidAccessError'));
+        const hm=await s.importKey('raw',raw,{name:'HMAC',hash:'SHA-256'},false,['sign']);
+        res.push(hex(await s.sign('HMAC',v.hmac,msg))===hex(await s.sign('HMAC',hm,msg)) && await s.verify('HMAC',v.hmac,await s.sign('HMAC',hm,msg),msg));
+        res.push(v.hmac.algorithm.hash.name==='SHA-256' && v.hmac.algorithm.length===128 && !v.hmac.extractable && await no(s.exportKey('raw',v.hmac),'InvalidAccessError'));
+        const pb=await s.importKey('raw',raw,'PBKDF2',false,['deriveBits']), pp={name:'PBKDF2',salt:iv,hash:'SHA-256',iterations:2};
+        res.push(hex(await s.deriveBits(pp,v.pb,64))===hex(await s.deriveBits(pp,pb,64)) && !v.pb.extractable && v.pb.algorithm.name==='PBKDF2');
+        const hk=await s.importKey('raw',raw,'HKDF',false,['deriveBits']), hp={name:'HKDF',salt:iv,info:msg,hash:'SHA-256'};
+        res.push(hex(await s.deriveBits(hp,v.hk,64))===hex(await s.deriveBits(hp,hk,64)) && v.hk.usages.join()==='deriveBits,deriveKey');
+        res.push(v.kw.algorithm.name==='AES-KW' && v.kw.algorithm.length===256 && hex(await s.exportKey('raw',v.kw))===hex(new Uint8Array(32)));
+    })"#)?
+    assert codec_passed(mut b, 11)?
+}
+
+test "idb codec keeps elliptic curve keys signing, verifying and agreeing" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    a.host.io.seed = [41; 32]
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    b.host.io.seed = [43; 32]
+    let _ = win_eval(mut a, CODEC_KEYS)?
+    let _ = win_eval(mut a, r#"check(async()=>{
+        const ec=await s.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']), open=await s.generateKey({name:'ECDSA',namedCurve:'P-384'},true,['sign','verify']);
+        const big=await s.generateKey({name:'ECDSA',namedCurve:'P-521'},false,['sign','verify']);
+        const p=await s.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveBits','deriveKey']), q=await s.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveBits']);
+        const ed=await s.generateKey('Ed25519',false,['sign','verify']), x=await s.generateKey('X25519',false,['deriveBits']), y=await s.generateKey('X25519',false,['deriveBits']);
+        out={ec,open,big,spki:await s.exportKey('spki',ec.publicKey),pkcs8:await s.exportKey('pkcs8',open.privateKey),
+            p:p.privateKey,q:q.publicKey,bits:await s.deriveBits({name:'ECDH',public:q.publicKey},p.privateKey,128),
+            ed,x:x.privateKey,y:y.publicKey,xbits:await s.deriveBits({name:'X25519',public:y.publicKey},x.privateKey,128)}})"#)?
+    let _ = win_eval(mut b, CODEC_KEYS)?
+    let _ = codec_keys(mut a, mut b)?
+    let _ = win_eval(mut b, r#"check(async()=>{
+        const alg={name:'ECDSA',hash:'SHA-256'};
+        res.push(await s.verify(alg,v.ec.publicKey,await s.sign(alg,v.ec.privateKey,msg),msg) && !await s.verify(alg,v.ec.publicKey,await s.sign(alg,v.ec.privateKey,msg),iv));
+        res.push(v.ec.privateKey.type==='private' && !v.ec.privateKey.extractable && v.ec.privateKey.algorithm.namedCurve==='P-256' && v.ec.privateKey.usages.join()==='sign');
+        res.push(v.ec.publicKey.type==='public' && v.ec.publicKey.extractable && v.ec.publicKey.usages.join()==='verify');
+        res.push(await no(s.exportKey('pkcs8',v.ec.privateKey),'InvalidAccessError') && await no(s.exportKey('jwk',v.ec.privateKey),'InvalidAccessError'));
+        res.push(hex(await s.exportKey('spki',v.ec.publicKey))===hex(v.spki));
+        res.push(hex(await s.exportKey('pkcs8',v.open.privateKey))===hex(v.pkcs8) && v.open.privateKey.algorithm.namedCurve==='P-384');
+        res.push(await s.verify({name:'ECDSA',hash:'SHA-512'},v.big.publicKey,await s.sign({name:'ECDSA',hash:'SHA-512'},v.big.privateKey,msg),msg) && v.big.privateKey.algorithm.namedCurve==='P-521');
+        res.push(hex(await s.deriveBits({name:'ECDH',public:v.q},v.p,128))===hex(v.bits) && v.p.usages.join()==='deriveBits,deriveKey' && !v.q.usages.length);
+        res.push(await s.verify('Ed25519',v.ed.publicKey,await s.sign('Ed25519',v.ed.privateKey,msg),msg) && await no(s.exportKey('pkcs8',v.ed.privateKey),'InvalidAccessError'));
+        res.push(hex(await s.deriveBits({name:'X25519',public:v.y},v.x,128))===hex(v.xbits) && await no(s.exportKey('pkcs8',v.x),'InvalidAccessError'));
+    })"#)?
+    assert codec_passed(mut b, 10)?
+}
+
+test "idb codec keeps RSA keys decrypting and signing" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    a.host.io.seed = [47; 32]
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    b.host.io.seed = [53; 32]
+    let _ = win_eval(mut a, CODEC_KEYS)?
+    let _ = win_eval(mut a, r#"check(async()=>{
+        const e=new Uint8Array([1,0,1]);
+        const o=await s.generateKey({name:'RSA-OAEP',modulusLength:2048,publicExponent:e,hash:'SHA-256'},false,['encrypt','decrypt']);
+        const p=await s.generateKey({name:'RSA-PSS',modulusLength:2048,publicExponent:e,hash:'SHA-384'},true,['sign','verify']);
+        const k=await s.importKey('pkcs8',await s.exportKey('pkcs8',p.privateKey),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
+        out={o,p,k,pkcs8:await s.exportKey('pkcs8',p.privateKey)}})"#)?
+    let _ = win_eval(mut b, CODEC_KEYS)?
+    let text = codec_keys(mut a, mut b)?
+    // A second reading finds the work of the first.
+    let _ = live_row(mut b, text)?
+    let _ = win_eval(mut b, r#"check(async()=>{
+        res.push(hex(await s.decrypt('RSA-OAEP',v.o.privateKey,await s.encrypt('RSA-OAEP',v.o.publicKey,msg)))===hex(msg));
+        res.push(await no(s.exportKey('pkcs8',v.o.privateKey),'InvalidAccessError') && !v.o.privateKey.extractable && v.o.privateKey.usages.join()==='decrypt');
+        res.push(v.o.privateKey.algorithm.modulusLength===2048 && v.o.privateKey.algorithm.hash.name==='SHA-256' && v.o.privateKey.algorithm.publicExponent.join()==='1,0,1');
+        const pss={name:'RSA-PSS',saltLength:32};
+        res.push(await s.verify(pss,v.p.publicKey,await s.sign(pss,v.p.privateKey,msg),msg) && v.p.publicKey.algorithm.hash.name==='SHA-384');
+        res.push(hex(await s.exportKey('pkcs8',v.p.privateKey))===hex(v.pkcs8));
+        res.push((await s.sign('RSASSA-PKCS1-v1_5',v.k,msg)).byteLength===256 && await no(s.exportKey('pkcs8',v.k),'InvalidAccessError'));
+    })"#)?
+    assert codec_passed(mut b, 6)?
+}
+
+test "idb codec gives a stored key no more than an import would" {
+    let a = js.Runtime.new()?
+    defer a.close()
+    install_bindings(mut a, false)
+    a.host.io.seed = [59; 32]
+    let b = js.Runtime.new()?
+    defer b.close()
+    install_bindings(mut b, false)
+    let _ = win_eval(mut a, CODEC_KEYS)?
+    let _ = win_eval(mut a, "check(async()=>{out=await s.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']); out.der=btoa(String.fromCharCode(...new Uint8Array(await s.exportKey('pkcs8',out.privateKey))))})")?
+    a.run_jobs()?
+    let encoded = win_eval(mut a, "out.der")?
+    let der = a.to_utf8(encoded)
+    let pair = win_eval(mut a, "out.privateKey")?
+    assert pack_row(mut a, js.Value.int(1), pair)? == r#"[{"n":1.0},{"t":"CryptoKey","b":"DER","name":"ECDSA","curve":"P-256","form":"pkcs8","usages":["sign"],"extractable":true}]"#.replace("DER", der)
+    for text in [r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"AES-GCM","form":"raw","usages":["encrypt"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"HMAC","hash":"SHA-1","form":"raw","usages":["verify"],"extractable":true}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"","name":"PBKDF2","form":"raw","usages":["deriveKey"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"ECDH","curve":"P-256","form":"pkcs8","usages":["deriveBits"]}]"#] {
+        let (k, _) = live_row(mut b, text.replace("DER", der))?
+        assert k == js.Value.int(1)
+    }
+    for text in [r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"AES-GCM","form":"raw","usages":["sign"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"AES-GCM","form":"raw","usages":["fly"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"AES-GCM","form":"raw"}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"AES-GCM","hash":"SHA-1","form":"raw","usages":["encrypt"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"AAAA","name":"AES-GCM","form":"raw","usages":["encrypt"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"AES-GCM","form":"pkcs8","usages":["encrypt"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"aes-gcm","form":"raw","usages":["encrypt"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"ROT13","form":"raw","usages":["encrypt"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","form":"raw","usages":["encrypt"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"HMAC","form":"raw","usages":["sign"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"HMAC","hash":"MD5","form":"raw","usages":["sign"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"","name":"HMAC","hash":"SHA-1","form":"raw","usages":["sign"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"HMAC","hash":"SHA-1","form":"raw","usages":["encrypt"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"","name":"PBKDF2","form":"raw","usages":["deriveKey"],"extractable":true}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"","name":"HKDF","form":"raw","usages":["sign"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"ECDSA","curve":"P-256","form":"pkcs8","usages":["verify"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"ECDSA","curve":"P-256","form":"pkcs8"}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"ECDSA","curve":"P-256","form":"spki","usages":["verify"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"ECDSA","curve":"P-384","form":"pkcs8","usages":["sign"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"ECDSA","curve":"Ed25519","form":"pkcs8","usages":["sign"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"ECDSA","form":"pkcs8","usages":["sign"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"ECDSA","curve":"P-256","hash":"SHA-256","form":"pkcs8","usages":["sign"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"Ed25519","form":"pkcs8","usages":["sign"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"RSA-PSS","hash":"SHA-256","form":"pkcs8","usages":["sign"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"DER","name":"ECDSA","curve":"P-256","form":"raw","usages":["sign"]}]"#,
+        r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"ECDSA","curve":"P-256","form":"pkcs8","usages":["sign"]}]"#, r#"[{"n":1},{"t":"CryptoKey","b":"AAAAAAAAAAAAAAAAAAAAAA==","name":"RSA-OAEP","form":"spki","usages":["encrypt"]}]"#] {
+        assert codec_refused(mut b, text.replace("DER", der))
+    }
+}

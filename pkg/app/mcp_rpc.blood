@@ -28,7 +28,7 @@ priv fn mcp_create(mut f: Front,version:str) -> Option<u64> needs { std.sys.Rand
     .Some(f.browsers.len()-1)
 }
 
-priv fn mcp_remove(mut f: Front,key:str) -> bool needs { std.sys.Host, std.sys.ProcSys, Sys } {
+priv fn mcp_remove(mut f: Front,key:str) -> bool needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     let n = mcp_index(f,key) ?? return false
     let s = f.browsers.remove(n) ?? return false
     if s.seq != 0 && s.peer < f.peers.len() && f.peers[s.peer].tag == s.generation && !f.peers[s.peer].pipe {
@@ -183,7 +183,7 @@ priv fn mcp_failure(mut f: Front,i:u64,id:str,why:str,modern:bool) needs { std.s
     mcp_ok(mut f,i,id,"{\"content\":[{\"type\":\"text\",\"text\":${q(why)}}],\"isError\":true}",modern)
 }
 
-priv fn mcp_abort(mut f: Front,n:u64,timeout:bool) needs { std.sys.Host, std.sys.ProcSys, Sys } {
+priv fn mcp_abort(mut f: Front,n:u64,timeout:bool) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     let s = f.browsers[n].clone()
     f.browsers[n].seq = 0
     f.browsers[n].progress = ""
@@ -201,7 +201,7 @@ priv fn mcp_abort(mut f: Front,n:u64,timeout:bool) needs { std.sys.Host, std.sys
     }
 }
 
-priv fn mcp_tick(mut f: Front) needs { std.sys.Host, std.sys.ProcSys, Sys } {
+priv fn mcp_tick(mut f: Front) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     let now = std.perf.now_ns()
     let k = f.browsers.len()
     while k > 0 {

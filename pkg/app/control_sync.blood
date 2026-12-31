@@ -109,6 +109,7 @@ priv fn drive_sync(mut c: Cdp, mut p: web.Page, raw: u64, until: u64) {
     let finished: Vec<net.TapNote> = []
     let probes: Set<u64> = Set.new()
     let last = false
+    web.wire_backlog(mut p.host)
     loop {
         let notes = std.mem.take(mut p.host.io.tap.notes)
         for n in move notes {

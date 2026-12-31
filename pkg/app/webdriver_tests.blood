@@ -219,6 +219,9 @@ test "WebDriver keys never go to another field than the one they were sent to" {
     let _ = p.evaluate("on = ''; a.focus()")?
     assert keys_error(mut c, mut p, "body", "x")? == ""
     assert p.evaluate("[a.value, document.activeElement.localName, on].join('|')")? == "\"|body|body \""
+    let _ = p.evaluate("window.hits=0; let host=document.createElement('div'); host.id='host'; document.body.append(host); let root=host.attachShadow({mode:'open',delegatesFocus:true}); root.innerHTML='<input>'; root.firstChild.onfocus=()=>{hits++;a.focus()}")?
+    assert keys_error(mut c, mut p, "#host", "x")? == ""
+    assert p.evaluate("hits")? == "1"
 }
 
 test "WebDriver's NULL key lets go of the modifiers" {
@@ -232,6 +235,9 @@ test "WebDriver's NULL key lets go of the modifiers" {
     assert p.evaluate("log.join() + document.querySelector('#a').value")? == "\"keydownfalse,keyupfalseAb\""
     assert keys_error(mut c, mut p, "#a", "\u{e008}c")? == ""
     assert p.evaluate("log.join()")? == "\"keydownfalse,keyupfalse,keydownfalse,keyupfalse\""
+    let _ = p.evaluate("window.codes=[];for(let t of ['keydown','keyup'])document.addEventListener(t,e=>codes.push(e.code+e.repeat))")?
+    assert keys_error(mut c, mut p, "#a", "\u{e050}\u{e000}\u{e050}")? == ""
+    assert p.evaluate("codes.join()")? == "\"ShiftRightfalse,ShiftRightfalse,ShiftRightfalse,ShiftRightfalse\""
 }
 
 test "WebDriver calls an input selected only while it is a checkbox or radio button" {

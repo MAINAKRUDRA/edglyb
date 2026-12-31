@@ -57,13 +57,19 @@ priv fn wd_modifier(ch: u32) -> u64 {
     match ch { 0xe008 | 0xe050 => MOD_SHIFT, 0xe009 | 0xe051 => MOD_CTRL, 0xe00a | 0xe052 => MOD_ALT, 0xe03d | 0xe053 => MOD_META, _ => 0 }
 }
 
+// Keep physical keys separate while reporting their combined modifier state.
+priv fn held_modifier(ch: u32) -> u64 {
+    let mask = wd_modifier(ch)
+    if ch >= 0xe050 { mask << 4 } else { mask }
+}
+
 priv fn send_keys(mut rt: js.Runtime, text: str) {
     let mods: u64 = 0
     for ch in text.chars() {
-        let mask = wd_modifier(ch)
+        let mask = held_modifier(ch)
         if ch == 0xe000 { release_modifiers(mut rt, mods); mods = 0; continue }
         mods ^= mask
-        let key = wd_key(ch, mods)
+        let key = wd_key(ch, mods | (mods >> 4))
         if mask == 0 || mask & mods != 0 { web.user_key_down(mut rt, key) }
         if mask == 0 || mask & mods == 0 { web.user_key_up(mut rt, key) }
     }
@@ -73,9 +79,9 @@ priv fn send_keys(mut rt: js.Runtime, text: str) {
 /// Let go of the modifier keys in `held`.
 priv fn release_modifiers(mut rt: js.Runtime, held: u64) {
     let mods = held
-    for ch in [0xe008u32, 0xe009, 0xe00a, 0xe03d] {
-        let mask = wd_modifier(ch)
-        if mask & mods != 0 { mods ^= mask; web.user_key_up(mut rt, wd_key(ch, mods)) }
+    for ch in [0xe008u32, 0xe009, 0xe00a, 0xe03d, 0xe050, 0xe051, 0xe052, 0xe053] {
+        let mask = held_modifier(ch)
+        if mask & mods != 0 { mods ^= mask; web.user_key_up(mut rt, wd_key(ch, mods | (mods >> 4))) }
     }
 }
 
@@ -237,7 +243,7 @@ priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: st
         p.close_heap(h)
         return "null"
     }
-    web.user_focus(mut p.runtimes[h.ix], n)
+    web.user_focus(mut p.runtimes[h.ix], target)
     if action == "clear" {
         if tag == "textarea" { web.HTMLTextAreaElement_set_value(mut p.runtimes[h.ix], n, "") }
         else if editable { web.set_text_content(mut p.runtimes[h.ix], n, "") }
@@ -251,8 +257,6 @@ priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: st
         let _ = try web.HTMLInputElement_set_value(mut p.runtimes[h.ix], n, text)
     } else {
         c.touched = true
-        // Text inside an editor has no focus of its own.
-        if target != n { web.user_focus(mut p.runtimes[h.ix], target) }
         if page { web.user_focus_page(mut p.runtimes[h.ix], n) }
         send_keys(mut p.runtimes[h.ix], text)
     }

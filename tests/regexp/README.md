@@ -25,6 +25,14 @@ driver builds just the pure regexp files and base under out/regexp.
 - `tests/regexp/run.sh fuzz 42 100000`: **200,041** cases without a trap
   or width disagreement. Includes unpaired surrogates, very deep syntax,
   huge bounds and explosive searches. 123,456 compile refusals, 5 Budget.
+  Every case of these modes also runs through the compact matcher and the
+  ordered simulation where they take the pattern, and all have to agree.
+- `node tests/regexp/methods.mjs JSBENCH [seed] [count] [OTHER]`: generated
+  calls of exec, test, match, matchAll, search, replace, replaceAll and split
+  (`blood build jsbench.main -o JSBENCH`) with what they leave in lastIndex and
+  the legacy statics, then the same calls after each way to change
+  RegExp.prototype. Against Node, or against another build. This is the check
+  that the shortcuts of regexp_direct can't be told from the standard's steps.
 - `blood build jsprobe.main -o out/jsprobe && node tests/regexp/builtins.mjs`:
   **2,720/2,720** complete scripts against Node. Compares exec, lastIndex,
   flags/source, indices, named groups, legacy statics, test, escape,
@@ -78,12 +86,23 @@ JS result arrays; Blood reuses captures. Short timings vary between runs.
 Use js.regexp.compile on UTF-16. For HTML pattern use v and wrap the
 pattern in ^(?:...)$ for a whole-value match. For JS literals use
 Runtime.new_regexp; the original source and flags live on the object.
-The runtime shares up to eight compiled patterns (no GC references);
+The runtime shares up to 512 compiled patterns (no GC references);
 a cache miss recompiles, never shares lastIndex. Natives implement the
-symbol protocol via ordinary property accesses and calls.
+symbol protocol via ordinary property accesses and calls
+(regexp_methods), unless nobody could tell: while RegExp.prototype is as it
+was made and the expression has only lastIndex, regexp_direct works on
+positions and makes the result in its final shape. The proof is one
+comparison of shapes and slots with what the realm noted the first time.
 
-Execution is an iterative bytecode loop. After a small linear allowance,
-the matcher memoizes branch and repetition states, including live loop
+There are three matchers for one program. Nearly every search ends in the
+compact one (regexp_compact): no allocation, fixed room for 64 choices. When
+that room or a small linear allowance of steps runs out, or for string sets,
+named and folded back references, more than nine groups and code points in
+UTF-16 text, the machine with a growing stack (regexp_exec) goes on from the
+start that was reached. When its own allowance runs out, patterns whose loops
+can't turn without consuming run as an ordered simulation of all ways at once,
+linear in the text, with counted groups written out up to 255 instructions.
+For the rest the machine memoizes branch and repetition states, including live loop
 counts and empty checks, when no backreference depends on capture history.
 Assertion bodies are not memoized. The linear path is conditional on
 the state table fitting; very large counted products, backreferences

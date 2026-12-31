@@ -23,6 +23,9 @@ pub struct DomState {
 
     /// Ranges and iterators that must follow changes of the tree. 0 skips that work.
     priv live_ranges: u32 = 0
+    priv active_ranges: Vec<u32> = []
+    /// Number of live endpoints on each node.
+    priv range_counts: Vec<u32> = []
     priv live_iterators: u32 = 0
 
     /// Parsed selectors by their text.

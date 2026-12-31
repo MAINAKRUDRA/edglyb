@@ -133,6 +133,7 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
     const list=pinned!==undefined?[pinned]:settings[0]==='seed'?[plans[seed%plans.length]]:settings;
     for(const t of list){
       const text=blood(TIERED,MODE,t);
+      if(text==='timeout'&&t.includes('gc='))return {kind:'slow',...r,compiled:text};
       if(r.compiled===undefined||r.compiled===r.interpreter){r.compiled=text;plan=t;}
       if(text!==r.interpreter)(r.settings??=[]).push(t||'default');
     }
@@ -143,7 +144,10 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
   const deep=r.interpreter.includes('Maximum call stack')||r.interpreter.includes('RangeError');
   // A collection at every other exit is slow by itself, not a hang.
   if(r.stress==='timeout'&&(r.compiled===undefined||r.compiled===r.interpreter))return {kind:'slow',...r};
-  if([r.interpreter,r.compiled,r.stress].some(t=>t&&/Page memory limit|heap limit exceeded/.test(t)))return {kind:'memory',...r};
+  // A limit only the tier reaches is a finding (C3); one everybody reaches is not.
+  const full=t=>!!t&&/Page memory limit|heap limit exceeded/.test(t);
+  if(full(r.interpreter))return {kind:'memory',...r};
+  if(full(r.stress)&&!full(r.compiled))return {kind:'memory',...r};
   let engine=bad(r.interpreter)||r.node!==undefined&&!deep&&plain(r.interpreter)!==plain(r.node);
   if(engine&&src.startsWith('//realms')&&!bad(r.interpreter)&&process.env.CHROME){
     // The stand-in for frames is not a browser. Chrome decides.
@@ -251,7 +255,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     await chrome?.close();
   } else if(cmd==='run'){
     fs.mkdirSync(out,{recursive:true});
-    fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,TIERED,MODE,settings,weights:process.env.WEIGHTS}));
+    fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,TIERED,MODE,settings,harsh:STRESS&&harsh,weights:process.env.WEIGHTS}));
     let crashes=0;
     const start=j=>fork(fileURLToPath(import.meta.url),['worker',j,count,out,jobs],{execArgv:['--experimental-shadow-realm','--no-warnings'],env:{...process.env,START:first}})
       .on('exit',(code,signal)=>{if(code===75||(code||signal)&&crashes++<500){if(code!==75)console.error('worker',j,code,signal,'restarted');start(j);}else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});

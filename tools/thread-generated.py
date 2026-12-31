@@ -23,8 +23,6 @@ OFF = 'provide { jsjit.RunGenerated.Off } {'
 ROOTS = ('pkg', 'tests', 'bench')
 TABLE = Path('pkg/engine/js/native_modules.blood')
 DECL = re.compile(r'^(?:@[\w().,: ]+ )*(?:(?:pub|priv) )?fn ([\w.]+)|^test ("(?:[^"\\]|\\.)*")')
-# A function that wires its own provider needs no row, and neither do its callers.
-PROVIDES = re.compile(r'provide \{[^{}]*(?:\bRunGenerated\.|\bGenerated\()')
 counts = Counter()
 problems = {}
 
@@ -41,6 +39,13 @@ def problem(where, why):
 def sources():
     return [p for root in ROOTS for p in sorted(Path(root).rglob('*.blood'))
             if '.blood/' not in str(p) and 'node_modules' not in p.parts]
+
+
+def providers():
+    """Matches a function that wires a layer of the service: it needs no row, and neither do its callers."""
+    names = {name for p in sources() for name in
+             re.findall(r'^(?:(?:pub|priv) )?layer ([\w.]+)[^\n]*?: (?:jsjit\.)?RunGenerated\b', p.read_text(), re.M)}
+    return re.compile(r'provide \{[^{}]*(?<![\w])(?:' + '|'.join(map(re.escape, sorted(names))) + r')(?![\w.])')
 
 
 def register_natives():
@@ -154,6 +159,7 @@ def give_provider(lines, i):
 
 def fix(places, change):
     """`places`: path -> {(line, name)} from the graph, or {(line, None)} from a diagnostic."""
+    wired = providers()
     todo = []
     for path, refs in places.items():
         lines = path.read_text().splitlines(True)
@@ -177,7 +183,7 @@ def fix(places, change):
         for i in sorted(starts, reverse=True):
             m = DECL.match(lines[i])
             j, sig = head(lines, i)
-            if SERVICE in sig or PROVIDES.search(''.join(lines[i:end_of(lines, i)+1])):
+            if SERVICE in sig or wired.search(''.join(lines[i:end_of(lines, i)+1])):
                 continue
             todo.append(f'{path}:{i+1}: {m[1] or m[2]}')
             root = not m[1] or m[1] == 'main' or m[1].startswith('bench_') or m[1] in plain

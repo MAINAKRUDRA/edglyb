@@ -409,7 +409,9 @@ priv fn restart_window(mut p: Page, url: str) {
     // Reset gives the surviving window context 0. Discard closed windows'
     // session areas before their document numbers can be reused.
     p.host.platform.areas.retain { a => !a.session || a.window == window }
-    for area in mut p.host.platform.areas { if area.session { area.window = 0 } }
+    for i in 0..p.host.platform.areas.len() {
+        if p.host.platform.areas[i].session { p.host.platform.areas[i].window = 0 }
+    }
     reset_page(mut p)
     p.host.view.css.borrow_ua(mut sheet)
     journal_reset(mut p.host, window, 0)

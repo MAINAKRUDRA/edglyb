@@ -146,4 +146,5 @@ test "session storage follows the window through navigation and the last popup's
     assert p.host.window_of(p.host.at) == 0
     assert p.evaluate("sessionStorage.step")? == "\"edited\""
     assert p.host.platform.areas.len() == 1
+    assert p.host.platform.areas[0].window == 0
 }

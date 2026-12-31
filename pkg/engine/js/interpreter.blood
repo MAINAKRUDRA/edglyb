@@ -1005,7 +1005,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                                 else if q >= Q_SET_ADD && q <= Q_MAP_HAS { quick_table(mut rt, q, base + b, c)? }
                                 else if q == Q_RX_TEST || q == Q_RX_EXEC { quick_rx(mut rt, q, base + b, c)? }
                                 else if q == Q_JOIN { quick_join(mut rt, base + b, c)? }
-                                else if q == Q_REPLACE { quick_replace(mut rt, base + b, c)? }
+                                else if q == Q_REPLACE || q == Q_RX_STRING { quick_replace(mut rt, base + b, c)? }
                                 else if q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY { quick_json(mut rt, q, base + b, c)? }
                                 else { quick_native(mut rt, q, base + b, c) }
                             if !v.is_empty() { rt.stack[dst] = v; continue }

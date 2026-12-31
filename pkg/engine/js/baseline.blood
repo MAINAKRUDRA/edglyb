@@ -115,7 +115,7 @@ priv const READ_KEYED:u32 = 12
 priv const WRITE_KEYED:u32 = 13
 /// The number the lookup table has for RAX and key RSI, of kind R11D.
 priv const ASK:u32 = 14
-/// Entry of shape R10D and key ESI: offset in R11.
+/// Entry of shape and kind R10D and key ESI: offset in R11.
 priv const FIND:u32 = 15
 /// Next key of a walk with state RAX over RSI: zero flag at the end, else
 /// the key in RAX and the state after it in R11.
@@ -1237,7 +1237,6 @@ priv fn Lower.read_routine(mut c:Lower, rt:Runtime, ask:bool) {
     if ask {
         // The key is a value: interned text or a symbol.
         c.key_cell(no)
-        c.m.alu(jsjit.OR,false,RSI,R11)
     }
     c.tag(R10,RAX)
     c.m.mov(false,RAX,RAX)
@@ -1246,6 +1245,7 @@ priv fn Lower.read_routine(mut c:Lower, rt:Runtime, ask:bool) {
     c.m.alu(jsjit.CMP,true,RAX,RCX)
     c.m.jump(NOT_BELOW,no)
     c.m.load(false,R10,cell(RAX,0))
+    if ask { c.m.alu(jsjit.OR,false,R10,R11) }
     c.m.bind(find)
     c.call(FIND)
     c.m.jump(BELOW,no)
@@ -1312,7 +1312,7 @@ priv fn Lower.write_routine(mut c:Lower, rt:Runtime) {
     c.m.alu(jsjit.CMP,true,RAX,RCX)
     c.m.jump(NOT_BELOW,no)
     c.m.load(false,R10,cell(RAX,0))
-    c.m.alu_imm(jsjit.OR,false,RSI,LOOK_WRITE)
+    c.m.alu_imm(jsjit.OR,false,R10,LOOK_WRITE)
     c.call(FIND)
     c.m.hop(BELOW,add)
     c.m.load(false,R10,cell(R11,rt.lookup*8+8))
@@ -1329,7 +1329,7 @@ priv fn Lower.write_routine(mut c:Lower, rt:Runtime) {
     // A new property: nothing may rely on the old shape, and nothing on
     // the prototypes may have got the name since.
     c.m.load(false,R10,cell(RAX,0))
-    c.m.alu_imm(jsjit.XOR,false,RSI,LOOK_WRITE^LOOK_ADD)
+    c.m.alu_imm(jsjit.OR,false,R10,LOOK_ADD)
     c.call(FIND)
     c.m.jump(BELOW,no)
     c.m.load(true,R10,cell(R11,rt.lookup*8+8))
@@ -1617,7 +1617,7 @@ priv fn Lower.step_routine(mut c:Lower, rt:Runtime) {
     c.m.hop(NOT_EQUAL,no)
     c.m.mov(true,RSI,RAX)
     c.m.shift(jsjit.SHR,true,RSI,32)
-    c.m.alu_imm(jsjit.OR,false,RSI,LOOK_STEP)
+    c.m.alu_imm(jsjit.OR,false,R10,LOOK_STEP)
     c.call(FIND)
     c.m.hop(BELOW,no)
     c.m.load(false,R10,cell(R11,rt.lookup*8+8))
@@ -2673,12 +2673,15 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.m.jump(NOT_EQUAL,miss)
             c.m.alu_mem(jsjit.CMP,false,jsjit.at(RDX,rt.proto(P_OBJECT).ix()*8+8),0)
             c.m.jump(NOT_EQUAL,miss)
-            c.m.slot(true,RAX,b)
-            c.m.imm32(RSI,LOOK_KEYS | rt.realm)
-            c.call(READ_NAMED)
-            c.m.jump(BELOW,miss)
-            c.m.load(false,RAX,low(b))
+            c.m.load(false,R10,cell(RAX,0))
+            c.m.alu_imm(jsjit.OR,false,R10,LOOK_KEYS)
+            c.m.imm32(RSI,rt.realm)
             c.m.load(false,RAX,cell(RAX,0))
+            c.call(FIND)
+            c.m.jump(BELOW,miss)
+            c.m.load(false,R10,cell(R11,rt.lookup*8+12))
+            c.m.alu_load(jsjit.CMP,false,R10,control(14))
+            c.m.jump(NOT_EQUAL,miss)
             c.m.slot(false,RAX,a)
         }
         ENUM_NEXT => {
@@ -2915,9 +2918,9 @@ priv fn Lower.foresee(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) {
 }
 
 pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0) -> Baseline {
+    // Prototypes, intrinsics and the lexical scope below are the realm's.
+    if rt.realm != rt.units[f.unit].realm { return Baseline {} }
     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.end > 0x10_0000 || f.regs >= 0x100_0000 { return Baseline {} }
-    // Cell indexes share a word with the kind of a lookup.
-    if rt.heap_limit > 0x7fff_ffff { return Baseline {} }
     let words = (f.end-f.start).to_u64()
     let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile }
     c.m.reserve_plan(words)

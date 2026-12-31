@@ -18,19 +18,22 @@ priv fn sample(setup: str, src: str, name: str, mut rt: js.Runtime, realm: u64) 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.Unsafe } { provide { Enter, jsjit.Code, jsjit.Native, std.tasks.PoolTasks, std.sys.Host } {
         let args = std.os.args()
-        if args.len() > 0 && args[0] == "baseline" {
-            provide { Generated(true) } { bench()? }
+        if args.len() > 0 && args[0] is "baseline" | "lifetime" | "realms" {
+            let knobs = jsjit.Tuning.parse(std.sys.Env.var("BLOOD_JS_TIER") ?? "")
+            provide { Generated(true,knobs) } { bench()? }
         } else { provide { jsjit.RunGenerated.Off } { bench()? } }
     } }
 }
 
 priv fn bench() -> u8 needs { jsjit.RunGenerated, Enter, jsjit.Code, jsjit.Native, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
-    if args.len() > 0 && (args[0] == "baseline" || args[0] == "transition") {
+    if args.len() > 0 && args[0] is "baseline" | "transition" | "lifetime" | "realms" {
         if !(std.os.target() is .Linux) || !(std.os.uname_arch() is .Some(.X86_64)) { return 4 }
     }
     if args.len() == 1 && args[0] == "transition" { return transition_cost()? }
     if args.len() >= 2 && args[0] == "codegen" { return codegen(args)? }
+    if args.len() == 1 && args[0] == "lifetime" { return lifetime(60)? }
+    if args.len() == 1 && args[0] == "realms" { return realms()? }
     if args.len() < 2 { return 2 }
     let count = std.num.parse_u64(args[0]) ?? 1
     let src = std.sys.Fs.read_text(args[1])?

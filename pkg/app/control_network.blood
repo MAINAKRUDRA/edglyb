@@ -123,8 +123,12 @@ priv fn resume_paused(mut c: Cdp, mut p: web.Page, id: net.ReqId, v: std.json.Va
     finish_pause(mut c, id.raw)
     if pause_response(mut c, id, h) { return }
     if !r.fulfilled && h.wire.is_none() && c.net.reqs.get_view(id.raw) is .Some(rec) {
-        let received: view Vec<net.Header> = if r.head.wire is .Some(w) { w.received } else { r.head.headers }
-        if store_response_cookies(p.host.io, rec.req, h.headers, received) { p.host.tools.cookies_dirty = true }
+        let stored = if r.head.wire is .Some(w) {
+            store_response_cookies(p.host.io, rec.req, h.headers, w.received)
+        } else {
+            store_response_cookies(p.host.io, rec.req, h.headers, r.head.headers)
+        }
+        if stored { p.host.tools.cookies_dirty = true }
     }
     if move p.host.io.take_fulfilled(id) is .Some(body) {
         if c.net.reqs.get_view(id.raw) is .Some(req) { answer_with(mut p, id, req.req, move h, move body) }

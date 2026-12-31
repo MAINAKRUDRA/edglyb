@@ -38,7 +38,7 @@ function attempt(bin,mode){
 async function node(src,ms){
   const show=v=>v===undefined?'null':typeof v==='string'?v:JSON.stringify(v)??'null';
   try{
-    let v=vm.runInNewContext(src,{},{timeout:ms,microtaskMode:undefined});
+    let v=vm.runInNewContext(src,{length:0,setTimeout},{timeout:ms});
     if(typeof v?.then==='function'){
       let timer;
       v=await Promise.race([v,new Promise((_,no)=>{timer=setTimeout(()=>no(Error('never settles')),500);})]).finally(()=>clearTimeout(timer));
@@ -62,7 +62,7 @@ function plain(text){
 // even when the program swallowed the error.
 function confirm(src,stack){
   fs.writeFileSync(file+'.node',src);
-  const code=`let v;try{v=require('vm').runInThisContext(require('fs').readFileSync(${JSON.stringify(file+'.node')},'utf8'),{timeout:5000})}
+  const code=`globalThis.length=0;let v;try{v=require('vm').runInThisContext(require('fs').readFileSync(${JSON.stringify(file+'.node')},'utf8'),{timeout:5000})}
     catch(e){process.stdout.write('throw:'+(e?.name??String(e)));process.exit()}
     Promise.resolve(v).then(v=>process.stdout.write(typeof v==='string'?v:JSON.stringify(v)??'null'),e=>process.stdout.write('throw:'+(e?.name??String(e))))`;
   return plain(spawnSync(process.execPath,['--stack-size='+stack,'-e',code],{encoding:'utf8',timeout:20000}).stdout);
@@ -158,6 +158,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     const stats=fs.existsSync(state)?JSON.parse(fs.readFileSync(state)):{next:id,done:0,runs:{},kinds:{},results:{}};
     const save=()=>{fs.writeFileSync(mine+'/tmp',JSON.stringify(stats));fs.renameSync(mine+'/tmp',state);};
     const stop=path.join(out,'STOP');
+    let turns=0;
     for(let i=stats.next;i<+count&&!fs.existsSync(stop);i+=stride){
       const p=make(+process.env.START+i);
       let r=await check(p.src);
@@ -168,13 +169,16 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       if(r.kind==='slow'&&r.compiled==='timeout')r.kind='ok';
       if(!['ok','invalid','depth'].includes(r.kind))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
       if(stats.done%50===0)save();
+      // V8 gives contexts back late. Start afresh before that adds up.
+      if(++turns===3000){save();process.exit(75);}
     }
     save();
   } else if(cmd==='run'){
     fs.mkdirSync(out,{recursive:true});
     fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,weights:process.env.WEIGHTS}));
-    for(let j=0;j<+jobs;j++)fork(fileURLToPath(import.meta.url),['worker',j,count,out,jobs],{env:{...process.env,START:first}})
-      .on('exit',(code,signal)=>{if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
+    const start=j=>fork(fileURLToPath(import.meta.url),['worker',j,count,out,jobs],{env:{...process.env,START:first}})
+      .on('exit',(code,signal)=>{if(code===75)start(j);else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
+    for(let j=0;j<+jobs;j++)start(j);
   } else if(cmd==='stats'){
     const total={done:0,runs:{},results:{},kinds:{}};
     for(const name of fs.readdirSync(first)){
@@ -198,7 +202,8 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       if(n%of!==mine||seen.has(p.seed)||want&&p.kind!==want||['slow','memory','depth'].includes(p.kind))continue;
       const sig=signature(p);
       if((per[sig]=(per[sig]||0)+1)>max)continue;
-      const r=await reduce(p.src);
+      const r=await reduce(p.src,+(process.env.LIMIT||2500));
+      if(['depth','ok','memory','slow'].includes(r.kind)){fs.appendFileSync(done,JSON.stringify({seed:p.seed,id:r.kind})+'\n');console.log('seed',p.seed,'now',r.kind);continue;}
       const id=createHash('sha256').update(r.kind+r.src).digest('hex').slice(0,12);
       const known=fs.existsSync(path.join(dest,id+'.js'));
       if(!known){

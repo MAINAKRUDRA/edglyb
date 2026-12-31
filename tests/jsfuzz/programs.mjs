@@ -14,7 +14,7 @@ const odd = ['null','undefined','true','false','""','"0"','"-1"','"foo"','"1.5"'
 const rare = ['5n','-1n','Symbol.iterator','OV','OS','[]','{}','[7]','(() => 1)','4294967296n'];
 export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion:6, args:9, unwind:10,
   shapes:10, accessors:7, numeric:8, arrays:8, resumable:7, dynamic:4, depth:2, long:2, natives:6, loops:7, strings:4,
-  builtin:7, wide:3, globals:4, primitives:3, web:4 };
+  builtin:7, wide:3, globals:4, primitives:3, web:4, turns:6 };
 
 export function program(seed, weights = {}) {
   let state = seed >>> 0;
@@ -458,6 +458,14 @@ for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof Rang
           `return String(${v}).split("").length;`, `const b = (function(a, e) { return this.x + a; }).bind({ x: 2 }, ${v}); return b(1);`])} }`);
         cx.funs.push({ name: f, n: 1, cost: 60, plain: true }); break;
       }
+      case 'turns': {
+        // Code is released when a turn ends; heat and descriptors carry over.
+        func(); if (chance(1, 2)) methodOn(object()); else instance(klass());
+        const t = fresh('turn'), i = fresh('i'), c = inner(cx, { fuel: 200, loop: i }); c.reads.push(i, 'u');
+        const wait = pick(['await tick();', 'await tick();', 'await null;', `await new Promise(r => { mix(${invoke(c, 1)}); setTimeout(() => { try { mix(${invoke(c, 1)}); } catch (e) { note(e); } r(); }, 0); });`]);
+        cx.turn = `async function ${t}() {\nfor (let u = 0; u < ${3 + int(5)}; u++) {\n for (let ${i} = 0; ${i} < ${pick([4, 20, 90, 400])}; ${i}++) {\n  try { ${S(c, 2)}\n  mix(${invoke(c, 2)}); } catch (e) { note(e); }\n }\n ${wait}\n if (u === ${1 + int(3)}) { ${event(c)} }\n}\n}\ntry { await ${t}(); } catch (e) { note(e); }`;
+        break;
+      }
       case 'loops': variable(pick(edge)); func(); break;
       case 'builtin': {
         const f = fresh('bu'), c = inner(cx, { fuel: 20, funs: [], ctors: [], loop: null }), v = params(c, 2, true).names, e = fresh('e');
@@ -562,7 +570,8 @@ function show(v) { if (typeof v === "undefined") return "undefined"; return type
   if (cx.web) kinds.push('host');
   let src;
   const later = cx.later;
-  if (later) src = `${prelude}\n(async function() {\n${code}\nfor (let t = 0; t < 6; t++) { try { mix(await ${later[0]}(t)); } catch (e) { note(e); } }\n${later.length > 1 ? `mix((await Promise.allSettled([1, 2, 3].map(${later[1]}))).map(r => r.status).join());` : ''}\nreturn ${finish};\n})()`;
+  if (cx.turn) src = `${prelude}\nconst tick = () => new Promise(r => setTimeout(r, 0));\n(async function() {\n${code}\n${cx.turn}\nreturn ${finish};\n})()`;
+  else if (later) src = `${prelude}\n(async function() {\n${code}\nfor (let t = 0; t < 6; t++) { try { mix(await ${later[0]}(t)); } catch (e) { note(e); } }\n${later.length > 1 ? `mix((await Promise.allSettled([1, 2, 3].map(${later[1]}))).map(r => r.status).join());` : ''}\nreturn ${finish};\n})()`;
   else if (!cx.script && chance(1, 2)) src = `${prelude}\n(function() {\n${code}\nreturn ${finish};\n})()`;
   else src = `${prelude}\n${code}\n${finish}`;
   if (cx.web) src = '//host only\n' + src;

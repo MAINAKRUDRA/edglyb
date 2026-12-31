@@ -368,7 +368,7 @@ priv fn control_key(mut rt: js.Runtime, n: base.NodeId, typ: str, k: KeyStroke) 
 
 /// Home and End take a range to its ends, PageUp and PageDown a tenth of the way, but at least one step.
 priv fn range_jump(mut rt: js.Runtime, n: base.NodeId, key: str) {
-    if has_html(rt.host.doc, n, "readonly") { return }
+    // readonly does not apply to range. control_key already excludes disabled controls.
     let lo = input_parse("range", ha(rt.host.doc, n, "min"))
     let hi = input_parse("range", ha(rt.host.doc, n, "max"))
     if !lo.is_finite() { lo = 0.0 }

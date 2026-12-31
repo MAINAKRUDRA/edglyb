@@ -59,13 +59,34 @@ test "Home, End and the page keys move a range input as in Chromium" {
     assert p.evaluate("x.value+' '+seen")? == "\"100 \""
 }
 
-test "Home, End and the page keys leave a readonly range and a cancelled key alone" {
+test "Home, End and the page keys move readonly ranges unless cancelled or disabled" {
     let p = input_page("<input id=x type=range value=50>")?
     defer p.close()
-    let _ = p.evaluate("var x=document.getElementById('x');x.focus();x.setAttribute('readonly','')")?
-    for key in ["Home", "End", "PageUp", "PageDown"] { p.press(key)? }
-    assert p.evaluate("x.value")? == "\"50\""
-    let _ = p.evaluate("x.removeAttribute('readonly');x.onkeydown=e=>e.preventDefault()")?
-    for key in ["Home", "End", "PageUp", "PageDown"] { p.press(key)? }
-    assert p.evaluate("x.value")? == "\"50\""
+    let _ = p.evaluate("var x=document.getElementById('x'),seen='';x.focus();x.setAttribute('readonly','');x.oninput=()=>seen+='i';x.onchange=()=>seen+='c'")?
+    let keys = ["Home", "End", "PageUp", "PageDown"]
+    // Consecutive presses, including a no-op PageUp at the maximum.
+    let sequence = ["0 ic", "100 ic", "100 ", "90 ic"]
+    for i in 0..keys.len() {
+        let _ = p.evaluate("seen=''")?
+        p.press(keys[i])?
+        assert p.evaluate("x.value+' '+seen")? == "\"${sequence[i]}\""
+    }
+    let _ = p.evaluate("x.step='7'")?
+    // With no min the value attribute, not the live value, sets the step base.
+    for (base_value, wants) in [("50", ["1", "99", "57", "43"]), ("49", ["0", "98", "56", "42"])] {
+        let _ = p.evaluate("x.setAttribute('value','$base_value')")?
+        for i in 0..keys.len() {
+            let _ = p.evaluate("x.value='49';seen=''")?
+            p.press(keys[i])?
+            assert p.evaluate("x.value+' '+seen")? == "\"${wants[i]} ic\""
+        }
+    }
+    let _ = p.evaluate("x.step='1';x.value='50';seen='';x.onkeydown=e=>e.preventDefault()")?
+    for setup in ["x.focus()", "x.removeAttribute('readonly')", "x.onkeydown=null;x.disabled=true;x.focus()"] {
+        let _ = p.evaluate(setup)?
+        for key in keys {
+            p.press(key)?
+            assert p.evaluate("x.value+' '+seen")? == "\"50 \""
+        }
+    }
 }

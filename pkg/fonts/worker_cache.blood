@@ -16,9 +16,9 @@ priv struct Decoded {
     cost:u64
 }
 
-pub fn FontDb.load_cached(mut db:FontDb, id:WebId,move bytes:Vec<u8>,mut cache:WebCache) -> bool {
+pub fn FontDb.load_cached(mut db:FontDb, id:WebId,move bytes:Vec<u8>,mut cache:WebCache,last_source:bool = true) -> bool {
     if id.ix>=db.web.len() { return false }
-    if bytes.len()>1048576 { return db.load_web(id,move bytes) }
+    if bytes.len()>1048576 { return db.load_web(id,move bytes,last_source) }
     for entry in cache.items {
         if entry.raw.len()!=bytes.len() || entry.raw!=bytes { continue }
         let file = db.files.len().to_u32()
@@ -30,7 +30,7 @@ pub fn FontDb.load_cached(mut db:FontDb, id:WebId,move bytes:Vec<u8>,mut cache:W
         return true
     }
     let index = db.entries.len()
-    if !db.load_web(id,bytes.clone()) { return false }
+    if !db.load_web(id,bytes.clone(),last_source) { return false }
     let file = db.entries[index].file
     let size = db.files[file].data.len()
     let cost = bytes.len()+size+db.entries[index].info.coverage.len()*4+2048

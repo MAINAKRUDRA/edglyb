@@ -31,3 +31,21 @@ test "a font step only unsettles queries that name its family in its document" {
     db.version += 1
     assert !db.settled(Query { families:["arial"] },next)
 }
+
+test "invalid bytes leave a web face pending until its next source settles" {
+    let db = FontDb.new()
+    let cache = WebCache {}
+    let a = db.declare_web(WebFace { family:"Direct" })
+    assert !db.load_web(a,[1,2,3,4],false)
+    assert !db.web_ready(a) && !db.web_failed(a)
+    assert db.load_web(a,fix(FIX_WEB))
+    assert db.web_ready(a) && !db.web_failed(a)
+    let b = db.declare_web(WebFace { family:"Cached" })
+    assert !db.load_cached(b,[1,2,3,4],mut cache,false)
+    assert !db.web_ready(b) && !db.web_failed(b)
+    assert db.load_cached(b,fix(FIX_WEB),mut cache)
+    assert db.web_ready(b) && !db.web_failed(b)
+    let c = db.declare_web(WebFace { family:"Broken" })
+    assert !db.load_cached(c,[1,2,3,4],mut cache)
+    assert db.web_failed(c)
+}

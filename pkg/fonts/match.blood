@@ -139,7 +139,7 @@ pub fn FontDb.wanted_web(mut db: FontDb) -> Vec<WebId> {
 }
 
 /// The bytes for a rule: TrueType, OpenType, WOFF or WOFF2. False when they're not a font.
-pub fn FontDb.load_web(mut db: FontDb, id: WebId, move bytes: Vec<u8>) -> bool {
+pub fn FontDb.load_web(mut db: FontDb, id: WebId, move bytes: Vec<u8>, last_source: bool = true) -> bool {
     let i = id.ix.to_u64()
     if i >= db.web.len() { return false }
     let sig = rd32(bytes, 0)
@@ -152,8 +152,8 @@ pub fn FontDb.load_web(mut db: FontDb, id: WebId, move bytes: Vec<u8>) -> bool {
         break
     }
     if found.is_none() {
-        db.web[i].failed = true
-        web_changed(mut db, i)
+        // Reject these bytes without settling the face while another src can still load.
+        if last_source { db.fail_web(id) }
         return false
     }
     let file = db.files.len().to_u32()

@@ -371,8 +371,9 @@ pub fn Host.font_arrived(mut h: Host, ix: u32, move bytes: Option<Vec<u8>>) {
     let id = h.font.wants[ix].id
     let ok = false
     if move bytes is .Some(b) {
-        ok = if h.font.assets.active { h.db.load_cached(id,move b,mut h.font.assets.fonts) }
-            else { h.db.load_web(id,move b) }
+        // next_source owns the terminal failure once the source list is exhausted.
+        ok = if h.font.assets.active { h.db.load_cached(id,move b,mut h.font.assets.fonts,false) }
+            else { h.db.load_web(id,move b,false) }
     }
     if ok {
         for d in 0..h.documents() { h.view_at(d) { mut v => v.layout_dirty = true } }

@@ -909,10 +909,22 @@ priv fn address_tail(s: [u8], start: u64, to: u64) -> u64 {
 }
 
 priv fn is_www(w: Out, s: [u8], from: u64, dot: u64) -> bool {
-    if dot < from + 3 || s[dot - 3..dot] != b"www" { return false }
-    // Unlike a scheme, www. needs a GFM left boundary, even across adjacent text nodes.
-    if dot == from + 3 && w.out.len() <= w.line_at { return true }
-    let prev = if dot > from + 3 { s[dot - 4] } else { w.out.byte(w.out.len() - 1) }
+    // A plain span can split the prefix itself. Continue backwards in
+    // the current output line, including for the GFM left boundary.
+    let i = dot
+    let end = w.out.len()
+    for _ in 0..3 {
+        if i > from {
+            i -= 1
+            if s[i] != 'w' { return false }
+        } else {
+            if end <= w.line_at { return false }
+            end -= 1
+            if w.out.byte(end) != 'w' { return false }
+        }
+    }
+    if i == from && end <= w.line_at { return true }
+    let prev = if i > from { s[i - 1] } else { w.out.byte(end - 1) }
     is_ws(prev) || prev is '(' | '*' | '_' | '~'
 }
 

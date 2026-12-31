@@ -408,3 +408,5 @@
 {"html":"<p>www.example.org/<span>~smith</span><b>name</b> <span>plain</span><i>next</i></p>","expected":"www.example.org/~smith<!---->**name** plain*next*\n","mode":"md","roundtrip":true}
 {"html": "<p>dir/www.example.org/~~draft~~</p>", "expected": "dir/www.example.org/\\~\\~draft\\~\\~\n", "mode": "md", "roundtrip": true}
 {"html": "<p>dir/<span>www.example.org/~~draft~~</span></p>", "expected": "dir/www.example.org/\\~\\~draft\\~\\~\n", "mode": "md", "roundtrip": true}
+{"html":"<p>ww<span>w.example.org/~smith</span><b>name</b></p>","expected":"www.example.org/~smith<!---->**name**\n","mode":"md","roundtrip":true}
+{"html":"<p>dir/ww<span>w.example.org/~~draft~~</span></p>","expected":"dir/www.example.org/\\~\\~draft\\~\\~\n","mode":"md","roundtrip":true}

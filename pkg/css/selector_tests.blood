@@ -293,7 +293,7 @@ test ":has() finds children, siblings and deeper subjects where they can be, and
 
 test ":has() tries only the elements that its combinators can reach" {
     let row = "<p><i><b></b></i></p>".repeat(200)
-    let doc = html.parse(std.bytes.of_str("<main><h1></h1>$row</main>"), html.Options {})
+    let doc = html5.parse(std.bytes.of_str("<main><h1></h1>$row</main>"), html5.Options {})
     let h1 = query(doc, doc.root, parse_selector("h1")?, true)[0]
     let main = doc.at(h1).parent
     for (list, n, most) in [

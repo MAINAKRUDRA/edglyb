@@ -82,3 +82,15 @@ test "HTML: same selectedness writes keep a clean option following its attribute
         J(chosen, s.value, new FormData(form).get('q'), s.selectedIndex)
         """, "B,A,A,0")?
 }
+
+test "HTML: dropping multiple keeps the first choice and clears later selections" {
+    verify_page("<form><select multiple name=q><option>A<option>B<option>C</select></form>", """
+        const form = doc.body.firstChild, s = form.firstChild;
+        s.options[1].selected = true;
+        s.options[2].selected = true;
+        s.multiple = false;
+        const before = J(s.value, new FormData(form).get('q'), s.querySelectorAll(':checked').length);
+        s.options[1].remove();
+        J(before, s.value, new FormData(form).get('q'))
+        """, "B,B,1,A,A")?
+}

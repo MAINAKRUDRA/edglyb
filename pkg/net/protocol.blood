@@ -499,3 +499,17 @@ pub fn Handle.close(move h: Handle) {
 pub fn Boot.disabled(ms: f64, seed: [u8; 32]) -> Boot {
     Boot { waker: .None, epoch_ms: ms, epoch_ns: std.perf.now_ns(), seed }
 }
+
+pub fn is_xml_type(t: str) -> bool { t == "text/xml" || t == "application/xml" || t.ends_with("+xml") }
+
+pub fn is_text_type(t: str) -> bool {
+    if t.starts_with("text/") || t.ends_with("+json") { return true }
+    t == "application/json" || t == "application/javascript" || t == "application/x-javascript" || t == "application/ecmascript"
+        || t == "application/x-sh" || t == "application/manifest+json" || t == "application/yaml" || t == "application/toml"
+}
+
+/// Keep interrupted document handling consistent with the navigation loader.
+pub fn download_type(headers: Vec<Header>) -> bool {
+    let (t, _) = document_type(headers)
+    !t.is_empty() && !t.starts_with("image/") && !is_xml_type(t) && !is_text_type(t)
+}

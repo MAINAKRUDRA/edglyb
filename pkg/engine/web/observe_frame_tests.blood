@@ -344,3 +344,21 @@ test "faster frames are still whole frames: one stamp each, growing, and never t
     // At 60 frames a second these are 650 ms.
     assert p.evaluate("took < 400")? == "true"
 }
+
+test "a timer starts the first CSS animation without a style read" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true })
+    defer p.close()
+    let _ = p.set_content("""
+        <!doctype html><style>
+        .b { position:absolute; left:0; width:40px; height:40px; background:red }
+        @keyframes k { to { left:100px } }
+        .on .b { animation:1s linear forwards k }
+        </style><div class=b></div>
+        """, "https://example.test/")
+    p.wait(.Load, 2000)?
+    let _ = p.pause_time()
+    p.execute("setTimeout(() => { document.body.className = 'on' }, 300)")?
+    assert p.step_time(3_000_000_000)
+    assert p.evaluate("document.querySelector('.b').getBoundingClientRect().x")? == "100"
+    assert p.host.scheduler.alarms.is_empty()
+}

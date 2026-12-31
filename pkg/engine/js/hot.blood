@@ -677,6 +677,7 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 let b = (ins >> 16) & 255
                 let c = ins >> 24
                 if !short_binary(mut regs, tags, 0, a, b, c) {
+                    if !free { return pc.to_u32() }
                     let x = regs[b]
                     let y = if c < 128 { regs[c] } else { Value.int((c - 128).to_i32()) }
                     hot_plus(mut rt, x, y, base + a, pc.to_u32() + 1)?
@@ -1045,6 +1046,9 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
             WRITE | WIDE_WRITE | CHECK | WIDE_CHECK | FOR_KEYS | WIDE_FOR_KEYS | ITER | WIDE_ITER |
             CLOSE_ITER | WIDE_CLOSE_ITER | NAME_VALUE | WIDE_NAME_VALUE | REGEXP_LITERAL | WIDE_REGEXP_LITERAL | RESOLVE | WIDE_RESOLVE |
             READ_AT | WIDE_READ_AT | WRITE_AT | WIDE_WRITE_AT | WITH_THIS | WIDE_WITH_THIS | PARAMETERS_DONE | WIDE_PARAMETERS_DONE => {
+                // `slow_op` may run scripts, which may come back here, over and over. In cold mode this function has
+                // the frame of `dispatch_mode` below it already, and every level of a recursion would hold both.
+                if !free && !(ins & 127 is RECORD | CLOSURE | ARRAY | ENV) { return pc.to_u32() }
                 pc += hot_make(mut rt, pc.to_u32(), base)?.to_u64()
                 regs = rt.stack.items.slice_mut(base.to_u64(), base.to_u64() + WINDOW)
             }

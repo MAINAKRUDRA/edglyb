@@ -352,7 +352,7 @@ priv fn next_task(mut p: Page, until: u64) -> u64 {
         // The caller sleeps against a real deadline. Frozen time cannot wake it.
         if idle == n { return if frozen { until } else { wake } }
         if p.host.io.next(0) is .Some(ev) {
-            p.host.on_event(move ev)
+            page_event(mut p, move ev)
             return 0
         }
         pick = idle

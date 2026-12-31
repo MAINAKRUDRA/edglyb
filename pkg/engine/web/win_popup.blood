@@ -383,7 +383,23 @@ pub fn Page.keep_window(mut p: Page, url: str) -> bool {
     let from = p.host.doc.url.clone()
     let creator = p.host.view.initiator
     if creator != NO_SLOT && frame_view(p.host, creator).retired { creator = NO_SLOT }
+    // The parser owns slot zero. Save the old tree as a separate document in the
+    // same arena, so references held by the opener still see the blank page.
+    let info = info_of(p.host.doc, dom.PAGE)
+    let old = p.host.doc.create_document(move info, 0)
+    while p.host.doc.at(dom.PAGE).first.is_some() {
+        let child = p.host.doc.at(dom.PAGE).first
+        p.host.doc.adopt(child, old)
+        p.host.doc.append(old, child)
+    }
+    let realm = p.host.view.scripts.realm
+    let root = node_target(p.host.doc, dom.PAGE)
+    target_free(mut p.runtimes[realm].host, root)
+    detach_blank(mut p.runtimes[realm], old)
     reopen(mut p.host)
+    p.host.view.leaving = false
+    p.host.view.departed = false
+    p.host.view.hidden = false
     p.host.view.parser.clear()
     p.host.view.scripts.opened = false
     p.host.view.phase = .Empty
@@ -396,6 +412,23 @@ pub fn Page.keep_window(mut p: Page, url: str) -> bool {
     p.host.doc.base_url = ""
     journal_arrive(mut p.host, doc, how, from, true, url, .None)
     true
+}
+
+/// The saved document keeps its wrapper in each world. The arriving one gets a new wrapper.
+priv fn detach_blank(mut rt: js.Runtime, old: base.NodeId) {
+    let back = rt.host.bindings.world
+    for i in 0..std.num.max(1u64, rt.host.bindings.worlds.len()) {
+        use_world(mut rt.host.bindings, i.to_u32())
+        if rt.host.bindings.nodes.is_empty() || rt.host.bindings.nodes[0] == NO_OBJ { continue }
+        let obj = rt.host.bindings.nodes[0]
+        let wrapper = js.Value.object(obj)
+        let bits = rt.hidden(wrapper, 0).bits
+        rt.set_hidden(wrapper, 0, js.Value.raw(bits | old.ix.to_u64()))
+        rt.host.bindings.nodes[0] = NO_OBJ
+        while rt.host.bindings.nodes.len() < old.ix { rt.host.bindings.nodes.push(NO_OBJ) }
+        rt.host.bindings.nodes.push(obj)
+    }
+    use_world(mut rt.host.bindings, back)
 }
 
 /// Make room for the next document of the window that shows the current one, and enter it. A window

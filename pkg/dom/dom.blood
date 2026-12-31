@@ -538,6 +538,14 @@ pub fn Document.remove_attr_in(mut d: Document, n: base.NodeId, name: base.Atom,
     }
 }
 
+/// Whether the checkbox or radio button `n` is checked. A clean one follows its attribute. `F_CHECKED` on a clean
+/// one means that another button of its group was checked since, so that its attribute doesn't count any more.
+pub fn Document.input_checked(d: Document, n: base.NodeId) -> bool {
+    let flags = d.nodes[n.ix].flags
+    if flags & F_CHECKED_DIRTY != 0 { return flags & F_CHECKED != 0 }
+    flags & F_CHECKED == 0 && d.has_attr(n, base.atom.CHECKED)
+}
+
 priv fn index_attr(mut d: Document, n: base.NodeId, name: base.Atom, value: str, present: bool = true) {
     // Direct DOM clients have no web attribute hook. An empty selected
     // attribute is present, and only clean options follow its presence.

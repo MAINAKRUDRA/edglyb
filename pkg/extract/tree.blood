@@ -345,7 +345,7 @@ priv fn shows(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId
         let c: view css.ComputedStyle = st.pool[ix]
         if c.display is .None || c.content_visibility_hidden { return .No }
         // The usual ways to keep text for screen readers only.
-        if (c.position is .Absolute || flags & CF_READER != 0 && !(c.display is .Inline | .Contents)) && !(c.overflow_x is .Visible) && ((tiny(c.width) || tiny(c.max_width)) && !padded(c,1) || (tiny(c.height) || tiny(c.max_height)) && !padded(c,0)) { return .No }
+        if (c.position is .Absolute || flags & CF_READER != 0 && (tag is .Img || !(c.display is .Inline | .Contents))) && !(c.overflow_x is .Visible) && ((tiny(c.width) || tiny(c.max_width)) && !padded(c,1) || (tiny(c.height) || tiny(c.max_height)) && !padded(c,0)) { return .No }
         if !(st.texts[c.text].visibility is .Visible) { return .Invisible }
         return .Yes
     }

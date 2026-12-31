@@ -53,6 +53,7 @@ priv const Q_ARRAY_SLICE: u8 = 45
 priv const Q_ARRAY_SORT: u8 = 46
 /// Object.is
 priv const Q_SAME: u8 = 47
+priv const Q_POP: u8 = 48
 
 /// `rt.quick` has a place for the first 128 functions of the first 32 modules.
 priv const QUICK_SIZE: u64 = 4096
@@ -107,6 +108,7 @@ priv fn find_quick(mut rt: Runtime) needs { jsjit.RunGenerated } {
     let json_obj = rt.get(rt.global(), rt.key("JSON")) ?? UNDEFINED
     let object = rt.get(rt.proto(P_OBJECT), js.sym.CONSTRUCTOR) ?? UNDEFINED
     note_quick(mut rt, rt.get(object, rt.key("is")) ?? UNDEFINED, Q_SAME)
+    note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("pop")) ?? UNDEFINED, Q_POP)
     if json_obj.is_object() {
         note_quick(mut rt, rt.get(json_obj, rt.key("parse")) ?? UNDEFINED, Q_JSON_PARSE)
         note_quick(mut rt, rt.get(json_obj, rt.key("stringify")) ?? UNDEFINED, Q_JSON_STRINGIFY)
@@ -185,6 +187,21 @@ priv fn quick_native(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value needs 
             let n = rt.array_len(this.ix())
             if n >= 0x7FFF_FFFF || !set_index_fast(mut rt, this, Value.int(n.to_i32()), x) { return EMPTY }
             Value.int(n.to_i32() + 1)
+        }
+        Q_POP => {
+            if rt.class_of(this) != CLASS_ARRAY { return EMPTY }
+            let o = this.ix()
+            if rt.heap[o] & (HF_FROZEN_ELEMS | HF_SEALED_ELEMS | HF_NO_EXTEND | HF_FIXED_LENGTH | HF_PROTO) != 0 { return EMPTY }
+            let n = rt.array_len(o)
+            if n == 0 { return UNDEFINED }
+            let list = rt.elems(o)
+            if n > rt.list_cap(list) { return EMPTY }
+            // A hole, or an element that is kept elsewhere.
+            let v = rt.list_get(list, n - 1)
+            if v.is_empty() { return EMPTY }
+            rt.list_set(list, n - 1, EMPTY)
+            rt.set_array_len(o, n - 1)
+            v
         }
         Q_IS_ARRAY => {
             let class = rt.class_of(x)

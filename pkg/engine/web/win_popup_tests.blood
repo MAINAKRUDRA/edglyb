@@ -61,3 +61,30 @@ test "frames: promises of another window settle here" {
     let _ = p.evaluate("var got = 0; (async () => { got = await frames[0].Promise.resolve(42) })(); 1")?
     p.wait(.Function("got === 42"), 1000)?
 }
+
+test "popups: another destination supersedes a pending first response" {
+    let p = input_page("<title>opener</title>")?
+    defer p.close()
+    let _ = p.evaluate("var w = open('/slow'); w.kept = 7")?
+    let doc = p.host.tops[1].doc
+    p.host.enter(doc)
+    let _ = pending_navigation(mut p)
+    assert p.host.view.popup_url == "https://events.test/slow"
+    let old = net.ReqId { raw: p.host.io.next_id }
+    p.host.enter(0)
+    let _ = p.evaluate("w.location.href = '/next'")?
+    p.host.enter(doc)
+    let _ = pending_navigation(mut p)
+    assert p.host.view.popup_url == "https://events.test/next"
+    let current = net.ReqId { raw: p.host.io.next_id }
+    assert current.raw != old.raw && p.host.active == 1
+    p.host.enter(0)
+    for (id, path) in [(old, "slow"), (current, "next")] {
+        page_event(mut p, .Head { id, head: net.Head { url: "https://events.test/$path", status: 200, status_text: "OK", protocol: "h2", redirected: false,
+            headers: [net.Header { name: "content-type", value: "text/html" }] } })
+        page_event(mut p, .Done { id, bytes: std.bytes.of_str("<title>$path</title>") })
+        if id.raw == old.raw { assert p.evaluate("w.document.title")? == "\"\"" }
+    }
+    assert p.host.active == 0
+    assert p.evaluate("w.document.title + w.kept")? == "\"next7\""
+}

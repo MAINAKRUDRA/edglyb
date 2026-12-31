@@ -104,6 +104,21 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size) -> u32 {
     ix
 }
 
+priv fn supersede_popup(mut h: Host, doc: u32) {
+    // An opener can replace the first navigation while the popup still
+    // shows its initial blank document. Retire only that document request
+    // now, so a queued response cannot commit over the newer destination.
+    if !frame_view(h, doc).popup_url.is_empty() && frame_view(h, doc).phase is .Requested {
+        let pending: Vec<u64> = []
+        h.loads.for_each { id, load => if load.doc == doc && load.what is .Document { pending.push(id) } }
+        for id in pending {
+            h.io.cancel(net.ReqId { raw: id })
+            let _ = finish_load(mut h, id)
+        }
+        h.view_at(doc) { v => { v.popup_url = ""; v.phase = .Complete } }
+    }
+}
+
 /// Go to `url` in the window or frame that shows `doc`, once no script runs.
 /// Whether document `doc` is a page with scripts. It gets navigations as a task of its own: only the fragment may
 /// change, and it may take the navigation over. An empty frame has nothing to decide.
@@ -115,6 +130,7 @@ priv fn send_to(mut h: Host, doc: u32, url: str) {
     if is_unloading(h, doc) { return }
     let from = h.at
     let itself = decides_itself(h, doc)
+    supersede_popup(mut h, doc)
     h.view_at(doc) { v =>
         v.script_urls.clear()
         v.initiator = from

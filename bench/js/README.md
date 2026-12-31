@@ -971,3 +971,15 @@ timers: 0.54 to 0.28 G cycles, 26,000 to 14,000 per task. On recorded pages, whi
 have far fewer tasks per second of script, the median page takes x0.99 cycles,
 within the noise. With several frames, entering a document still moves a whole
 `View` of 10 kB three times, twice; that is open.
+
+## Regular expressions, 31 December
+
+`regexp.js` has 27 rows in the styles real code uses, each over a short and a long subject that match
+and two that don't. `regexp.py` times them in Blood, `node --jitless` and `node` and counts instructions
+and cycles per operation of the Blood binaries; list the reference twice for an A/A control:
+
+    blood build jsbench.main -o /tmp/new
+    taskset -c 4-7 python3 bench/js/regexp.py base=/tmp/old same=/tmp/old new=/tmp/new
+
+About 940 instructions of every row are the loop and the call around it, which a built-in that does
+nothing costs too.

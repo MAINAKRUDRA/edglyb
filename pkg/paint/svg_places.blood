@@ -12,7 +12,7 @@ pub struct SvgPlace {
     pub rule: raster.FillRule
 }
 
-pub fn svg_places(d: dom.Document, styles: css.Styles, mut db: fonts.FontDb, root: base.NodeId, area: base.Rect) -> Vec<SvgPlace> {
+pub fn svg_places(d: dom.Document, styles: css.Styles, mut db: fonts.FontDb, root: base.NodeId, area: base.Rect, measure: base.NodeId = base.NO_NODE) -> Vec<SvgPlace> {
     let out: Vec<SvgPlace> = []
     if area.is_empty() { return out }
     let images = Images { by_url: Map.new(), items: [] }
@@ -20,12 +20,12 @@ pub fn svg_places(d: dom.Document, styles: css.Styles, mut db: fonts.FontDb, roo
     let src = view_box(d,root) ?? rect(0.0,0.0,area.w,area.h)
     if src.is_empty() { return out }
     let budget: u32 = 20_000
-    place_node(g,mut db,root,Pen { size: base.Size { w: src.w, h: src.h } },aspect(src,area,attr(d,root,"preserveAspectRatio")),0,base.NO_NODE,mut budget,mut out)
+    place_node(g,mut db,root,Pen { size: base.Size { w: src.w, h: src.h } },aspect(src,area,attr(d,root,"preserveAspectRatio")),0,base.NO_NODE,mut budget,mut out,measure)
     out
 }
 
 /// `as_node` is the `<use>` that what is inside belongs to.
-priv fn place_node(g: Svg, mut db: fonts.FontDb, n: base.NodeId, old: Pen, at: base.Affine, depth: u32, as_node: base.NodeId, mut budget: u32, mut out: Vec<SvgPlace>) {
+priv fn place_node(g: Svg, mut db: fonts.FontDb, n: base.NodeId, old: Pen, at: base.Affine, depth: u32, as_node: base.NodeId, mut budget: u32, mut out: Vec<SvgPlace>, measure: base.NodeId) {
     if depth >= 64 || budget == 0 || !(g.d.nodes[n.ix].kind is .Element) { return }
     budget -= 1
     let d = g.d
@@ -53,7 +53,7 @@ priv fn place_node(g: Svg, mut db: fonts.FontDb, n: base.NodeId, old: Pen, at: b
     if tag == "svg" || tag == "g" || tag == "a" || tag == "symbol" {
         let child = d.at(n).first
         while child.is_some() && budget > 0 {
-            if d.atoms.text(d.at(child).name) != "symbol" { place_node(g,mut db,child,a,t,depth+1,as_node,mut budget,mut out) }
+            if d.atoms.text(d.at(child).name) != "symbol" { place_node(g,mut db,child,a,t,depth+1,as_node,mut budget,mut out,measure) }
             child = d.at(child).next
         }
         return
@@ -69,12 +69,31 @@ priv fn place_node(g: Svg, mut db: fonts.FontDb, n: base.NodeId, old: Pen, at: b
             t = t.mul(aspect(src,r,attr(d,ref,"preserveAspectRatio")))
             a.size = base.Size { w: src.w,h: src.h }
         }
-        place_node(g,mut db,ref,a,t,depth+1,own,mut budget,mut out)
+        place_node(g,mut db,ref,a,t,depth+1,own,mut budget,mut out,measure)
         return
     }
     let solid = false
     if tag == "text" {
         if !(a.em > 0.0 && a.em < 20000.0) { return }
+        // A span owns its positioned runs, not every glyph of the parent.
+        // Leave hit testing and instances alone. Curves retain the text fallback.
+        if measure.is_some() && as_node.is_none() && d.is_inclusive_ancestor(n,measure) {
+            let w = TextWalk {}
+            let runs: Vec<TextRun> = []
+            place_text_runs(mut db,g,n,a,mut w,mut runs)
+            let direct = runs.any({ r => w.parts[r.part].node == measure })
+            let curve = false
+            for r in runs {
+                let part = w.parts[r.part]
+                if part.node != measure && ((direct && measure != n) || !d.is_inclusive_ancestor(measure,part.node)) { continue }
+                if part.path.is_some() { curve = true; break }
+                let metrics = db.metrics(r.run.face,r.run.size)
+                let box = raster.Path.new()
+                box.rect(rect(r.x,r.y-metrics.ascent,r.run.width,metrics.ascent+metrics.descent))
+                out.push(SvgPlace { node: measure, path: box.transformed(t), filled: !part.hidden, stroke: 0.0, rule: a.rule })
+            }
+            if !curve { return }
+        }
         let x = length(svg_property(g,n,css.prop.X,"x"),a.size.w,0.0)+length(attr(d,n,"dx"),a.size.w,0.0)
         let y = length(svg_property(g,n,css.prop.Y,"y"),a.size.h,0.0)+length(attr(d,n,"dy"),a.size.h,0.0)
         let family = prop(d,n,"font-family")

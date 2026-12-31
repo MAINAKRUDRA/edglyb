@@ -345,7 +345,7 @@ priv fn shows(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId
         let c: view css.ComputedStyle = st.pool[ix]
         if c.display is .None || c.content_visibility_hidden { return .No }
         // The usual ways to keep text for screen readers only.
-        if (c.position is .Absolute || flags & CF_READER != 0) && !(c.overflow_x is .Visible) && ((tiny(c.width) || tiny(c.max_width)) && !padded(c,1) || (tiny(c.height) || tiny(c.max_height)) && !padded(c,0)) { return .No }
+        if (c.position is .Absolute || flags & CF_READER != 0 && !(c.display is .Inline | .Contents)) && !(c.overflow_x is .Visible) && ((tiny(c.width) || tiny(c.max_width)) && !padded(c,1) || (tiny(c.height) || tiny(c.max_height)) && !padded(c,0)) { return .No }
         if !(st.texts[c.text].visibility is .Visible) { return .Invisible }
         return .Yes
     }
@@ -359,7 +359,13 @@ priv fn reader_label_shown(styles: Option<view css.Styles>, n: base.NodeId) -> b
     if n.ix.to_u64() >= st.of_node.len() || st.of_node[n.ix] == css.NO_STYLE { return false }
     let c: view css.ComputedStyle = st.pool[st.of_node[n.ix]]
     if c.position is .Absolute | .Fixed || c.opacity == 0.0 { return false }
-    if c.clip_path is "inset(50%)" | "inset(100%)" | "inset(50% 0px)" | "inset(0px 50%)" | "circle(0px)" { return false }
+    if c.clip_path is "inset(50%)" | "inset(100%)" | "inset(50% 0px)" | "inset(0px 50%)" { return false }
+    // Read the computed radius independently of the optional center.
+    if c.clip_path.starts_with("circle(") {
+        let end: u64 = 7
+        while end < c.clip_path.len() && c.clip_path.byte(end) != ')' && c.clip_path.byte(end) != ' ' { end += 1 }
+        if c.clip_path[7..end] is "0px" | "0%" { return false }
+    }
     if c.position is .Relative {
         for side in 0..4 {
             if c.inset[side] is .Len(l) && l is .Px(x) && x.abs() >= 999.0 { return false }

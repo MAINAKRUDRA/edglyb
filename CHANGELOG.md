@@ -6,6 +6,7 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Arabic text without a named font on macOS now uses a font whose letters join.
 - Sped up case-insensitive attribute selector matching by comparing without
   allocating lower-case copies of the element and selector values.
 - Reduced script memory use by allocating property-key and top-level name
@@ -30,6 +31,7 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Added
 
+- A Mac app with tabs and an address bar around the engine ([apps/mac](apps/mac/README.md)).
 - `--disable-frame-rate-limit` for the DevTools server: pages run up to 1000 frames a
   second instead of 60, so tests that wait for frames wait less.
 - `--urls-file` for page commands reads URLs from a text file, one per line, or

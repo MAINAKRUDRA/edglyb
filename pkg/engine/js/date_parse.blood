@@ -411,6 +411,19 @@ priv fn rule(mut r: Reader) -> Option<Rule> {
     .Some(v)
 }
 
+/// Validate the optional offset and transition pair after a TZ daylight
+/// abbreviation, even when the caller uses only the standard offset.
+pub fn valid_dst_suffix(b: [u8]) -> bool {
+    if b.len() == 0 { return true }
+    for i in 0..b.len() {
+        if (b[i] == ':' || b[i] == '.') && (i + 1 == b.len() || !digit(b[i+1])) { return false }
+    }
+    let r = Reader { text: b }
+    if r.peek() != ',' && hms(mut r, 24).is_none() { return false }
+    if r.at == b.len() { return true }
+    rule(mut r).is_some() && rule(mut r).is_some() && r.at == b.len()
+}
+
 priv fn footer(b: [u8]) -> Option<Tail> {
     let r = Reader { text: b }
     if !designation(mut r) { return .None }

@@ -52,8 +52,7 @@ priv fn posix_zone(tz: str) -> Option<str> {
     // Do not silently truncate an extra digit or a malformed offset.
     if i < b.len() {
         let end = zone_abbr_end(b, i)?
-        if end < b.len() && b[end] != ',' && b[end] != '+' && b[end] != '-' &&
-            !(b[end] >= '0' && b[end] <= '9') { return .None }
+        if !js.date.valid_dst_suffix(b[end..]) { return .None }
     }
     if parts[0] > 23 || parts[1] > 59 { return .None }
     if parts[0] + parts[1] == 0 { return .Some("UTC") }

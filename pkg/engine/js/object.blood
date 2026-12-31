@@ -310,7 +310,7 @@ pub fn Runtime.has_prop(mut rt: Runtime, o: u32, key: Key) -> bool fails { Throw
             if rt.get_own(at, key)?.is_some() { return true }
             at = rt.shapes[rt.shape_of(at)].proto
         }
-        if at == 0 { return rt.kind_of(o) == CLASS_HOST && !web.document_named(mut rt, o, key)?.is_empty() }
+        if at == 0 { return rt.kind_of(o) == CLASS_HOST && !web.document_named(mut rt, o, key, true)?.is_empty() }
     }
     false
 }

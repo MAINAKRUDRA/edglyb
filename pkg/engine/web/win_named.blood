@@ -118,7 +118,7 @@ priv fn document_names(d: dom.Document, n: base.NodeId, name: str) -> bool {
     tag == base.atom.OBJECT || tag == base.atom.IMG && d.attr(n, base.atom.NAME) is .Some(s) && !s.is_empty()
 }
 
-priv fn document_matches(d: dom.Document, mut scripts: Scripts, root: base.NodeId, name: str) -> Vec<base.NodeId> {
+priv fn document_matches(d: dom.Document, mut scripts: Scripts, root: base.NodeId, name: str, first_only: bool) -> Vec<base.NodeId> {
     let out: Vec<base.NodeId> = []
     if name.is_empty() { return out }
     // Scripts often ask for members that no browser or only another one has.
@@ -126,24 +126,25 @@ priv fn document_matches(d: dom.Document, mut scripts: Scripts, root: base.NodeI
     if !d.names.contains(a.ix) { return out }
     if root == d.root {
         refresh_named(d, mut scripts)
-        for n in scripts.named { if document_names(d, n, name) { out.push(n) } }
+        for n in scripts.named { if document_names(d, n, name) { out.push(n); if first_only { break } } }
         return out
     }
     let at = d.at(root).first
     while at.is_some() {
-        if document_names(d, at, name) { out.push(at) }
+        if document_names(d, at, name) { out.push(at); if first_only { break } }
         at = d.next_in(at, root)
     }
     out
 }
 
 /// What the document that object `o` is has under the name `key`, or EMPTY.
-pub fn document_named(mut rt: js.Runtime, o: u32, key: js.Key) -> js.Value fails { js.Throw } {
-    if !key.is_string() || !has_late_names(rt, js.Value.object(o)) { return js.EMPTY }
+pub fn document_named(mut rt: js.Runtime, o: u32, key: js.Key, presence: bool = false) -> js.Value fails { js.Throw } {
+    if key.is_symbol() || !has_late_names(rt, js.Value.object(o)) { return js.EMPTY }
     let root = unwrap(rt, js.Value.object(o)).as_node()
     let name = rt.key_text(key)
-    let found = document_matches(rt.host.doc, mut rt.host.view.scripts, root, name)
+    let found = document_matches(rt.host.doc, mut rt.host.view.scripts, root, name, presence)
     if found.is_empty() { return js.EMPTY }
+    if presence { return js.TRUE }
     if found.len() > 1 {
         let atom = rt.host.doc.atoms.intern(name)
         return wrap_html_collection(mut rt, add_html_collection(mut rt, HTMLCollection { f: Found { kind: .DocumentNamed, root, name: atom } }))

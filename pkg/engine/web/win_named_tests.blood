@@ -78,3 +78,18 @@ test "document names are live at a place that has read them before" {
     // What a script puts on the document wins.
     assert win_eval(mut rt, "document.body.append(a); document.frm=5; document.frm===5")? == js.TRUE
 }
+
+test "document names include numeric keys and presence follows duplicates" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.set_content("<form name=123></form><form name=123></form>", "https://example.test/")
+    install_bindings(mut rt, false)
+    assert win_eval(mut rt, """
+        var a=document.forms[0], b=document.forms[1];
+        var both=123 in document && document[123].length===2;
+        b.remove();
+        var one=document['123']===a && '123' in document;
+        a.remove();
+        both && one && !(123 in document)
+        """)? == js.TRUE
+}

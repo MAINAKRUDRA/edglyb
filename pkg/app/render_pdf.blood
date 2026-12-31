@@ -35,7 +35,9 @@ priv fn print_page(mut page: web.Page, job: Job, until: u64, outline: bool = tru
     }
     let full = page.host.view.tree.page
     page.host.prepare_pictures(base.Rect { x:0.0,y:0.0,w:full.w,h:full.h })
-    let options = print.Options { paper,outline,tagged:job.tagged_pdf,boxes:move setup.1,title:move title,ranges:job.page_ranges.clone(),header_footer:job.header_footer,background:job.print_background,until }
+    let header = if job.header_footer { print.template_parts(job.header_template,title,page.host.doc.url) } else { [] }
+    let footer = if job.header_footer { print.template_parts(job.footer_template,title,page.host.doc.url) } else { [] }
+    let options = print.Options { header:move header,footer:move footer,paper,outline,tagged:job.tagged_pdf,boxes:move setup.1,title:move title,ranges:job.page_ranges.clone(),header_footer:job.header_footer,background:job.print_background,until }
     page.host.clock.start()
     let bytes = print.pdf(mut page.host.view.tree,page.host.doc,mut page.host.view.styles,mut page.host.db,page.host.pictures,options) catch {
         print.Error { message } => return Output.failed(.BadJob,message)

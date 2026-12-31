@@ -1,0 +1,11 @@
+namespace print
+
+test "PDF templates keep blank margins and resolve counters on each page" {
+    assert template_line(template_parts("", "", ""), "Title", 1, 2) == "Title"
+    assert template_line(template_parts("<span></span>", "", ""), "Title", 1, 2) == ""
+    let footer = template_parts("<div>Page <span class='n pageNumber'>x</span> of <span class=totalPages></span></div>", "", "")
+    assert template_line(footer, "", 1, 2) == "Page 1 of 2"
+    assert template_line(footer, "", 2, 2) == "Page 2 of 2"
+    let head = template_parts("<style>bad</style><span class=title></span> &amp; <b class=url></b><script>bad</script>", "A", "B")
+    assert template_line(head, "", 1, 1) == "A & B"
+}

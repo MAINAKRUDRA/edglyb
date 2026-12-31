@@ -15,7 +15,7 @@ Pages get 60 frames a second, as on a screen. Tests that wait for frames, like P
 
 ## PDF headers and footers
 
-`Page.printToPDF` ignores the HTML in `headerTemplate` and `footerTemplate`. With `displayHeaderFooter: true`, Blood Browser uses the document title and page numbers instead, if the margins are large enough.
+With `displayHeaderFooter: true`, `Page.printToPDF` reads single-line text from `headerTemplate` (left) and `footerTemplate` (right). The classes `title`, `url`, `pageNumber` and `totalPages` insert document and page values. An empty element such as `<span></span>` suppresses that margin's default. Omitted or empty strings keep the title and page count defaults. Templates use the built-in font and alignment. CSS, scripts, images and the date placeholder are unsupported.
 
 For custom text and page counters, set `displayHeaderFooter` to `false` and use CSS margin boxes. This Puppeteer example leaves the header blank and prints `Page 1 of 1` at the bottom right:
 

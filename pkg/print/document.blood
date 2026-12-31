@@ -5,6 +5,8 @@ pub struct Options {
     pub title: str
     pub ranges: str = ""
     pub header_footer: bool = false
+    pub header: Vec<TemplatePart> = []
+    pub footer: Vec<TemplatePart> = []
     pub outline: bool = true
     pub tagged: bool = false
     pub background: bool = false
@@ -17,13 +19,13 @@ priv fn furniture(mut p: Pdf, mut s: str, mut db: fonts.FontDb, o: Options, page
     let face = db.select(fonts.Query { families:["sans-serif"] },'0')
     let paper = o.paper
     s.push("q 0.75 0 0 -0.75 0 ${num(paper.h*0.75)} cm\n")
-    if !o.title.is_empty() && paper.margin.t >= 12.0 {
-        let title: view str = o.title[..o.title.floor_char_boundary(std.num.min(4096u64,o.title.len()))]
+    let title = template_line(o.header,o.title,page,total)
+    if !title.is_empty() && paper.margin.t >= 12.0 {
         let run = db.shape(title,face,fonts.ShapeOptions { size:10.0 })
         show_run(mut p,mut s,mut db,run,title,paper.margin.l,paper.margin.t*0.5+3.0,base.BLACK)
     }
-    if paper.margin.b >= 12.0 {
-        let text = "$page / $total"
+    let text = template_line(o.footer,"$page / $total",page,total)
+    if !text.is_empty() && paper.margin.b >= 12.0 {
         let run = db.shape(text,face,fonts.ShapeOptions { size:10.0 })
         show_run(mut p,mut s,mut db,run,text,paper.w-paper.margin.r-run.width,paper.h-paper.margin.b*0.5+3.0,base.BLACK)
     }

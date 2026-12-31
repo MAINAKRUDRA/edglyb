@@ -3,7 +3,7 @@ namespace js
 priv const F_ITERATOR_LIB: u32 = 119
 
 priv fn install_helpers(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: helper_dispatch })
+    let m = rt.add_mod(NativeMod { f: helper_dispatch, direct: 10 })
     let p = rt.proto(P_ITERATOR)
     let ctor = rt.new_ctor(m, 0, "Iterator", 0, p)
     rt.set_intrinsic(F_ITERATOR_LIB, ctor)
@@ -38,13 +38,15 @@ priv fn install_helpers(mut rt: Runtime) {
 }
 
 priv fn helper_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { helper_native(mut rt, id, base, argc) }
+}
+
+priv fn helper_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let value = iterator_helper(mut rt, id, Args { base, argc }) catch {
         Throw { v } => { return rt.threw(v) }
     }
     rt.ret = value
     true
-    }
 }
 
 priv fn flattenable(mut rt: Runtime, x: Value, strings: bool) -> Iter needs { jsjit.RunGenerated } fails { Throw } {

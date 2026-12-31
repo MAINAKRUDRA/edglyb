@@ -13,7 +13,7 @@ pub shareable service RunGenerated {
     /// 0 when there is no room or no permission. Reset before going on.
     fn publish(bytes:[u8]) -> u64
     fn reset()
-    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64
+    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame]) -> u64
 }
 
 pub layer RunGenerated.Off:RunGenerated {
@@ -23,22 +23,22 @@ pub layer RunGenerated.Off:RunGenerated {
     fn generation() -> u64 { 0 }
     fn publish(bytes:[u8]) -> u64 { 0 }
     fn reset() {}
-    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64 { 0 }
+    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame]) -> u64 { 0 }
 }
 
 /// When a function is compiled and when its code is given up. Read once
-/// from the environment at the root (BLOOD_JS_TIER="heat=64 trials=3 ..."),
+/// from the environment at the root (BLOOD_JS_TIER="heat=64 trials=4 ..."),
 /// for experiments; the defaults are the measured choice.
 @derive(Copy)
 pub struct Tuning {
     /// Calls and backedges in the interpreter before a function compiles.
-    pub heat: u64 = 3
+    pub heat: u64 = 64
     /// The cost of one side exit, in native bytecodes that would pay for it.
-    pub exit_cost: u64 = 10
+    pub exit_cost: u64 = 5
     /// Side exits in a window before the ratio is judged.
-    pub window: u64 = 64
+    pub window: u64 = 256
     /// Compilations with the sites of the day before a cooldown.
-    pub trials: u64 = 1
+    pub trials: u64 = 4
     /// Events in the interpreter before a function given up compiles again.
     pub cooldown: u64 = 65536
 }
@@ -60,4 +60,27 @@ pub fn Tuning.parse(text:str) -> Tuning {
         }
     }
     t
+}
+
+/// What the provider of generated code owns: one value, because a layer's
+/// state travels as hidden arguments through every function that `needs`
+/// the service, and a value that a layer takes by `move` is one address.
+/// `Off` has no state, so a root that provides it pays nothing.
+pub struct CodeOwner {
+    pub tuning: Tuning
+    pub profile: bool
+    pub arena: std.sync.Mutex<Arena>
+    /// The generation of the addresses the arena hands out, from 1.
+    pub age: std.sync.Atomic<u64>
+}
+
+pub fn CodeOwner.new(tuning:Tuning,profile:bool) -> CodeOwner {
+    CodeOwner { tuning, profile, arena:std.sync.Mutex.new(Arena.new()), age:std.sync.Atomic.new(1u64) }
+}
+
+/// The mappings go with the process.
+pub fn CodeOwner.end(move o:CodeOwner) {
+    let CodeOwner { arena, age, .. } = move o
+    let _ = std.sync.Mutex.into_inner(move arena)
+    let _ = std.sync.Atomic.into_inner(move age)
 }

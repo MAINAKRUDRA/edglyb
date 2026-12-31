@@ -43,6 +43,8 @@ const cases = [
   ['switch', '()=>{let x=0;for(let i=0;i<200;i++){switch(i%8){case 0:x+=1;break;case 1:x+=3;case 2:x-=1;break;case 3:x+=7;break;case 4:x+=4;break;case 5:x-=2;break;default:x++}}return x}'],
   ['switch strings', '()=>{let n=0;for(let i=0;i<100;i++){switch("key"+(i%7)){case "key0":n++;break;case "key1":n+=2;break;case "key2":n-=4;break;case "key3":n+=8;break;case "key4":n+=7;break;default:n+=3}}return n}'],
   ['leaf-to-caller', '(()=>{function f(i){return i?1:2}function g(i){return f(i)+1}return ()=>{let t=0;for(let i=0;i<500;i++)t+=g(i);return t}})()'],
+  ['tail call from a leaf\'s caller', '(()=>{function clamp(v,a,b){if(v<a)return a;if(v>b)return b;return v}function step(a,b){let t=a+b;if(t&1)t+=3;else t-=1;return clamp(t,-1e6,1e6)}return ()=>{let s=0;for(let i=0;i<9000;i++)s=step(s,i&255);return s}})()'],
+  ['another activation at the same depth', '(()=>{function a(o,i){let k=i*3;const v=b(o,i);return v+k+o.x}function b(o,i){let q=i+1;return q+o.y}function c(o,i){let z=i*7;return z-o.x+a(o,i)}const os=[{x:1,y:2},{y:1,x:2},{z:0,x:3,y:4},{w:0,x:5,y:6},{v:0,y:7,x:8},{u:0,x:9,y:1}];return ()=>{let t=0;for(let i=0;i<900;i++){t+=a(os[i%6],i);t+=b(os[i%5],i);t+=c(os[i%4],i)}return t}})()'],
   ['poll', '()=>{let x=0;for(let i=0;i<4096;i++)x+=i;return x}'],
 ];
 try {
@@ -54,6 +56,7 @@ try {
     const fields = line.trim().split('\t');
     assert.equal(fields[0], String(eval(script)()), name);
     if (name === 'poll') assert.ok(+fields[11] > 0);
+    if (name.startsWith('tail call')) assert.ok(+fields[8] < 600, 'tail calls stay native');
     if (name === 'call') assert.ok(+fields[13] > 2000 && +fields[14] > 2000);
     console.log('ok', name);
   }

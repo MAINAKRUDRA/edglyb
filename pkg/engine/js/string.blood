@@ -2,7 +2,7 @@
 namespace js
 
 priv fn install_strings(mut rt: Runtime) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(NativeMod { f: string_dispatch })
+    let m = rt.add_mod(NativeMod { f: string_dispatch, direct: 15 })
     let p = rt.new_object_with(rt.proto(P_OBJECT), CLASS_STRING, 1)
     rt.set_hidden(p, 0, EMPTY_STRING)
     rt.set_intrinsic(P_STRING, p)
@@ -64,11 +64,13 @@ priv fn install_strings(mut rt: Runtime) needs { jsjit.RunGenerated } {
 }
 
 priv fn string_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { string_native(mut rt, id, base, argc) }
+}
+
+priv fn string_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let v = string_call(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
-    }
 }
 
 priv fn string_static(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {

@@ -18,16 +18,17 @@ priv fn sample(setup: str, src: str, name: str, mut rt: js.Runtime, realm: u64) 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.Unsafe } { provide { Enter, jsjit.Code, jsjit.Native, std.tasks.PoolTasks, std.sys.Host } {
         let args = std.os.args()
-        if args.len() > 0 && args[0] is "baseline" | "lifetime" | "realms" {
+        if args.len() > 0 && args[0] is "baseline" | "native" | "lifetime" | "realms" {
             let knobs = jsjit.Tuning.parse(std.sys.Env.var("BLOOD_JS_TIER") ?? "")
-            provide { Generated(true,knobs) } { bench()? }
+            let owner = jsjit.CodeOwner.new(knobs,false)
+            provide { Generated(move owner) } { bench()? }
         } else { provide { jsjit.RunGenerated.Off } { bench()? } }
     } }
 }
 
 priv fn bench() -> u8 needs { jsjit.RunGenerated, Enter, jsjit.Code, jsjit.Native, std.tasks.Tasks, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
-    if args.len() > 0 && args[0] is "baseline" | "transition" | "lifetime" | "realms" {
+    if args.len() > 0 && args[0] is "baseline" | "native" | "transition" | "lifetime" | "realms" {
         if !(std.os.target() is .Linux) || !(std.os.uname_arch() is .Some(.X86_64)) { return 4 }
     }
     if args.len() == 1 && args[0] == "transition" { return transition_cost()? }
@@ -37,6 +38,7 @@ priv fn bench() -> u8 needs { jsjit.RunGenerated, Enter, jsjit.Code, jsjit.Nativ
     let count = std.num.parse_u64(args[0]) ?? 1
     let src = std.sys.Fs.read_text(args[1])?
     if args[0] == "baseline" { return measure(src,if args.len() > 2 { std.num.parse_u64(args[2]) ?? 10 } else { 10 },args.len() > 3 && args[3] == "gc")? }
+    if args[0] is "native" | "plain" { return repeat_calls(src,if args.len() > 2 { std.num.parse_u64(args[2]) ?? 10 } else { 10 },args[0] == "native")? }
     let setup = if args.len() > 2 { std.sys.Fs.read_text(args[2])? } else { "" }
     let request = std.sys.Env.var("BLOOD_JS_JIT") ?? ""
     let mode = if jsjit.enabled(request) { request.clone() } else { "0" }

@@ -22,7 +22,7 @@ priv fn many(round:u64,count:u64) -> str {
         let k = round*count+i
         out = "${out}(x)=>{let a={v:x,w:$k},b=[x,$k,3];for(let j=0;j<3;j++){a.v=a.v+b[1]-j;b[0]=b[0]+a.w;a.w=a.w*3%1000}return a.v+b[0]+a.w},"
     }
-    "${out}];return ()=>{let t=0;for(let r=0;r<6;r++)for(let i=0;i<fs.length;i++)t=(t+fs[i](r))%1000003;return t}})()"
+    "${out}];return ()=>{let t=0;for(let r=0;r<16;r++)for(let i=0;i<fs.length;i++)t=(t+fs[i](r))%1000003;return t}})()"
 }
 
 /// Many runtimes through one provider, one of them living through all of

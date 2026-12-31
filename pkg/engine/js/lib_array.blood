@@ -1,7 +1,7 @@
 namespace js
 
 priv fn install_lib_array(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: lib_array_dispatch })
+    let m = rt.add_mod(NativeMod { f: lib_array_dispatch, direct: 7 })
     let p = rt.proto(P_ARRAY)
     rt.install(p, m, [
         Def { name: "flat", id: 0 }
@@ -17,12 +17,14 @@ priv fn install_lib_array(mut rt: Runtime) {
 }
 
 priv fn lib_array_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { lib_array_native(mut rt, id, base, argc) }
+}
+
+priv fn lib_array_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let v = lib_array_extra(mut rt, id, a) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
-    }
 }
 
 priv fn lib_array_extra(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {

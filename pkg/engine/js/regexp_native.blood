@@ -66,7 +66,7 @@ priv const RX_LEGACY: [str; 19] = [
 ]
 
 pub fn install_regexp(mut rt: Runtime) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(NativeMod { f: rx_dispatch })
+    let m = rt.add_mod(NativeMod { f: rx_dispatch, direct: 14 })
     let proto = rt.proto(P_REGEXP)
     let ctor = rt.new_ctor(m, 0, "RegExp", 2, proto)
     rt.set_intrinsic(F_REGEXP, ctor)
@@ -94,12 +94,14 @@ pub fn install_regexp(mut rt: Runtime) needs { jsjit.RunGenerated } {
 }
 
 priv fn rx_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { rx_native(mut rt, id, base, argc) }
+}
+
+priv fn rx_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let v = rx_call(mut rt, id, a) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
-    }
 }
 
 /// The flags of a regular expression that has no properties of its own, while the getters that spell them

@@ -21,7 +21,7 @@ plain warmups and three generated-mode warmups precede paired calls.
 The expected result stays rooted across the generated call. SameValue
 distinguishes signed zero and accepts NaN. Whole factories are unchanged;
 all.py adds both Node modes. GC mode forces full collection at the first
-three exits of each eligible entry and every 4096th thereafter, never
+200 exits and every 512th after them, callbacks included, never
 inside a no-GC boundary. Output after the checksum: interpreter and tier
 ns/call; total compile ns (emission/fixups only), static instructions and
 code bytes; attempts; exits for RET, unsupported/call, numeric/control,
@@ -34,11 +34,48 @@ Shared stubs and mapping costs are not in per-function code metrics.
 RunGenerated is in the jsjit namespace on the engine side of the package
 boundary because its signatures need js.Value and js.Frame. The browser, jsprobe and jsbench
 privileged roots declare typed indirect entry and provide Generated.
-The page root checks platform and mapping policy. Off never publishes or
-executes. As in the permission merge, stored native callbacks may install
-Off locally. Synchronous entries which retain the permission share the
-cache, with a new return floor. Leaf, scalar, array and other existing
-helpers that bypass dispatch are not generated dispatches.
+The page root checks platform and mapping policy, and provides Off, which
+has no state and never publishes or executes, unless the tier is asked for.
+A layer's state travels as hidden arguments, so the real provider holds all
+of it in one record (jsjit.CodeOwner) and passes one address.
+
+A native reached through a stored function pointer runs under Off, because a
+pointer cannot carry a permission. The engine's own modules that call script
+(array, promise, collections, string and regular expression replacement, ...)
+are called by number from native_window instead (call_direct), so callbacks
+of `map`, `then` or `replace` run compiled. Natives of pkg/engine/web still
+run under Off.
+
+## Lifetime
+
+Compiled code belongs to the provider, not to a heap. The provider packs it
+into an arena of 1 MiB chunks, 32 at most, and counts generations. Publishing
+makes the shared page writable, copies and makes the range executable again;
+no page is ever both. JavaScript runs on one thread per process and generated
+code never calls out, so nothing executes in the arena meanwhile. When it is
+full, or the system refuses, the runtime that noticed resets it: everything is
+unmapped and the next generation begins. A Runtime compares its generation
+before every entry and in tier_ready, and on a difference forgets targets,
+descriptors, stubs and counters. It keeps heat, so what still runs compiles
+again at its next event. Three refusals in a row end compilation for that
+Runtime. There is nothing to release when a heap dies, is traded, restored
+or parked, and `rt.tier = []` is always safe.
+
+What compiled code embeds, and why it stays true across collections:
+
+| Constant | Kept valid by |
+|---|---|
+| shape numbers, slot offsets | shapes are only appended, never renumbered; the fields used never change for a shape that is not a dictionary |
+| holder and watched slot addresses of a site | the epoch in control word 14, which any change to a watched object raises; the receiver's shape keeps the prototype chain marked |
+| constants, unit names | both tables are roots and append-only; cells do not move |
+| intrinsics, lexical scope of a realm | roots, set once when the realm is made |
+| prototype and header of a constructor's instance | its root shape is never renewed and marks the prototype; the stub compares shape and prototype again |
+| function numbers, bytecode positions, site ranges | append-only; a function is compiled to bytecode once |
+| counter offsets | counters stay in front of the regions that move |
+
+Realms share the cache. A function is compiled while its own realm is current
+and runs natively only then; the call stub compares the callee's realm with
+control word 15, and the return stub the caller's.
 
 dispatch selects the ordinary loop or a cold specialization that checks
 only at entry, calls, returns and backedges. The driver starts when a
@@ -50,12 +87,15 @@ recording uses ordinary dispatch. Interpreter-only and cold cases include
 resumable functions, cross-realm activations and switch tables. Merely
 having other realms or a CDP session is not a veto.
 
-Three observed calls/backedges trigger compilation, including OSR at a
-loop latch. A high side-exit rate retires a trial; see JS-STAGE3.md. Heat, PC targets and function metadata
-live in the Runtime, not JS objects. The outer dispatch owns mappings
-through nested calls and releases on return or throw; the benchmark pins
-across a batch. The backing tables and cooldowns, but never executable
-addresses, can be reused on the next outer entry. Runtime.trade swaps the tier with its owner; checkpoints start
+Policy is in jsjit.Tuning, which BLOOD_JS_TIER overrides for experiments
+("heat=64 exit=5 window=256 trials=4 cooldown=65536"). A function compiles
+after `heat` calls and backedges in the interpreter, including OSR at a loop
+latch, when its inline caches are warm. After every `window` side exits it is
+judged: it is given up when they cost more than the native bytecodes since
+the last judgement saved, at `exit` bytecodes each. It then compiles again at
+once, with the sites as the interpreter has filled them, `trials` times in
+all, before a cooldown. Heat and the control words live in the Runtime, not
+in JS objects. Runtime.trade swaps them with their owner; checkpoints start
 empty. Publication is private RW then RX, never RWX. The compiler accepts
 VM-produced code, not arbitrary supplied bytecode. Register slots are
 verified against the function window, heap word accesses use unsigned
@@ -67,29 +107,49 @@ prototype epoch and constructor prototype data slots precede commit.
 ## SysV contract
 
 Entry receives full stack (RDI, RSI), heap (RDX, RCX), fuel R8, mutable
-control R9 (length at rsp+8), frame suffix above the return floor
-(rsp+16/+24), function descriptors (+32/+40) and trusted PC targets
-(+48/+56). All lengths are elements. The launcher rebases RDI using
+control R9 (length at rsp+8) and the frame suffix above the return floor
+(rsp+16/+24). All lengths are elements. The launcher rebases RDI using
 control[11] and jumps to control[12]. The legacy Code.run probe is not
 this ABI. Result RAX: absolute PC in high 32, reason in bits 24..31,
 remaining fuel below. Debt goes in as zero and is preserved on exit.
 No slice borrow survives a poll, callback, exception or collection.
 
-Runtime.tier is packed to fit the Blood access-analysis budget. Rows:
-control, descriptors, absolute indexed code targets, heat, mapping/size
-pairs, predecoded exits and installed function IDs. Control word 0
-sums attempts on release; 1/2 and 42/43 are two deferred handlers
-(owner depth and PC+1, saved environment), published before slow paths;
-3..7 are relative frame depth, top, stack limit, handler depth and global;
-8 call mode, 9/10 native calls/returns, 11/12 entry base/target, 13 exit
-PC, 14 epoch, 15 realm, 16/17 call/return stubs, 18/19 bump and end.
-20..24 exit totals, 25 reserved, 26 stress, 27 pin, 28 realm, 29..31
-bytes/time/instructions, 32..34 launcher and shared templates. 35 is
-the lease flag, 36/37 are profiling stamps, 38..41 functions compiled,
-entries, retirements and retired attempts. From 44 on, four words per
-function hold attempts, entries, misses and mapping index.
-Descriptors use eight words: start/regs, first_site/prefix, realm/mode,
-constructor shape, spill offset, prototype, new object header, reserved.
+Runtime.tier is packed to fit the Blood access-analysis budget. Rows: the
+control row; heat; decoded instructions (three words each: word and a, b and
+c, opcode and next PC); compile time of the running trial, when profiling.
+The control row has the control words, then from word 44 four counters per
+function (native bytecodes and side exits of this window, native calls in,
+trials), then eight descriptor words per function (start/regs,
+first_site/prefix, realm/mode, constructor shape, spill offset, prototype, new
+object header, whether it calls), then a native address per bytecode position.
+The constants TW_*, TF_* and TD_* in tier_driver.blood name them.
+
+| Word | Meaning |
+|---|---|
+| 0, 35 | number of native addresses, and the word they begin at |
+| 34, 33 | number of functions, and the word their descriptors begin at |
+| 1, 2 and 42, 43 | inner and outer deferred handler: owner depth and PC+1, saved environment. The outer pair is used only while the inner one is |
+| 3 to 7 | relative frame depth, stack top, stack limit, handler depth, global |
+| 8, 9, 10 | call mode, native calls, native returns |
+| 11, 12, 13 | entry base, entry target, exit PC |
+| 14, 15 | epoch, realm |
+| 16, 17, 32 | call stub, return stub, launcher |
+| 18, 19 | bump and its end |
+| 20 to 24 | exits by reason |
+| 25, 27 | generation of every address here; refused publications in a row |
+| 26 | not 0 to collect while running, for tests; counts the exits |
+| 28 | native bytecodes already reported |
+| 29, 30, 31, 38, 40 | bytes, nanoseconds, bytecodes, functions compiled, functions given up |
+| 36, 37 | time stamps, when profiling |
+| 41 | native bytecodes of closed windows |
+
+The driver writes what an entry needs in one go and enters again after a side
+exit without validating again while the activation stays the same: a new
+generation, a function given up or coverage recording show as a missing
+target. The frequent exits are run by tier_step from the decoded operands, by
+the functions the interpreter's arms use; the rest run one instruction of the
+dispatch loop. Counters are moved to the page's statistics when
+Blood.getJitStats asks, for every document's heap.
 
 Frame is repr(C), 56 bytes. Offsets 0..36 by four: window, args, handler,
 pc, base, func, dst, argc, flags, realm. Boxed new_target at 40,
@@ -115,9 +175,8 @@ The runtime emits and publishes code in Blood without an external tool.
 
 ## Still needed
 
-Persistent code ownership across page turns, tighter memory budgets,
-adaptive fallback for high exit rates, more polymorphic sites, and
-effect-bearing stored callbacks. Before optimizing, measure dispatch
+More polymorphic sites, callbacks from pkg/engine/web natives, and native
+code for resumed activations. Before optimizing, measure dispatch
 bypasses separately and add deoptimization maps and explicit safepoints
 against this same frame/stack representation. Stage 2a's historical
 census and limitations are in JS-STAGE2A.md.

@@ -94,3 +94,25 @@ test "HTML: dropping multiple keeps the first choice and clears later selections
         J(before, s.value, new FormData(form).get('q'))
         """, "B,B,1,A,A")?
 }
+
+test "HTML: an inserted optgroup brings its selected option" {
+    verify_page("<form><select name=q><option>A<option>B</select></form>", """
+        const f = doc.body.firstChild, s = f.firstChild, g = doc.createElement('optgroup');
+        g.append(new Option('X', 'x', false, true));
+        s.prepend(g);
+        J(s.value, new FormData(f).get('q'), s.querySelectorAll(':checked').length)
+        """, "x,x,1")?
+}
+
+test "HTML: a wrapper retains the fallback after removing the selected option" {
+    verify_page("<form><select name=q></select></form>", """
+        const f = doc.body.firstChild, s = f.firstChild, w = doc.createElement('div');
+        w.append(new Option('A'), new Option('B'));
+        s.append(w);
+        s.value = 'A';
+        w.firstChild.remove();
+        const checked = s.querySelector(':checked') === w.firstChild;
+        w.prepend(new Option('X'));
+        J(checked, s.value, new FormData(f).get('q'), s.selectedIndex)
+        """, "true,B,B,1")?
+}

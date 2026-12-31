@@ -119,7 +119,18 @@ pub fn insert_node(mut rt: js.Runtime, parent: base.NodeId, node: base.NodeId, b
 
 // The last explicitly selected option inserted wins, even on prepend.
 priv fn inserted_choice(d: dom.Document, n: base.NodeId, previous: base.NodeId) -> base.NodeId {
-    if d.is_element(n, base.atom.OPTION) && option_marked(d, n) { n } else { previous }
+    if d.is_element(n, base.atom.OPTION) { return if option_marked(d, n) { n } else { previous } }
+    // Only search inserted subtrees under a select, respecting option-list boundaries.
+    if d.at(n).first.is_none() || html_tag(d, n) is "select" | "datalist" | "hr" | "selectedcontent" { return previous }
+    let owner = option_select(d, n, !d.is_element(n, base.atom.OPTGROUP))
+    if owner.is_none() { return previous }
+    let choice = previous
+    let item = option_from(d, n, d.at(n).first)
+    while item.is_some() {
+        if option_marked(d, item) && option_select(d, item) == owner { choice = item }
+        item = option_from(d, n, d.next_skipping(item, n))
+    }
+    choice
 }
 
 /// Single-node fast path for `insert_all`, avoiding a heap-allocated `[node]` Vec on every append/insert.

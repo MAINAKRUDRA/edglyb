@@ -364,7 +364,7 @@ priv fn sync_choice(mut d: dom.Document, select: base.NodeId, structural: bool, 
 }
 
 priv fn select_tree_changed(mut d: dom.Document, n: base.NodeId, preferred: base.NodeId) {
-    if !d.has_selected_content && !d.is_element(n, base.atom.SELECT) && !d.is_element(n, base.atom.OPTGROUP) && preferred.is_none() { return }
+    // Options may be inside ordinary wrappers, including when a removal leaves no preferred option.
     let p = n
     while p.is_some() {
         match html_tag(d, p) {

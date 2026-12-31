@@ -79,3 +79,25 @@ test "fragment: disabling page scripts still permits initial scrolling and focus
     p.wait(.Load, 1500)?
     assert p.evaluate("document.activeElement.id === 'x' && scrollY > 1000 && !window.ran")? == "true"
 }
+
+test "fragment: interception still restyles both ends" {
+    let p = input_page("<style>:target{color:red}</style><b id=x>x</b><b id=y>y</b>")?
+    defer p.close()
+    assert p.evaluate("location.hash='x';getComputedStyle(x).color")? == "\"rgb(255, 0, 0)\""
+    assert p.evaluate("navigation.onnavigate=e=>e.intercept({handler(){}});location.hash='y';[getComputedStyle(x).color,getComputedStyle(y).color].join('|')")? == "\"rgb(0, 0, 0)|rgb(255, 0, 0)\""
+}
+
+test "fragment: frames without scripts scroll and focus through their owner" {
+    for scripts in [true, false] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts, width: 800.0, height: 640.0 })
+        defer p.close()
+        p.host.io.tap.mode = .Hold
+        let policy = if scripts { "sandbox=allow-same-origin" } else { "" }
+        let _ = p.set_content("<iframe id=f $policy src='/child#x'></iframe>", "https://events.test/")
+        assert !p.host.io.tap.held.is_empty()
+        let asked = p.host.io.tap.held[0].1.url.clone()
+        object_answer(mut p, asked, "https://events.test/child", "text/html", "<div style='height:3000px'></div><b id=x tabindex=0 onfocus='window.ran=1'>x</b>")
+        p.wait(.Load, 2000)?
+        assert p.evaluate("var w=f.contentWindow,d=f.contentDocument;document.activeElement===f && d.activeElement.id==='x' && d.hasFocus() && w.scrollY>1000 && !w.ran")? == "true"
+    }
+}

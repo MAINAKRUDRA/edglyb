@@ -721,8 +721,9 @@ priv fn commit_ask(mut rt: js.Runtime, ask: NavAsk, taken: bool) fails { js.Thro
     }
     // `commit_travel` does the rest of a step through the history. A page that takes a new fragment over hears of
     // nothing more.
-    if ask.kind is .Traverse || !ask.hash || taken { return }
+    if ask.kind is .Traverse || !ask.hash { return }
     fragment_targets(mut rt, old)
+    if taken { return }
     let _ = fragment_scroll(mut rt, true)
     fire_popstate(mut rt)
     hash_event(mut rt, old)
@@ -855,8 +856,21 @@ priv fn static_fragment(mut h: Host) {
     if on.is_none() { return }
     scroll_into_view(mut h, on, .Start, .Nearest, false)
     if focus_target(mut h, on) == on && input_focused(h).is_none() {
-        h.html_api.focused.insert(h.at, on)
-        html_flag(mut h.doc, on, dom.F_FOCUS, true)
+        // Mirror focus_window up the frame chain without firing focus events.
+        let back = h.at
+        let target = on
+        for _ in 0..65 {
+            let old = input_focused(h)
+            if target.is_none() || !connected(h.doc, target) { break }
+            if old.is_some() { html_flag(mut h.doc, old, dom.F_FOCUS | dom.F_NO_RING, false) }
+            h.html_api.focused.insert(h.at, target)
+            html_flag(mut h.doc, target, dom.F_FOCUS, true)
+            if h.view.parent == NO_SLOT { break }
+            target = h.view.owner
+            let parent = h.view.parent
+            h.enter(parent)
+        }
+        h.enter(back)
     }
 }
 

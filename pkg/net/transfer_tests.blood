@@ -33,7 +33,7 @@ test "the tap keeps the bytes of a frame's answer unless it's a plain page" {
     let h = Handle.offline()?
     defer h.close()
     h.tap.mode = .Watch
-    for (dest, kind, kept) in [(Dest.Frame, "application/zip", 3u64), (Dest.Frame, "text/html; charset=utf-8", 0u64), (Dest.Frame, "text/html, application/zip", 3u64), (Dest.Image, "image/png", 0u64)] {
+    for (dest, kind, kept) in [(Dest.Frame, "application/zip", 3u64), (Dest.Frame, "text/html; charset=utf-8", 0u64), (Dest.Frame, "text/html, application/zip", 3u64), (Dest.Frame, "text/html; charset=utf-8, application/zip", 3u64), (Dest.Image, "image/png", 0u64)] {
         h.tap.notes.clear()
         let id = h.fresh_id()
         h.tap.start(id, Request { url: "https://a.test/x", dest }, false, 0.0)

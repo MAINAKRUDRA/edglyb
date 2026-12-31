@@ -63,15 +63,11 @@ pub fn Tap.mark_file(mut t: Tap, id: u64) {
 
 /// A page to show, whose bytes only matter to clients that ask for them.
 priv fn plain_page(head: Head) -> bool {
-    let html = false
     for f in head.headers {
         if f.name == "content-disposition" { return false }
-        if f.name == "content-type" {
-            let kind = normalized_mime(f.value) ?? ""
-            html = kind == "text/html" || kind.starts_with("text/html;")
-        }
     }
-    html
+    let (kind, _) = document_type(head.headers)
+    kind == "text/html"
 }
 
 /// The id of messages that come through the event channel without being network traffic: what a

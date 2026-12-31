@@ -140,7 +140,18 @@ priv const NAMED:u32 = 22
 priv const FUNCTION:u32 = 23
 /// Argument ESI of this activation, or undefined, to RSI.
 priv const ARGUMENT:u32 = 24
-priv const ROUTINES:u32 = 25
+/// Code unit RSI of text RAX, both values, to EAX; all ones past the end.
+priv const UNIT:u32 = 25
+/// Zero flag: flat texts R10 and R11 (cells) of the same length are equal.
+priv const TEXT:u32 = 26
+priv const ROUTINES:u32 = 27
+
+/// Whether the driver hands over the text of strings: `rt.latin` and
+/// `rt.wide` as the last two slices of `RunGenerated.enter`, which puts
+/// their addresses and lengths at rsp+64 ... rsp+88. Off until it does.
+priv const TEXT_AT_HAND:bool = false
+/// Above a routine's return address, or above that of a routine it calls.
+priv const TEXT_ARGS:u32 = 72
 
 /// A register or a constant.
 @derive(Copy)
@@ -601,7 +612,9 @@ priv fn Lower.element(mut c:Lower, rt:Runtime, dst:u32, recv:u32, key:u32, read:
     let hint = Value { bits:c.guess[key] }
     let holder = c.guess[recv]
     // Text and the bytes of typed arrays are out of reach.
-    if hint.is_int() && (holder>>48 == TAG_STRING || of_class(rt,holder,CLASS_TYPED_ARRAY)) { c.leaving += COST_STEP }
+    if hint.is_int() && ((holder>>48 == TAG_STRING && !TEXT_AT_HAND) || of_class(rt,holder,CLASS_TYPED_ARRAY)) { c.leaving += COST_STEP }
+    // Text that was just made has to be interned to be a key.
+    if hint.is_string() && hint.ix() < rt.heap.len() && rt.heap[hint.ix()] & HF_ATOM == 0 { c.leaving += COST_STEP }
     if hint.is_string() || hint.is_symbol() {
         c.m.jump(ALWAYS,slow)
     } else {
@@ -733,6 +746,18 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
             c.m.alu_load(jsjit.OR,true,RSI,int)
         }
         LATER_INDEX => {
+            if TEXT_AT_HAND {
+                let other = c.m.label()
+                c.want(w.x.reg,STRING_HI,other)
+                c.m.slot(true,RAX,w.x.reg)
+                c.m.slot(true,RSI,w.y.reg)
+                c.call(UNIT)
+                c.m.jump(BELOW,w.miss)
+                c.unit_text(w.miss)
+                c.m.mov(true,RSI,RAX)
+                c.m.jump(ALWAYS,w.back)
+                c.m.bind(other)
+            }
             c.m.slot(true,RAX,w.x.reg)
             c.m.slot(true,RSI,w.y.reg)
             c.call(READ_KEYED)
@@ -820,7 +845,7 @@ priv fn Lower.tag(mut c:Lower, dst:u8, src:u8) { c.m.mov(true,dst,src); c.m.shif
 /// Emit what is used. A routine only calls ones that come later here.
 priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
     let base = c.routines
-    for r in [NAMED,PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT] {
+    for r in [NAMED,PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT,UNIT,TEXT] {
         if !c.m.used(base+r) { continue }
         c.m.bind(base+r)
         match r {
@@ -861,6 +886,8 @@ priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
             NAMED => c.named_routine(rt)
             FUNCTION => c.function_routine()
             ARGUMENT => c.argument_routine()
+            UNIT => c.unit_routine()
+            TEXT => c.text_routine()
             _ => c.handlers_routine()
         }
     }
@@ -1004,10 +1031,22 @@ priv fn Lower.same_routine(mut c:Lower, loose:bool) {
     c.m.load(true,R10,cell(R10,0))
     c.m.load(true,R11,cell(R11,0))
     c.m.alu(jsjit.CMP,false,R10,R11)
-    c.m.hop(NOT_EQUAL,differ)
-    c.m.alu(jsjit.AND,true,R10,R11)
-    c.m.bit(true,R10,42) // HF_ATOM
-    c.m.hop(NOT_BELOW,no)
+    c.m.jump(NOT_EQUAL,differ)
+    if TEXT_AT_HAND {
+        let atoms = c.m.label()
+        c.m.alu(jsjit.AND,true,R11,R10)
+        c.m.bit(true,R11,42) // HF_ATOM
+        c.m.hop(BELOW,atoms)
+        c.call(TEXT)
+        c.m.jump(BELOW,no)
+        c.m.jump(NOT_EQUAL,differ)
+        c.m.ret()
+        c.m.bind(atoms)
+    } else {
+        c.m.alu(jsjit.AND,true,R10,R11)
+        c.m.bit(true,R10,42) // HF_ATOM
+        c.m.hop(NOT_BELOW,no)
+    }
     c.m.bind(differ)
     c.m.test(true,RSP,RSP)
     c.m.ret()
@@ -1048,6 +1087,100 @@ priv fn Lower.same_routine(mut c:Lower, loose:bool) {
     c.m.alu(jsjit.CMP,false,RAX,RAX)
     c.m.ret()
     c.refuse(no)
+}
+
+/// RAX and RSI are texts of one length. Only narrow flat text is compared.
+priv fn Lower.text_routine(mut c:Lower) {
+    let no = c.m.label()
+    let differ = c.m.label()
+    // One more return address: called from another routine.
+    let args = TEXT_ARGS+8
+    c.m.mov(false,RAX,RAX)
+    c.m.mov(false,RSI,RSI)
+    c.m.load(true,R10,cell(RAX,0))
+    c.m.mov(true,R11,R10)
+    c.m.alu_load(jsjit.OR,true,R11,cell(RSI,0))
+    c.m.shift(jsjit.SHR,true,R11,40)
+    c.m.test_imm(R11,3) // HF_WIDE | HF_ROPE
+    c.m.jump(NOT_EQUAL,no)
+    // Both ranges inside the text.
+    for cell_of in [RAX,RSI] {
+        c.m.load(false,R11,cell(cell_of,8))
+        c.m.mov(false,cell_of,R11)
+        c.m.mov(false,R11,R10)
+        c.m.alu(jsjit.ADD,true,R11,cell_of)
+        c.m.alu_load(jsjit.CMP,true,R11,jsjit.at(RSP,args+8))
+        c.m.jump(ABOVE,no)
+    }
+    c.m.alu_load(jsjit.ADD,true,RSI,jsjit.at(RSP,args))
+    c.m.alu_load(jsjit.ADD,true,RAX,jsjit.at(RSP,args))
+    c.m.mov(true,R11,RDI)
+    c.m.mov(true,RDI,RAX)
+    c.m.mov(true,RAX,RCX)
+    c.m.mov(false,RCX,R10)
+    c.m.compare_bytes()
+    c.m.mov(true,RDI,R11)
+    c.m.mov(true,RCX,RAX)
+    c.m.hop(NOT_EQUAL,differ)
+    c.m.ret()
+    c.m.bind(differ)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.refuse(no)
+}
+
+priv fn Lower.unit_routine(mut c:Lower) {
+    let no = c.m.label()
+    let past = c.m.label()
+    let wide = c.m.label()
+    c.tag(R10,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_STRING.to_u32())
+    c.m.jump(NOT_EQUAL,no)
+    c.tag(R10,RSI)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+    c.m.jump(NOT_EQUAL,no)
+    c.m.mov(false,RAX,RAX)
+    c.m.mov(false,RSI,RSI)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.load(true,R10,cell(RAX,0))
+    c.m.alu(jsjit.CMP,false,RSI,R10)
+    c.m.hop(NOT_BELOW,past)
+    c.m.bit(true,R10,41) // HF_ROPE
+    c.m.hop(BELOW,no)
+    c.m.load(false,R11,cell(RAX,8))
+    c.m.alu(jsjit.ADD,true,R11,RSI)
+    c.m.bit(true,R10,40) // HF_WIDE
+    c.m.hop(BELOW,wide)
+    c.m.alu_load(jsjit.CMP,true,R11,jsjit.at(RSP,TEXT_ARGS+8))
+    c.m.hop(NOT_BELOW,no)
+    c.m.alu_load(jsjit.ADD,true,R11,jsjit.at(RSP,TEXT_ARGS))
+    c.m.load_byte(RAX,jsjit.at(R11,0))
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.m.bind(wide)
+    c.m.alu_load(jsjit.CMP,true,R11,jsjit.at(RSP,TEXT_ARGS+24))
+    c.m.hop(NOT_BELOW,no)
+    c.m.alu(jsjit.ADD,true,R11,R11)
+    c.m.alu_load(jsjit.ADD,true,R11,jsjit.at(RSP,TEXT_ARGS+16))
+    c.m.load_half(RAX,jsjit.at(R11,0))
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.m.bind(past)
+    c.m.imm32(RAX,0xffff_ffff)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.refuse(no)
+}
+
+/// The one-unit text for EAX, which is a cell at a fixed place below 256.
+priv fn Lower.unit_text(mut c:Lower, miss:u32) {
+    let string = c.pooled(POOL_STRING)
+    c.m.alu_imm(jsjit.CMP,false,RAX,255)
+    c.m.jump(ABOVE,miss)
+    c.m.alu(jsjit.ADD,false,RAX,RAX)
+    c.m.alu_imm(jsjit.ADD,false,RAX,CHAR_CELLS)
+    c.m.alu_load(jsjit.OR,true,RAX,string)
 }
 
 priv fn Lower.doubles_routine(mut c:Lower) {
@@ -1868,7 +2001,8 @@ priv fn Lower.transfer(mut c:Lower, mode:u32, window:u32, dst:u32, argc:u32, par
 priv fn in_place(rt:Runtime, q:u8, this:u32, n:u64) -> bool {
     (q == Q_IMUL && n >= 2) || ((q == Q_FLOOR || q == Q_CEIL || q == Q_ABS) && n >= 1) || ((q == Q_MIN || q == Q_MAX) && n == 2) ||
         (q == Q_IS_ARRAY && n >= 1) || (q == Q_HAS_OWN && n >= 1 && rt.lookup != 0 && this != NIL) || (q == Q_SAME && n >= 2) ||
-        (q == Q_PUSH && n == 1 && this != NIL) || (q == Q_POP && this != NIL) || (q >= Q_SET_ADD && q <= Q_MAP_HAS && this != NIL && n >= (if q == Q_MAP_SET { 2 } else { 1 }))
+        (q == Q_PUSH && n == 1 && this != NIL) || (q == Q_POP && this != NIL) ||
+        (TEXT_AT_HAND && (q == Q_CHAR_CODE_AT || q == Q_CHAR_AT) && n >= 1 && this != NIL) || (q >= Q_SET_ADD && q <= Q_MAP_HAS && this != NIL && n >= (if q == Q_MAP_SET { 2 } else { 1 }))
 }
 
 priv fn Lower.write_builtin(mut c:Lower, q:u8, this:u32, args:Vec<u32>, dst:u32) {
@@ -1892,6 +2026,25 @@ priv fn Lower.write_builtin(mut c:Lower, q:u8, this:u32, args:Vec<u32>, dst:u32)
             let slow = c.defer_to(LATER_ROUND,if q == Q_FLOOR { FLOOR } else { CEIL },reg_operand(x),reg_operand(x),dst,0,done)
             c.want(x,INT_HI,slow)
             c.m.slot(true,RAX,x)
+            c.m.slot(false,RAX,dst)
+            c.m.bind(done)
+        }
+        Q_CHAR_CODE_AT | Q_CHAR_AT => {
+            let done = c.m.label()
+            let past = c.m.label()
+            c.m.slot(true,RAX,this)
+            c.m.slot(true,RSI,x)
+            c.call(UNIT)
+            c.m.jump(BELOW,miss)
+            c.m.test(false,RAX,RAX)
+            c.m.hop(NEGATIVE,past)
+            if q == Q_CHAR_AT {
+                c.unit_text(miss)
+                c.m.slot(false,RAX,dst)
+            } else { c.store_int(dst) }
+            c.m.hop(ALWAYS,done)
+            c.m.bind(past)
+            c.constant(RAX,if q == Q_CHAR_AT { EMPTY_STRING.bits } else { NAN.bits })
             c.m.slot(false,RAX,dst)
             c.m.bind(done)
         }

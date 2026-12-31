@@ -149,8 +149,10 @@ test "form-action: report-only POST keeps the submitted entries and reports once
 
 test "form-action: DevTools takes concurrent named GETs independently, last per frame wins" {
     for mode in ["both", "blocked", "replace"] {
-        let p = form_action_page("form-action 'self'", "<iframe name=left srcdoc='<p>one</p>'></iframe><iframe name=right srcdoc='<p>two</p>'></iframe><form id=a action='/first' target=left></form><form id=b action='/second' target=right></form>")?
+        let p = form_action_page("form-action 'self'", "<iframe name=left srcdoc='<script>var ready=1</script>'></iframe><iframe name=right srcdoc='<script>var ready=2</script>'></iframe><form id=a action='/first' target=left></form><form id=b action='/second' target=right></form>")?
         defer p.close()
+        // Without a script realm a frame goes directly to the loader, bypassing send_to.
+        assert decides_itself(p.host, 1) && decides_itself(p.host, 2)
         let out = std.sync.Channel.unbounded<Vec<u8>>()
         p.host.tools.connect(out.sink(), .None)
         out.release()

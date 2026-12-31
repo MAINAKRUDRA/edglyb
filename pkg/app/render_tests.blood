@@ -340,6 +340,18 @@ test "a PDF of a page wider than its sheet is scaled down to fit" {
         assert wide.ok()
         let raw = std.text.from_utf8_lossy(wide.body)
         assert raw.contains("/MediaBox [0 0 375 450]") && raw.contains("/Rect [277.5 397.5 337.5 412.5]")
+        assert css.media_matches(css.Media { width:400.0,height:500.0,area_width:500.0,area_height:625.0 }, "(min-width:100vw)")
+        let loaded = net.with_io(net.Config {}, { move io =>
+            let p = web.Page.open(move io,web.PageOptions { width:400.0,height:500.0,visuals:true })
+            p.host.deadline = web.deadline_in(30000)
+            let _ = p.set_content("<!doctype html><style>@page{size:500px 600px;margin:50px}body{margin:0}section{container-type:inline-size}div{height:50px}@container (min-width:450px){div{background:url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)}}</style><section><div></div></section><b style='display:block;width:500px'>wide</b>", "https://example.test/")
+            let before = p.host.images.len()
+            let out = print_page(mut p,Job { what:.Pdf,print_background:true },web.deadline_in(30000))
+            let ok = out.ok() && p.host.images.len() > before
+            p.close()
+            ok
+        })
+        assert loaded
         // At half the scale it fits already.
         j.scale = 0.5
         let small = render(j)

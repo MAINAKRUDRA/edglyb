@@ -32,6 +32,11 @@ priv fn print_page(mut page: web.Page, job: Job, until: u64, outline: bool = tru
             page.host.view.css.media.area_height = area.h
             page.host.view.styled = false
             page.host.ensure_layout()
+            // Container queries may now select new pictures.
+            if page.host.start_late_loads() && page.host.view.phase is .Complete {
+                page.wait(.Load,left(until)) catch { web.LoadError { message,.. } => page.host.note(message) }
+                page.host.ensure_layout()
+            }
         }
     }
     if job.header_footer || !setup.1.is_empty() {

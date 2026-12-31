@@ -167,6 +167,15 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
         m.stamp((TW_LEFT_AT*8).to_u32())
         m.bytes.push(0xc3)
     }
+    // 22: return into another realm. 23: call into another realm. The realm is
+    // compared by four bytes in each stub, and a long conditional jump follows.
+    let wrong = jsjit.RunGenerated.tuning().defect
+    if wrong == 22 || wrong == 23 {
+        let i = if wrong == 22 { ret_at } else { call_at }
+        let look:[u8;4] = if wrong == 22 { [0x4d,0x3b,0x51,0x78] } else { [0x45,0x39,0x7e,0x10] }
+        while i+10 <= m.bytes.len() && !(m.bytes[i] == look[0] && m.bytes[i+1] == look[1] && m.bytes[i+2] == look[2] && m.bytes[i+3] == look[3] && m.bytes[i+4] == 0x0f) { i += 1 }
+        if i+10 <= m.bytes.len() { for k in 4..10 { m.bytes[i+k] = 0x90 } }
+    }
     let p = jsjit.RunGenerated.publish(m.bytes)
     if p == 0 { return false }
     rt.tier[ROW_CONTROL][TW_LAUNCHER] = p
@@ -206,7 +215,7 @@ priv fn publish_function(mut rt:Runtime, bytes:[u8]) -> u64 needs { jsjit.RunGen
             }
         }
         jsjit.RunGenerated.reset()
-        forget_tier(mut rt)
+        if jsjit.RunGenerated.tuning().defect == 24 { rt.tier[ROW_CONTROL][TW_LAUNCHER] = 0 } else { forget_tier(mut rt) }
         rt.tier[ROW_CONTROL][TW_GENERATION] = jsjit.RunGenerated.generation()
         rt.tier[ROW_CONTROL][TW_FAILURES] += 1
     }
@@ -263,7 +272,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
         return
     }
     let start = std.perf.now_ns()
-    let plan = baseline_compile(rt,f,trace,n)
+    let plan = baseline_compile(rt,f,trace,n,jsjit.RunGenerated.tuning().defect)
     let elapsed = std.perf.now_ns()-start
     rt.tier[ROW_CONTROL][TW_COMPILE_NS] += elapsed
     if plan.instructions == 0 {
@@ -328,8 +337,11 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
 priv fn tier_current(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
     let now = jsjit.RunGenerated.generation()
     if rt.tier[ROW_CONTROL][TW_GENERATION] == now { return true }
+    if jsjit.RunGenerated.tuning().defect == 25 && rt.tier[ROW_CONTROL][TW_GENERATION] != 0 { rt.tier[ROW_CONTROL][TW_GENERATION] = now; return true }
     let limits = jsjit.RunGenerated.tuning()
     let trace = if jsjit.RunGenerated.profiling() { 1u64<<63 } else { 0u64 }
+    // Collections at exits, which jsbench asks for by the same word.
+    if limits.gc != 0 && rt.tier[ROW_CONTROL][TW_STRESS] == 0 { rt.tier[ROW_CONTROL][TW_STRESS] = 1 }
     renew_tier(mut rt,now,(limits.exit_cost & 0xffff_ffff) | ((limits.window & 0x7fff_ffff)<<32) | trace)
     false
 }
@@ -417,6 +429,8 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
     let hot = false
     let _ = tier_current(mut rt)
     let (policy,stress) = settings(rt.tier[ROW_CONTROL])
+    let every = if jsjit.RunGenerated.tuning().gc == 0 { 512u64 } else { jsjit.RunGenerated.tuning().gc }
+    let wrong = jsjit.RunGenerated.tuning().defect
     let profiling = policy>>63 != 0
     let watched = profiling || stress
     let cost = policy & 0xffff_ffff
@@ -452,9 +466,10 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             if spares { for _ in 0..std.num.min(4u64,15998u64.saturating_sub(fi)) { let spare = rt.frames[fi]; rt.frames.push(spare) } }
             let bump = rt.bump.to_u64()
             let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
+            let age = if wrong == 27 { rt.tier[ROW_CONTROL][TW_GENERATION] } else { jsjit.RunGenerated.generation() }
             // Work done since the last turn may have begun a new generation or
             // given this function up; 0 sends the turn through tier_check.
-            let launcher = write_entry(mut rt.tier[ROW_CONTROL],pc,fi+1-entry,base,jsjit.RunGenerated.generation(),EntryWords {
+            let launcher = write_entry(mut rt.tier[ROW_CONTROL],pc,fi+1-entry,base,age,EntryWords {
                 top:rt.top.to_u64(), limit:std.num.min(rt.max_stack.to_u64(),rt.stack.len()), handlers:rt.handlers.len()
                 epoch:rt.epoch.to_u64(), bump, bump_end:rt.bump_end.to_u64(), realm:rt.realm.to_u64(), global:global.bits
             })
@@ -474,7 +489,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             let live = entry+left.depth-1
             if spares || live != fi { rt.frames.truncate(live+1) }
             rt.top = left.top.to_u32()
-            if left.handler != 0 { take_handlers(mut rt,entry) }
+            if left.handler != 0 { take_handlers(mut rt,entry,wrong == 9) }
             if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
             if watched {
                 if profiling {
@@ -492,7 +507,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
                     // The first 200 exits, then every 512th, in nested entries too.
                     let count = rt.tier[ROW_CONTROL][TW_STRESS]
                     rt.tier[ROW_CONTROL][TW_STRESS] = count+1
-                    if count <= 200 || count%512 == 0 { rt.collect() }
+                    if count <= 200 || count%every == 0 { rt.collect() }
                 }
             }
             // Native returns, calls and tail calls may have left another
@@ -633,7 +648,14 @@ priv fn tier_calls(rt:Runtime,n:u32) -> bool { descriptor(rt.tier[ROW_CONTROL],n
 /// Up to two handlers opened natively become the interpreter's, the outer
 /// first. The outer word is only used while the inner one is.
 @inline(never)
-priv fn take_handlers(mut rt:Runtime,entry:u64) {
+priv fn take_handlers(mut rt:Runtime,entry:u64,reversed:bool=false) {
+    if reversed && rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] != 0 {
+        baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_HANDLER],rt.tier[ROW_CONTROL][TW_HANDLER_ENV])
+        baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_OUTER_HANDLER],rt.tier[ROW_CONTROL][TW_OUTER_ENV])
+        rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] = 0
+        rt.tier[ROW_CONTROL][TW_HANDLER] = 0
+        return
+    }
     if rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] != 0 {
         baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_OUTER_HANDLER],rt.tier[ROW_CONTROL][TW_OUTER_ENV])
         rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] = 0

@@ -232,6 +232,8 @@ struct Lower {
     guess:Vec<u64> = []
     epoch:u32 = 0
     profile:bool = false
+    /// Tests only: the guard to leave out (Tuning.defect).
+    defect:u64 = 0
 }
 
 /// The label for leaving at this instruction, which hasn't done anything yet.
@@ -370,7 +372,7 @@ priv fn Lower.binary(mut c:Lower, k:u32, x:Operand, y:Operand, dst:u32, target:u
         return
     }
     match k {
-        0 => { c.int_op(jsjit.ADD,RAX,y); c.m.jump(OVERFLOW,slow) }
+        0 => { c.int_op(jsjit.ADD,RAX,y); if c.defect != 1 { c.m.jump(OVERFLOW,slow) } }
         1 => { c.int_op(jsjit.SUB,RAX,y); c.m.jump(OVERFLOW,slow) }
         2 => {
             c.int_value(RSI,y)
@@ -419,7 +421,7 @@ priv fn Lower.int_bits(mut c:Lower, k:u32, y:Operand, dst:u32) {
         let done = c.m.label()
         let big = c.defer_to(LATER_UNSIGNED,k,y,y,dst,0,done)
         c.m.test(false,RAX,RAX)
-        c.m.jump(NEGATIVE,big)
+        if c.defect != 40 { c.m.jump(NEGATIVE,big) }
         c.store_int(dst)
         c.m.bind(done)
     } else { c.store_int(dst) }
@@ -499,7 +501,7 @@ priv fn Lower.known(mut c:Lower, list:Vec<Known>, read:bool, done:u32, other:u32
         let at = cell(RAX,e.offset*8)
         if e.address != 0 {
             c.m.cmp_id(control(14),c.epoch)
-            c.m.jump(NOT_EQUAL,other)
+            if c.defect != 31 { c.m.jump(NOT_EQUAL,other) }
             at = word_at(e.address)
         } else if e.offset & OVERFLOW_OFFSET != 0 {
             c.m.load(false,RAX,cell(RAX,12))
@@ -579,7 +581,7 @@ priv fn Lower.put(mut c:Lower, rt:Runtime, site:Site, src:u32, recv:u32) {
         c.m.cmp_id(cell(RAX,0),site.inherited)
         c.m.jump(NOT_EQUAL,next)
         c.m.cmp_id(control(14),site.epoch)
-        c.m.jump(NOT_EQUAL,slow)
+        if c.defect != 32 { c.m.jump(NOT_EQUAL,slow) }
         c.m.test_byte(cell(RAX,5),3) // HF_WATCHED | HF_LAZY
         c.m.jump(NOT_EQUAL,slow)
         c.m.store_imm(cell(RAX,0),site.slot)
@@ -793,7 +795,7 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
             c.m.cmp_id(cell(RAX,0),w.x.bits.to_u32())
             c.m.jump(NOT_EQUAL,w.target)
             c.m.cmp_id(control(14),(w.x.bits>>32).to_u32())
-            c.m.jump(NOT_EQUAL,w.target)
+            if c.defect != 33 { c.m.jump(NOT_EQUAL,w.target) }
             c.m.load(false,RAX,word_at(w.k))
             c.m.load(true,RAX,cell(RAX,8))
             c.m.slot(true,RSI,w.y.reg)
@@ -1504,7 +1506,7 @@ priv fn Lower.read_routine(mut c:Lower, rt:Runtime, ask:bool) {
     c.m.mov(true,R11,R10)
     c.m.shift(jsjit.SHR,true,R11,32)
     c.m.alu_load(jsjit.CMP,false,R11,control(14))
-    c.m.hop(NOT_EQUAL,no)
+    if c.defect != 34 { c.m.hop(NOT_EQUAL,no) }
     c.m.bind(number)
     c.m.mov(false,RAX,R10)
     c.m.alu_imm(jsjit.AND,false,RAX,0x1fff_ffff)
@@ -1575,9 +1577,9 @@ priv fn Lower.write_routine(mut c:Lower, rt:Runtime) {
     c.m.mov(true,RSI,R10)
     c.m.shift(jsjit.SHR,true,RSI,32)
     c.m.alu_load(jsjit.CMP,false,RSI,control(14))
-    c.m.jump(NOT_EQUAL,no)
+    if c.defect != 35 { c.m.jump(NOT_EQUAL,no) }
     c.m.test_byte(cell(RAX,5),3) // HF_WATCHED | HF_LAZY
-    c.m.jump(NOT_EQUAL,no)
+    if c.defect != 38 { c.m.jump(NOT_EQUAL,no) }
     c.m.load(false,R11,cell(R11,rt.lookup*8+16))
     c.m.test(false,R10,R10)
     c.m.hop(NEGATIVE,spill)
@@ -2984,7 +2986,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.m.mov(false,RAX,R10)
             c.m.shift(jsjit.SHR,true,R10,32)
             c.m.alu_load(jsjit.CMP,false,R10,control(14))
-            c.m.jump(NOT_EQUAL,miss)
+            if c.defect != 36 { c.m.jump(NOT_EQUAL,miss) }
             c.m.test_imm(RAX,1)
             c.finish(NOT_EQUAL,a,0)
             return 2
@@ -3134,7 +3136,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.m.jump(BELOW,miss)
             c.m.load(false,R10,cell(R11,rt.lookup*8+12))
             c.m.alu_load(jsjit.CMP,false,R10,control(14))
-            c.m.jump(NOT_EQUAL,miss)
+            if c.defect != 37 { c.m.jump(NOT_EQUAL,miss) }
             c.m.slot(false,RAX,a)
         }
         ENUM_NEXT => {
@@ -3419,12 +3421,12 @@ priv fn Lower.sum_up(mut c:Lower, group:u32, first:u32, reason:u32) {
     c.m.jump(ALWAYS,c.shared+reason)
 }
 
-pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0) -> Baseline {
+pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0, defect:u64=0) -> Baseline {
     // Prototypes, intrinsics and the lexical scope below are the realm's.
     if rt.realm != rt.units[f.unit].realm { return Baseline {} }
     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.end > 0x10_0000 || f.regs >= 0x100_0000 { return Baseline {} }
     let words = (f.end-f.start).to_u64()
-    let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile }
+    let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile, defect }
     c.m.reserve_plan(words)
     for _ in f.start..f.end { let _ = c.m.label() }
     c.shared = c.m.label()

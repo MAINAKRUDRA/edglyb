@@ -711,8 +711,10 @@ priv fn selfhost_native(mut rt: Runtime, frame: Frame, op: u32) -> Value needs {
     let n = frame.func.to_u64()
     // The native finds its receiver and itself in the caller's window. A compiled call of a plain name hands over an
     // undefined receiver in a register and leaves the window's place for it as it was: the frame has both.
-    rt.stack[frame.args - 2] = rt.stack[frame.base + 3]
-    rt.stack[frame.args - 1] = rt.stack[frame.base + 2]
+    if jsjit.RunGenerated.tuning().defect != 29 {
+        rt.stack[frame.args - 2] = rt.stack[frame.base + 3]
+        rt.stack[frame.args - 1] = rt.stack[frame.base + 2]
+    }
     // Without a callback only compiled code is faster than the native, and that goes on by itself.
     if op != SH_ONLY && op != SH_BEGIN && jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !given_up(rt, n.to_u32()) {
         let sort = op == SH_SORT

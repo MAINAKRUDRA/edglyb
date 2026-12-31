@@ -51,6 +51,12 @@ pub struct Tuning {
     pub poison: bool = false
     /// Events in the interpreter before a function given up compiles again.
     pub cooldown: u64 = 65536
+    /// Tests only. Collect at the first 200 exits of a heap and at every
+    /// `gc`th; begin a new generation after `arena` publications; leave out
+    /// guard number `defect`. 0 is off.
+    pub gc: u64 = 0
+    pub arena: u64 = 0
+    pub defect: u64 = 0
 }
 
 /// "name=number" words; anything else is ignored.
@@ -68,6 +74,9 @@ pub fn Tuning.parse(text:str) -> Tuning {
             "trials" => t.trials = n
             "cooldown" => t.cooldown = n
             "poison" => t.poison = n != 0
+            "gc" => t.gc = n
+            "arena" => t.arena = n
+            "defect" => t.defect = n
             _ => {}
         }
     }

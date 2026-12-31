@@ -10,7 +10,7 @@ priv layer Generated(move o:jsjit.CodeOwner):jsjit.RunGenerated needs { Enter, j
     fn profiling() -> bool { o.profile }
     fn tuning() -> jsjit.Tuning { o.tuning }
     fn generation() -> u64 { o.age.load(std.sync.Ordering.Relaxed) }
-    fn publish(bytes:[u8]) -> u64 { o.arena.with { mut a => jsjit.Arena.publish(mut a,bytes) } }
+    fn publish(bytes:[u8]) -> u64 { o.arena.with { mut a => jsjit.Arena.publish(mut a,bytes,o.tuning.arena) } }
     fn reset() {
         o.arena.with { mut a => jsjit.Arena.reset(mut a) }
         let _ = o.age.fetch_add(1u64,std.sync.Ordering.Relaxed)

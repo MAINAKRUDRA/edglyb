@@ -203,6 +203,7 @@ priv struct Lower {
     /// no idea. Only ever a guess: the code checks before relying on it.
     guess:Vec<u64> = []
     epoch:u32 = 0
+    profile:bool = false
 }
 
 /// The label for leaving at this instruction, which hasn't done anything yet.
@@ -1875,11 +1876,11 @@ priv fn Lower.turn(mut c:Lower) {
     c.m.alu_imm(jsjit.CMP,false,R8,1)
     c.m.jump(NOT_ABOVE,poll)
     c.m.dec(false,R8)
-    c.block()
+    if !c.profile { c.count() }
 }
 
 /// Count an entry or a turn of a loop for the retirement rule.
-priv fn Lower.block(mut c:Lower) { c.m.inc_mem(true,jsjit.at(R9,352+c.id*32)) }
+priv fn Lower.count(mut c:Lower) { c.m.inc_mem(true,jsjit.at(R9,352+c.id*32)) }
 
 /// The cases of a SWITCH by type, each group a binary search.
 priv fn Lower.switch(mut c:Lower, rt:Runtime, f:Func, a:u32, other:u32, pc:u32, mask:u32) -> bool {
@@ -2592,7 +2593,7 @@ priv fn Lower.foresee(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) {
 pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0) -> Baseline {
     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.regs >= 0x100_0000 { return Baseline {} }
     let words = (f.end-f.start).to_u64()
-    let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch }
+    let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile }
     c.m.reserve_plan(words)
     for _ in f.start..f.end { let _ = c.m.label() }
     c.shared = c.m.label()
@@ -2629,8 +2630,9 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
         c.miss = NIL
         c.poll = NIL
         c.m.bind(pc-f.start)
-        if profile { c.m.inc_mem(true,control(25)) }
-        if pc == entry { c.block() }
+        // The driver's profile subtracts exits from this word and divides
+        // by it, so with profiling on it counts bytecodes, not blocks.
+        if profile { c.count() } else if pc == entry { c.count() }
         let reason = c.instruction(rt,f,d)
         if reason <= 1 {
             c.m.imm32(RAX,pc)

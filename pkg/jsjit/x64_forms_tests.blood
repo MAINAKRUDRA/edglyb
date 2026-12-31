@@ -1128,7 +1128,7 @@ test "clang encodings, forms 960 to 1080" {
     m.imm32(11,4660); assert same(mut m,0x1234bb41,0x0,6) // movl $4660,%r11d
 }
 
-test "clang encodings, forms 1080 to 1166" {
+test "clang encodings, forms 1080 to 1168" {
     let m = X64.new()
     m.push(11); assert same(mut m,0x5341,0x0,2) // pushq %r11
     m.pop(11); assert same(mut m,0x5b41,0x0,2) // popq %r11
@@ -1154,6 +1154,8 @@ test "clang encodings, forms 1080 to 1166" {
     m.set(13,0); assert same(mut m,0xc09d0f,0x0,3) // setge %al
     m.set(14,0); assert same(mut m,0xc09e0f,0x0,3) // setle %al
     m.set(15,0); assert same(mut m,0xc09f0f,0x0,3) // setg %al
+    m.imm8(0,77); assert same(mut m,0x4db0,0x0,2) // movb $77,%al
+    m.imm8(1,77); assert same(mut m,0x4db1,0x0,2) // movb $77,%cl
     m.zero_extend(0,0); assert same(mut m,0xc0b60f,0x0,3) // movzbl %al,%eax
     m.zero_extend(6,1); assert same(mut m,0xf1b60f,0x0,3) // movzbl %cl,%esi
     m.or_al(2); assert same(mut m,0x20c,0x0,2) // orb $2,%al

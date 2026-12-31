@@ -13,6 +13,7 @@ emitter, guards and lifetime protocol.
     (cd bench/js && python3 -c 'import run; run.fetch(True)')
     taskset -c 4-11 python3 bench/js/all.py /tmp/jsbench 1 gc
     taskset -c 4-11 python3 bench/js/all.py /tmp/jsbench 16
+    /tmp/jsbench codegen file.js setup.js sizes   # code size by opcode, compile time, hash of all code
     python3 bench/js/encodings.py
     python3 bench/js/abi/templates.py
 
@@ -88,12 +89,14 @@ resumable functions, cross-realm activations and switch tables. Merely
 having other realms or a CDP session is not a veto.
 
 Policy is in jsjit.Tuning, which BLOOD_JS_TIER overrides for experiments
-("heat=64 exit=5 window=256 trials=4 cooldown=65536"). A function compiles
+("heat=64 exit=300 saves=110 window=256 trials=4 cooldown=65536"). A function compiles
 after `heat` calls and backedges in the interpreter, including OSR at a loop
-latch, when its inline caches are warm. After every `window` side exits it is
-judged: it is given up when they cost more than the native bytecodes since
-the last judgement saved, at `exit` bytecodes each. It then compiles again at
-once, with the sites as the interpreter has filled them, `trials` times in
+latch, when its inline caches are warm. Every side exit is charged to it in
+machine instructions: `exit` when the driver runs the operation and goes back
+in, three times that when the interpreter goes on from there. When `window`
+exits' worth have come together it is judged, and given up if they cost more
+than its native bytecodes since the last judgement saved, at `saves` each. It
+then compiles again at once, with the sites as the interpreter has filled them, `trials` times in
 all, before a cooldown. Heat and the control words live in the Runtime, not
 in JS objects. Runtime.trade swaps them with their owner; checkpoints start
 empty. Publication is private RW then RX, never RWX. The compiler accepts
@@ -144,6 +147,7 @@ The constants TW_*, TF_* and TD_* in tier_driver.blood name them.
 | 28 | native bytecodes already reported |
 | 29, 30, 31, 38, 40 | bytes, nanoseconds, bytecodes, functions compiled, functions given up |
 | 36, 37 | time stamps, when profiling |
+| 39 | the policy that every entry reads: cost of an exit, window, profiling |
 | 41 | native bytecodes of closed windows |
 
 The driver writes what an entry needs in one go and enters again after a side
@@ -154,11 +158,12 @@ the functions the interpreter's arms use; the rest run one instruction of the
 dispatch loop. Counters are moved to the page's statistics when
 Blood.getJitStats asks, for every document's heap.
 
-The attempts word counts **blocks entered, not bytecodes**: one when a call
+The attempts word is written **per block entered, not per bytecode**: when a call
 enters the function (at the bytecode after the copied arguments, which every
-call passes) and one at each loop back-edge. A retirement rule must compare
-exits with blocks: at about 700 instructions an exit and 110 saved per
-bytecode, a function is worth keeping up to roughly two exits per block.
+call passes) and at each loop back-edge. Each adds about the number of
+bytecodes of its block, at the cost of adding one (`BLOCK_LENGTHS` in
+baseline.blood), because judge_trial compares what bytecodes save with what
+exits cost.
 With `BLOOD_JS_JIT=profile` the word counts every bytecode as it used to,
 since the profile divides by it and subtracts exits from it.
 

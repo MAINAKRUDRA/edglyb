@@ -46,6 +46,9 @@ pub const TW_TARGETS_AT:u64 = 35
 pub const TW_LEFT_AT:u64 = 36
 pub const TW_ENTERED_AT:u64 = 37
 pub const TW_COMPILED:u64 = 38
+/// The provider's settings that every entry needs, read once per generation:
+/// cost of a side exit, exits in a window above bit 32, bit 63 profiling.
+pub const TW_POLICY:u64 = 39
 pub const TW_RETIRED:u64 = 40
 /// Native bytecodes of closed windows and trials.
 pub const TW_ATTEMPTS:u64 = 41
@@ -294,13 +297,16 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
 priv fn tier_current(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
     let now = jsjit.RunGenerated.generation()
     if rt.tier[ROW_CONTROL][TW_GENERATION] == now { return true }
-    renew_tier(mut rt,now)
+    let limits = jsjit.RunGenerated.tuning()
+    let trace = if jsjit.RunGenerated.profiling() { 1u64<<63 } else { 0u64 }
+    renew_tier(mut rt,now,(limits.exit_cost & 0xffff_ffff) | ((limits.window & 0x7fff_ffff)<<32) | trace)
     false
 }
 
 @cold
-priv fn renew_tier(mut rt:Runtime,now:u64) {
+priv fn renew_tier(mut rt:Runtime,now:u64,policy:u64) {
     forget_tier(mut rt)
+    rt.tier[ROW_CONTROL][TW_POLICY] = policy
     rt.tier[ROW_CONTROL][TW_GENERATION] = now
 }
 
@@ -445,13 +451,15 @@ priv fn call_compiled(mut rt:Runtime,f:Value,this:Value,args:[Value]) -> Value n
 /// the activation at `entry` returns.
 @overflow(wrap)
 priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    let profiling = jsjit.RunGenerated.profiling()
-    let cost = jsjit.RunGenerated.tuning().exit_cost
-    let window = if cost == 0 { HEAT_DONE } else { jsjit.RunGenerated.tuning().window*cost }
     if rt.tier.is_empty() { init_tier(mut rt) }
     let ready = false
     let hot = true
-    let watched = profiling || rt.tier[ROW_CONTROL][TW_STRESS] != 0
+    let _ = tier_current(mut rt)
+    let (policy,stress) = settings(rt.tier[ROW_CONTROL])
+    let profiling = policy>>63 != 0
+    let watched = profiling || stress
+    let cost = policy & 0xffff_ffff
+    let window = if cost == 0 { HEAT_DONE } else { ((policy>>32) & 0x7fff_ffff)*cost }
     let last = 0u64
     let stamp = 0u64
     loop {
@@ -623,6 +631,9 @@ priv fn move_miss(mut c:[u64],from:u32,to:u32,cost:u64) -> u64 {
     c[at] += cost
     c[at]
 }
+
+@inline(always)
+priv fn settings(c:[u64]) -> (u64,bool) { (c[TW_POLICY],c[TW_STRESS] != 0) }
 
 /// Whether function `n` can call natively, and so needs spare frames.
 @inline

@@ -87,6 +87,7 @@ for r in (0, 1, 6, 10, 11):
 for r in (0, 6, 10): add(f'm.imm({r},0x1122334455667788)', f'movabsq $0x1122334455667788,%{R[r]}')
 for r in (6, 10): add(f'm.div({r})', f'divl {name(r,False)}')
 for i in range(16): add(f'm.set({i},0)', f'set{CC[i]} %al')
+for r, n in ((0, 'al'), (1, 'cl')): add(f'm.imm8({r},77)', f'movb $77,%{n}')
 add('m.zero_extend(0,0)', 'movzbl %al,%eax'); add('m.zero_extend(6,1)', 'movzbl %cl,%esi'); add('m.or_al(2)', 'orb $2,%al')
 for n, x in (('add', 0x58), ('mul', 0x59), ('sub', 0x5c), ('div', 0x5e)): add(f'm.scalar({x})', f'{n}sd %xmm1,%xmm0')
 for x in (0, 1):

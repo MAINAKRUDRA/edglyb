@@ -1,7 +1,7 @@
 # Blood Browser MCP
 
-For the client registration commands see [Claude Code, Codex and
-Cursor](../apps/web/content/docs/mcp.mdx). The [server guide](../apps/web/content/docs/mcp-server.mdx)
+For client setup see [Claude Code, Codex, Cursor and
+Pi Roam](../apps/web/content/docs/mcp.mdx). The [server guide](../apps/web/content/docs/mcp-server.mdx)
 shows a JavaScript client reading a heading and saving a PNG, and how
 to authenticate over HTTP. The [tool reference](../apps/web/content/docs/mcp-tools.mdx)
 comes from the live server. All three pages are tested against the browser.
@@ -95,7 +95,8 @@ provider. The tests use a local search endpoint, not a live provider.
   send it to a server, or transform it; text redaction cannot prevent a
   malicious recipient from disclosing it. Never put secrets in other
   tool arguments, URLs, prompts or debug logs.
-- 2 MiB maximum request, 8 MiB maximum base64 screenshot, normally 8,000
+- 2 MiB maximum request (a larger one gets an error and the server keeps
+  running), 8 MiB maximum base64 screenshot, normally 8,000
   bytes per text page (up to 64,000, rounded to code point boundaries).
   Calls default to 30 seconds; `timeoutMs` is capped at 60 seconds. Up to
   64 browser contexts with a 15-minute idle lifetime on HTTP. The front

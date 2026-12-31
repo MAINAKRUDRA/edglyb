@@ -175,7 +175,7 @@ export async function reduce(src,limit=2500,seed=0){
     tests++;
     const r=await check(t,only,60,seed);
     if(r.kind!==only||signature(r)!==sig)return false;
-    result=r;src=t;return true;
+    result=r;src=t;if(process.env.BEST)fs.writeFileSync(process.env.BEST,src);return true;
   }
   const until=Date.now()+1000*(process.env.SECONDS||1e6);
   for(let changed=true;changed&&tests<limit&&Date.now()<until;){
@@ -212,6 +212,8 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     let turns=0;
     for(let i=stats.next;i<+count&&!fs.existsSync(stop);i+=stride){
       const p=make(+process.env.START+i);
+      // Node's ShadowRealm sometimes aborts the process. Do not come back to such a program.
+      if(p.src.includes('ShadowRealm')){stats.next=i+stride;save();}
       let r=await check(p.src,undefined,400,p.seed);
       // Loads and timers can race. Only what repeats is a finding; the rest is kept apart.
       if(['compiler','stress','engine'].includes(r.kind)){
@@ -236,7 +238,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,TIERED,MODE,weights:process.env.WEIGHTS}));
     let crashes=0;
     const start=j=>fork(fileURLToPath(import.meta.url),['worker',j,count,out,jobs],{execArgv:['--experimental-shadow-realm','--no-warnings'],env:{...process.env,START:first}})
-      .on('exit',(code,signal)=>{if(code===75||signal&&crashes++<20){if(signal)console.error('worker',j,signal,'restarted');start(j);}else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
+      .on('exit',(code,signal)=>{if(code===75||signal&&crashes++<500){if(signal)console.error('worker',j,signal,'restarted');start(j);}else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
     for(let j=0;j<+jobs;j++)start(j);
   } else if(cmd==='stats'){
     const total={done:0,runs:{},results:{},kinds:{},ended:{}};

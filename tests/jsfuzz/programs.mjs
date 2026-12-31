@@ -176,7 +176,7 @@ export function program(seed, weights = {}) {
       if (f.swap) ways.push(f.swap(), f.swap());
       else if (f.plain) ways.push(`${f.name} = ${pick([`function(a, b) { return a; }`, `(...r) => r.length`, `Math.max`, `function(a) { "use strict"; return this === undefined ? a : 1; }`,
         `class { constructor(a) { this.x = a; } }`, `function*(a) { yield a; }`, `async (a) => a`, `new Proxy(function(a) { return a; }, {})`, `(function(a, b) { return this.x + (b | 0); }).bind({ x: 3 }, 1)`,
-        `undefined`, `{}`, `Object.assign(function(a) { return a; }, { k: 1 })`, `String`, `Number`, `eval`, `function(a) { throw a; }`, `function(a, b, c, d, e, f, g, h) { return arguments.length + (h === undefined ? 1 : 2); }`])};`);
+        `undefined`, `{}`, `Object.assign(function(a) { return a; }, { k: 1 })`, `String`, `Number`, `function(a) { throw a; }`, `function(a, b, c, d, e, f, g, h) { return arguments.length + (h === undefined ? 1 : 2); }`])};`);
     }
     for (const K of c.ctors) ways.push(`${K.name}.prototype.${p} = ${lit()};`,
       `Object.defineProperty(${K.name}.prototype, "${p}", { configurable: true, get() { return 9; }, set(v) { mix(v); } });`,

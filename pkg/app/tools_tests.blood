@@ -93,6 +93,26 @@ test "controls are found by name on a page that was never laid out" {
     }
 }
 
+test "a late link ref follows its ancestor's visibility without a preceding listing" {
+    let c = runtime_test_cdp()
+    c.frames[0].id = "a".repeat(32)
+    c.frames[0].loader = "b".repeat(32)
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let prefix = "<i role=button></i>".repeat(10001)
+    let _ = p.set_content("<!doctype html>$prefix<section id=group><a href=/more id=more>More</a></section>", "https://rows.test/")
+    let by_id = std.json.Value.parse("{\"selector\":\"#more\"}")?
+    let by_ref = std.json.Value.parse("{\"ref\":\"e1\"}")?
+    let row = tool_tree(mut c, mut p, "find", by_id)?
+    assert row.contains("e1 link \"More\" id=\"more\"") && !row.contains("Cut after")
+    assert row == tool_tree(mut c, mut p, "find", by_ref)?
+    let _ = p.evaluate("document.querySelector('#group').setAttribute('aria-hidden','true');1")?
+    let hidden = tool_tree(mut c, mut p, "find", by_ref)?
+    assert hidden.starts_with("No matches.") && !hidden.contains("More")
+    let _ = p.evaluate("document.querySelector('#group').removeAttribute('aria-hidden');1")?
+    assert row == tool_tree(mut c, mut p, "find", by_ref)?
+}
+
 test "a list of elements says where it was cut" {
     let c = Cdp {
         id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
@@ -174,7 +194,7 @@ test "a list tells that the end of a long page was not searched" {
         net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
         trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
     }
-    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first" })
+    c.frames.push(FrameRec { doc: 0, id: "a".repeat(32), loader: "b".repeat(32) })
     let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
     defer p.close()
     let html = "<!doctype html><button>x</button>"
@@ -183,6 +203,13 @@ test "a list tells that the end of a long page was not searched" {
     let _ = p.set_content(html, "https://rows.test/")
     let text = tool_tree(mut c, mut p, "elements", std.json.Value.parse("{}")?)?
     assert text == "Frame 0\n   e1 button \"x\"\nCut after 200000 nodes. The rest of this frame was not searched.\n"
+    // Check the scan itself, not just the output which can suppress a warning.
+    let args = std.json.Value.parse("{\"ref\":\"e1\"}")?
+    let target = tool_ref(c, mut p, args)?
+    let scan = tool_scan(p.host, args, "find", .Some(target))?
+    assert scan.nodes.len() == 1 && scan.nodes[0] == target.node && scan.cut == ""
+    let single = tool_tree(mut c, mut p, "find", args)?
+    assert single.contains("e1 button") && !single.contains("Cut after")
 }
 
 test "a text finds one control when only its own words or its label match too" {

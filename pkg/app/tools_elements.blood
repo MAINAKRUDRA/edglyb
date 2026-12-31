@@ -68,6 +68,8 @@ priv fn tool_scan(h:web.Host,args:std.json.Value,kind:str,only:Option<NodeAt>) -
         // Only one more match proves that something is left out.
         if out.len() >= 10000 { cut = "Cut after 10000 elements. Use find with a selector, name, role or text for the rest."; break }
         out.push(n)
+        // A ref identifies one node. No later sibling can add a result or cause a cut.
+        if only.is_some() { return ToolScan { nodes:out } }
     }
     if cut == "" && !stack.is_empty() { cut = "Cut after 200000 nodes. The rest of this frame was not searched." }
     ToolScan { nodes:out,cut }

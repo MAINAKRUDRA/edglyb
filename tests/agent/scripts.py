@@ -116,6 +116,10 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(('127.0.0.1',0),Fix
         text=state.read_text()
         assert 'pepper' not in text and 'left out 2' in r.stderr,(text,r.stderr)
         assert json.loads(run(look,'--storage-state-in',str(state)).stdout)==['Welcome','dark']
+        r=run(login%'fill({selector:"#pw",secret:"PASS"})','--trace','--secret','PASS='+base,'--storage-state-out',str(state),env={'PASS':'pepper & mint'})
+        events=[json.loads(line) for line in r.stderr.splitlines()]
+        assert events[-1]['event']=='warning' and 'left out 2' in events[-1]['message']
+        assert 'pepper' not in r.stderr and 'pepper' not in state.read_text()
         # Bad files are refused before the script runs, without quoting them.
         target=Path(d)/'target.json';target.write_text('{}')
         link=Path(d)/'link.json';link.symlink_to(target)

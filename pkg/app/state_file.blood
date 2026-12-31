@@ -9,6 +9,21 @@ priv fn state_named(v:std.json.Value) -> bool { j_at(v,"name").as_str().is_some(
 
 priv fn state_cookie(v:std.json.Value) -> net.Cookie fails { CdpError } {
     if !state_named(v) { fail cdp_params("Invalid cookie fields") }
+    // cookie_of defaults missing CDP fields. A malformed saved field must not
+    // silently become a different expiry, scope or flag (including JSON null).
+    for key in ["secure","httpOnly","_crHasCrossSiteAncestor"] {
+        if v.get_view(key) is .Some(x) && !x.is_bool() { fail cdp_params("Invalid cookie fields") }
+    }
+    for key in ["domain","url","partitionKey"] {
+        if v.get_view(key) is .Some(x) && (x.as_str() ?? "") == "" { fail cdp_params("Invalid cookie fields") }
+    }
+    if v.get_view("path") is .Some(path) && !(path.as_str() ?? "").starts_with("/") { fail cdp_params("Invalid cookie path") }
+    if v.get_view("sameSite").is_some() && !(j_str(v,"sameSite") is "Strict" | "Lax" | "None") { fail cdp_params("Invalid sameSite") }
+    if v.get_view("sourceScheme").is_some() && !(j_str(v,"sourceScheme") is "Secure" | "NonSecure" | "Unset") { fail cdp_params("Invalid sourceScheme") }
+    if v.get_view("expires").is_some() {
+        let expiry = j_num(v,"expires",std.f64.NAN)
+        if !expiry.is_finite() || (expiry < 0.0 && expiry != -1.0) || expiry >= 9223372036854775808.0 { fail cdp_params("Invalid cookie expiry") }
+    }
     // DevTools writes the partition as an object, Playwright as a site and a flag of its own.
     let plain = std.json.object()
     for k in j_keys(v) { if k != "partitionKey" { plain.push(k,j_at(v,k)) } }
@@ -129,5 +144,8 @@ priv fn state_save(mut f:Front,a:Agent,signals:std.sys.SignalWatcher,file:str) n
     let (text,left) = state_text(f.contexts[at],masks,std.sys.Clock.wall().ns/1000000000)
     if text.len() > STATE_MAX { fail bad("--storage-state-out: over 16 MiB, nothing was written") }
     state_write(file,.Some(text))?
-    if left > 0 { std.sys.Stdio.eprintln("--storage-state-out: left out $left entries that hold a granted secret") }
+    if left > 0 {
+        let message = "--storage-state-out: left out $left entries that hold a granted secret"
+        std.sys.Stdio.eprintln(if a.trace { "{\"event\":\"warning\",\"message\":${q(message)}}" } else { message })
+    }
 }

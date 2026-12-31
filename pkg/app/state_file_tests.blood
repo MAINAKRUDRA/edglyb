@@ -28,6 +28,13 @@ test "a storage state leaves out entries that hold a granted secret" {
 test "a storage state that is only partly right is refused without quoting it" {
     let bad_ones = [
         ("private", "not JSON"),
+        (r#"{"cookies":[{"name":"a","value":"b","domain":"a.test"},{"name":"private","value":"v","domain":"a.test","expires":"1700000000"}]}"#, "cookies[1]"),
+        (r#"{"cookies":[{"name":"private","value":"v","domain":"a.test","httpOnly":"true"}]}"#, "cookies[0]"),
+        (r#"{"cookies":[{"name":"private","value":"v","domain":"a.test","secure":0}]}"#, "cookies[0]"),
+        (r#"{"cookies":[{"name":"private","value":"v","domain":"a.test","sameSite":"bad"}]}"#, "cookies[0]"),
+        (r#"{"cookies":[{"name":"private","value":"v","domain":"a.test","partitionKey":null}]}"#, "cookies[0]"),
+        (r#"{"cookies":[{"name":"private","value":"v","domain":"a.test","expires":-2}]}"#, "cookies[0]"),
+        (r#"{"cookies":[{"name":"private","value":"v","domain":"a.test","path":42}]}"#, "cookies[0]"),
         ("[]", "arrays cookies and origins"),
         (r#"{"cookies":{"private":1}}"#, "arrays cookies and origins"),
         (r#"{"cookies":[{"name":"a","value":"b","domain":"a.test"},{"name":"private","value":"private"}]}"#, "cookies[1]"),

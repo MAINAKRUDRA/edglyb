@@ -27,6 +27,7 @@ pub struct IDBDatabase {
     priv stores: Vec<IdbStore> = []
     priv upgrade: js.Value = js.NULL
     priv closed: bool = false
+    priv closed_names: Vec<str> = []
     priv image_chain: u64 = 0
     priv image_revision: u64 = 0
 }
@@ -147,6 +148,7 @@ pub fn IDBFactory_databases(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
     for i in 0..rt.host.platform.realm.databases.len() {
         let v = rt.rooted(rt.host.platform.realm.databases.values_view()[i])
         let db = unwrap(rt, v).ix
+        if rt.host.slots.idb_database.at[db].version == 0 { continue }
         let o = rt.new_object()
         let name = rt.host.slots.idb_database.at[db].name.clone()
         win_text(mut rt, o, "name", name)
@@ -205,6 +207,27 @@ priv fn new_transaction(mut rt: js.Runtime, conn: u32, move names: Vec<str>, mod
     h
 }
 
+// Keep the FIFO attached to the name while replacing deleted data. Reposting
+// each waiter as a new job lets a later, already scheduled open overtake it.
+priv fn new_backing(mut rt: js.Runtime, name: str, move opens: Vec<js.Value>) -> u32 {
+    let h = add_idb_database(mut rt, IDBDatabase { name: name.clone(), opens: move opens })
+    let v = wrap_idb_database(mut rt, h)
+    let root = rt.root(v)
+    rt.host.platform.realm.databases.insert(name.clone(), root)
+    h.ix
+}
+
+priv fn drop_backing(mut rt: js.Runtime, db: u32) {
+    let name = rt.host.slots.idb_database.at[db].name.clone()
+    let rest = std.mem.take(mut rt.host.slots.idb_database.at[db].opens)
+    let previous = rt.host.platform.realm.databases.remove(name)
+    if !rest.is_empty() {
+        let next = new_backing(mut rt, name, move rest)
+        idb_wake_opens(mut rt, next)
+    }
+    if previous is .Some(root) { rt.unroot(root) }
+}
+
 priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
     restore_databases(mut rt)
     let i = unwrap(rt, request).ix
@@ -251,28 +274,18 @@ priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
     rt.host.slots.idb_request.at[i].done = true
     if deleting {
         let old: u64 = 0
-        if rt.host.platform.realm.databases.remove(name) is .Some(root) {
-            let v = rt.rooted(root)
-            let db = unwrap(rt, v).ix
+        if rt.host.platform.realm.databases.lookup(name) is .Some(root) {
+            let db = unwrap(rt, rt.rooted(root)).ix
             old = rt.host.slots.idb_database.at[db].version
-            publish_database(mut rt, db, true)
-            let rest = std.mem.take(mut rt.host.slots.idb_database.at[db].opens)
-            rt.host.slots.idb_database.at[db].closed = true
-            rt.unroot(root)
-            for req in rest { win_job(mut rt, 6, [req], 0) }
+            if old != 0 { publish_database(mut rt, db, true) }
+            drop_backing(mut rt, db)
         }
         idb_changed(mut rt, request, "success", old, js.NULL)
         return
     }
-    let backing_v = js.NULL
-    if rt.host.platform.realm.databases.lookup(name) is .Some(root) { backing_v = rt.rooted(root) }
-    else {
-        let h = add_idb_database(mut rt, IDBDatabase { name: name.clone() })
-        backing_v = wrap_idb_database(mut rt, h)
-        let root = rt.root(backing_v)
-        rt.host.platform.realm.databases.insert(name.clone(), root)
-    }
-    let db = unwrap(rt, backing_v).ix
+    let db = if rt.host.platform.realm.databases.lookup(name) is .Some(root) {
+        unwrap(rt, rt.rooted(root)).ix
+    } else { new_backing(mut rt, name, []) }
     let old = rt.host.slots.idb_database.at[db].version
     if version == 0 { version = std.num.max(old, 1) }
     if version < old {
@@ -301,24 +314,12 @@ priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
     // The upgrade remains active through requests issued by the versionchange transaction.
 }
 
-priv fn abort_upgrade(mut rt: js.Runtime, db: u32, r: u32, version: u64) {
-    let conn = rt.host.slots.idb_request.at[r].result
-    if conn.is_object() {
-        let cix = unwrap(rt, conn).ix
-        rt.host.slots.idb_database.at[cix].closed = true
-        rt.host.slots.idb_database.at[db].connections.retain { c => c != conn }
-    }
-    let err = win_error(mut rt, "AbortError", "Upgrade aborted")
-    rt.host.slots.idb_request.at[r].error = err.v
-    rt.host.slots.idb_request.at[r].result = js.UNDEFINED
-    if version == 0 {
-        let name = rt.host.slots.idb_database.at[db].name.clone()
-        let rest = std.mem.take(mut rt.host.slots.idb_database.at[db].opens)
-        if rt.host.platform.realm.databases.remove(name) is .Some(root) { rt.unroot(root) }
-        for req in rest { win_job(mut rt, 6, [req], 0) }
-    } else {
-        idb_wake_opens(mut rt, db)
-    }
+// A closed connection retains its own schema, not a copy of the records.
+priv fn snapshot_connection(mut rt: js.Runtime, conn: u32, db: u32) {
+    let names = store_names(rt.host.slots.idb_database.at[db])
+    let version = rt.host.slots.idb_database.at[db].version
+    rt.host.slots.idb_database.at[conn].closed_names = move names
+    rt.host.slots.idb_database.at[conn].version = version
 }
 
 priv fn finish_transaction(mut rt: js.Runtime, tx: js.Value) {
@@ -354,8 +355,18 @@ priv fn finish_transaction(mut rt: js.Runtime, tx: js.Value) {
         let r = unwrap(rt, open).ix
         rt.host.slots.idb_request.at[r].done = true
         rt.host.slots.idb_request.at[r].tx = js.NULL
-        if abort { abort_upgrade(mut rt, db, r, version) }
-        let _ = idb_fire(mut rt, open, if abort { "error" } else { "success" })
+        let conn = unwrap(rt, rt.host.slots.idb_request.at[r].result)
+        let failed = abort || rt.host.slots.idb_database.at[conn.ix].closed
+        if failed {
+            // Closing during upgrade fails the open, but does not roll back a committed upgrade.
+            if !rt.host.slots.idb_database.at[conn.ix].closed { IDBDatabase_close(mut rt, Handle { ix: conn.ix }) }
+            else { snapshot_connection(mut rt, conn.ix, db) }
+            let err = win_error(mut rt, "AbortError", "Upgrade aborted or connection closed")
+            rt.host.slots.idb_request.at[r].error = err.v
+            rt.host.slots.idb_request.at[r].result = js.UNDEFINED
+            if abort && version == 0 { drop_backing(mut rt, db) }
+        }
+        let _ = idb_fire(mut rt, open, if failed { "error" } else { "success" })
     }
 }
 
@@ -399,10 +410,15 @@ priv fn idb_job(mut rt: js.Runtime, kind: u32, value: js.Value) fails { js.Throw
 }
 
 pub fn IDBDatabase_name(rt: js.Runtime, this: Handle) -> str { rt.host.slots.idb_database.at[idb_backing(rt, this.ix)].name.clone() }
-pub fn IDBDatabase_version(rt: js.Runtime, this: Handle) -> u64 { rt.host.slots.idb_database.at[idb_backing(rt, this.ix)].version }
+pub fn IDBDatabase_version(rt: js.Runtime, this: Handle) -> u64 {
+    let conn: view IDBDatabase = rt.host.slots.idb_database.at[this.ix]
+    if conn.closed { conn.version } else { rt.host.slots.idb_database.at[idb_backing(rt, this.ix)].version }
+}
 pub fn IDBDatabase_close(mut rt: js.Runtime, this: Handle) {
-    rt.host.slots.idb_database.at[this.ix].closed = true
+    if rt.host.slots.idb_database.at[this.ix].closed { return }
     let db = idb_backing(rt, this.ix)
+    snapshot_connection(mut rt, this.ix, db)
+    rt.host.slots.idb_database.at[this.ix].closed = true
     let v = wrap_idb_database(mut rt, this)
     rt.host.slots.idb_database.at[db].connections.retain { c => c != v }
     idb_wake_opens(mut rt, db)
@@ -413,7 +429,8 @@ priv fn idb_names(mut rt: js.Runtime, names: Vec<str>) -> js.Value {
     wrap_dom_string_list(mut rt, h)
 }
 pub fn IDBDatabase_object_store_names(mut rt: js.Runtime, this: Handle) -> js.Value {
-    let names = store_names(rt.host.slots.idb_database.at[idb_backing(rt, this.ix)])
+    let conn: view IDBDatabase = rt.host.slots.idb_database.at[this.ix]
+    let names = if conn.closed { conn.closed_names.clone() } else { store_names(rt.host.slots.idb_database.at[idb_backing(rt, this.ix)]) }
     idb_names(mut rt, names)
 }
 pub fn IDBDatabase_transaction(mut rt: js.Runtime, this: Handle, stores: js.Value, mode: IDBTransactionMode, opts: IDBTransactionOptions) -> Handle fails { js.Throw } {

@@ -669,6 +669,22 @@ t('popup: what the opener left on the window survives its first same-origin page
   await p.waitForURL('**/second');
   eq(await page.evaluate(() => w.kept), undefined);
 });
+t('popup: navigating an explicitly opened blank page runs destination scripts in a fresh window', async ({ context, page, base, eq }) => {
+  await page.goto(base + '/');
+  for (const url of ['', 'about:blank']) {
+    const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(url => {
+      window.w = open(url);
+      w.kept = 7;
+    }, url)]);
+    const cdp = await context.newCDPSession(p);
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.firstPath = location.pathname' });
+    await page.evaluate(() => { w.location.href = '/second'; });
+    await p.waitForURL('**/second');
+    eq(await p.evaluate(() => [window.kept ?? null, window.firstPath]), [null, '/second']);
+    await p.close();
+  }
+});
 t('popup: a page of another origin gets a window of its own', async ({ page, base, other, eq }) => {
   await page.goto(base + '/');
   const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(u => { window.w = open(u); w.kept = 7; }, other + '/second')]);

@@ -32,6 +32,7 @@ priv struct Reader {
     at: base.NodeId
     slot: base.NodeId = base.NO_NODE
     prune: bool = false
+    landmarks_only: bool = false
     /// The `main_path`, for pruning.
     keep: Set<u32> = Set.new()
     deduplicate: bool = true
@@ -63,7 +64,7 @@ priv fn read_event(mut r: Reader, d: dom.Document, st: Option<view css.Styles>, 
         if x.kind is .Element {
             e.tag = tag_of(tags, x)
             if e.tag is .Skip | .Script | .Rp && x.name != base.atom.AREA { continue }
-            if r.prune && noise(d, n, r.keep) { continue }
+            if r.prune && noise(d, n, r.keep, r.landmarks_only) { continue }
             if e.tag is .Dialog && st.is_none() && !d.has_attr(n, base.atom.OPEN) { continue }
             let v = shows(d, st, n, e.tag, tags, known, r.deduplicate)
             if v is .Mark && !d.text_content(n).trim().is_empty() { r.mark = true }

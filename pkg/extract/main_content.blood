@@ -4,49 +4,39 @@ namespace extract
 /// every element with a telling name would go through nested wrappers again and again.
 priv fn main_path(d: dom.Document, st: Option<view css.Styles>, tags: [Tag], known: [ClassFlag]) -> Set<u32> {
     let path: Set<u32> = Set.new()
-    let hidden: Set<u32> = Set.new()
-    for i in 0..d.nodes.len() {
-        if !(d.nodes[i].kind is .Element) { continue }
-        let at = base.NodeId { ix: i.to_u32() }
-        if d.nodes[i].name != base.atom.MAIN && attr_or(d, at, base.atom.ROLE) != "main" { continue }
-        // Visibility can be restored by a descendant. Only protect an
-        // invisible main if the reader actually sees some of its text.
-        if shows(d, st, at, tag_of(tags, d.nodes[i]), tags, known) is .Invisible {
-            let r = Reader { at }
-            let found = false
-            while read_event(mut r, d, st, tags, known) is .Some(e) {
-                if d.nodes[e.n.ix].kind is .Text && !d.nodes[e.n.ix].text.trim_view().is_empty() { found = true; break }
-            }
-            if !found { continue }
+    // Use the reader's composed tree so unused fallback and unassigned children
+    // cannot protect a wrapper. Count visible text once, even under nested mains.
+    let r = Reader { at: d.root, prune: true, landmarks_only: true }
+    let before: Vec<u64> = []
+    let words_seen: u64 = 0
+    while read_event(mut r, d, st, tags, known) is .Some(e) {
+        let x: view dom.Node = d.nodes[e.n.ix]
+        if x.kind is .Text | .CData {
+            if !x.text.trim_view().is_empty() { words_seen += 1 }
+            continue
         }
-        let way: Vec<u32> = []
-        let shown = true
-        while at.is_some() && !path.contains(at.ix) {
-            if hidden.contains(at.ix) || (d.nodes[at.ix].kind is .Element && noise(d, at, path, true)) || unseen(d, st, at, tags, known) { shown = false; break }
-            way.push(at.ix)
-            // As it is shown: a slotted element stands in its slot, a shadow tree in its host. What a template holds isn't.
-            let up = css.assigned_slot(d, at)
-            if up.is_none() {
-                up = d.nodes[at.ix].parent
-                if up.is_some() && d.nodes[up.ix].shadow.is_some() && d.nodes[up.ix].kind is .Element { shown = false; break }
-            }
-            if up.is_none() && d.nodes[at.ix].flags & dom.F_SHADOW_ROOT != 0 { up = d.nodes[at.ix].host }
-            at = up
+        if !e.leave { before.push(words_seen); continue }
+        let start = before[before.len()-1]
+        before.truncate(before.len()-1)
+        if !(x.kind is .Element) || e.mute && start == words_seen { continue }
+        if x.name != base.atom.MAIN && attr_or(d, e.n, base.atom.ROLE) != "main" { continue }
+        let _ = path.insert(e.n.ix)
+        let i = r.stack.len()
+        while i > 0 {
+            i -= 1
+            let ix = r.stack[i].n.ix
+            if path.contains(ix) { break }
+            let _ = path.insert(ix)
         }
-        if !shown && at.is_some() { let _ = hidden.insert(at.ix) }
-        for ix in way { let _ = if shown { path.insert(ix) } else { hidden.insert(ix) } }
     }
     path
 }
 
-/// Whether a reading leaves out `n` with all it holds, whatever its name.
-priv fn unseen(d: dom.Document, st: Option<view css.Styles>, n: base.NodeId, tags: [Tag], known: [ClassFlag]) -> bool {
-    if !(d.nodes[n.ix].kind is .Element) { return false }
-    let tag = tag_of(tags, d.nodes[n.ix])
-    if tag is .Skip | .Script { return true }
-    if tag is .Dialog && st.is_none() && !d.has_attr(n, base.atom.OPEN) { return true }
-    if st.is_some() && d.disclosure_hidden(n) { return true }
-    shows(d, st, n, tag, tags, known) is .No | .Mark
+priv fn shown_parent(d: dom.Document, n: base.NodeId) -> base.NodeId {
+    let slot = css.assigned_slot(d, n)
+    if slot.is_some() { return slot }
+    if d.nodes[n.ix].flags & dom.F_SHADOW_ROOT != 0 { return d.nodes[n.ix].host }
+    d.nodes[n.ix].parent
 }
 
 /// Whether `n` is boilerplate. `keep` is the document's `main_path`.
@@ -67,10 +57,10 @@ priv fn noise(d: dom.Document, n: base.NodeId, keep: Set<u32>, landmarks_only: b
             // Still prune explicit ad and recommendation cards inside a main.
             for token in words(v) {
                 if token is "advert" | "ads" | "related-posts" {
-                    let parent = d.nodes[n.ix].parent
+                    let parent = shown_parent(d, n)
                     while parent.is_some() {
                         if d.nodes[parent.ix].name == base.atom.MAIN || attr_or(d, parent, base.atom.ROLE) == "main" { return true }
-                        parent = d.nodes[parent.ix].parent
+                        parent = shown_parent(d, parent)
                     }
                 }
             }

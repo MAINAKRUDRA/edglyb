@@ -9,7 +9,7 @@ pub fn Host.after_removal(mut h: Host) {
     if !h.view.frames.is_empty() { discard_removed_frames(mut h) }
     // A removed subtree can be reinserted before anyone reads its sheets again.
     for key in h.cssom.aside.keys() {
-        if key.0 == h.at && !in_other_document(h.doc, base.NodeId { ix: key.1 }) {
+        if (key >> 32).to_u32() == h.at && !in_other_document(h.doc, base.NodeId { ix: key.to_u32() }) {
             let _ = h.cssom.aside.remove(key)
         }
     }
@@ -23,7 +23,7 @@ pub fn Host.after_removal(mut h: Host) {
 /// The children or the text of a `<style>` or `<script>` changed.
 pub fn Host.children_changed(mut h: Host, n: base.NodeId) {
     if h.doc.nodes[n.ix].name == base.atom.STYLE {
-        let _ = h.cssom.aside.remove((h.at, n.ix))
+        let _ = h.cssom.aside.remove(aside_key(h.at, n))
         for i in 0..h.view.sheets.len() {
             if h.view.sheets[i].owner == n { h.view.sheets[i].dead = true }
         }

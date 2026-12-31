@@ -479,8 +479,10 @@ priv fn forget_slots(mut h: Host) {
         h.cssom.sheets[id].pending.clear()
         let _ = h.cssom.by_slot.remove(key)
     }
-    for key in h.cssom.aside.keys() { if key.0 == h.at { let _ = h.cssom.aside.remove(key) } }
+    for key in h.cssom.aside.keys() { if (key >> 32).to_u32() == h.at { let _ = h.cssom.aside.remove(key) } }
 }
+
+priv fn aside_key(doc: u32, n: base.NodeId) -> u64 { (doc.to_u64() << 32) | n.ix.to_u64() }
 
 /// Whether `n` is in a document other than the window's.
 priv fn in_other_document(d: dom.Document, n: base.NodeId) -> bool {
@@ -499,7 +501,7 @@ priv fn aside_sheet(mut h: Host, n: base.NodeId) -> u32 {
     if h.doc.at(n).name != base.atom.STYLE || !(h.doc.at(n).ns is .Html | .Svg) || !in_other_document(h.doc, n) { return NO_SLOT }
     if !aside_css_type(h.doc, n) { return NO_SLOT }
     let text = h.doc.text_content(n)
-    let key = (h.at, n.ix)
+    let key = aside_key(h.at, n)
     if h.cssom.aside.lookup(key) is .Some(id) { if h.cssom.sheets[id].text == text { return id } }
     let id = h.cssom.sheets.len().to_u32()
     let from = if h.doc.base_url.is_empty() { h.doc.url.clone() } else { h.doc.base_url.clone() }
@@ -594,7 +596,7 @@ pub fn StyleSheet_href(rt: js.Runtime, this: Handle) -> Option<str> {
 pub fn StyleSheet_owner_node(rt: js.Runtime, this: Handle) -> base.NodeId {
     let id = sheet_id(rt, this)
     let n = rt.host.cssom.sheets[id].aside
-    if n.is_some() { return if rt.host.cssom.aside.lookup((rt.host.at, n.ix)) == .Some(id) && in_other_document(rt.host.doc, n) { n } else { base.NO_NODE } }
+    if n.is_some() { return if rt.host.cssom.aside.lookup(aside_key(rt.host.at, n)) == .Some(id) && in_other_document(rt.host.doc, n) { n } else { base.NO_NODE } }
     let s = slot_field(rt, this)
     if s == NO_SLOT || rt.host.view.sheets[s].dead || rt.host.view.sheets[s].depth != 0 { return base.NO_NODE }
     rt.host.view.sheets[s].owner

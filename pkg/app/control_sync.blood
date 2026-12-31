@@ -52,6 +52,21 @@ priv fn sync_controller(h: web.Host, raw: u64) -> Option<Cdp> {
     .Some(move c)
 }
 
+// A second synchronous request can start before the owning controller
+// drains the wire. Its policy also includes sessions outside this frame.
+priv fn sync_disable(mut c: Cdp, mut p: web.Page, session: u32, detach: bool) {
+    disable_fetch(mut c, mut p, session)
+    let i = p.host.tools.sync_net.windows.index_of_opt(c.window) ?? return
+    p.host.tools.sync_net.windows.with_value_mut(i, { mut policy =>
+        for k in 0..policy.sessions.len() {
+            if policy.sessions[k].ix != session { continue }
+            if detach { let _ = policy.sessions.remove(k) }
+            else { policy.sessions[k].fetch = web.FetchPolicy {} }
+            break
+        }
+    })
+}
+
 priv fn sync_decision(mut c: Cdp, mut p: web.Page, mut f: [u8]) -> bool {
     if f.len() < 5 || (f[0] != FRAME_CDP && f[0] != FRAME_CTL) { return false }
     let session = std.bytes.load_u32_le(f, 1)
@@ -60,7 +75,7 @@ priv fn sync_decision(mut c: Cdp, mut p: web.Page, mut f: [u8]) -> bool {
     if !invited { return false }
     let v = std.json.decode_value_bytes(f[5..], 64) ?? return false
     if f[0] == FRAME_CTL {
-        if j_str(v, "op") == "detach" { disable_fetch(mut c, mut p, session) }
+        if j_str(v, "op") == "detach" { sync_disable(mut c, mut p, session, true) }
         return false
     }
     let cmd = j_at(v, "id").as_i64() ?? 0
@@ -69,7 +84,7 @@ priv fn sync_decision(mut c: Cdp, mut p: web.Page, mut f: [u8]) -> bool {
     if method == "Fetch.disable" {
         // The next listener may wait for this reply before continuing.
         // Let the owning controller apply the policy without replying again.
-        disable_fetch(mut c, mut p, session)
+        sync_disable(mut c, mut p, session, false)
         c.answer(session, cmd, .Ok("{}"))
         f[0] = web.FRAME_QUEUED
         return false

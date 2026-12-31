@@ -158,26 +158,35 @@ t('Fetch sessions: disable and detach pass a held request to the remaining clien
   eq(await again, false);
 });
 
-t('Fetch sessions: disable replies before the next listener continues a synchronous XHR', async ({ context, page, base, eq }) => {
+t('Fetch sessions: disable and detach hand off consecutive synchronous XHRs in one evaluation', async ({ context, page, base, eq }) => {
   await page.goto(base + '/');
   const open = () => cdp(context, page, [{urlPattern:'*/plain.txt*'}]);
-  const sessions = [await open(), await open()];
-  const xhr = path => page.evaluate(url => {
+  const xhr = paths => page.evaluate(urls => urls.map(url => {
     const x = new XMLHttpRequest();
     x.open('GET', url, false);
     x.send();
     return x.responseText;
-  }, path);
-  const pending = sessions.map(pause);
-  const result = xhr('/plain.txt?sync-handoff');
-  const i = await Promise.race(pending.map((event, i) => event.then(() => i)));
-  await sessions[i].send('Fetch.disable');
-  const {requestId} = await pending[1-i];
-  await sessions[1-i].send('Fetch.continueRequest', {requestId});
-  eq(await result, 'plain body');
+  }), paths);
+  for (const action of ['disable', 'detach']) {
+    const sessions = [await open(), await open()];
+    const pending = sessions.map(pause);
+    const paths = ['/plain.txt?sync-handoff-' + action, '/plain.txt?sync-next-' + action];
+    const result = xhr(paths);
+    const i = await Promise.race(pending.map((event, i) => event.then(() => i)));
+    if (action === 'detach') await sessions[i].detach();
+    else await sessions[i].send('Fetch.disable');
 
-  await sessions[1-i].send('Fetch.disable');
-  eq(await xhr('/plain.txt?sync-after'), 'plain body');
+    const remaining = sessions[1-i];
+    const first = await pending[1-i];
+    const next = pause(remaining);
+    await remaining.send('Fetch.continueRequest', {requestId:first.requestId});
+    const second = await next;
+    eq([first.request.url, second.request.url], paths.map(path => base + path));
+    await remaining.send('Fetch.continueRequest', {requestId:second.requestId});
+    eq(await result, ['plain body', 'plain body']);
+    await remaining.send('Fetch.disable');
+  }
+  eq(await xhr(['/plain.txt?sync-after']), ['plain body']);
 });
 
 t('Fetch sessions: Blood stores cookies only from the accepted response', async ({ context, page, base, eq }) => {

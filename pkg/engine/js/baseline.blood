@@ -134,7 +134,11 @@ priv const ENTRY:u32 = 21
 /// The holder of top-level name ESI in RAX (an index), given the scope the
 /// search starts in: then the address of its value.
 priv const NAMED:u32 = 22
-priv const ROUTINES:u32 = 23
+/// A function object: RSI its header, R11 its number, R10 its name.
+priv const FUNCTION:u32 = 23
+/// Argument ESI of this activation, or undefined, to RSI.
+priv const ARGUMENT:u32 = 24
+priv const ROUTINES:u32 = 25
 
 /// A register or a constant.
 @derive(Copy)
@@ -800,7 +804,7 @@ priv fn Lower.tag(mut c:Lower, dst:u8, src:u8) { c.m.mov(true,dst,src); c.m.shif
 /// Emit what is used. A routine only calls ones that come later here.
 priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
     let base = c.routines
-    for r in [NAMED,PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY] {
+    for r in [NAMED,PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT] {
         if !c.m.used(base+r) { continue }
         c.m.bind(base+r)
         match r {
@@ -839,6 +843,8 @@ priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
             EXTEND => c.extend_routine(rt)
             ENTRY => c.entry_routine()
             NAMED => c.named_routine(rt)
+            FUNCTION => c.function_routine()
+            ARGUMENT => c.argument_routine()
             _ => c.handlers_routine()
         }
     }
@@ -2463,35 +2469,76 @@ priv fn Lower.next_element(mut c:Lower, dst:u32, state:u32, expected:u64, patter
     c.m.bind(done)
 }
 
-/// Reserve a complete ordinary record, closure, scope or dense literal in
+/// A closure: eight words, of which its number, scope and name differ.
+priv fn Lower.closure(mut c:Lower, rt:Runtime, f:Func, dst:u32, number:u32) -> bool {
+    if f.regs <= 1 { return false }
+    let callee = rt.funcs[number]
+    let ast = rt.units[callee.unit].tree.funcs[callee.index]
+    let shape = find_transition(rt,rt.proto(function_proto(ast)).ix()|0x8000_0000,0,(8<<16)|(6<<8)|CLASS_FUNCTION.to_u32())
+    if shape == 0 || rt.shapes[shape].words != 8 { return false }
+    let name = EMPTY_STRING
+    if ast.name != NIL {
+        name = rt.units[callee.unit].names[ast.name]
+        if is_unmade(name.bits) { return false }
+    }
+    let miss = c.out()
+    c.m.imm(RSI,head(CLASS_FUNCTION,shape,8) | HF_LAZY)
+    c.m.imm32(R11,number)
+    c.m.imm(R10,name.bits)
+    c.call(FUNCTION)
+    c.m.jump(BELOW,miss)
+    c.m.slot(false,RAX,dst)
+    true
+}
+
+/// Word n of the eight that end at RAX.
+@overflow(wrap)
+priv fn below(n:u32) -> jsjit.Mem { cell(RAX,n*8-64) }
+
+/// RAX is one past the cell until the end, so no other register is needed.
+@overflow(wrap)
+priv fn Lower.function_routine(mut c:Lower) {
+    let no = c.m.label()
+    c.m.load(false,RAX,control(18))
+    c.m.alu_imm(jsjit.ADD,true,RAX,8)
+    c.m.alu_load(jsjit.CMP,true,RAX,control(19))
+    c.m.hop(ABOVE,no)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.hop(ABOVE,no)
+    c.m.store(true,control(18),RAX)
+    c.m.store(true,below(0),RSI)
+    c.m.store(true,below(2),R11)
+    c.m.store(true,below(6),R10)
+    c.m.alu(jsjit.XOR,false,RSI,RSI)
+    c.m.store(true,below(1),RSI)
+    c.m.slot(true,RSI,1)
+    c.m.store(true,below(3),RSI)
+    c.constant(RSI,UNDEFINED.bits)
+    for n in [4u32,5,7] { c.m.store(true,below(n),RSI) }
+    c.m.alu_imm(jsjit.SUB,true,RAX,8)
+    let object = c.pooled(7)
+    c.m.alu_load(jsjit.OR,true,RAX,object)
+    c.m.ret()
+    c.refuse(no)
+}
+
+/// Reserve a complete ordinary record, scope or dense literal in
 /// the already handed-out bump range. The checked end dominates every store.
 priv fn Lower.literal(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
     let array = d.op == ARRAY
-    let function = d.op == CLOSURE
     let scope = d.op == ENV
     let empty = d.op == OBJECT
-    let name = EMPTY_STRING
     let shape = d.b
     if array {
         shape = find_transition(rt,rt.proto(P_ARRAY).ix()|0x8000_0000,0,(4<<16)|(1<<8)|CLASS_ARRAY.to_u32())
     } else if empty {
         shape = find_transition(rt,rt.proto(P_OBJECT).ix()|0x8000_0000,0,(6<<16)|CLASS_OBJECT.to_u32())
-    } else if function {
-        let callee = rt.funcs[d.b]
-        let ast = rt.units[callee.unit].tree.funcs[callee.index]
-        let proto = rt.proto(function_proto(ast))
-        shape = find_transition(rt,proto.ix()|0x8000_0000,0,(8<<16)|(6<<8)|CLASS_FUNCTION.to_u32())
-        if ast.name != NIL {
-            name = rt.units[callee.unit].names[ast.name]
-            if is_unmade(name.bits) { return false }
-        }
-        if f.regs <= 1 { return false }
     }
     if shape == 0 { return false }
     let words = rt.shapes[shape].words.to_u32()
     let count = if array { d.b } else if empty { 0 } else { rt.shapes[shape].count }
     if words > 64 || count > 48 { return false }
-    if !scope && !function && !empty && (d.c >= f.regs || count > f.regs-d.c) { return false }
+    if !scope && !empty && (d.c >= f.regs || count > f.regs-d.c) { return false }
     if d.op == RECORD && (count+2 > words || rt.shapes[shape].class != CLASS_OBJECT) { return false }
     let miss = c.out()
     let size = words + (if array && count > 0 { (count|1)+1 } else { 0 })
@@ -2501,7 +2548,7 @@ priv fn Lower.literal(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
     c.m.jump(ABOVE,miss)
     c.inside_end(R10,miss)
     c.m.store(true,control(18),R10)
-    c.m.imm(RSI,head(rt.shapes[shape].class,shape,words) | (if function { HF_LAZY } else { 0 }))
+    c.m.imm(RSI,head(rt.shapes[shape].class,shape,words))
     c.m.store(true,cell(RAX,0),RSI)
     if array && count > 0 { c.m.lea(RSI,jsjit.at(RAX,words)) } else { c.m.alu(jsjit.XOR,false,RSI,RSI) }
     c.m.store(true,cell(RAX,8),RSI)
@@ -2510,9 +2557,7 @@ priv fn Lower.literal(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
     for i in 2u32..size {
         let from = NIL
         let bits = UNDEFINED.bits
-        if function {
-            if i == 2 { bits = Value.raw(d.b.to_u64()).bits } else if i == 3 { from = 1 } else if i == 6 { bits = name.bits }
-        } else if scope {
+        if scope {
             if i == 2 { from = d.a }
             else if i == 4 { bits = Value.raw((d.c&127).to_u64()).bits }
             else if i >= ENV_FIRST && i-ENV_FIRST < count && d.c&128 != 0 &&
@@ -2540,24 +2585,36 @@ priv fn Lower.inside_end(mut c:Lower, reg:u8, other:u32) {
 
 /// An argument that isn't in a register of its own.
 priv fn Lower.argument(mut c:Lower, a:u32, n:u32) {
-    let store = c.m.label()
     let miss = c.out()
+    c.m.imm32(RSI,n)
+    c.call(ARGUMENT)
+    c.m.jump(BELOW,miss)
+    c.m.slot(false,RSI,a)
+}
+
+priv fn Lower.argument_routine(mut c:Lower) {
+    let none = c.m.label()
+    let no = c.m.label()
     c.m.load(true,RAX,control(3))
     c.m.mul_imm(true,RAX,RAX,56)
-    c.m.alu_load(jsjit.ADD,true,RAX,jsjit.at(RSP,16))
-    c.m.alu_mem(jsjit.CMP,false,jsjit.at(RAX,0xffff_ffe4),n)
-    let none = c.pooled(POOL_UNDEFINED)
-    c.m.load(true,RSI,none)
-    c.m.hop(NOT_ABOVE,store)
-    c.m.load(false,RSI,jsjit.at(RAX,0xffff_ffcc))
-    c.m.alu_imm(jsjit.ADD,true,RSI,n)
+    // One word further down than in the function itself: the return address.
+    c.m.alu_load(jsjit.ADD,true,RAX,jsjit.at(RSP,24))
+    c.m.alu_load(jsjit.CMP,false,RSI,jsjit.at(RAX,0xffff_ffe4))
+    c.m.hop(NOT_BELOW,none)
+    c.m.load(false,R10,jsjit.at(RAX,0xffff_ffcc))
+    c.m.alu(jsjit.ADD,true,RSI,R10)
     c.m.alu_load(jsjit.CMP,true,RSI,control(4))
-    c.m.jump(NOT_BELOW,miss)
-    c.m.load(false,RAX,jsjit.at(RAX,0xffff_ffd8))
-    c.m.alu(jsjit.SUB,true,RSI,RAX)
+    c.m.hop(NOT_BELOW,no)
+    c.m.load(false,R10,jsjit.at(RAX,0xffff_ffd8))
+    c.m.alu(jsjit.SUB,true,RSI,R10)
     c.m.load(true,RSI,jsjit.indexed(RDI,RSI,0))
-    c.m.bind(store)
-    c.m.slot(false,RSI,a)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.m.bind(none)
+    c.constant(RSI,UNDEFINED.bits)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.refuse(no)
 }
 
 @derive(Copy)
@@ -2694,7 +2751,8 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.scoped(a,b,c3,op == SCOPED)
             return 3
         }
-        ENV | CLOSURE | RECORD | ARRAY | OBJECT => { return if c.literal(rt,f,d) { 3 } else { 1 } }
+        CLOSURE => { return if c.closure(rt,f,a,b) { 3 } else { 1 } }
+        ENV | RECORD | ARRAY | OBJECT => { return if c.literal(rt,f,d) { 3 } else { 1 } }
         TO_ARGS => { return if c.arguments_cell(rt,f,a) { 3 } else { 1 } }
         APPEND => {
             // An array literal under construction.
@@ -3029,6 +3087,42 @@ priv fn Lower.foresee(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) {
     c.guess[a] = v
 }
 
+/// Every way out names its instruction. Those of one reason stand in groups
+/// that share the first position: two bytes for the distance, two to get to
+/// the end of the group, which adds the position up.
+priv fn Lower.leave(mut c:Lower) {
+    for reason in 1u32..5 {
+        let first = NIL
+        let group = 0u32
+        let members = 0u32
+        for i in 0..c.exits.len()/3 {
+            let label = c.exits[i*3]
+            let pc = c.exits[i*3+1]
+            if c.exits[i*3+2] != reason || !c.m.used(label) { continue }
+            if first != NIL && (pc-first > 255 || members == 28) {
+                c.sum_up(group,first,reason)
+                first = NIL
+            }
+            if first == NIL {
+                first = pc
+                group = c.m.label()
+                members = 0
+            } else { c.m.hop(ALWAYS,group) }
+            c.m.bind(label)
+            c.m.imm8(RAX,(pc-first).to_u8())
+            members += 1
+        }
+        if first != NIL { c.sum_up(group,first,reason) }
+    }
+}
+
+priv fn Lower.sum_up(mut c:Lower, group:u32, first:u32, reason:u32) {
+    c.m.bind(group)
+    c.m.zero_extend(RAX,RAX)
+    c.m.alu_imm(jsjit.ADD,false,RAX,first)
+    c.m.jump(ALWAYS,c.shared+reason)
+}
+
 pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0) -> Baseline {
     // Prototypes, intrinsics and the lexical scope below are the realm's.
     if rt.realm != rt.units[f.unit].realm { return Baseline {} }
@@ -3087,16 +3181,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
         count += 1
     }
     c.slow_paths(rt)
-    // Exits name the instruction and leave through one of five endings.
-    let i = 0u64
-    while i < c.exits.len() {
-        if c.m.used(c.exits[i]) {
-            c.m.bind(c.exits[i])
-            c.m.imm32(RAX,c.exits[i+1])
-            c.m.jump(ALWAYS,c.shared+c.exits[i+2])
-        }
-        i += 3
-    }
+    c.leave()
     for reason in 1u32..5 {
         if !c.m.used(c.shared+reason) { continue }
         c.m.bind(c.shared+reason)

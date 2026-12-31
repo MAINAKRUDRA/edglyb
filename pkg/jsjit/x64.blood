@@ -199,6 +199,9 @@ pub fn X64.imm32(mut m:X64, reg:u8, x:u32) {
     else { m.put((0xb8+reg).to_u64() | (x.to_u64()<<8),5) }
 }
 
+/// mov reg8,x of the first four registers. The rest of the register stays.
+@inline
+pub fn X64.imm8(mut m:X64, reg:u8, x:u8) { m.put((0xb0+reg).to_u64() | (x.to_u64()<<8),2) }
 @inline
 pub fn X64.mov(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0,wide,false,0x89,src,dst) }
 @inline

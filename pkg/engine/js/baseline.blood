@@ -1346,13 +1346,49 @@ priv fn Lower.write_routine(mut c:Lower, rt:Runtime) {
     // The spill list must have room already.
     c.m.load(false,RSI,cell(RAX,12))
     c.m.alu_imm(jsjit.AND,false,R10,0x7fff_ffff)
+    let room = c.m.label()
     c.m.alu_load(jsjit.CMP,false,R10,cell(RSI,0))
-    c.m.hop(ABOVE,no)
+    c.m.hop(NOT_ABOVE,room)
+    // The first property outside the cell makes the list.
+    c.m.test(false,RSI,RSI)
+    c.m.jump(NOT_EQUAL,no)
+    c.m.alu_imm(jsjit.CMP,false,R10,3)
+    c.m.jump(ABOVE,no)
+    c.m.push(R10)
+    c.m.push(R11)
+    c.new_list(RSI,3,no,16)
+    c.m.pop(R11)
+    c.m.pop(R10)
+    c.m.store(false,cell(RAX,12),RSI)
+    c.m.bind(room)
     c.m.store(false,cell(RAX,0),R11)
     c.m.mov(false,RAX,RSI)
     c.m.alu(jsjit.ADD,true,RAX,R10)
     c.m.ret()
     c.refuse(no)
+}
+
+/// A list of `n` (odd) empty values, its index in `dst`. R10 and R11 change.
+/// Without room for it `undo` bytes come off the stack first.
+priv fn Lower.new_list(mut c:Lower, dst:u8, n:u32, no:u32, undo:u32) {
+    let fine = c.m.label()
+    let full = c.m.label()
+    c.m.load(false,dst,control(18))
+    c.m.lea(R10,jsjit.at(dst,n+1))
+    c.m.alu_load(jsjit.CMP,true,R10,control(19))
+    c.m.hop(ABOVE,full)
+    c.m.alu(jsjit.CMP,true,R10,RCX)
+    c.m.hop(NOT_ABOVE,fine)
+    c.m.bind(full)
+    if undo != 0 { c.m.alu_imm(jsjit.ADD,true,RSP,undo) }
+    c.m.jump(ALWAYS,no)
+    c.m.bind(fine)
+    c.m.store(true,control(18),R10)
+    c.m.imm(R10,n.to_u64() | (KIND_LIST.to_u64()<<32))
+    c.m.store(true,cell(dst,0),R10)
+    let empty = c.pooled(POOL_EMPTY)
+    c.m.load(true,R10,empty)
+    for i in 1u32..n+1 { c.m.store(true,cell(dst,i*8),R10) }
 }
 
 priv fn Lower.find_routine(mut c:Lower, rt:Runtime) {
@@ -1445,22 +1481,120 @@ priv fn Lower.extend_routine(mut c:Lower, rt:Runtime) {
         c.m.alu_mem(jsjit.CMP,false,jsjit.at(RDX,at*8+8),0)
         c.m.jump(NOT_EQUAL,no)
     }
-    let int = c.pooled(POOL_INT)
+    let room = c.m.label()
+    let fits = c.m.label()
+    let last = c.m.label()
     c.m.mov(false,RSI,RSI)
-    c.m.mov(true,R10,RSI)
-    c.m.alu_load(jsjit.OR,true,R10,int)
-    c.m.alu_load(jsjit.CMP,true,R10,cell(RAX,16))
-    c.m.hop(NOT_EQUAL,no)
+    c.m.cmp_id(cell(RAX,20),INT_HI)
+    c.m.jump(NOT_EQUAL,no)
+    c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,16))
+    c.m.jump(ABOVE,no)
+    c.m.bind(room)
     c.m.load(false,R11,cell(RAX,8))
     c.m.alu_load(jsjit.CMP,false,RSI,cell(R11,0))
-    c.m.hop(NOT_BELOW,no)
-    c.m.inc(true,R10)
+    c.m.hop(BELOW,fits)
+    // The first element makes the list. A full one grows in the interpreter.
+    c.m.alu(jsjit.OR,false,R11,RSI)
+    c.m.jump(NOT_EQUAL,no)
+    c.new_list(R11,5,no,0)
+    c.m.store(false,cell(RAX,8),R11)
+    c.m.bind(fits)
+    c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,16))
+    // Below the end this fills a hole.
+    c.m.hop(BELOW,last)
+    c.m.lea(R10,jsjit.at(RSI,1))
+    let int = c.pooled(POOL_INT)
+    c.m.alu_load(jsjit.OR,true,R10,int)
     c.m.store(true,cell(RAX,16),R10)
+    c.m.bind(last)
     c.m.mov(false,RAX,R11)
     c.m.alu(jsjit.ADD,true,RAX,RSI)
     c.m.alu_imm(jsjit.ADD,true,RAX,1)
     c.m.ret()
     c.refuse(no)
+}
+
+/// The `arguments` of a strict function: length, iterator and the accessor
+/// that throws, then the pair of that accessor and the list, all in one go.
+priv fn Lower.arguments_cell(mut c:Lower, rt:Runtime, f:Func, dst:u32) -> bool {
+    let ast = rt.units[f.unit].tree.funcs[f.index]
+    if mapped_arguments(ast) { return false }
+    let shape = find_transition(rt,rt.proto(P_OBJECT).ix()|0x8000_0000,0,(6<<16)|CLASS_PLAIN_ARGUMENTS.to_u32())
+    for (key,flags) in [(js.sym.LENGTH,HIDDEN),(js.sym.AT_ITERATOR,HIDDEN),(js.sym.CALLEE,ACCESSOR)] {
+        if shape != 0 { shape = find_transition(rt,shape,key.bits,flags) }
+    }
+    if shape == 0 || rt.shapes[shape].words != 6 { return false }
+    let miss = c.out()
+    let again = c.m.label()
+    let done = c.m.label()
+    c.m.load(true,R11,control(3))
+    c.m.mul_imm(true,R11,R11,56)
+    c.m.alu_load(jsjit.ADD,true,R11,jsjit.at(RSP,16))
+    c.m.load(false,RSI,jsjit.at(R11,0xffff_ffe4))
+    c.m.alu_imm(jsjit.CMP,false,RSI,64)
+    c.m.jump(ABOVE,miss)
+    // Six words, four for the pair, one before the list's odd number.
+    c.m.load(false,RAX,control(18))
+    c.m.mov(false,R10,RSI)
+    c.m.alu_imm(jsjit.OR,false,R10,1)
+    c.m.alu_imm(jsjit.ADD,true,R10,11)
+    c.m.alu(jsjit.ADD,true,R10,RAX)
+    c.m.alu_load(jsjit.CMP,true,R10,control(19))
+    c.m.jump(ABOVE,miss)
+    c.inside_end(R10,miss)
+    c.m.store(true,control(18),R10)
+    let empty = c.pooled(POOL_EMPTY)
+    let int = c.pooled(POOL_INT)
+    c.m.load(true,RSI,empty)
+    c.m.store(true,cell(R10,0xffff_fff8),RSI)
+    c.m.imm(RSI,head(CLASS_PLAIN_ARGUMENTS,shape,6))
+    c.m.store(true,cell(RAX,0),RSI)
+    c.m.lea(RSI,jsjit.at(RAX,10))
+    c.m.store(true,cell(RAX,8),RSI)
+    c.m.load(false,RSI,jsjit.at(R11,0xffff_ffe4))
+    c.m.alu_load(jsjit.OR,true,RSI,int)
+    c.m.store(true,cell(RAX,16),RSI)
+    c.m.imm(RSI,rt.proto(F_ARRAY_VALUES).bits)
+    c.m.store(true,cell(RAX,24),RSI)
+    c.m.imm(RSI,TAG_CELL<<48)
+    c.m.lea(R10,jsjit.at(RAX,6))
+    c.m.alu(jsjit.OR,true,RSI,R10)
+    c.m.store(true,cell(RAX,32),RSI)
+    c.constant(RSI,UNDEFINED.bits)
+    c.m.store(true,cell(RAX,40),RSI)
+    c.m.imm(RSI,head(KIND_ACCESSOR,0,4))
+    c.m.store(true,cell(RAX,48),RSI)
+    c.m.imm(RSI,rt.proto(F_THROW_TYPE_ERROR).bits)
+    c.m.store(true,cell(RAX,56),RSI)
+    c.m.store(true,cell(RAX,64),RSI)
+    c.m.alu(jsjit.XOR,false,RSI,RSI)
+    c.m.store(true,cell(RAX,72),RSI)
+    c.m.load(false,R10,jsjit.at(R11,0xffff_ffe4))
+    c.m.alu_imm(jsjit.OR,false,R10,1)
+    c.m.imm(RSI,KIND_LIST.to_u64()<<32)
+    c.m.alu(jsjit.OR,true,RSI,R10)
+    c.m.store(true,cell(RAX,80),RSI)
+    // RSI walks the new list from its end; R11 is such that the same index
+    // finds the argument.
+    c.m.load(false,RSI,jsjit.at(R11,0xffff_ffe4))
+    c.m.alu(jsjit.ADD,true,RSI,RAX)
+    c.m.load(false,R10,jsjit.at(R11,0xffff_ffcc))
+    c.m.load(false,R11,jsjit.at(R11,0xffff_ffd8))
+    c.m.alu(jsjit.SUB,true,R10,R11)
+    c.m.alu(jsjit.SUB,true,R10,RAX)
+    c.m.lea(R11,jsjit.indexed(RDI,R10,0))
+    c.m.bind(again)
+    c.m.alu(jsjit.CMP,true,RSI,RAX)
+    c.m.hop(EQUAL,done)
+    c.m.alu_imm(jsjit.SUB,true,RSI,1)
+    c.m.load(true,R10,jsjit.indexed(R11,RSI,0))
+    c.m.store(true,cell(RSI,88),R10)
+    c.m.hop(ALWAYS,again)
+    c.m.bind(done)
+    let object = c.pooled(7)
+    c.m.alu_load(jsjit.OR,true,RAX,object)
+    c.m.slot(false,RAX,dst)
+    true
 }
 
 priv fn Lower.step_routine(mut c:Lower, rt:Runtime) {
@@ -1754,7 +1888,7 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
             let rest:Vec<u32> = []
             for i in 1..more { rest.push(args[i]) }
             args = move rest
-            if !in_place(rt,q,this,args.len()) { q = 0; this = inner }
+            if !in_place(rt,q,this,args.len()) { q = 0; this = inner; args = [] }
             else {
                 let generic = c.defer_to(LATER_CALL,mode,Operand { known:true, reg:parameter, bits:argc.to_u64() },reg_operand(inner),d.a,window,miss)
                 c.expect(RAX,first,generic)
@@ -1769,6 +1903,17 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
         let generic = c.defer_to(LATER_CALL,mode,Operand { known:true, reg:parameter, bits:argc.to_u64() },receiver,d.a,window,miss)
         c.expect(RAX,first,generic)
         c.write_builtin(q,this,args,d.a)
+        return true
+    }
+    if native_quick(rt,first) == Q_CALL && this != NIL && mode != 2 && (d.op == INVOKE || argc != 0) {
+        // f.call(x, ...): the arguments are where a call of f has them, one
+        // register further, and the first is the receiver.
+        let receiver = if d.op == INVOKE { if argc == 0 { fixed(UNDEFINED.bits) } else { reg_operand(parameter-1) } } else { reg_operand(window+2) }
+        let generic = c.defer_to(LATER_CALL,mode,Operand { known:true, reg:parameter, bits:argc.to_u64() },reg_operand(this),d.a,window,miss)
+        c.expect(RAX,first,generic)
+        c.m.slot(true,RAX,this)
+        c.value(RSI,receiver)
+        if d.op == INVOKE { c.transfer(mode,window,d.a,0,255) } else { c.transfer(mode,window+1,d.a,argc-1,0) }
         return true
     }
     if this == NIL { c.constant(RSI,UNDEFINED.bits) } else { c.m.slot(true,RSI,this) }
@@ -1864,7 +2009,7 @@ priv fn guess_scoped(rt:Runtime, env:u64, levels:u32, slot:u32) -> u64 {
         if !at.is_object() || at.ix() >= rt.heap.len() || rt.kind_of(at.ix()) != CLASS_ENV { return 0 }
         if i < levels { at = rt.val(at.ix()+2) }
     }
-    if slot < ENV_INLINE && slot < rt.shapes[rt.shape_of(at.ix())].count { rt.heap[at.ix()+ENV_FIRST+slot] } else { 0 }
+    if slot < rt.shapes[rt.shape_of(at.ix())].count { rt.heap[env_slot(rt,at.ix(),slot)] } else { 0 }
 }
 
 // -- Control
@@ -2296,6 +2441,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             return 3
         }
         ENV | CLOSURE | RECORD | ARRAY | OBJECT => { return if c.literal(rt,f,d) { 3 } else { 1 } }
+        TO_ARGS => { return if c.arguments_cell(rt,f,a) { 3 } else { 1 } }
         LEAVE => {
             let miss = c.out()
             c.m.load(false,RAX,low(a))

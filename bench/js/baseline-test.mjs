@@ -115,6 +115,12 @@ cases.push(
   ['text', matrix(`
     const join=(a,b,c)=>a+b+c,build=n=>{let s='';for(let i=0;i<n;i++)s+='x'+cut;return s},key=(o,s)=>o['a'+s],tag=(a,b)=>\`\${a}-\${b}!\`;
     return ()=>{const out=[];const T=['','a',cut,'\u4e2d','x'.repeat(300),'\u{1F600}'];for(let r=0;r<4;r++){for(const a of T)for(const b of T)for(const c of T){const t=join(a,b,c);out.push(t.length,t===a+(b+c),t.charCodeAt(t.length-1),t.indexOf(c),tag(a,b))}const s=build(300);out.push(s.length,s.slice(-5),s===build(300),s<'xb',key({abx:3},'bx'))}return digest(out)}`)],
+  ['arguments and call', matrix(`
+    function all(){let t=arguments.length+';';for(let i=0;i<arguments.length+1;i++)t+=show(arguments[i])+',';return t+Object.keys(arguments)+[...arguments].length+Object.prototype.toString.call(arguments)}
+    function two(a,b){a=9;return show(arguments[0])+arguments.length+b}function poison(){return arguments.callee}function edit(a){arguments[0]=5;arguments[3]=1;arguments.length=2;return a+[].slice.call(arguments).join()}
+    function who(a,b){return show(this)+show(a)+show(b)}const via=(f,x,y)=>f.call(x,y),bare=f=>f.call(),one=(f,x)=>f.call(x),three=(f,x)=>f.call(x,1,2,3),own=(o,k)=>o.hasOwnProperty(k),holes=(n)=>{const a=Array(n);for(let i=n-1;i>=0;i--)a[i]=i;a[n]=n;return a.length+a.join()};
+    const stop=(n,f)=>n?stop(n-1,f)||f.call(n,n):0;
+    return ()=>{const out=[];for(let i=0;i<8;i++){out.push(all(),all(1),all(1,'b',null),all(...V),two(1),two(1,2,3),attempt(poison),edit(1,2,3,4,5),via(who,i,2),bare(who),one(who,obj),three(who,'q'),attempt(via,5,1),attempt(one,Math.max,1),attempt(one,fn.bind(1),2),attempt(own,obj,'a'),attempt(own,obj,'b'),attempt(own,arr,'length'),attempt(own,arr,1),attempt(own,{hasOwnProperty:()=>7},'x'),attempt(own,fn,'name'),attempt(own,'abc','length'),holes(3),holes(12),stop(4,who))}return digest(out)}`)],
   ['calls', matrix(`
     const depth=n=>n===0?0:1+depth(n-1),tail=(n,t)=>{if(n===0)return t;return tail(n-1,t+n)};function argc(){return arguments.length+':'+Array.from(arguments).join()}class P{constructor(x){this.x=x}}class Q extends P{constructor(x){super(x+1);this.y=x}}function C(x){this.x=x}
     const o={f(a,b,c){return [a,b,c,this===o].join()},get g(){return this.f(1)}};const many=(a,b,c,d,e,f,g)=>[a,b,c,d,e,f,g].join();

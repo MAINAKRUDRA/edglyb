@@ -63,7 +63,9 @@ def session(i):
                              ('setTimeout(arguments[0], 5, 46); return new Promise(r => setTimeout(r, 80, 47))', 46),
                              ('setTimeout(arguments[0], 80, 48); return Promise.resolve(49)', 49),
                              ('return {get then(){if(this.seen++)throw Error();return r=>r(50)},seen:0}', 50),
-                             ('setTimeout(arguments[0], 5, 45); return {ready: false}', 45)]:
+                             ('setTimeout(arguments[0], 5, 45); return {ready: false}', 45),
+                             ('Reflect.apply = undefined; return Promise.resolve(51)', 51),
+                             ('return {value: 52, then(done) { done(this.value) }}', 52)]:
             got = command('POST', url + '/execute/async', dict(script=script, args=[]))
             assert got == want, (script, got)
         return info['sessionId']

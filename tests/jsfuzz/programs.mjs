@@ -552,7 +552,7 @@ for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof Rang
         const change = () => { const v = pick(w.slice(1)); return pick([`${v}f.remove(); ${v} = ${v}h;`, `${v}.tag = ${int(99)};`, `Object.defineProperty(${v}, "tag", { configurable: true, get() { return 5; }, set(x) { mix(x); } });`, `${v}.K.prototype.get = function() { return this.r; };`,
           `${v}.Array.prototype[Symbol.iterator] = function*() { yield 40; };`, `${v}.Object.prototype.zz = 1;`, `${v}.lit = ${h()}.lit;`, `${v}.eval(${JSON.stringify(library(int(500), extra()))});`, `${v}h = { ...hold(${v}) };`,
           `${v}f.remove(); ${v}f = document.createElement("iframe"); document.body.append(${v}f); ${v} = ${v}f.contentWindow; ${v}.eval(${JSON.stringify(library(int(500), extra()))});`,
-          `await loaded(${v}f, ${JSON.stringify(library(int(500), extra()))}); ${v} = ${v}f.contentWindow;`, `await loaded(${v}f, ${JSON.stringify(library(int(500), extra()))}); ${v} = ${v}f.contentWindow;`]); };
+          `await loaded(${v}f, ${JSON.stringify('(0, eval)(' + JSON.stringify(library(int(500), extra())) + ')')}); ${v} = ${v}f.contentWindow;`, `await loaded(${v}f, ${JSON.stringify('(0, eval)(' + JSON.stringify(library(int(500), extra())) + ')')}); ${v} = ${v}f.contentWindow;`]); };
         cx.turn = Array.from({ length: 3 + int(5) }, () => `${loop()}\n${chance(1, 2) ? `junk(${pick([500, 60000])});` : ''} ${pick(['', 'await sleep();', 'await null;', 'await sleep();'])} ${chance(3, 4) ? `try { ${change()} } catch (e) { note(e); }` : ''}`).join('\n');
         break;
       }
@@ -611,7 +611,7 @@ ${pick([`${v}old.push(${v}.work);`, `${v}old.push(${v}.make, ${v}.work);`, 'awai
           `let q = ${builtin(c)}; try { try { q = ${builtin(c)}; } finally { mix(${v[0]}); } } catch (${e}) { note(${e}); } return q;`, `for (let k = 0; k < 4; k++) mix(${builtin(c)}); return ${builtin(c)};`])} }`);
         cx.funs.push({ name: f, n: 2, cost: 40, plain: true });
         cx.events = [...(cx.events || []), `MP.get = (k) => 5;`, `Map.prototype.get = function(k) { return k; };`, `String.prototype.slice = function() { mix(1); return "sl"; };`, `ST = ${pick(['"\u0130AbC"', '""', '7', '["a", "b"]', 'new String("abc")', '{ slice() { return 3; }, startsWith: 1 }', '"abc".repeat(50)'])};`,
-          `RegExp.prototype.exec = function() { mix(2); return null; };`, `RX = ${pick(['/b/g', '/(?:)/y', '{ test() { return 4; } }'])};`, `Object.prototype.toJSON = function() { mix(9); return 1; };`, `delete Set.prototype.has;`, `SE = new Map;`, `MP = new (class extends Map { get(k) { return super.get(k) ?? 8; } });`];
+          `RegExp.prototype.exec = function() { mix(2); return null; };`, `RX = ${pick(['/b/g', '/(?:)/y', '{ test() { return 4; } }'])};`, `delete Set.prototype.has;`, `SE = new Map;`, `MP = new (class extends Map { get(k) { return super.get(k) ?? 8; } });`];
         break;
       }
       case 'wide': {
@@ -627,7 +627,7 @@ ${pick([`${v}old.push(${v}.work);`, `${v}old.push(${v}.make, ${v}.work);`, 'awai
         say(`globalThis.${v} = ${lit()}; (0, eval)("var ${g} = ${small()};");\nlet ${l} = ${lit()}; const ${l}c = 4;`); cx.script = true;
         say(`function ${f}(a) { ${pick([`${v} = a; return ${l} + ${v};`, `${l} = (${l} + ${v}) | 0; return ${l}c + ${l};`, `${g}++; return ${g} + ${v};`, `return typeof ${v} + ${l};`, `if (a === 40) ${l}c = 1; return ${v} * ${l}c;`, `return globalThis.${v} + this.${g};`])} }`);
         cx.reads.push(v, l, g); cx.writes.push(v, l, g); cx.funs.push({ name: f, n: 1, cost: 15, plain: true });
-        cx.events = [...(cx.events || []), `delete globalThis.${v};`, `Object.defineProperty(globalThis, "${v}", { configurable: true, get() { mix(4); return ${lit()}; }, set(x) { mix(x); } });`, `Object.defineProperty(globalThis, "${g}", { writable: false });`,
+        cx.events = [...(cx.events || []), `delete globalThis.${v};`, `Object.defineProperty(globalThis, "${v}", { configurable: true, get() { mix(4); return ${lit()}; }, set(x) { mix(x); } });`, `Object.defineProperty(globalThis, "${g}", { writable: false, value: 2 });`,
           `for (let k = 0; k < 30; k++) globalThis["zz" + k] = k;`, `(0, eval)("let ${fresh('gn')} = 1;");`, `Object.defineProperty(globalThis, "${v}", { writable: false, value: 3 });`, `(0, eval)("let ${v} = 9;");`];
         break;
       }

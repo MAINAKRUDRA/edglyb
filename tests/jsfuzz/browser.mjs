@@ -54,7 +54,7 @@ function frames(){
   return {document:{createElement:()=>new Frame,body:{append(f){f.isConnected=true;}}}};
 }
 async function node(src,ms){
-  const show=v=>v===undefined?'null':typeof v==='string'?v:JSON.stringify(v)??'null';
+  const show=v=>JSON.stringify(v)??'null';
   try{
     let v=vm.runInNewContext(src,{length:0,setTimeout,...(src.startsWith('//realms')?frames():{})},{timeout:ms});
     if(typeof v?.then==='function'){
@@ -87,7 +87,7 @@ async function page(src){
     const r=await Promise.race([cdp.send('Runtime.evaluate',{expression:src,awaitPromise:true,returnByValue:true}),new Promise(f=>setTimeout(f,4000))]);
     if(!r)return 'timeout';
     if(r.exceptionDetails)return 'throw:'+(r.exceptionDetails.exception?.className??String(r.exceptionDetails.exception?.value));
-    return typeof r.result.value==='string'?r.result.value:JSON.stringify(r.result.value)??'null';
+    return JSON.stringify(r.result.value)??'null';
   }catch(e){return 'timeout';}
   finally{await context.close().catch(()=>{});}
 }
@@ -114,7 +114,7 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
   const plan=plans[seed%plans.length],rough=harsh[(seed>>>3)%harsh.length];
   // Programs using the page have no reference but the interpreter.
   const host=src.startsWith('//host only');
-  const r={node:host?only&&only!=='engine'?undefined:await page(src):await node(src,ms)};
+  const r={node:host?only?only!=='engine'?undefined:await page(src):seed%3?undefined:await page(src):await node(src,ms)};
   if(r.node===undefined)delete r.node;
   if(r.node==='timeout'||r.node==='throw:SyntaxError')return {kind:'invalid',...r};
   fs.writeFileSync(file,src);

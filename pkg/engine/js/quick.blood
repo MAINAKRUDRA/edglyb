@@ -30,8 +30,8 @@ priv const Q_SET_HAS: u8 = 22
 priv const Q_MAP_SET: u8 = 23
 priv const Q_MAP_GET: u8 = 24
 priv const Q_MAP_HAS: u8 = 25
-priv const Q_PROJECT: u8 = 26
-priv const Q_FILTER: u8 = 27
+priv const Q_PROJECT: u8 = 65
+priv const Q_FILTER: u8 = 66
 priv const Q_ARRAY_SPECIES: u8 = 28
 priv const Q_SLICE: u8 = 29
 priv const Q_SPLIT: u8 = 30
@@ -41,8 +41,9 @@ priv const Q_RX_TEST: u8 = 33
 priv const Q_RX_EXEC: u8 = 34
 priv const Q_JOIN: u8 = 35
 priv const Q_REPLACE: u8 = 36
-priv const Q_REDUCE: u8 = 37
-priv const Q_FOR_EACH: u8 = 38
+priv const Q_REDUCE: u8 = 73
+/// This, PROJECT, FILTER, REDUCE and ARRAY_SORT are places in `SELFHOSTED`, which numbers them.
+priv const Q_FOR_EACH: u8 = 64
 priv const Q_JSON_PARSE: u8 = 39
 priv const Q_JSON_STRINGIFY: u8 = 40
 priv const Q_MAP_CTOR: u8 = 41
@@ -50,7 +51,7 @@ priv const Q_SET_CTOR: u8 = 42
 priv const Q_SET_SIZE: u8 = 43
 priv const Q_PARSE_INT: u8 = 44
 priv const Q_ARRAY_SLICE: u8 = 45
-priv const Q_ARRAY_SORT: u8 = 46
+priv const Q_ARRAY_SORT: u8 = 78
 /// Object.is
 priv const Q_SAME: u8 = 47
 
@@ -87,10 +88,6 @@ priv fn find_quick(mut rt: Runtime) needs { jsjit.RunGenerated } {
         note_quick(mut rt, f, item.2)
     }
     note_quick(mut rt, rt.proto(F_FUNCTION_CALL), Q_CALL)
-    let project = rt.get(rt.proto(P_ARRAY), rt.key("map")) ?? UNDEFINED
-    let filter = rt.get(rt.proto(P_ARRAY), rt.key("filter")) ?? UNDEFINED
-    note_quick(mut rt, project, Q_PROJECT)
-    note_quick(mut rt, filter, Q_FILTER)
     if (try rt.get_own(rt.proto(F_ARRAY).ix(), js.sym.AT_SPECIES)) is .Ok(.Some(d)) {
         note_quick(mut rt, d.get, Q_ARRAY_SPECIES)
     }
@@ -102,8 +99,6 @@ priv fn find_quick(mut rt: Runtime) needs { jsjit.RunGenerated } {
     note_quick(mut rt, rt.proto(F_RX_EXEC), Q_RX_EXEC)
     note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("join")) ?? UNDEFINED, Q_JOIN)
     note_quick(mut rt, rt.get(text, rt.key("replace")) ?? UNDEFINED, Q_REPLACE)
-    note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("reduce")) ?? UNDEFINED, Q_REDUCE)
-    note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("forEach")) ?? UNDEFINED, Q_FOR_EACH)
     let json_obj = rt.get(rt.global(), rt.key("JSON")) ?? UNDEFINED
     let object = rt.get(rt.proto(P_OBJECT), js.sym.CONSTRUCTOR) ?? UNDEFINED
     note_quick(mut rt, rt.get(object, rt.key("is")) ?? UNDEFINED, Q_SAME)
@@ -115,10 +110,10 @@ priv fn find_quick(mut rt: Runtime) needs { jsjit.RunGenerated } {
     note_quick(mut rt, rt.get(rt.global(), rt.key("Set")) ?? UNDEFINED, Q_SET_CTOR)
     note_quick(mut rt, rt.get(rt.global(), rt.key("parseInt")) ?? UNDEFINED, Q_PARSE_INT)
     note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("slice")) ?? UNDEFINED, Q_ARRAY_SLICE)
-    note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("sort")) ?? UNDEFINED, Q_ARRAY_SORT)
     if (try rt.get_own(rt.proto(P_SET).ix(), rt.key("size"))) is .Ok(.Some(sd)) {
         note_quick(mut rt, sd.get, Q_SET_SIZE)
     }
+    number_selfhosted(mut rt)
     let test_instance = rt.get(rt.proto(P_FUNCTION), js.sym.AT_HAS_INSTANCE) ?? UNDEFINED
     note_quick(mut rt, test_instance, Q_HAS_INSTANCE)
     let bytes = rt.get(rt.global(), rt.key("Uint8Array")) ?? UNDEFINED

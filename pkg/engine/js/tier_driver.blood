@@ -274,7 +274,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     }
     let ix = rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS
     let mode = if f.kind is .Normal | .Method { if f.strict { 1u64 } else { 2u64 } }
-        else if f.kind is .Arrow && !rt.units[f.unit].tree.is_module { 3u64 } else { 0u64 }
+        else if f.kind is .Arrow { if rt.units[f.unit].tree.is_module { 4u64 } else { 3u64 } } else { 0u64 }
     rt.tier[ROW_CONTROL][ix+TD_START_REGS] = f.start.to_u64() | (f.regs.to_u64()<<32)
     rt.tier[ROW_CONTROL][ix+TD_SITES_PREFIX] = f.first_site.to_u64() | (f.prefix.to_u64()<<32)
     rt.tier[ROW_CONTROL][ix+TD_REALM_MODE] = rt.units[f.unit].realm.to_u64() | (mode<<32)
@@ -384,69 +384,6 @@ priv fn tier_target(rt:Runtime,pc:u32) -> u64 { target_word(rt.tier[ROW_CONTROL]
 priv fn target_word(c:[u64],pc:u32) -> u64 {
     if c.len() < TW_FUNCTIONS || pc >= c[TW_TARGETS] { return 0 }
     c[c[TW_TARGETS_AT]+pc.to_u64()]
-}
-
-/// A built-in's call of a script function that has code, or is due for it:
-/// `call_rooted` when nothing is pending, without the steps between it and
-/// the driver that have nothing to do then. EMPTY for the ordinary way, with
-/// nothing done but the heat counted.
-@overflow(wrap)
-priv fn call_compiled(mut rt:Runtime,f:Value,this:Value,args:[Value]) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    if rt.tier.is_empty() { return EMPTY }
-    let n = rt.heap[f.ix()+2].to_u32()
-    // `call_leaf` runs a single expression without a frame, quicker still.
-    if rt.funcs[n].start == NIL || rt.funcs[n].leaf != 0 || rt.funcs[n].callback || rt.funcs[n].heat == 0 { return EMPTY }
-    let strict = rt.funcs[n].strict
-    let arrow = rt.funcs[n].kind is .Arrow
-    if !(arrow || rt.funcs[n].kind is .Normal | .Method) || rt.funcs[n].async_fn || rt.funcs[n].generator { return EMPTY }
-    let unit = rt.funcs[n].unit
-    let pc = rt.funcs[n].start
-    let copied = std.num.min(rt.funcs[n].prefix.to_u64(),args.len())
-    if rt.funcs[n].heat == HEAT_DONE && tier_target(rt,pc+copied.to_u32()) == 0 { return EMPTY }
-    if rt.units[unit].realm != rt.realm || rt.host.tools.recording_coverage || rt.fuel <= 16 ||
-        rt.terminated || rt.out_of_memory || rt.gc_due || rt.full_due || rt.gc_stress ||
-        rt.live_bytes+rt.debt > rt.heap_limit || rt.depth >= rt.max_depth || rt.frames.len() >= 16000 ||
-        (rt.recursion_guard && rt.depth >= rt.native_limit) { return EMPTY }
-    let receiver = this
-    if arrow { receiver = if rt.units[unit].tree.is_module { UNDEFINED } else { rt.global() } }
-    else if !strict {
-        if this.is_nullish() { receiver = rt.global() } else if !this.is_object() { return EMPTY }
-    }
-    let top = rt.top
-    let base = top+2+args.len().to_u32()
-    let end = base.to_u64()+rt.funcs[n].regs.to_u64()
-    if end > rt.max_stack.to_u64() || end > rt.stack.len() { return EMPTY }
-    rt.stack[top] = f
-    rt.stack[top+1] = this
-    for i in 0..args.len() { rt.stack[top.to_u64()+2+i] = args[i] }
-    rt.stack[base] = UNDEFINED
-    rt.stack[base+1] = Value { bits: rt.heap[f.ix()+3] }
-    rt.stack[base+2] = receiver
-    rt.stack[base+3] = f
-    rt.stack[base+4] = UNDEFINED
-    for i in 0..copied { rt.stack[base.to_u64()+5+i] = args[i] }
-    let depth = rt.frames.len()
-    let handler = rt.handlers.len()
-    let saved = rt.new_target
-    rt.frames.push(Frame { pc:pc+copied.to_u32(), base, first_site:rt.funcs[n].first_site, func:n, dst:0, argc:args.len().to_u32()
-        args:top+2, handler:handler.to_u32(), flags:0, realm:rt.realm, new_target:UNDEFINED, caller_realm:0 })
-    rt.top = end.to_u32()
-    // What the ordinary way takes on the way in and out.
-    rt.fuel -= 8
-    rt.depth += 1
-    rt.no_gc -= 1
-    rt.new_target = UNDEFINED
-    let realm = rt.realm
-    defer {
-        rt.frames.truncate(depth)
-        rt.handlers.truncate(handler)
-        rt.top = top
-        rt.realm = realm
-        rt.new_target = saved
-        rt.no_gc += 1
-        rt.depth -= 1
-    }
-    unwind_frames(mut rt,depth,handler)?
 }
 
 /// The driver. It moves between generated code and the interpreter until
@@ -643,6 +580,12 @@ priv fn move_miss(mut c:[u64],from:u32,to:u32,cost:u64) -> u64 {
 
 @inline(always)
 priv fn settings(c:[u64]) -> (u64,bool) { (c[TW_POLICY],c[TW_STRESS] != 0) }
+
+/// Whether compiled code can call function `n` without leaving.
+priv fn tier_callable(rt:Runtime,n:u32) -> bool {
+    !rt.tier.is_empty() && n < rt.tier[ROW_CONTROL][TW_FUNCS] &&
+        rt.tier[ROW_CONTROL][rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_REALM_MODE]>>32 != 0
+}
 
 /// Function `n` has called a script function through the driver.
 @overflow(wrap)

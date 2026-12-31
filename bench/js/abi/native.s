@@ -65,6 +65,12 @@ cmp DWORD PTR [r14+20],1
 je receiver
 cmp DWORD PTR [r14+20],3
 je global
+cmp DWORD PTR [r14+20],4
+jne sloppy
+# An arrow function of a module: its own `this`, when it has one, is a variable.
+movabs rsi,0xfffa000000000000
+jmp receiver
+sloppy:
 mov r15,rsi
 shr r15,48
 cmp r15d,0xfffb
@@ -93,6 +99,12 @@ test rbp,rbp
 jz fail
 cmp DWORD PTR [r9+64],1
 jne normal
+# A built-in with text keeps its caller's frame, like the native it stands for.
+cmp DWORD PTR [r14+8],-1
+jne tail
+mov DWORD PTR [r9+64],0
+jmp normal
+tail:
 # Require a normal frame without handlers and no tail window already.
 push rbp
 mov rbp,[r9+24]

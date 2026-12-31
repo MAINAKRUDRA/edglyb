@@ -6,6 +6,9 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Made scripts called by built-ins and browser functions start with less work: callbacks of `forEach`,
+  `sort`, `replace`, event listeners and accessors. With the experimental baseline compiler on, the array
+  methods that take a callback, comparator sorts and `forEach` of maps and sets run as compiled code.
 - Sped up case-insensitive attribute selector matching by comparing without
   allocating lower-case copies of the element and selector values.
 - Reduced script memory use by allocating property-key and top-level name

@@ -192,7 +192,9 @@ CALL, BARE_CALL and INVOKE validate kind, realm, fuel, capacity and
 published metadata. Copy the available argument prefix and initialize
 the fixed registers. Method hits reload the function; a miss runs the
 ordinary arm. Sloppy nullish substitution uses the realm global; boxing
-exits. Eligible strict tail calls slide arguments and initialized prefix
+exits. Modes in a descriptor: 1 strict, 2 sloppy, 3 arrow (global), 4 arrow
+of a module (undefined); 0 can't be called from compiled code. Eligible
+strict tail calls slide arguments and initialized prefix
 down to the current private window. NEW handles warmed ordinary
 constructors with an own data prototype and six-word instance shape;
 other constructors exit. RET checks flags and handler depth, substitutes
@@ -240,6 +242,9 @@ their text is outside the heap), DOM getters and setters, `delete` of a
 property that exists, typed array elements (their bytes are outside the
 heap), text that has to be compared or converted, growth of a list, class
 construction, generators and async functions.
+
+A callee whose first_site is -1 is a built-in with internal text (JS-SELFHOST.md): a tail site pushes a frame for
+it, so error stacks keep the caller. Instructions from 144 on are its own and are lowered in selfhost.blood.
 
 ## Still needed
 

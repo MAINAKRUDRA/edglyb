@@ -9,18 +9,28 @@ priv fn host_zone_name(tz: str) -> str {
     base.own(name[at + 10..])
 }
 
+/// End of a POSIX abbreviation, optionally quoted to allow signs and digits.
+priv fn zone_abbr_end(b: [u8], start: u64) -> Option<u64> {
+    let quoted = start < b.len() && b[start] == '<'
+    let from = if quoted { start + 1 } else { start }
+    let i = from
+    while i < b.len() {
+        let c = b[i]
+        if !((c | 32) >= 'a' && (c | 32) <= 'z') &&
+            !(quoted && (c == '+' || c == '-' || (c >= '0' && c <= '9'))) { break }
+        i += 1
+    }
+    if i - from < 3 { return .None }
+    if !quoted { return .Some(i) }
+    if i >= b.len() || b[i] != '>' { return .None }
+    .Some(i + 1)
+}
+
 /// `JST-9` or `<+0330>-3:30` as an offset east of UTC, `+09:00` or `+03:30`. Daylight saving time after the
 /// standard offset is left out. None when it isn't in this form.
 priv fn posix_zone(tz: str) -> Option<str> {
     let b = octets(tz)
-    let i: u64 = 0
-    if b.len() > 0 && b[0] == '<' {
-        while i < b.len() && b[i] != '>' { i += 1 }
-        i += 1
-    } else {
-        while i < b.len() && (b[i] | 32) >= 'a' && (b[i] | 32) <= 'z' { i += 1 }
-        if i < 3 { return .None }
-    }
+    let i = zone_abbr_end(b, 0)?
     if i >= b.len() { return .None }
     // POSIX counts west of Greenwich.
     let west = b[i] != '-'
@@ -37,6 +47,13 @@ priv fn posix_zone(tz: str) -> Option<str> {
             i += 1
         }
         if i == from { return .None }
+    }
+    // A standard offset can only be followed by a daylight abbreviation.
+    // Do not silently truncate an extra digit or a malformed offset.
+    if i < b.len() {
+        let end = zone_abbr_end(b, i)?
+        if end < b.len() && b[end] != ',' && b[end] != '+' && b[end] != '-' &&
+            !(b[end] >= '0' && b[end] <= '9') { return .None }
     }
     if parts[0] > 23 || parts[1] > 59 { return .None }
     if parts[0] + parts[1] == 0 { return .Some("UTC") }

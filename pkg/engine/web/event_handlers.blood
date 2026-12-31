@@ -108,8 +108,9 @@ priv fn compile_handler(mut rt: js.Runtime, r: Ref, name: str) -> js.Value fails
             } else { base.NO_NODE }
         }
     }
-    let prefix = if r == WINDOW { "" } else if mut_form.is_some() { "with(d) with(f) with(this) " } else { "with(d) with(this) " }
-    let header = "(function(d,f){$prefix{ return "
+    let prefix = if r == WINDOW { "" } else if mut_form.is_some() { "with(this[0]) with(this[1]) with(this[2]) " } else { "with(this[0]) with(this[2]) " }
+    // No names of its own, which would hide the page's globals from the handler, and none that the page could hide.
+    let header = "(function(){$prefix{ return "
     let body = "function on$name($params) {\n$code\n}"
     let source = "$header$body }})"
     let tree = js.parse.parse(source, .Script, js.parse.Options {}) catch {
@@ -126,7 +127,8 @@ priv fn compile_handler(mut rt: js.Runtime, r: Ref, name: str) -> js.Value fails
     let root = rt.host.doc.root
     let doc = wrap_node(mut rt, root)
     let form = wrap_node(mut rt, mut_form)
-    rt.call(factory, receiver, [doc, form])?
+    let scopes = rt.new_array([doc, form, receiver])
+    rt.call(factory, scopes, [])?
 }
 
 pub fn event_handler_get(mut rt: js.Runtime, target: Ref, event: str) -> js.Value {
@@ -137,7 +139,7 @@ pub fn event_handler_get(mut rt: js.Runtime, target: Ref, event: str) -> js.Valu
     if cb.is_undefined() { return js.NULL }
     if !cb.is_empty() { return cb }
     let f = compile_handler(mut rt, r, event) catch {
-        js.Throw { v } => { set_handler(mut rt, r, event, js.UNDEFINED); report_event_error(mut rt, v); return js.NULL }
+        js.Throw { v } => { set_handler(mut rt, r, event, js.UNDEFINED); report_at(mut rt, v, NO_SLOT, .None, .Checkpoint); return js.NULL }
     }
     set_handler(mut rt, r, event, f)
     f
@@ -159,11 +161,14 @@ pub fn report_event_error(mut rt: js.Runtime, v: js.Value) {
     report_script_error(mut rt, v, NO_SLOT)
 }
 
-priv fn report_script_error(mut rt: js.Runtime, v: js.Value, source: u32) {
-    report_at(mut rt, v, source, .None)
+priv fn report_script_error(mut rt: js.Runtime, v: js.Value, source: u32, unparsed: bool = false) {
+    report_at(mut rt, v, source, .None, if unparsed { .ParseFailure } else { .Hold })
 }
 
-priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Option<(str, u32, u32)>) {
+/// Only errors from running script hold jobs until all listeners have heard the error.
+priv enum ReportMode { Hold, Checkpoint, ParseFailure }
+
+priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Option<(str, u32, u32)>, mode: ReportMode = .Hold) {
     if rt.host.events.reporting { rt.host.note("Exception while reporting an error"); return }
     rt.host.events.reporting = true
     defer { rt.host.events.reporting = false }
@@ -174,7 +179,7 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
         let init = ErrorEventInit { base: EventInit { cancelable: true }, message: "Script error.", error: js.NULL }
         let h = ErrorEvent_new(mut rt, "error", init)
         rt.host.slots.event.at[h.ix].only = world_number(rt)
-        if dispatch_event(mut rt, global, h, true) { rt.host.note("Script error."); tools_exception(mut rt, v, false) }
+        if dispatch_event(mut rt, global, h, true) { rt.host.note("Script error."); tools_exception(mut rt, v, false); console_exception(mut rt, v, false, .None) }
         return
     }
     let text = if v.is_object() && !rt.terminated { preview(mut rt, v, 0) } else { rt.describe(v) }
@@ -192,10 +197,16 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
     let init = ErrorEventInit { base: EventInit { cancelable: true }, message: "Uncaught $text", filename: filename.clone(), lineno: line, colno: col, error: v }
     let h = ErrorEvent_new(mut rt, "error", init)
     rt.host.slots.event.at[h.ix].only = world_number(rt)
-    if dispatch_event(mut rt, global, h, true) {
+    let held: u32 = if mode is .Hold { 1 } else { 0 }
+    rt.host.events.quiet += held
+    let shown = dispatch_event(mut rt, global, h, true)
+    rt.host.events.quiet -= held
+    if shown {
         // Where a script doesn't parse isn't in the error itself.
-        rt.host.note(if rt.thrown == v && text.starts_with("SyntaxError") { "$text at $filename:$line:$col" } else { text })
+        rt.host.note(if mode is .ParseFailure { "$text at $filename:$line:$col" } else { text })
         tools_exception(mut rt, v, false)
+        if rt.host.o.console { console_exception(mut rt, v, false, .Some((filename.clone(), line, col))) }
+        raise_worker_error(mut rt.host, init.message, filename, line, col)
     }
 }
 
@@ -229,6 +240,7 @@ priv fn notify_rejections(mut rt: js.Runtime) {
         if dispatch_event(mut rt, target, h, true) {
             note_rejection(mut rt, init.reason)
             tools_exception(mut rt, init.reason, true)
+            console_exception(mut rt, init.reason, true, .None)
         }
         // Keep no strong references to outstanding promises. The promise's
         // handled flag distinguishes notified (false) from new (undefined).

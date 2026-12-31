@@ -339,14 +339,14 @@ test "input: the context menu and clicks of other buttons are pointer events" {
 
 priv const DRAG_LOG: str = "var log=[];addEventListener('dragover',e=>e.preventDefault());for(const k of ['dragstart','drop','dragend'])addEventListener(k,e=>log.push(k+' '+e.target.id))"
 
-test "a handler of the press can make its target draggable" {
+test "a handler of the press or first move can make its target draggable" {
     let p = input_page("<div id=x>one</div><div id=y style='position:absolute;left:200px;top:10px;width:90px;height:40px'>two</div>")?
     defer p.close()
     let _ = p.evaluate(DRAG_LOG)?
     let x = p.find("#x")?
     let y = p.find("#y")?
     let end = Pointer { at:base.Point { x:240.0,y:30.0 },count:1 }
-    for kind in ["pointerdown", "mousedown"] {
+    for kind in ["pointerdown", "mousedown", "mousemove"] {
         let _ = p.evaluate("log=[];x.removeAttribute('draggable');x.addEventListener('$kind',()=>{x.draggable=true},{once:true})")?
         let .Some(heap) = p.open_heap(0) else { assert false; return }
         user_down(mut p.runtimes[heap.ix],x,Pointer { at:base.Point { x:20.0,y:30.0 },buttons:1,count:1 })

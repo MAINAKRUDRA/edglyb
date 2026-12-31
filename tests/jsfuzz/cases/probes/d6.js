@@ -1,0 +1,1 @@
+let o=[];function f(i){const g=()=>v,h=()=>{v=i;return v};if(i===40)try{o.push(g())}catch(e){o.push(e.name)}if(i===45)try{o.push(h())}catch(e){o.push(e.name)}let v=i;return g()+h()} for(let i=0;i<60;i++)o.push(f(i)); [1,[o.join()],[]]

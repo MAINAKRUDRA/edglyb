@@ -1,0 +1,1 @@
+let o=[];function mk(){const g=()=>v;const a=[];for(let i=0;i<40;i++){try{a.push(g())}catch(e){a.push(e.name)}} let v=1;for(let i=0;i<40;i++)a.push(g());return a.join()} const r=k=>{const get=()=>w;for(let i=0;i<20;i++){if(k)try{get()}catch(e){o.push(e.name)}} let w=5;let t=0;for(let i=0;i<20;i++)t+=get();return t} ;for(let i=0;i<6;i++)o.push(mk(),r(i>3)); [1,[o.join()],[]]

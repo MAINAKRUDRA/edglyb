@@ -1,0 +1,295 @@
+diff --git a/bench/js/generated.blood b/bench/js/generated.blood
+index 8acbdbd..822f08b 100644
+--- a/bench/js/generated.blood
++++ b/bench/js/generated.blood
+@@ -6,6 +6,8 @@ priv shareable extern service Enter {
+ 
+ priv layer Generated(on:bool):jsjit.RunGenerated needs { Enter, jsjit.Code } {
+     fn profiling() -> bool { false }
++    fn stress() -> bool { false }
++    fn defect() -> u64 { 0 }
+     fn enabled() -> bool { on }
+     fn publish(bytes:[u8]) -> u64 { if on { jsjit.publish(bytes) } else { 0 } }
+     fn release(ptr:u64,size:u64) { let _ = jsjit.Code.release(ptr,size) }
+diff --git a/pkg/app/generated.blood b/pkg/app/generated.blood
+index bb76ece..0e4079b 100644
+--- a/pkg/app/generated.blood
++++ b/pkg/app/generated.blood
+@@ -4,8 +4,10 @@ priv shareable extern service Enter {
+     @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64
+ }
+ 
+-priv layer Generated(on:bool,profile:bool):jsjit.RunGenerated needs { Enter, jsjit.Code } {
++priv layer Generated(on:bool,profile:bool,harsh:bool,wrong:u64):jsjit.RunGenerated needs { Enter, jsjit.Code } {
+     fn profiling() -> bool { profile }
++    fn stress() -> bool { harsh }
++    fn defect() -> u64 { wrong }
+     fn enabled() -> bool { on }
+     fn publish(bytes:[u8]) -> u64 { if on { jsjit.publish(bytes) } else { 0 } }
+     fn release(ptr:u64,size:u64) { let _ = jsjit.Code.release(ptr,size) }
+diff --git a/pkg/app/main.blood b/pkg/app/main.blood
+index f98d1ad..dae2ba5 100644
+--- a/pkg/app/main.blood
++++ b/pkg/app/main.blood
+@@ -6,8 +6,8 @@ pub fn main() -> u8 {
+     let entered = std.perf.now_ns()
+     provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.PoolTasks, Sys, jsjit.Native } {
+     let mode = std.sys.Env.var("BLOOD_JS_JIT") ?? ""
+-    let enabled = (mode == "baseline" || mode == "profile") && std.os.target() is .Linux && std.os.uname_arch() is .Some(.X86_64) && jsjit.Native.permitted() == 1
+-    provide { std.Unsafe } { provide { Enter, jsjit.Code } { provide { Generated(enabled,mode == "profile") } {
++    let enabled = (mode == "baseline" || mode == "profile" || mode == "stress" || mode.starts_with("defect")) && std.os.target() is .Linux && std.os.uname_arch() is .Some(.X86_64) && jsjit.Native.permitted() == 1
++    provide { std.Unsafe } { provide { Enter, jsjit.Code } { provide { Generated(enabled,mode == "profile",mode == "stress",if mode.starts_with("defect") { std.num.parse_u64(mode[6..]) ?? 0 } else { 0 }) } {
+         let args = std.os.args()
+         if std.os.target() is .Windows && args.len() == 2 && args[0] == "__windows_root" {
+             let der = std.enc.base64_decode_vec(args[1], .Standard) ?? return 2
+diff --git a/pkg/engine/js/baseline.blood b/pkg/engine/js/baseline.blood
+index a21a14a..773dc88 100644
+--- a/pkg/engine/js/baseline.blood
++++ b/pkg/engine/js/baseline.blood
+@@ -63,7 +63,7 @@ priv fn box_int(mut m:jsjit.X64, dst:u32) {
+     m.slot(false,0,dst)
+ }
+ 
+-priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, miss:u32) {
++priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, miss:u32, bug:u64=0) {
+     let done = m.label()
+     let fp = m.label()
+     if k != 3 {
+@@ -76,7 +76,7 @@ priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, mis
+             compare_result(mut m,relation(k,false),dst,branch,target)
+         } else {
+             match k {
+-                0 | 1 => { m.emit([if k == 0 { 1 } else { 0x29 },0xf0]); m.jump(0,miss) }
++                0 | 1 => { m.emit([if k == 0 { 1 } else { 0x29 },0xf0]); if bug != 1 { m.jump(0,miss) } }
+                 2 => {
+                     m.emit([0x41,0x89,0xc3,0x0f,0xaf,0xc6])
+                     m.jump(0,miss)
+@@ -84,13 +84,13 @@ priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, mis
+                     let nonzero = m.label()
+                     m.jump(5,nonzero)
+                     m.emit([0x41,0x09,0xf3])
+-                    m.jump(8,miss) // negative zero
++                    if bug != 2 { m.jump(8,miss) } // negative zero
+                     m.bind(nonzero)
+                 }
+                 4 => {
+                     // Unsigned remainder is exact for nonnegative inputs.
+                     m.emit([0x85,0xc0])
+-                    m.jump(8,miss)
++                    if bug != 12 { m.jump(8,miss) }
+                     m.emit([0x85,0xf6])
+                     m.jump(14,miss)
+                     m.emit([0x52,0x31,0xd2,0xf7,0xf6,0x89,0xd0,0x5a])
+@@ -171,7 +171,7 @@ priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, mis
+         to_scalar(mut m,true,miss)
+         if k >= 12 {
+             m.emit([0x66,0x0f,0x2e,0xc1])
+-            m.jump(10,miss)
++            if bug != 11 { m.jump(10,miss) }
+             compare_result(mut m,relation(k,true),dst,branch,target)
+         } else {
+             m.scalar(match k { 0 => 0x58, 1 => 0x5c, 2 => 0x59, _ => 0x5e })
+@@ -228,10 +228,10 @@ priv fn property_index(mut m:jsjit.X64, rt:Runtime, site:Site, read:bool, miss:u
+         m.jump(5,other)
+         m.emit([0x41,0x81,0x79,112])
+         m.word(site.epoch)
+-        m.jump(5,miss)
++        if rt.tier[0][25] != 4 { m.jump(5,miss) }
+         if transition {
+             m.emit([0xf6,0x44,0xc2,5,3]) // HF_WATCHED | HF_LAZY
+-            m.jump(5,miss)
++            if rt.tier[0][25] != 13 { m.jump(5,miss) }
+             m.emit([0x49,0x89,0xc2])
+             heap_add(mut m,2+rt.shapes[site.inherited].count,miss)
+             m.emit([0x42,0xc7,0x04,0xd2])
+@@ -256,7 +256,7 @@ priv fn property_index(mut m:jsjit.X64, rt:Runtime, site:Site, read:bool, miss:u
+         if watched {
+             m.emit([0x41,0x81,0x79,112])
+             m.word(site.epoch)
+-            m.jump(5,miss)
++            if rt.tier[0][25] != 4 { m.jump(5,miss) }
+             m.bytes.push(0xb8)
+             m.word(off)
+             bounded(mut m,miss)
+@@ -272,7 +272,7 @@ priv fn property_index(mut m:jsjit.X64, rt:Runtime, site:Site, read:bool, miss:u
+     m.bind(hit)
+ }
+ 
+-priv fn dense(mut m:jsjit.X64, dst:u32, key:u32, read:bool, miss:u32) {
++priv fn dense(mut m:jsjit.X64, dst:u32, key:u32, read:bool, miss:u32, bug:u64=0) {
+     m.emit([0x80,0x7c,0xc2,4,CLASS_ARRAY])
+     m.jump(5,miss)
+     if !read {
+@@ -282,10 +282,10 @@ priv fn dense(mut m:jsjit.X64, dst:u32, key:u32, read:bool, miss:u32) {
+     m.slot(true,6,key)
+     check_tag(mut m,true,TAG_INT)
+     m.jump(5,miss)
+-    dense_element(mut m,dst,read,miss)
++    dense_element(mut m,dst,read,miss,bug)
+ }
+ 
+-priv fn dense_element(mut m:jsjit.X64,dst:u32,read:bool,miss:u32) {
++priv fn dense_element(mut m:jsjit.X64,dst:u32,read:bool,miss:u32,bug:u64=0) {
+     heap_add(mut m,1,miss)
+     m.emit([0x8b,0x04,0xc2])
+     bounded(mut m,miss)
+@@ -295,7 +295,7 @@ priv fn dense_element(mut m:jsjit.X64,dst:u32,read:bool,miss:u32) {
+     heap_add(mut m,1,miss)
+     m.imm(6,EMPTY.bits)
+     m.emit([0x48,0x39,0x34,0xc2])
+-    m.jump(4,miss)
++    if bug != 5 { m.jump(4,miss) }
+     transfer_slot(mut m,dst,read)
+ }
+ 
+@@ -369,7 +369,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
+         m.emit([0x49,0x8b,0x41,24,0x48,0xff,0xc8,0x48,0x3b,0x44,0x24,24])
+         m.jump(3,miss)
+         m.emit([0x48,0x6b,0xc0,56,0x48,0x03,0x44,0x24,16,0x83,0x78,28,b.to_u8()])
+-        m.jump(6,missing)
++        if rt.tier[0][25] != 10 { m.jump(6,missing) }
+         m.emit([0x8b,0x70,4,0x48,0x83,0xc6,b.to_u8(),0x49,0x3b,0x71,32])
+         m.jump(3,miss)
+         m.emit([0x8b,0x40,16,0x48,0x29,0xc6,0x48,0x8b,0x04,0xf7])
+@@ -405,6 +405,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
+         m.word(344)
+         m.emit([0x49,0x89,0x41,16,0x31,0xc0,0x49,0x89,0x81])
+         m.word(336)
++        if rt.tier[0][25] == 7 { m.emit([0x49,0x89,0x41,8]) }
+         m.emit([0x49,0xff,0x49,48])
+     } else if op == RESUME && a+1 < f.regs {
+         m.slot(true,0,a+1)
+@@ -444,7 +445,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
+         if op == SCOPED || b&1 == 0 {
+             m.imm(6,EMPTY.bits)
+             m.emit([0x48,0x39,0x34,0xc2])
+-            m.jump(4,miss)
++            if rt.tier[0][25] != 6 { m.jump(4,miss) }
+         }
+         transfer_slot(mut m,a,op == SCOPED)
+     } else if (op == TO_KEY || op == TO_TEXT) && b < f.regs {
+@@ -486,7 +487,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
+         if op == GET || op == PUT {
+             property_index(mut m,rt,rt.sites[f.first_site+c],op == GET,miss)
+             transfer_slot(mut m,a,op == GET)
+-        } else if c < f.regs { dense(mut m,a,c,op == INDEX,miss) }
++        } else if c < f.regs { dense(mut m,a,c,op == INDEX,miss,rt.tier[0][25]) }
+         else { return 1 }
+         m.bind(complete)
+         return 3
+@@ -539,7 +540,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
+         check_tag(mut m,false,TAG_INT)
+         m.jump(5,miss)
+         m.emit([0xff,if c == 0 { 0xc0 } else { 0xc8 }])
+-        m.jump(0,miss)
++        if rt.tier[0][25] != 3 { m.jump(0,miss) }
+         box_int(mut m,a)
+     } else if op == JFCMP && c == NIL && b >= f.start && b < f.end {
+         // Loose equality with null also includes document.all.
+@@ -564,7 +565,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
+         if k > 19 || (branch && (k < 12 || b < f.start || b >= f.end)) || (!branch && b >= f.regs) { return 1 }
+         m.slot(true,0,if branch { a } else { b })
+         if !rhs_load(mut m,rt,f,c) { return 1 }
+-        arithmetic(mut m,k,a,branch,target,miss)
++        arithmetic(mut m,k,a,branch,target,miss,rt.tier[0][25])
+     } else if op == STEP_LOCAL || op == LOOP_LT || op == LOOP_GT {
+         let counted = op != STEP_LOCAL
+         let dec = op == LOOP_GT || (!counted && c != 0)
+diff --git a/pkg/engine/js/generated.blood b/pkg/engine/js/generated.blood
+index f9e08c1..2a67b69 100644
+--- a/pkg/engine/js/generated.blood
++++ b/pkg/engine/js/generated.blood
+@@ -5,6 +5,8 @@ namespace jsjit
+ pub shareable service RunGenerated {
+     fn enabled() -> bool
+     fn profiling() -> bool
++    fn stress() -> bool
++    fn defect() -> u64
+     fn publish(bytes:[u8]) -> u64
+     fn release(ptr:u64,size:u64)
+     fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64
+@@ -13,6 +15,8 @@ pub shareable service RunGenerated {
+ pub layer RunGenerated.Off:RunGenerated {
+     fn enabled() -> bool { false }
+     fn profiling() -> bool { false }
++    fn stress() -> bool { false }
++    fn defect() -> u64 { 0 }
+     fn publish(bytes:[u8]) -> u64 { 0 }
+     fn release(ptr:u64,size:u64) {}
+     fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64 { 0 }
+diff --git a/pkg/engine/js/tier_driver.blood b/pkg/engine/js/tier_driver.blood
+index 80642b4..eff8440 100644
+--- a/pkg/engine/js/tier_driver.blood
++++ b/pkg/engine/js/tier_driver.blood
+@@ -67,6 +67,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
+         return
+     }
+     let start = std.perf.now_ns()
++    rt.tier[0][25] = jsjit.RunGenerated.defect()
+     let plan = baseline_compile(rt,f,jsjit.RunGenerated.profiling(),n)
+     let elapsed = std.perf.now_ns()-start
+     rt.tier[0][30] += elapsed
+@@ -212,6 +213,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+     let hot_edge = false
+     let sampled = 0u64
+     let profiling = jsjit.RunGenerated.profiling()
++    let stress = jsjit.RunGenerated.stress()
+     let last = 0u64
+     let stamp = 0u64
+     loop {
+@@ -256,6 +258,10 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+             rt.tier[0] = move control
+             rt.frames.truncate(entry+rt.tier[0][3])
+             rt.top = rt.tier[0][4].to_u32()
++            if jsjit.RunGenerated.defect() == 9 && rt.tier[0][1] != 0 {
++                baseline_publish_handler(mut rt,entry,rt.tier[0][1],rt.tier[0][2])
++                rt.tier[0][1] = 0
++            }
+             if rt.tier[0][42] != 0 {
+                 baseline_publish_handler(mut rt,entry,rt.tier[0][42],rt.tier[0][43])
+                 rt.tier[0][42] = 0
+@@ -284,11 +290,11 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+                 let owner_id = rt.frames[live].func
+                 let base = 44+owner_id.to_u64()*4
+                 rt.tier[0][base+2] += 1
+-                if rt.tier[0][base+2] >= 64 && rt.tier[0][base+2]*10 > rt.tier[0][base] {
++                if rt.tier[0][base+2] >= (if stress { 12u64 } else { 64u64 }) && rt.tier[0][base+2]*10 > rt.tier[0][base] {
+                     retire_tier(mut rt,owner_id,base)
+                 }
+             }
+-            if rt.no_gc == 0 && rt.tier[0][26] != 0 && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
++            if rt.no_gc == 0 && (rt.tier[0][26] != 0 && (sampled < 3 || sampled%4096 == 0) || stress && (sampled < 6 || sampled%61 == 0)) { rt.collect() }
+             sampled += 1
+             if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
+             if reason == 0 && rt.frames[live].flags == 0 && rt.handlers.len() == rt.frames[live].handler {
+@@ -353,7 +359,7 @@ priv fn retire_tier(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated
+     if jsjit.RunGenerated.profiling() { record_trial(mut rt,n,2) }
+     let index = rt.tier[0][counter+3]
+     for pc in f.start..f.end { rt.tier[2][pc] = 0 }
+-    for i in 0..8 { rt.tier[1][n.to_u64()*8+i] = 0 }
++    if jsjit.RunGenerated.defect() != 8 { for i in 0..8 { rt.tier[1][n.to_u64()*8+i] = 0 } }
+     let page = rt.tier[4][index]
+     let size = rt.tier[4][index+1]
+     rt.tier[4][index] = 0
+@@ -362,7 +368,7 @@ priv fn retire_tier(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated
+     let attempts = rt.tier[0][counter]
+     rt.tier[0][41] += attempts
+     for i in 0..4 { rt.tier[0][counter+i] = 0 }
+-    rt.tier[3][n] = 65539
++    rt.tier[3][n] = if jsjit.RunGenerated.stress() { 40 } else { 65539 }
+ }
+ 
+ /// Only consume an exit if every guard preceding an observable effect
+diff --git a/tests/test262/generated.blood b/tests/test262/generated.blood
+index 5581e4e..407d551 100644
+--- a/tests/test262/generated.blood
++++ b/tests/test262/generated.blood
+@@ -6,6 +6,8 @@ priv shareable extern service Enter {
+ 
+ priv layer Generated(on:bool):jsjit.RunGenerated needs { Enter, jsjit.Code } {
+     fn profiling() -> bool { false }
++    fn stress() -> bool { false }
++    fn defect() -> u64 { 0 }
+     fn enabled() -> bool { on }
+     fn publish(bytes:[u8]) -> u64 { if on { jsjit.publish(bytes) } else { 0 } }
+     fn release(ptr:u64,size:u64) { let _ = jsjit.Code.release(ptr,size) }

@@ -14,7 +14,8 @@ const odd = ['null','undefined','true','false','""','"0"','"-1"','"foo"','"1.5"'
 const rare = ['5n','-1n','Symbol.iterator','OV','OS','[]','{}','[7]','(() => 1)','4294967296n'];
 export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion:6, args:9, unwind:10,
   shapes:10, accessors:7, numeric:8, arrays:8, resumable:7, dynamic:4, depth:2, long:2, natives:6, loops:7, strings:4,
-  builtin:7, wide:3, globals:4, primitives:3, web:4, turns:6 };
+  builtin:7, wide:3, globals:4, primitives:3, web:4, turns:6,
+  early:4, nested:6, chain:4 };
 
 export function program(seed, weights = {}) {
   let state = seed >>> 0;
@@ -466,6 +467,38 @@ for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof Rang
         cx.turn = `async function ${t}() {\nfor (let u = 0; u < ${3 + int(5)}; u++) {\n for (let ${i} = 0; ${i} < ${pick([4, 20, 90, 400])}; ${i}++) {\n  try { ${S(c, 2)}\n  mix(${invoke(c, 2)}); } catch (e) { note(e); }\n }\n ${wait}\n if (u === ${1 + int(3)}) { ${event(c)} }\n}\n}\ntry { await ${t}(); } catch (e) { note(e); }`;
         break;
       }
+      case 'early': {
+        // A closure over a binding that is not initialized yet on some call.
+        const f = fresh('ea'), v = fresh('v'), e = fresh('e'), at = pick([0, 5, 9, 20, 40]), c = inner(cx, { fuel: 15, funs: [], ctors: [] }), p = params(c, 1, true).names[0];
+        say(`function ${f}(${p}) { const g = () => ${v}, h = (q) => { ${v} = q; return q; };
+  ${pick([`if (Early++ % 41 === ${at}) try { mix(${pick(['g()', 'h(4)'])}); } catch (${e}) { note(${e}); }`, `if (Early++ % 41 === ${at}) mix(${pick(['g()', 'h(4)'])});`, `for (let k = 0; k < 3; k++) if (Early++ % 97 === ${at}) mix(g());`])}
+  ${pick(['let', 'let', 'const', 'class'])} ${v} ${''}= ${E(c, 1)}; for (let k = 0; k < 3; k++) mix(g()); ${pick(['', `try { mix(h(${E(c, 1)})); } catch (${e}) { note(${e}); }`])} return g(); }`.replace(/class (\S+) +=[^;]*;/, 'class $1 { static x = 1; }'));
+        cx.early = true;
+        cx.funs.push({ name: f, n: 1, cost: 40, plain: true }); break;
+      }
+      case 'nested': {
+        // Handlers inside handlers, with work before, between and after them, no call site shielding the function.
+        const f = fresh('ne'), t = fresh('th'), k = 3 + int(9), c = inner(cx, { fuel: 12, funs: [], ctors: [] }), p = params(c, 1, true).names[0];
+        say(`function ${t}(a) { if ((a | 0) % ${k} === ${int(3)}) throw a; return a; }`);
+        const step = () => pick([`t += ${t}(${p});`, `t += ${t}(${p} + ${int(5)});`, `t = (t + ${E(c, 1)}) | 0;`, 't++;', `if ((${p} & 7) === ${int(8)}) return t;`]);
+        const nest = d => { const e = fresh('e'); if (!d) return step(); return `${chance(1, 2) ? step() : ''} ` + pick([`try { ${nest(d - 1)} } catch (${e}) { t += 100; ${chance(1, 4) ? `throw ${e};` : ''} }`, `try { ${nest(d - 1)} } finally { t = (t * 3) | 0; }`, `try { ${nest(d - 1)} } catch (${e}) { ${step()} } finally { t ^= 5; }`]) + ` ${step()} ${chance(1, 3) ? nest(d - 1) : ''}`; };
+        const deep = 1 + int(3), e = fresh('e');
+        say(`function ${f}(${p}) { let t = 0; try { ${nest(deep)} } catch (${e}) { t += 1000; } return t; }`);
+        cx.funs.push({ name: f, n: 1, cost: 40, plain: true });
+        const g = fresh('nl'); say(`function ${g}(n) { let r = 0; for (let k = 0; k < 60; k++) r = (r * 3 + ${f}(k + n)) | 0; return r; }\nfor (let k = 0; k < 4; k++) { let r; try { r = ${g}(k); } catch (e) { r = "L"; note(e); } mix(r); }`);
+        break;
+      }
+      case 'chain': {
+        // Properties found on, added to and removed from every level of a prototype chain.
+        const n = 2 + int(3), o = Array.from({ length: n }, () => fresh('o')), f = fresh('ch'), g = fresh('ch'), q = pick(props), c = inner(cx, { fuel: 20 });
+        o.forEach((x, k) => say(`let ${x} = ${k ? `Object.create(${o[k - 1]})` : `{ ${q}: ${lit()} }`};`));
+        cx.objs.push(...o);
+        const last = o[n - 1], level = () => pick(o);
+        say(`function ${f}(o) { return o.${q}; } function ${g}(o, v) { o.${q} = v; return o.${q}; }`);
+        cx.funs.push({ name: f, n: 1, cost: 5, on: () => `${f}(${chance(3, 4) ? last : level()})` }, { name: g, n: 2, cost: 5, on: (pk, a, k) => `${g}(${chance(3, 4) ? `Object.create(${o[0]})` : level()}, ${E({ ...k, fuel: 4 }, 1)})` });
+        cx.events = [...(cx.events || []), `${g}(${level()}, ${lit()});`, `${g}(${level()}, ${lit()});`, `delete ${level()}.${q};`, `delete ${level()}.${q};`, `Object.setPrototypeOf(${last}, { ${q}: ${lit()} });`, `${level()}.${q} = ${lit()};`];
+        break;
+      }
       case 'loops': variable(pick(edge)); func(); break;
       case 'builtin': {
         const f = fresh('bu'), c = inner(cx, { fuel: 20, funs: [], ctors: [], loop: null }), v = params(c, 2, true).names, e = fresh('e');
@@ -569,11 +602,12 @@ function show(v) { if (typeof v === "undefined") return "undefined"; return type
   const finish = `[s, [${ends.join(', ')}].map(f => { try { return f(); } catch (e) { return "!" + (e && e.name); } }), M]`;
   if (cx.web) kinds.push('host');
   let src;
+  const start = cx.early ? `${prelude}\nvar Early = 0;` : prelude;
   const later = cx.later;
-  if (cx.turn) src = `${prelude}\nconst tick = () => new Promise(r => setTimeout(r, 0));\n(async function() {\n${code}\n${cx.turn}\nreturn ${finish};\n})()`;
-  else if (later) src = `${prelude}\n(async function() {\n${code}\nfor (let t = 0; t < 6; t++) { try { mix(await ${later[0]}(t)); } catch (e) { note(e); } }\n${later.length > 1 ? `mix((await Promise.allSettled([1, 2, 3].map(${later[1]}))).map(r => r.status).join());` : ''}\nreturn ${finish};\n})()`;
-  else if (!cx.script && chance(1, 2)) src = `${prelude}\n(function() {\n${code}\nreturn ${finish};\n})()`;
-  else src = `${prelude}\n${code}\n${finish}`;
+  if (cx.turn) src = `${start}\nconst tick = () => new Promise(r => setTimeout(r, 0));\n(async function() {\n${code}\n${cx.turn}\nreturn ${finish};\n})()`;
+  else if (later) src = `${start}\n(async function() {\n${code}\nfor (let t = 0; t < 6; t++) { try { mix(await ${later[0]}(t)); } catch (e) { note(e); } }\n${later.length > 1 ? `mix((await Promise.allSettled([1, 2, 3].map(${later[1]}))).map(r => r.status).join());` : ''}\nreturn ${finish};\n})()`;
+  else if (!cx.script && chance(1, 2)) src = `${start}\n(function() {\n${code}\nreturn ${finish};\n})()`;
+  else src = `${start}\n${code}\n${finish}`;
   if (cx.web) src = '//host only\n' + src;
   return { seed, kinds: clean ? [...kinds, 'clean'] : kinds, src };
 }

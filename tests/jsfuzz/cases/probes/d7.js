@@ -1,0 +1,1 @@
+let o=[];function th(i){if(i%9===8)throw i;return i} function id(i){return i} function f(i){let t=0;try{try{t+=id(i)}catch(e){t-=1} t+=th(i);t+=1}catch(e){t+=1000}return t} function run(n){let s=0;for(let i=0;i<n;i++)s=(s*3+f(i))|0;return s} for(let k=0;k<4;k++){let r;try{r=run(90)}catch(e){r="L"+e} o.push(r)} [1,[o.join()],[]]

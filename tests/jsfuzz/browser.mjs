@@ -16,6 +16,8 @@ import {generate} from './generate.mjs';
 import {ast, edits} from './reduce.mjs';
 
 const BROWSER=process.env.BROWSER, STRESS=process.env.STRESS;
+// Another binary or mode in place of the tier, as for defects.patch.
+const TIERED=process.env.TIERED||BROWSER, MODE=process.env.MODE||'baseline';
 const shm=fs.existsSync('/dev/shm')?'/dev/shm':os.tmpdir();
 const dir=fs.mkdtempSync(path.join(shm,'jsfuzz-')), file=path.join(dir,'case.js');
 process.on('exit',()=>fs.rmSync(dir,{recursive:true,force:true}));
@@ -78,10 +80,10 @@ export async function check(src,only,ms=400){
   r.interpreter=blood(BROWSER,'0');
   if(r.interpreter==='timeout'){
     if(only)return {kind:'slow',...r};
-    r.compiled=blood(BROWSER,'baseline');
+    r.compiled=blood(TIERED,MODE);
     return {kind:'slow',...r};
   }
-  if(only!=='engine'&&only!=='stress')r.compiled=blood(BROWSER,'baseline');
+  if(only!=='engine'&&only!=='stress')r.compiled=blood(TIERED,MODE);
   if(STRESS&&only!=='engine'&&only!=='compiler')r.stress=blood(STRESS,'stress');
   // How deep a stack goes is the engine's own business; the two Blood
   // modes must still agree about it exactly.
@@ -177,7 +179,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     save();
   } else if(cmd==='run'){
     fs.mkdirSync(out,{recursive:true});
-    fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,weights:process.env.WEIGHTS}));
+    fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,TIERED,MODE,weights:process.env.WEIGHTS}));
     const start=j=>fork(fileURLToPath(import.meta.url),['worker',j,count,out,jobs],{env:{...process.env,START:first}})
       .on('exit',(code,signal)=>{if(code===75)start(j);else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
     for(let j=0;j<+jobs;j++)start(j);

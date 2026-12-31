@@ -9,6 +9,10 @@ pub struct Top {
     pub doc: u32
     /// The context of the window that opened it, or `NO_SLOT`.
     pub opener: u32 = NO_SLOT
+    /// Animation clock for this popup. The main window keeps its anchors in Cssom.
+    pub motion_rate: f64 = 1.0
+    pub motion_from: f64 = 0.0
+    pub motion_base: f64 = 0.0
     pub name: str = ""
     /// Closed, or about to be: scripts already see `closed`.
     pub closed: bool = false

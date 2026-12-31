@@ -32,7 +32,7 @@ function attempt(bin,mode){
   if(r.status===0)return r.stdout;
   const text=r.stderr.replace(/^blood-browser: page 1: /,'').trim();
   if(r.signal==='SIGKILL'||text.includes('execution timed out'))return 'timeout';
-  if(text.startsWith('script_error: '))return 'throw:'+text.slice(14);
+  if(text.startsWith('script_error:'))return 'throw:'+text.slice(14);
   return 'crash:'+(r.signal||r.status)+':'+text.slice(0,300);
 }
 async function node(src,ms){
@@ -52,14 +52,27 @@ async function node(src,ms){
 process.on('unhandledRejection',()=>{});
 // Drop the notes: engine specific text, only for the Blood modes.
 function plain(text){
-  if(text.startsWith('throw:'))return text.split(/[:\n]/).slice(0,2).join(':').replace(/^throw:Uncaught /,'throw:');
+  if(text.startsWith('throw:'))return text.split(/[:\n]/).slice(0,2).join(':').trim().replace(/^throw:Uncaught /,'throw:');
   try{const v=JSON.parse(text);if(Array.isArray(v)&&v.length===3&&Array.isArray(v[2]))return JSON.stringify(v.slice(0,2));}catch{}
   return text;
+}
+// Node again before blaming the engine: a process of its own and a script in
+// its main realm (globals of vm contexts are not quite ordinary), then on half
+// the stack. If that changes the answer it depends on where recursion ended,
+// even when the program swallowed the error.
+function confirm(src,stack){
+  fs.writeFileSync(file+'.node',src);
+  const code=`let v;try{v=require('vm').runInThisContext(require('fs').readFileSync(${JSON.stringify(file+'.node')},'utf8'),{timeout:5000})}
+    catch(e){process.stdout.write('throw:'+(e?.name??String(e)));process.exit()}
+    Promise.resolve(v).then(v=>process.stdout.write(typeof v==='string'?v:JSON.stringify(v)??'null'),e=>process.stdout.write('throw:'+(e?.name??String(e))))`;
+  return plain(spawnSync(process.execPath,['--stack-size='+stack,'-e',code],{encoding:'utf8',timeout:20000}).stdout);
 }
 const bad=t=>t.startsWith('crash:');
 /// only: 'engine' | 'compiler' | 'stress' limits the runs, for reducing.
 export async function check(src,only,ms=400){
-  const r={node:await node(src,ms)};
+  // Programs using the page have no reference but the interpreter.
+  const host=src.startsWith('//host only');
+  const r=host?{}:{node:await node(src,ms)};
   if(r.node==='timeout'||r.node==='throw:SyntaxError')return {kind:'invalid',...r};
   fs.writeFileSync(file,src);
   r.interpreter=blood(BROWSER,'0');
@@ -73,7 +86,13 @@ export async function check(src,only,ms=400){
   // How deep a stack goes is the engine's own business; the two Blood
   // modes must still agree about it exactly.
   const deep=r.interpreter.includes('Maximum call stack')||r.interpreter.includes('RangeError');
-  const engine=bad(r.interpreter)||!deep&&plain(r.interpreter)!==plain(r.node);
+  if([r.interpreter,r.compiled,r.stress].some(t=>t?.includes('Page memory limit')))return {kind:'memory',...r};
+  const engine=bad(r.interpreter)||!host&&!deep&&plain(r.interpreter)!==plain(r.node);
+  if(engine&&!bad(r.interpreter)&&(only==='engine'||[r.compiled,r.stress].every(t=>t===undefined||t===r.interpreter))){
+    const again=confirm(src,984);
+    if(again===plain(r.interpreter))return {kind:'ok',...r};
+    if(confirm(src,492)!==again)return {kind:'depth',...r};
+  }
   const kind=r.compiled!==undefined&&r.compiled!==r.interpreter?'compiler':
     r.stress!==undefined&&r.stress!==r.interpreter?'stress':engine?'engine':'ok';
   return {kind,engine,...r};
@@ -99,6 +118,7 @@ export async function reduce(src,limit=2500){
   let tests=0;
   async function accept(t){
     t=t.trim();
+    if(src.startsWith('//host only')&&!t.startsWith('//host only'))return false;
     if(t.length>=src.length||tried.has(t))return false;
     tried.add(t);
     try{ast(t);}catch{return false;}
@@ -146,7 +166,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       for(const k of ['node','interpreter','compiled','stress'])if(r[k]!==undefined)stats.runs[k]=(stats.runs[k]||0)+1;
       stats.results[r.kind]=(stats.results[r.kind]||0)+1;
       if(r.kind==='slow'&&r.compiled==='timeout')r.kind='ok';
-      if(r.kind!=='ok'&&r.kind!=='invalid')fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
+      if(!['ok','invalid','depth'].includes(r.kind))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
       if(stats.done%50===0)save();
     }
     save();
@@ -175,7 +195,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     all.sort((a,b)=>a.src.length-b.src.length);
     const mine=(+process.env.SHARD||0),of=(+process.env.SHARDS||1);
     for(const [n,p] of all.entries()){
-      if(n%of!==mine||seen.has(p.seed)||want&&p.kind!==want||p.kind==='slow')continue;
+      if(n%of!==mine||seen.has(p.seed)||want&&p.kind!==want||['slow','memory','depth'].includes(p.kind))continue;
       const sig=signature(p);
       if((per[sig]=(per[sig]||0)+1)>max)continue;
       const r=await reduce(p.src);

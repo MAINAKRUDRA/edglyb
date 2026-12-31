@@ -10,8 +10,11 @@ const edge = ['0','-0','1','-1','2','31','32','33','-32','2147483647','-21474836
   '2147483648','-2147483649','4294967295','1073741823','1073741824','46341','65536','9007199254740991',
   '0.5','-1.25','1e-310','1e308','NaN','Infinity','-Infinity'];
 const odd = ['null','undefined','true','false','""','"0"','"-1"','"foo"','"1.5"','"length"'];
+// Operands no compiled guard accepts: some coerce with effects, some throw.
+const rare = ['5n','-1n','Symbol.iterator','OV','OS','[]','{}','[7]','(() => 1)','4294967296n'];
 export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion:6, args:9, unwind:10,
-  shapes:10, accessors:7, numeric:8, arrays:8, resumable:7, dynamic:4, depth:2, long:2, natives:6, loops:7, strings:4 };
+  shapes:10, accessors:7, numeric:8, arrays:8, resumable:7, dynamic:4, depth:2, long:2, natives:6, loops:7, strings:4,
+  builtin:7, wide:3, globals:4, primitives:3, web:4 };
 
 export function program(seed, weights = {}) {
   let state = seed >>> 0;
@@ -33,6 +36,7 @@ export function program(seed, weights = {}) {
   const clean = chance(1, 2);
   let serial = 0;
   const fresh = p => p + serial++;
+  const strange = () => chance(1, 3) ? pick(rare) : pick(odd);
   const small = () => String(int(12) - 3);
   const lit = () => clean && chance(9, 10) ? pick([small(), small(), small(), '0.5', '2.25', '1073741823', '65536', '100']) : chance(1, 6) ? pick(odd) : chance(1, 2) ? small() : pick(edge);
 
@@ -120,13 +124,23 @@ export function program(seed, weights = {}) {
       default: return `(${leaf()} ?? ${leaf()})`;
     }
   }
+  // Built-ins the driver runs itself at an exit, and some that throw there.
+  function builtin(c) {
+    const a = E(c, 1), b = c.reads.length ? pick(c.reads) : '1';
+    return pick([`ST.slice(${a}, ${b})`, `ST.slice(${b} & 3)`, `ST.toLowerCase()`, `("A" + ${b}).toLowerCase()`, `ST.startsWith(${pick(['"a"', `"" + ${b}`, '/a/'])})`,
+      `MP.get(${b})`, `MP.has(${a})`, `MP.set(${b}, ${a}).size`, `SE.add(${b}).size`, `SE.has(${b})`, `SE.delete(${b})`, `JSON.parse('[1,{"a":' + ${b} + '}]')[1].a`,
+      `JSON.stringify({ q: ${b} })`, `JSON.stringify({ toJSON() { mix(3); return ${b}; } })`, `/[0-5]+/.test(${b})`, `RX.exec("a1b2" + ${b})?.index`, `RX.test("a1" + ${b})`,
+      `[1, ${b}, 3].join("-")`, `[{ toString() { mix(2); return "t"; } }].join()`, `ST.replace("a", ${b})`, `ST.replace(/[a-c]/g, (e) => { mix(e); ${chance(1, 3) ? 'if (e === "b") throw new Error("rp");' : ''} return "z"; })`,
+      `ST.includes("" + ${b})`, `ST.indexOf(${b})`, `ST.repeat(${b} > 9 ? -1 : 1)`, `JSON.parse(${b} === 7 ? "{" : "1")`, `Math.max(${a}, ${b})`, `Math.imul(${a}, ${b})`, `Math.floor(${b})`, `Math.abs(${a})`,
+      `String(${b})`, `Number(${b})`, `parseInt(${b})`, `Array.isArray(${b})`, `Object.keys(${c.objs.length ? pick(c.objs) : 'MP'}).length`, `ST.charCodeAt(${b})`, `ST[${b} & 7]`, `ST.at(${b})`, `isNaN(${b})`]);
+  }
   const mix = (c, d = 2) => `mix(${E(c, d)});`;
 
   // An event: something a compiled site took for granted stops being true.
   function event(c) {
     const o = c.objs.length ? pick(c.objs) : null, a = c.arrs.length ? pick(c.arrs) : null, p = pick(props);
     const ways = [];
-    if (c.writes.length) { const w = pick(c.writes); ways.push(`${w} = ${lit()};`, `${w} = ${pick(edge)};`, `${w} = ${pick(odd)};`); }
+    if (c.writes.length) { const w = pick(c.writes); ways.push(`${w} = ${lit()};`, `${w} = ${pick(edge)};`, `${w} = ${strange()};`, `${w} = ${pick(rare)};`); }
     if (o) ways.push(
       `Object.defineProperty(${o}, "${p}", { configurable: true, enumerable: true, get() { mix(5); return ${lit()}; }, set(v) { mix(v); } });`,
       `Object.defineProperty(${o}, "${p}", { configurable: true, get() { throw new EvalError("g"); } });`,
@@ -134,25 +148,33 @@ export function program(seed, weights = {}) {
       `delete ${o}.${p};`, `${o}.${fresh('n')} = ${lit()};`, `delete ${o}.${p}; ${o}.${p} = ${lit()};`,
       `${pick(['Object.freeze','Object.seal','Object.preventExtensions'])}(${o});`,
       `Object.setPrototypeOf(${o}, { ${p}: ${lit()}, m(a) { return a; } });`,
-      `${o}.${p} = ${lit()};`, `${o}.${p} = ${pick(odd)};`,
+      `${o}.${p} = ${lit()};`, `${o}.${p} = ${strange()};`, `${o}.${p} = ${pick(rare)};`,
       `for (let k = 0; k < 20; k++) ${o}["e" + k] = k;`,
       `Object.prototype.${p} = ${lit()};`,
       `Object.defineProperty(Object.getPrototypeOf(${o}) ?? {}, "${p}", { configurable: true, get() { return ${lit()}; }, set(v) { mix(v); } });`);
     if (a) ways.push(`${a}.push(${lit()});`, `delete ${a}[1];`, `${a}.length = ${int(4)};`, `${a}[${int(20)}] = ${lit()};`,
       `Object.freeze(${a});`, `${a}[1] = ${pick(edge)};`, `Object.defineProperty(${a}, "2", { configurable: true, get() { return ${lit()}; } });`,
-      `${a}.unshift(${lit()});`, `${a}.x = 1;`);
+      `${a}.unshift(${lit()});`, `${a}.x = 1;`, `${a}[1] = ${pick(rare)};`, `${a}.length = 4294967295; ${a}.length = 5;`, `${a}[70000] = 1; ${a}.length = 6;`,
+      `Object.setPrototypeOf(${a}, { __proto__: Array.prototype, 1: 9, get 2() { mix(5); return 4; } });`, `Array.prototype[1] = ${lit()};`,
+      `Array.prototype[Symbol.iterator] = function*() { yield 1; yield 2; };`,
+      `{ const ap = Object.getPrototypeOf([][Symbol.iterator]()), old = ap.next; let left = 40; ap.next = function() { if (left > 0) { left--; mix(6); } return old.call(this); }; }`);
     for (const f of c.funs) {
       if (f.swap) ways.push(f.swap(), f.swap());
-      else if (f.plain) ways.push(`${f.name} = ${pick([`function(a, b) { return a; }`, `(...r) => r.length`, `Math.max`, `function(a) { "use strict"; return this === undefined ? a : 1; }`])};`);
+      else if (f.plain) ways.push(`${f.name} = ${pick([`function(a, b) { return a; }`, `(...r) => r.length`, `Math.max`, `function(a) { "use strict"; return this === undefined ? a : 1; }`,
+        `class { constructor(a) { this.x = a; } }`, `function*(a) { yield a; }`, `async (a) => a`, `new Proxy(function(a) { return a; }, {})`, `(function(a, b) { return this.x + (b | 0); }).bind({ x: 3 }, 1)`,
+        `undefined`, `{}`, `Object.assign(function(a) { return a; }, { k: 1 })`, `String`, `Number`, `eval`, `function(a) { throw a; }`, `function(a, b, c, d, e, f, g, h) { return arguments.length + (h === undefined ? 1 : 2); }`])};`);
     }
     for (const K of c.ctors) ways.push(`${K.name}.prototype.${p} = ${lit()};`,
       `Object.defineProperty(${K.name}.prototype, "${p}", { configurable: true, get() { return 9; }, set(v) { mix(v); } });`,
       ...(K.plain ? [`${K.name}.prototype = { x: ${lit()}, y: 2, m(a) { return a; } };`] : []));
+    if (cx.events && (!ways.length || chance(1, 3))) return pick(cx.events);
     return ways.length ? pick(ways) : ';';
   }
 
   function S(c, d) {
-    const k = int(22);
+    const k = int(24);
+    if (k === 22) return chance(1, 2) ? 'trace();' : `mix(${builtin(c)});`;
+    if (k === 23) return `mix(${builtin(c)});`;
     if (k < 5) return mix(c, 1 + int(3));
     if (k < 9) { const p = place(c); return p ? `${p} ${pick(['=','=','+=','-=','*=','^=','%='])} ${E(c, 2)};` : mix(c); }
     if (d <= 0) return mix(c, 1);
@@ -279,7 +301,7 @@ export function program(seed, weights = {}) {
     const c = inner(cx, { args: true, self: true, ret: true, loop: null, fuel: 60, funs: cx.funs.filter(f => f.cost < 45) }), p = params(c, 1 + int(2));
     const name = pick(['m', 'k']);
     say(`${pick([o, `Object.getPrototypeOf(${o})`])}.${name} = function(${p.text}) { ${S(c, 1)} return ${E(c, 2)}; };`);
-    const others = ['function(a) { return this.x; }', '(a, b) => a', 'Math.abs', 'function() { throw new Error("m"); }', 'undefined', '3'];
+    const others = ['function(a) { return this.x; }', '(a, b) => a', 'Math.abs', 'function() { throw new Error("m"); }', 'undefined', '3', 'class {}', 'String.prototype.slice', 'Array.prototype.join', 'Object', 'function() { "use strict"; return this; }', 'new Proxy(function(a) { return a; }, {})', '(function(a) { return a; }).bind(1)'];
     cx.funs.push({ name: `${o}.${name}`, n: p.names.length, cost: 45, on: (pk, a) => `${o}.${name}(${a})`, swap: () => `${o}.${name} = ${pick(others)};` });
   }
   function instance(K) {
@@ -437,6 +459,53 @@ for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof Rang
         cx.funs.push({ name: f, n: 1, cost: 60, plain: true }); break;
       }
       case 'loops': variable(pick(edge)); func(); break;
+      case 'builtin': {
+        const f = fresh('bu'), c = inner(cx, { fuel: 20, funs: [], ctors: [], loop: null }), v = params(c, 2, true).names, e = fresh('e');
+        say(`function ${f}(${v}) { ${pick([`return ${builtin(c)};`, `try { return ${builtin(c)}; } catch (${e}) { note(${e}); return ${v[0]}; }`,
+          `let q = ${builtin(c)}; try { try { q = ${builtin(c)}; } finally { mix(${v[0]}); } } catch (${e}) { note(${e}); } return q;`, `for (let k = 0; k < 4; k++) mix(${builtin(c)}); return ${builtin(c)};`])} }`);
+        cx.funs.push({ name: f, n: 2, cost: 40, plain: true });
+        cx.events = [...(cx.events || []), `MP.get = (k) => 5;`, `Map.prototype.get = function(k) { return k; };`, `String.prototype.slice = function() { mix(1); return "sl"; };`, `ST = ${pick(['"\u0130AbC"', '""', '7', '["a", "b"]', 'new String("abc")', '{ slice() { return 3; }, startsWith: 1 }', '"abc".repeat(50)'])};`,
+          `RegExp.prototype.exec = function() { mix(2); return null; };`, `RX = ${pick(['/b/g', '/(?:)/y', '{ test() { return 4; } }'])};`, `Object.prototype.toJSON = function() { mix(9); return 1; };`, `delete Set.prototype.has;`, `SE = new Map;`, `MP = new (class extends Map { get(k) { return super.get(k) ?? 8; } });`];
+        break;
+      }
+      case 'wide': {
+        const f = fresh('wi'), n = pick([120, 130, 140, 250, 256, 260, 300]), c = inner(cx, { fuel: 20, funs: cx.funs.filter(q => q.cost < 15), args: false }), p = params(c, 2, true), v = Array.from({ length: n }, (_, k) => `l${k}`);
+        c.reads.push(...v.slice(-8), v[0], v[127] ?? v[3]); c.writes.push(...v.slice(-4), v[1]);
+        const captured = chance(1, 2);
+        say(`function ${f}(${p.text}) { let ${v.map((x, k) => `${x} = ${k ? k % 7 : p.names[0]}`).join(', ')}; ${captured ? `const cl = () => l${n - 1}++ + l0 + l${n >> 1};` : ''}
+  for (let j = 0; j < 4; j++) { l${n - 1} = ${E(c, 2)}; l1 = ${E(c, 2)}; ${captured ? 'mix(cl());' : ''} ${S(c, 1)} } return l0 + l1 + ${E(c, 2)} + ${captured ? 'cl()' : `l${n - 2}`}; }`);
+        cx.funs.push({ name: f, n: 2, cost: 60, plain: true }); break;
+      }
+      case 'globals': {
+        const v = fresh('gv'), l = fresh('gl'), f = fresh('gf'), g = fresh('gx');
+        say(`globalThis.${v} = ${lit()}; (0, eval)("var ${g} = ${small()};");\nlet ${l} = ${lit()}; const ${l}c = 4;`); cx.script = true;
+        say(`function ${f}(a) { ${pick([`${v} = a; return ${l} + ${v};`, `${l} = (${l} + ${v}) | 0; return ${l}c + ${l};`, `${g}++; return ${g} + ${v};`, `return typeof ${v} + ${l};`, `if (a === 40) ${l}c = 1; return ${v} * ${l}c;`, `return globalThis.${v} + this.${g};`])} }`);
+        cx.reads.push(v, l, g); cx.writes.push(v, l, g); cx.funs.push({ name: f, n: 1, cost: 15, plain: true });
+        cx.events = [...(cx.events || []), `delete globalThis.${v};`, `Object.defineProperty(globalThis, "${v}", { configurable: true, get() { mix(4); return ${lit()}; }, set(x) { mix(x); } });`, `Object.defineProperty(globalThis, "${g}", { writable: false });`,
+          `for (let k = 0; k < 30; k++) globalThis["zz" + k] = k;`, `(0, eval)("let ${fresh('gn')} = 1;");`, `Object.defineProperty(globalThis, "${v}", { writable: false, value: 3 });`, `(0, eval)("let ${v} = 9;");`];
+        break;
+      }
+      case 'primitives': {
+        const f = fresh('pr'), c = inner(cx, { fuel: 20, self: false, args: true, funs: [] }), strict = chance(1, 2);
+        say(`function ${f}(a) { ${strict ? '"use strict";' : ''} ${pick(['return typeof this;', 'return this === a;', 'this.zz = 1; return this.zz;', 'return this.length;', 'return this + 1;', `return ${E(c, 1)} + (this == a);`])} }
+Number.prototype.pm = String.prototype.pm = Boolean.prototype.pm = Object.prototype.pm = ${f};`);
+        const l = fresh('l'); say(`let ${l} = [1, 2.5, "ab", true, {}, [1], "ab", 3];`);
+        cx.funs.push({ name: f, n: 1, cost: 20, on: (pk, a, k) => `${l}[${k.loop ? `${k.loop} & 7` : 2}].pm(${a})` }); break;
+      }
+      case 'web': {
+        // Another realm in the same runtime, and callbacks from the host. Node has neither.
+        cx.web = true;
+        const w = fresh('w'), f = fresh('fr'), c = inner(cx, { fuel: 20, funs: [], ctors: [] }), v = params(c, 1, true).names[0], b = E(inner(c, { reads: ['a'], writes: [], objs: [], arrs: [], ctors: [], funs: [] }), 2);
+        say(`const ${w}f = document.createElement("iframe"); document.body.append(${w}f); const ${w} = ${w}f.contentWindow;`);
+        say(`${w}.eval(${JSON.stringify(`function far(a) { return ${b}; } function self() { return this === window; } class Far { constructor(a) { this.x = a; this.y = 1; } m(a) { if (a === 9) throw new TypeError("far"); return a + this.x; } } function each(f, n) { let t = 0; for (let i = 0; i < n; i++) t += f(i) | 0; return t; }`)});`);
+        say(`const ${w}F = ${w}.eval("Far"), ${w}o = new ${w}F(3); let ${w}n = document.createElement("p"); document.body.append(${w}n);`);
+        say(`function ${f}(${v}) { ${pick([`return ${w}.far(${v});`, `return ${w}o.m(${v});`, `return new ${w}F(${v}).m(1);`, `return ${w}.each((q) => ${E(inner(c, { reads: ['q'] }), 1)}, 5);`, `return ${w}.self.call(undefined) + ${w}.self();`, `return [] instanceof ${w}.Array;`,
+          `${w}n.id = "k" + (${v} & 3); return ${w}n.id.length;`, `${w}n.textContent = ${v}; return ${w}n.firstChild ? ${w}n.firstChild.data : 0;`, `let t = 0; ${w}n.onclick = (e) => { t = ${E(c, 1)}; }; ${w}n.click(); return t;`, `return document.all ? 1 : typeof document.all;`, `return (document.all == null) + (document.all === undefined);`,
+          `${w}n.ex = ${v}; return ${w}n.ex;`, `return document.getElementsByTagName("p").length + ${w}n.children.length;`, `try { return ${w}o.m(9); } catch (e) { mix(e instanceof TypeError); mix(e instanceof ${w}.TypeError); note(e); return ${v}; }`, `let t = 0; document.querySelectorAll("p").forEach((q, k) => { t += k + ${v}; }); return t;`])} }`);
+        cx.funs.push({ name: f, n: 1, cost: 50, plain: true });
+        cx.events = [...(cx.events || []), `${w}.far = (a) => a;`, `${w}F.prototype.m = function() { return 2; };`, `${w}f.remove();`, `${w}n = ${w}.document.createElement("b");`, `${w}.Array.prototype.x = 3;`, `${w}n = document.all;`];
+        break;
+      }
       case 'strings': {
         const f = fresh('st'), v = fresh('s'); say(`let ${v} = ${pick(['"abc"', '"\\u00df"', '"\\ud83d\\ude00x"', '""', '"0123456789"'])};`);
         cx.reads.push(v);
@@ -484,13 +553,18 @@ function note(e) {
   mix(e instanceof Error ? e.name : e);
   if (M.length < 10) M.push(e instanceof Error ? String(e.stack).slice(0, 400) : typeof e);
 }
-function show(v) { return typeof v === "number" ? (Object.is(v, -0) ? "-0" : String(v)) : typeof v === "string" ? v.slice(0, 40) : v === null || typeof v !== "object" ? typeof v + ":" + (typeof v === "function" ? "" : String(v)) : Array.isArray(v) ? "[" + v.length + "]" : "{" + Object.keys(v).slice(0, 8) + "}"; }`;
+function trace() { if (M.length < 10) M.push(String(new Error("at").stack).slice(0, 500)); }
+var OV = { valueOf() { mix(1); return 4; } }, OS = { toString() { trace(); return "os"; } };
+var ST = "abcAB", MP = new Map([[1, 2], ["k", 3]]), SE = new Set([1, "q"]), RX = /b/;
+function show(v) { if (typeof v === "undefined") return "undefined"; return typeof v === "number" ? (Object.is(v, -0) ? "-0" : String(v)) : typeof v === "string" ? v.slice(0, 40) : v === null || typeof v !== "object" ? typeof v + ":" + (typeof v === "function" ? "" : String(v)) : Array.isArray(v) ? "[" + v.length + "]" : "{" + Object.keys(v).slice(0, 8) + "}"; }`;
   const ends = [...new Set([...cx.writes, ...cx.objs, ...cx.arrs])].map(v => `() => show(${v})`);
   const finish = `[s, [${ends.join(', ')}].map(f => { try { return f(); } catch (e) { return "!" + (e && e.name); } }), M]`;
+  if (cx.web) kinds.push('host');
   let src;
   const later = cx.later;
   if (later) src = `${prelude}\n(async function() {\n${code}\nfor (let t = 0; t < 6; t++) { try { mix(await ${later[0]}(t)); } catch (e) { note(e); } }\n${later.length > 1 ? `mix((await Promise.allSettled([1, 2, 3].map(${later[1]}))).map(r => r.status).join());` : ''}\nreturn ${finish};\n})()`;
-  else if (chance(1, 2)) src = `${prelude}\n(function() {\n${code}\nreturn ${finish};\n})()`;
+  else if (!cx.script && chance(1, 2)) src = `${prelude}\n(function() {\n${code}\nreturn ${finish};\n})()`;
   else src = `${prelude}\n${code}\n${finish}`;
+  if (cx.web) src = '//host only\n' + src;
   return { seed, kinds: clean ? [...kinds, 'clean'] : kinds, src };
 }

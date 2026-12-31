@@ -6,6 +6,10 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// Code outlives runtimes, and runtimes hold more than one realm.
+if (process.argv[3] !== "cases") for (const mode of ['lifetime', 'realms'])
+  console.log('ok', mode, execFileSync(process.argv[2], [mode], {encoding:'utf8'}).trim());
+
 const dir = mkdtempSync(join(tmpdir(), 'baseline-test-'));
 const cases = [
   ['overflow', '()=>2147483647 + 1'],

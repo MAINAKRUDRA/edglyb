@@ -299,10 +299,6 @@ priv fn run_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs { j
 }
 
 priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    // Keep counters and cooldowns across throws handled in this
-    // activation. A nested call borrows the outer mapping lease.
-    let lease = jsjit.RunGenerated.enabled() && (rt.tier.is_empty() || (rt.tier[0][27] == 0 && rt.tier[0][35] == 0))
-    defer { if lease && !rt.tier.is_empty() { release_tier(mut rt) } }
     loop {
         let result = try dispatch(mut rt, depth)
         match result {
@@ -377,9 +373,9 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
             // The packet PC indexes the immutable descriptor installed
             // with this mapping. No second VM fetch or wide decode.
             let idx = pc.to_u64()*3
-            let lhs = rt.tier[5][idx]
-            let rhs = rt.tier[5][idx+1]
-            let next = rt.tier[5][idx+2]
+            let lhs = rt.tier[ROW_DECODED][idx]
+            let rhs = rt.tier[ROW_DECODED][idx+1]
+            let next = rt.tier[ROW_DECODED][idx+2]
             ins = lhs.to_u32()
             a = (lhs>>32).to_u32()
             b = rhs.to_u32()

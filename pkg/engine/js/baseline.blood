@@ -609,6 +609,8 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
 
 pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0) -> Baseline {
     let m = jsjit.X64.new()
+    // Prototypes, intrinsics and the lexical scope below are the realm's.
+    if rt.realm != rt.units[f.unit].realm { return Baseline {} }
     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.regs >= 0x1000_0000 { return Baseline {} }
     m.reserve_plan((f.end-f.start).to_u64())
     for _ in f.start..f.end { let _ = m.label() }

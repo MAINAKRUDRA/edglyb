@@ -1,7 +1,7 @@
 namespace js
 
 /// One realm with no page or IO thread. The failure row follows web.Host.offline.
-pub fn Runtime.new() -> Runtime fails { std.sys.IoError } {
+pub fn Runtime.new() -> Runtime needs { jsjit.RunGenerated } fails { std.sys.IoError } {
     let h = web.Host.offline()?
     Runtime.with_host(move h)
 }
@@ -34,7 +34,7 @@ priv fn uninitialized(move host: web.Host) -> Runtime {
     }
 }
 
-pub fn Runtime.with_host(move host: web.Host) -> Runtime {
+pub fn Runtime.with_host(move host: web.Host) -> Runtime needs { jsjit.RunGenerated } {
     let rt = uninitialized(move host)
     rt.shapes.push(Shape { proto: 0, table: 0, count: 0, class: 0, flags: 0, words: 0, hidden: 0, inline_slots: 0, marked: false })
     rt.tables.push(PropTable { props: [], index: [], live: 0, marked: false })
@@ -50,13 +50,13 @@ pub fn Runtime.with_host(move host: web.Host) -> Runtime {
 
 /// Create another realm sharing the same heap, symbols and job queue. The caller
 /// remains in the current realm. Enter the new one by calling one of its functions.
-pub fn Runtime.create_realm(mut rt: Runtime) -> Value fails { Throw } {
+pub fn Runtime.create_realm(mut rt: Runtime) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let index = rt.new_realm()?
     rt.intrinsics[index * INTRINSICS + P_GLOBAL]
 }
 
 /// Another realm's number. A native function keeps its realm in eight bits.
-pub fn Runtime.new_realm(mut rt: Runtime) -> u32 fails { Throw } {
+pub fn Runtime.new_realm(mut rt: Runtime) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
     if rt.realms.len() >= 250 || rt.mods.len() > 3900 { fail rt.range_error("Realm limit") }
     let old = rt.realm
     rt.realm = rt.realms.len().to_u32()
@@ -69,7 +69,7 @@ pub fn Runtime.new_realm(mut rt: Runtime) -> u32 fails { Throw } {
     rt.realm
 }
 
-priv fn init_intrinsics(mut rt: Runtime) {
+priv fn init_intrinsics(mut rt: Runtime) needs { jsjit.RunGenerated } {
     let obj = rt.new_object_with(NULL, CLASS_OBJECT, 0)
     rt.set_intrinsic(P_OBJECT, obj)
     let lexical = rt.new_object_with(NULL, CLASS_ENV, 3)
@@ -132,7 +132,7 @@ priv fn init_atoms(mut rt: Runtime) {
     }
 }
 
-priv fn core_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
+priv fn core_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let v = core_call(mut rt, id, a) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
@@ -155,7 +155,7 @@ priv fn install_core(mut rt: Runtime, m: u32) {
     }
 }
 
-priv fn core_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
+priv fn core_call(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if id == 0 { return UNDEFINED }
     error_builtin(mut rt, id, a)?
 }

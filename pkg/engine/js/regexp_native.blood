@@ -65,8 +65,8 @@ priv const RX_LEGACY: [str; 19] = [
     "$$_", "$$&", "$$+", "$$\x60", "$$'"
 ]
 
-pub fn install_regexp(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: rx_dispatch })
+pub fn install_regexp(mut rt: Runtime) needs { jsjit.RunGenerated } {
+    let m = rt.add_mod(NativeMod.Rx)
     let proto = rt.proto(P_REGEXP)
     let ctor = rt.new_ctor(m, 0, "RegExp", 2, proto)
     rt.set_intrinsic(F_REGEXP, ctor)
@@ -93,7 +93,7 @@ pub fn install_regexp(mut rt: Runtime) {
     }
 }
 
-priv fn rx_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
+priv fn rx_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let v = rx_call(mut rt, id, a) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
@@ -125,7 +125,7 @@ priv fn plain_flags(mut rt: Runtime, o: Value) -> Option<Value> {
     .Some(flags)
 }
 
-priv fn rx_call(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
+priv fn rx_call(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let o = rt.this(a)
     let x = rt.arg(a, 0)
     let y = rt.arg(a, 1)
@@ -194,13 +194,13 @@ priv fn rx_has(mut rt: Runtime, s: Value, flag: u32) -> bool {
 }
 
 /// IsRegExp, including objects opting in or out with Symbol.match.
-pub fn Runtime.is_regexp(mut rt: Runtime, v: Value) -> bool fails { Throw } {
+pub fn Runtime.is_regexp(mut rt: Runtime, v: Value) -> bool needs { jsjit.RunGenerated } fails { Throw } {
     if !v.is_object() { return false }
     let m = rt.get(v, js.sym.AT_MATCH)?
     if m.is_undefined() { rt.class_of(v) == CLASS_REGEXP } else { rt.truthy(m) }
 }
 
-priv fn rx_ctor(mut rt: Runtime, p: Value, f: Value) -> Value fails { Throw } {
+priv fn rx_ctor(mut rt: Runtime, p: Value, f: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let target = rt.new_target
     let is_re = rt.is_regexp(p)?
     if target.is_undefined() && is_re && f.is_undefined() && rt.get(p, js.sym.CONSTRUCTOR)? == rt.proto(F_REGEXP) { return p }
@@ -217,7 +217,7 @@ priv fn rx_ctor(mut rt: Runtime, p: Value, f: Value) -> Value fails { Throw } {
     rx_create(mut rt, proto, pattern, flags, target.is_undefined() || target == rt.proto(F_REGEXP))?
 }
 
-pub fn Runtime.new_regexp(mut rt: Runtime, pattern: Value, flags: Value) -> Value fails { Throw } {
+pub fn Runtime.new_regexp(mut rt: Runtime, pattern: Value, flags: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     rx_create(mut rt, rt.proto(P_REGEXP), pattern, flags, true)?
 }
 
@@ -239,14 +239,14 @@ priv fn regexp_literal(mut rt: Runtime, pattern: Value, flags: Value) -> Value {
     Value.object(at)
 }
 
-priv fn rx_create(mut rt: Runtime, proto: Value, p: Value, f: Value, legacy: bool) -> Value fails { Throw } {
+priv fn rx_create(mut rt: Runtime, proto: Value, p: Value, f: Value, legacy: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let o = rt.new_object_with(proto, CLASS_REGEXP, 4)
     if legacy { rt.set_hidden(o, 3, rt.proto(F_REGEXP)) }
     rt.define_flags(o, js.sym.LAST_INDEX, Value.int(0), WRITABLE)
     rx_init(mut rt, o, p, f)?
 }
 
-priv fn rx_init(mut rt: Runtime, o: Value, p: Value, f: Value) -> Value fails { Throw } {
+priv fn rx_init(mut rt: Runtime, o: Value, p: Value, f: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let source = if p.is_undefined() { EMPTY_STRING } else { rt.to_string(p)? }
     let flags = if f.is_undefined() { EMPTY_STRING } else { rt.to_string(f)? }
     let _ = rx_compile(mut rt, o, source, flags)?
@@ -265,7 +265,7 @@ priv fn same_pattern(rt: Runtime, c: Chars, pattern: [u16]) -> bool {
 
 /// Eight recent patterns, shared by copies, literals and species constructors.
 /// Cache by contents, never by the GC cell index (which can be recycled).
-priv fn rx_compile(mut rt: Runtime, o: Value, p: Value, f: Value) -> u64 fails { Throw } {
+priv fn rx_compile(mut rt: Runtime, o: Value, p: Value, f: Value) -> u64 needs { jsjit.RunGenerated } fails { Throw } {
     if rt.str_len(f) > 8 { fail rt.syntax_error("Invalid regular expression flags") }
     let flags = rt.to_utf8(f)
     let c = rt.chars(p)
@@ -336,7 +336,7 @@ priv fn pattern_hash(rt: Runtime, c: Chars, flags: str) -> u64 {
 }
 
 /// RegExpExec respects any callable exec, even on a non-RegExp.
-priv fn rx_exec(mut rt: Runtime, o: Value, text: Value) -> Value fails { Throw } {
+priv fn rx_exec(mut rt: Runtime, o: Value, text: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     rx_dispatch_exec(mut rt, o, text, false)?
 }
 
@@ -357,7 +357,7 @@ priv fn ordinary_exec(rt: Runtime, o: Value) -> bool {
 
 /// Always do Get(exec), including getters. Only the original intrinsic
 /// can skip constructing a result array when the caller just needs a bit.
-priv fn rx_dispatch_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -> Value fails { Throw } {
+priv fn rx_dispatch_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if testing && ordinary_exec(rt, o) { return rx_builtin_exec(mut rt, o, text, true)? }
     let exec = rt.get(o, js.sym.EXEC)?
     if (!testing || exec != rt.proto(F_RX_EXEC)) && rt.is_callable(exec) {
@@ -376,7 +376,7 @@ priv fn rx_cached_slot(rt: Runtime, o: Value) -> u64 {
     slot
 }
 
-priv fn rx_builtin_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -> Value fails { Throw } {
+priv fn rx_builtin_exec(mut rt: Runtime, o: Value, text: Value, testing: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     // Genuine RegExp has a non-configurable own lastIndex. A
     // conversion can reenter JS: keep it before consulting the cache.
     let shape = rt.shape_of(o.ix())
@@ -514,7 +514,7 @@ priv fn rx_hex(mut b: StrBuf, c: u32, n: u32) {
     }
 }
 
-priv fn rx_escape(mut rt: Runtime, x: Value) -> Value fails { Throw } {
+priv fn rx_escape(mut rt: Runtime, x: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if !x.is_string() { fail rt.type_error("RegExp.escape requires a string") }
     let text = rt.chars(x)
     let b = StrBuf.new()
@@ -555,7 +555,7 @@ priv fn rx_escape(mut rt: Runtime, x: Value) -> Value fails { Throw } {
 }
 
 /// EscapeRegExpPattern: keep escapes and slashes in classes intact.
-priv fn rx_source(mut rt: Runtime, x: Value) -> Value fails { Throw } {
+priv fn rx_source(mut rt: Runtime, x: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let text = rt.chars(x)
     if text.len == 0 { return rt.str("(?:)") }
     let b = StrBuf.new()

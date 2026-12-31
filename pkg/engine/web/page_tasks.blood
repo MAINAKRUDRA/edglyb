@@ -195,7 +195,7 @@ priv fn render_times(s: Stages) -> (u64, u64) {
 
 /// A frame gets its own JS heap on first use. While a task runs, natives see
 /// the page's actual Host via rt.host. Each heap retains its own wrapper table.
-priv fn dispatch(mut p: Page, move task: Task) -> bool {
+priv fn dispatch(mut p: Page, move task: Task) -> bool needs { jsjit.RunGenerated } {
     if p.host.view.gone { return false }
     if p.host.cssom.at_rest {
         p.host.cssom.at_rest = false
@@ -281,7 +281,7 @@ priv fn dispatch(mut p: Page, move task: Task) -> bool {
     success
 }
 
-priv fn checkpoint(mut p: Page) {
+priv fn checkpoint(mut p: Page) needs { jsjit.RunGenerated } {
     if p.host.scheduler.checking || p.host.scheduler.micro.is_empty() { return }
     p.host.scheduler.checking = true
     let back = p.host.at
@@ -302,7 +302,7 @@ priv fn checkpoint(mut p: Page) {
     p.host.scheduler.checking = false
 }
 
-priv fn fire(mut p: Page, name: str, target: base.NodeId) {
+priv fn fire(mut p: Page, name: str, target: base.NodeId) needs { jsjit.RunGenerated } {
     if !p.host.o.scripts || (target.is_some() && target.ix >= p.host.doc.nodes.len()) { return }
     // An onload or onerror attribute may itself be the first code on a page.
     if p.host.view.scripts.realm == NO_SLOT {
@@ -327,7 +327,7 @@ priv fn ready_before(a: Alarm, previous: Alarm, t: u64) -> bool {
 }
 
 /// Run one due task before sleeping. Idle work gives ready I/O a chance first.
-priv fn next_task(mut p: Page, until: u64) -> u64 {
+priv fn next_task(mut p: Page, until: u64) -> u64 needs { jsjit.RunGenerated } {
     if !p.host.o.scripts || p.host.unsettled { return until }
     checkpoint(mut p)
     let t = p.host.page_now()
@@ -463,7 +463,7 @@ pub struct ScriptError { pub message: str }
 
 /// The runner returns JSON via Host.result, or an error message on failure.
 /// The value of a script as JSON. A promise is waited for, while the page goes on: timers, requests and all.
-pub fn Page.evaluate(mut p: Page, source: str) -> str fails { ScriptError } {
+pub fn Page.evaluate(mut p: Page, source: str) -> str needs { jsjit.RunGenerated } fails { ScriptError } {
     p.host.result = ""
     p.host.awaited = .None
     if !dispatch(mut p, .Evaluate(base.own(source))) {
@@ -486,7 +486,7 @@ pub fn Page.evaluate(mut p: Page, source: str) -> str fails { ScriptError } {
     std.mem.take(mut p.host.result)
 }
 
-priv fn wait_function(mut p: Page, source: str, until: u64) fails { LoadError } {
+priv fn wait_function(mut p: Page, source: str, until: u64) needs { jsjit.RunGenerated } fails { LoadError } {
     loop {
         // The caller can still inspect the final document after callbacks stop.
         if dispatch(mut p, .Predicate(base.own(source))) { return }
@@ -499,7 +499,7 @@ priv fn wait_function(mut p: Page, source: str, until: u64) fails { LoadError } 
 
 /// An action can return a DOM node, a cycle, or no value at all. Only the
 /// final eval output needs JSON serialization.
-pub fn Page.execute(mut p: Page, source: str) fails { LoadError } {
+pub fn Page.execute(mut p: Page, source: str) needs { jsjit.RunGenerated } fails { LoadError } {
     if !p.host.o.scripts { fail LoadError { kind: .Unsupported, message: "JavaScript is disabled" } }
     p.host.result = ""
     if !dispatch(mut p, .Execute(base.own(source))) {

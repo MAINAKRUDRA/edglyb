@@ -37,6 +37,7 @@ test "only the answers whose body Chrome saves complete a download" {
 }
 
 test "a download link answered with an HTTP error ends without a file and fails the tool" {
+    provide { jsjit.RunGenerated.Off } {
     let c = download_target()
     let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
     defer p.close()
@@ -58,9 +59,11 @@ test "a download link answered with an HTTP error ends without a file and fails 
         if j_str(value, "op") == "tool" { assert j_bool(value, "failed", false) && j_str(value, "text").contains("HTTP 404") }
     }
     assert std.text.join(ops, " ") == "download downloaded tool"
+    }
 }
 
 test "a navigation to an attachment with an HTTP error is no download" {
+    provide { jsjit.RunGenerated.Off } {
     let c = download_target()
     let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
     defer p.close()
@@ -69,6 +72,7 @@ test "a navigation to an attachment with an HTTP error is no download" {
     nav_head(mut c, mut p, file_answer(404, ""))
     assert c.nav.is_none() && c.downloads.is_empty()
     assert c.unreached == "https://example.test/report.pdf"
+    }
 }
 
 test "download save never overwrites a file of the same name" {
@@ -118,6 +122,7 @@ test "download names lose their percent escapes and get the extension of the typ
 }
 
 test "late download errors do not fail a different tool call" {
+    provide { jsjit.RunGenerated.Off } {
     let c = download_target()
     let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
     defer p.close()
@@ -130,9 +135,11 @@ test "late download errors do not fail a different tool call" {
     c.tools.seq = 2
     download_head(mut c, mut p, id, file_answer(404, ""))
     assert c.downloads.is_empty() && c.tools.refused == 0
+    }
 }
 
 test "a frame download belongs to the tool that started its navigation" {
+    provide { jsjit.RunGenerated.Off } {
     let c = download_target()
     let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
     defer p.close()
@@ -157,5 +164,6 @@ test "a frame download belongs to the tool that started its navigation" {
         finish_frame_request(mut c, mut p, id, .Some(file_answer(207, "")))
         assert c.downloads.is_empty() && c.frames[1].pending_tool == 0
         assert c.tools.refused == (if owner == 1 { 207u16 } else { 0u16 })
+    }
     }
 }

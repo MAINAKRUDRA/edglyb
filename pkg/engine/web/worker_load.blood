@@ -135,7 +135,7 @@ priv fn worker_source(mut h: Host, address: str, kind: WorkerLoad, hook: bool) -
     worker_text(mut h, address, kind, { mut host, raw, until => inspect_sync(mut host, true, raw, until) })
 }
 
-pub fn WorkerGlobalScope_import_scripts(mut rt: js.Runtime, urls: Vec<str>) fails { js.Throw } {
+pub fn WorkerGlobalScope_import_scripts(mut rt: js.Runtime, urls: Vec<str>) needs { jsjit.RunGenerated } fails { js.Throw } {
     let ix = rt.host.platform.realm.worker_ix
     if ix >= rt.host.platform.workers.len() || rt.host.platform.workers[ix].module { fail rt.type_error("Classic worker required") }
     let resolved: Vec<str> = []

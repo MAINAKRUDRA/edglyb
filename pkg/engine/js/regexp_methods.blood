@@ -2,7 +2,7 @@
 /// through the runtime: species constructors and overrides are observable.
 namespace js
 
-priv fn rx_string(mut rt: Runtime, id: u32, o: Value, x: Value, y: Value) -> Value fails { Throw } {
+priv fn rx_string(mut rt: Runtime, id: u32, o: Value, x: Value, y: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if o.is_nullish() { fail rt.type_error("String method called on null or undefined") }
     let key = match id {
         20 => js.sym.AT_MATCH, 21 => js.sym.AT_MATCH_ALL, 22 => js.sym.AT_SEARCH,
@@ -61,7 +61,7 @@ priv fn rx_unicode(mut rt: Runtime, flags: Value) -> bool {
     rx_has(mut rt, flags, 'u') || rx_has(mut rt, flags, 'v')
 }
 
-priv fn rx_symbol(mut rt: Runtime, id: u32, o: Value, text: Value, arg: Value) -> Value fails { Throw } {
+priv fn rx_symbol(mut rt: Runtime, id: u32, o: Value, text: Value, arg: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if id == 12 {
         let old = rt.get(o, js.sym.LAST_INDEX)?
         if !rt.same_value(old, Value.int(0)) { rt.set(o, js.sym.LAST_INDEX, Value.int(0))? }
@@ -110,14 +110,14 @@ priv fn rx_symbol(mut rt: Runtime, id: u32, o: Value, text: Value, arg: Value) -
 }
 
 /// Reentrant user exec can report success forever without advancing.
-priv fn rx_poll(mut rt: Runtime, count: u64) fails { Throw } {
+priv fn rx_poll(mut rt: Runtime, count: u64) needs { jsjit.RunGenerated } fails { Throw } {
     if (count & 255) == 0 {
         rt.poll()?
         if count >= 4_194_304 { fail rt.range_error("Too many regular expression results") }
     }
 }
 
-priv fn rx_species(mut rt: Runtime, o: Value) -> Value fails { Throw } {
+priv fn rx_species(mut rt: Runtime, o: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let c = rt.get(o, js.sym.CONSTRUCTOR)?
     if c.is_undefined() { return rt.proto(F_REGEXP) }
     if !c.is_object() { fail rt.type_error("Invalid RegExp constructor") }
@@ -136,13 +136,13 @@ priv fn rx_advance(rt: Runtime, c: Chars, i: u64, unicode: bool) -> u64 {
     i + 1
 }
 
-priv fn rx_bump(mut rt: Runtime, o: Value, text: Value, unicode: bool) fails { Throw } {
+priv fn rx_bump(mut rt: Runtime, o: Value, text: Value, unicode: bool) needs { jsjit.RunGenerated } fails { Throw } {
     let index = rt.to_length(rt.get(o, js.sym.LAST_INDEX)?)?
     let c = rt.chars(text)
     rt.set(o, js.sym.LAST_INDEX, Value.uint(rx_advance(rt, c, index, unicode)))?
 }
 
-priv fn rx_next(mut rt: Runtime, o: Value) -> Value fails { Throw } {
+priv fn rx_next(mut rt: Runtime, o: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if !rt.is_state(o, STATE_REGEXP_ITERATOR) { fail rt.type_error("Invalid RegExp String Iterator") }
     let value = UNDEFINED
     if rt.hidden(o, 5) != TRUE {
@@ -164,7 +164,7 @@ priv fn rx_next(mut rt: Runtime, o: Value) -> Value fails { Throw } {
     rt.iter_result(value, value.is_undefined())
 }
 
-priv fn rx_limit(mut rt: Runtime, v: Value) -> u32 fails { Throw } {
+priv fn rx_limit(mut rt: Runtime, v: Value) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
     if v.is_undefined() { std.u32.MAX } else { rt.to_uint32(v)? }
 }
 
@@ -179,7 +179,7 @@ priv fn rx_split_slot(mut rt: Runtime, o: Value) -> u64 {
     RX_KEPT
 }
 
-priv fn rx_split(mut rt: Runtime, o: Value, text: Value, unicode: bool, limit: u32, intrinsic: bool) -> Value fails { Throw } {
+priv fn rx_split(mut rt: Runtime, o: Value, text: Value, unicode: bool, limit: u32, intrinsic: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let items: Vec<Value> = []
     if limit == 0 { return rt.new_array([]) }
     let c = rt.chars(text)
@@ -232,7 +232,7 @@ priv fn rx_split(mut rt: Runtime, o: Value, text: Value, unicode: bool, limit: u
 }
 
 /// Where String split and replace find their text without a symbol hook. After too many near misses with a prefix function.
-priv fn rx_positions(mut rt: Runtime, text: Chars, needle: Chars, limit: u32) -> Vec<u32> fails { Throw } {
+priv fn rx_positions(mut rt: Runtime, text: Chars, needle: Chars, limit: u32) -> Vec<u32> needs { jsjit.RunGenerated } fails { Throw } {
     let out: Vec<u32> = []
     if limit == 0 || needle.len > text.len { return out }
     if needle.len == 0 {
@@ -270,7 +270,7 @@ priv fn rx_positions(mut rt: Runtime, text: Chars, needle: Chars, limit: u32) ->
     out
 }
 
-priv fn rx_plain_split(mut rt: Runtime, text: Value, sep: Value, arg: Value) -> Value fails { Throw } {
+priv fn rx_plain_split(mut rt: Runtime, text: Value, sep: Value, arg: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let limit = rx_limit(mut rt, arg)?
     let s = rt.to_string(sep)?
     if limit == 0 { return rt.new_array([]) }
@@ -304,7 +304,7 @@ priv fn rx_plain_split(mut rt: Runtime, text: Value, sep: Value, arg: Value) -> 
 
 /// Keep short split positions and values on the stack. Conversion,
 /// symbol dispatch and the limit have already run in their usual order.
-priv fn split_byte(mut rt: Runtime, text: Value, c: Chars, sep: u8, limit: u32) -> Value fails { Throw } {
+priv fn split_byte(mut rt: Runtime, text: Value, c: Chars, sep: u8, limit: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let offsets: [u32;16] = [0;16]
     let count = 0u32
     let bytes = rt.narrow(c)
@@ -335,7 +335,7 @@ priv fn split_byte(mut rt: Runtime, text: Value, c: Chars, sep: u8, limit: u32) 
 /// symbol dispatch in rx_string. A missing element must still perform
 /// the prototype lookup on a real result. Match split_byte's one poll.
 @inline(never)
-priv fn split_result(mut rt: Runtime, frame: Frame, pc: u32, dst: u32, at: u32) -> Value fails { Throw } {
+priv fn split_result(mut rt: Runtime, frame: Frame, pc: u32, dst: u32, at: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if pc+5 > rt.funcs[frame.func].end || rt.code[pc+1] != PRIVATE_INDEX ||
         rt.code[pc+3] != dst || rt.code[pc]&65535 != (LOAD | (rt.code[pc+4]<<8)) ||
         rt.fuel <= 4 || rt.gc_due || rt.full_due || rt.gc_stress || rt.terminated ||
@@ -371,7 +371,7 @@ priv fn split_result(mut rt: Runtime, frame: Frame, pc: u32, dst: u32, at: u32) 
 
 /// Fast RegExp.prototype[Symbol.replace] for an ordinary RegExp and a plain Latin-1 replacement
 /// string containing no `$` substitutions. Avoids allocating a JS match array per hit.
-priv fn rx_replace_fast_plain(mut rt: Runtime, o: Value, text: Value, rep: Value, global: bool, unicode: bool) -> Value fails { Throw } {
+priv fn rx_replace_fast_plain(mut rt: Runtime, o: Value, text: Value, rep: Value, global: bool, unicode: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if rt.heap[text.ix()] & (HF_WIDE | HF_ROPE) != 0 || rt.heap[rep.ix()] & (HF_WIDE | HF_ROPE) != 0 { return EMPTY }
     let rep_c = rt.chars(rep)
     let rep_bytes = rt.narrow(rep_c)
@@ -494,7 +494,7 @@ priv fn bitset_has(b0: u64, b1: u64, b2: u64, b3: u64, ch: u8) -> bool {
 }
 
 @inline(never)
-priv fn rx_replace_run_latin(mut rt: Runtime, o: Value, slot: u64, run_idx: u64, text: Value, t_off: u64, t_len: u64, r_off: u64, r_len: u64, start_pos: u64) -> Value fails { Throw } {
+priv fn rx_replace_run_latin(mut rt: Runtime, o: Value, slot: u64, run_idx: u64, text: Value, t_off: u64, t_len: u64, r_off: u64, r_len: u64, start_pos: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let lp = rt.regexp_cache.programs[slot].program.loops[rt.regexp_cache.programs[slot].program.code[run_idx].a.to_u64()]
     if lp.least == 0 || lp.most != 0xFFFF_FFFF || lp.points { return EMPTY }
     let row = lp.class.to_u64() * 4
@@ -561,7 +561,7 @@ priv fn rx_replace_run_latin(mut rt: Runtime, o: Value, slot: u64, run_idx: u64,
 
 /// Direct String.prototype.replace(re, str) fast path bypassing native_window.
 @inline(never)
-priv fn quick_replace(mut rt: Runtime, at: u32, argc: u32) -> Value fails { Throw } {
+priv fn quick_replace(mut rt: Runtime, at: u32, argc: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if argc < 2 || rt.fuel <= 4 || rt.terminated || rt.out_of_memory ||
         rt.live_bytes + rt.debt > rt.heap_limit || rt.depth >= rt.max_depth ||
         (rt.recursion_guard && rt.depth >= rt.native_limit) ||

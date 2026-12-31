@@ -258,7 +258,7 @@ pub fn Host.may_navigate_auxiliary(h: Host, source: u32, target: u32) -> bool {
     !h.tops[i].closed && h.tops[i].doc == target && h.tops[i].sandbox_opener == source
 }
 
-pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> js.Value fails { js.Throw } {
+pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
     let f = read_features(features)
     let to = ""
     if !url.is_empty() {
@@ -326,7 +326,7 @@ priv fn own_top(rt: js.Runtime) -> Option<u64> {
     top_index(rt.host, rt.host.window_of(rt.host.at))
 }
 
-pub fn Window_opener(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
+pub fn Window_opener(mut rt: js.Runtime) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
     let .Some(i) = own_top(rt) else { return js.NULL }
     let by = rt.host.tops[i].opener
     if by == NO_SLOT { return js.NULL }
@@ -413,7 +413,7 @@ priv fn sweep_windows(mut h: Host) -> bool {
 }
 
 /// End a window from outside.
-pub fn Page.close_window(mut p: Page, context: u32) {
+pub fn Page.close_window(mut p: Page, context: u32) needs { jsjit.RunGenerated } {
     know_main(mut p.host)
     if top_index(p.host, context) is .Some(i) { p.host.tops[i].closed = true }
     let _ = sweep_windows(mut p.host)
@@ -422,7 +422,7 @@ pub fn Page.close_window(mut p: Page, context: u32) {
 
 /// Make room for the next document of the window that shows the current one, and enter it. A window
 /// alone in its process starts from scratch.
-pub fn Page.fresh_document(mut p: Page, url: str) {
+pub fn Page.fresh_document(mut p: Page, url: str) needs { jsjit.RunGenerated } {
     let context = p.host.window_of(p.host.at)
     let leaver = p.host.at
     if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
@@ -449,7 +449,7 @@ pub fn Page.fresh_document(mut p: Page, url: str) {
 }
 
 /// Start the window that shows the current document from scratch, for `url`. Any other window goes.
-priv fn restart_window(mut p: Page, url: str) {
+priv fn restart_window(mut p: Page, url: str) needs { jsjit.RunGenerated } {
     let leaver = p.host.at
     if !(p.host.view.arrival is .Traverse) { journal_scroll(mut p.host) }
     farewell(mut p, leaver)
@@ -482,24 +482,24 @@ pub fn BarProp_visible(rt: js.Runtime) -> bool {
     let top = rt.host.window_of(rt.host.at)
     if top_index(rt.host, top) is .Some(i) { !rt.host.tops[i].popup } else { true }
 }
-pub fn Window_locationbar(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_BAR_PROP) }
-pub fn Window_menubar(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_BAR_PROP) }
-pub fn Window_personalbar(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_BAR_PROP) }
-pub fn Window_scrollbars(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_BAR_PROP) }
-pub fn Window_statusbar(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_BAR_PROP) }
-pub fn Window_toolbar(mut rt: js.Runtime) -> js.Value { win_object(mut rt, CLS_BAR_PROP) }
+pub fn Window_locationbar(mut rt: js.Runtime) -> js.Value needs { jsjit.RunGenerated } { win_object(mut rt, CLS_BAR_PROP) }
+pub fn Window_menubar(mut rt: js.Runtime) -> js.Value needs { jsjit.RunGenerated } { win_object(mut rt, CLS_BAR_PROP) }
+pub fn Window_personalbar(mut rt: js.Runtime) -> js.Value needs { jsjit.RunGenerated } { win_object(mut rt, CLS_BAR_PROP) }
+pub fn Window_scrollbars(mut rt: js.Runtime) -> js.Value needs { jsjit.RunGenerated } { win_object(mut rt, CLS_BAR_PROP) }
+pub fn Window_statusbar(mut rt: js.Runtime) -> js.Value needs { jsjit.RunGenerated } { win_object(mut rt, CLS_BAR_PROP) }
+pub fn Window_toolbar(mut rt: js.Runtime) -> js.Value needs { jsjit.RunGenerated } { win_object(mut rt, CLS_BAR_PROP) }
 
 /// Pages may ask to move and size their window; only a popup's size follows.
 pub fn Window_move_to(x: i32, y: i32) { let _ = (x, y) }
 pub fn Window_move_by(x: i32, y: i32) { let _ = (x, y) }
-pub fn Window_resize_to(mut rt: js.Runtime, w: i32, h: i32) {
+pub fn Window_resize_to(mut rt: js.Runtime, w: i32, h: i32) needs { jsjit.RunGenerated } {
     let .Some(i) = own_top(rt) else { return }
     if rt.host.tops[i].context == 0 { return }
     rt.host.view.size = base.Size { w: std.f32.clamp(w.to_f32(), 100.0, 16384.0), h: std.f32.clamp(h.to_f32(), 100.0, 16384.0) }
     rt.host.view.layout_dirty = true
     let _ = fire_event(mut rt, WINDOW, "resize", false, false, false)
 }
-pub fn Window_resize_by(mut rt: js.Runtime, dx: i32, dy: i32) {
+pub fn Window_resize_by(mut rt: js.Runtime, dx: i32, dy: i32) needs { jsjit.RunGenerated } {
     let s = rt.host.view.size
     Window_resize_to(mut rt, s.w.to_i32().wrapping_add(dx), s.h.to_i32().wrapping_add(dy))
 }
@@ -520,7 +520,7 @@ pub fn Host.crowded(h: Host) -> bool {
 
 /// A page can go through any number of frames. Give back the trees and heaps of those it left longest
 /// ago. Only between tasks: no script is running.
-priv fn sweep_documents(mut p: Page) {
+priv fn sweep_documents(mut p: Page) needs { jsjit.RunGenerated } {
     let retired: Vec<u32> = []
     let deferred = false
     for d in 1..p.host.documents() {
@@ -538,7 +538,7 @@ priv fn sweep_documents(mut p: Page) {
     p.host.sweep_at = if deferred { 0 } else { p.host.documents() + 12 }
 }
 
-priv fn hollow(mut p: Page, d: u32) {
+priv fn hollow(mut p: Page, d: u32) needs { jsjit.RunGenerated } {
     // An answer still on its way names its script or sheet by a place in lists that are about to go.
     let late: Vec<u64> = []
     // Nor can a document still on its way into one of its frames be checked against it, or shown.

@@ -64,7 +64,7 @@ priv fn quick_number(rt: Runtime, f: Value) -> u8 {
 }
 
 /// Note which natives these are, once the first realm has them. Realms share the numbers.
-priv fn find_quick(mut rt: Runtime) {
+priv fn find_quick(mut rt: Runtime) needs { jsjit.RunGenerated } {
     rt.quick = Vec.filled(QUICK_SIZE, 0)
     let math = rt.get(rt.global(), rt.key("Math")) ?? UNDEFINED
     let text = rt.proto(P_STRING)
@@ -134,7 +134,7 @@ priv fn note_quick(mut rt: Runtime, f: Value, q: u8) {
 /// and nothing is collected.
 @inline(never)
 @overflow(wrap)
-priv fn quick_native(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value {
+priv fn quick_native(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value needs { jsjit.RunGenerated } {
     if q == Q_CALL {
         if argc == 0 { return EMPTY }
         let f = rt.stack[at + 1]
@@ -221,7 +221,7 @@ priv fn quick_native(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value {
 }
 
 /// No coercions, RegExp protocol, locale lookups or rope flattening.
-priv fn quick_string(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails { Throw } {
+priv fn quick_string(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let text = rt.stack[at+1]
     if !text.is_string() || rt.heap[text.ix()] & (HF_WIDE | HF_ROPE) != 0 ||
         rt.fuel <= 4 || rt.terminated || rt.out_of_memory || rt.live_bytes+rt.debt > rt.heap_limit ||
@@ -268,7 +268,7 @@ priv fn quick_string(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails 
 /// A full log, serial exhaustion or a poll takes the normal native call,
 /// before any update. No allocation, callbacks or coercion here.
 @inline(never)
-priv fn quick_table(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails { Throw } {
+priv fn quick_table(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if argc == 0 || rt.fuel <= 4 || rt.terminated || rt.out_of_memory || rt.live_bytes+rt.debt > rt.heap_limit ||
         rt.depth >= rt.max_depth || (rt.recursion_guard && rt.depth >= rt.native_limit) ||
         rt.heap[rt.stack[at].ix()+2] >> 40 != rt.realm.to_u64() { return EMPTY }
@@ -294,7 +294,7 @@ priv fn quick_table(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails {
 }
 
 @inline(never)
-priv fn quick_join(mut rt: Runtime, at: u32, argc: u32) -> Value fails { Throw } {
+priv fn quick_join(mut rt: Runtime, at: u32, argc: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if rt.fuel <= 4 || rt.terminated || rt.out_of_memory || rt.live_bytes + rt.debt > rt.heap_limit ||
         rt.depth >= rt.max_depth || (rt.recursion_guard && rt.depth >= rt.native_limit) ||
         rt.heap[rt.stack[at].ix() + 2] >> 40 != rt.realm.to_u64() { return EMPTY }
@@ -310,7 +310,7 @@ priv fn quick_join(mut rt: Runtime, at: u32, argc: u32) -> Value fails { Throw }
 }
 
 @inline(never)
-priv fn quick_json(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails { Throw } {
+priv fn quick_json(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if argc == 0 || rt.fuel <= 4 || rt.terminated || rt.out_of_memory ||
         rt.live_bytes + rt.debt > rt.heap_limit || rt.depth >= rt.max_depth ||
         (rt.recursion_guard && rt.depth >= rt.native_limit) ||

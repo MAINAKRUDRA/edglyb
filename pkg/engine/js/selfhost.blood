@@ -650,6 +650,10 @@ priv fn sorts_here(rt: Runtime, o: Value, f: Value) -> bool {
 /// where the loop will soon be compiled code again: on its own it is slower than the native.
 priv fn selfhost_native(mut rt: Runtime, frame: Frame, sort: bool = false) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let n = frame.func.to_u64()
+    // The native finds its receiver and itself in the caller's window. A compiled call of a plain name hands over an
+    // undefined receiver in a register and leaves the window's place for it as it was: the frame has both.
+    rt.stack[frame.args - 2] = rt.stack[frame.base + 3]
+    rt.stack[frame.args - 1] = rt.stack[frame.base + 2]
     if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !given_up(rt, n) {
         let callback = if frame.argc > 0 { rt.stack[frame.args] } else { UNDEFINED }
         if selfhost_suits(rt, callback) && (!sort || sorts_here(rt, rt.stack[frame.args - 1], callback)) { return EMPTY }

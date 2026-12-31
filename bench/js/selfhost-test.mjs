@@ -77,6 +77,48 @@ for (const [o, order] of Object.entries(orders)) for (const [c, compare] of Obje
   cases.push([`${m} ${o} ${c}`, `for (const len of [2, 3, 15, 16, 17, 63, 64, 65, 200, 700]) { const key = ${order}, a = Array.from({ length: len }, (_, i) => ({ k: key(i), i })); let h = 0, calls = 0; const cmp = ${compare};
     const r = a.${m}((x, y) => { calls++; h = (Math.imul(h, 31) + x.i * 1009 + y.i) | 0; return cmp(x, y); }); let g = 0; for (const x of r) g = (Math.imul(g, 33) + x.i) | 0; log.push(len + ':' + calls + ':' + h + ':' + g + (r === a)); }`]);
 }
+// How a method is called: the receiver, the arguments past the first, thisArg and new.target, with callbacks that
+// the text runs itself and ones it hands back to the native. Each form is a site of its own in a function that gets
+// compiled, once with the result used and once without, and other calls leave their values in its registers first.
+const callbacks = {
+  own: '(...x) => { log.push(show(x.slice(0, -1))); return x[0] > 1; }', self: 'function (...x) { log.push(show(this) + x.length); return 0; }', sloppy: '(0, eval)("(function () { return typeof this + arguments.length; })")',
+  native: 'Number', bound: 'function (x) { log.push(show(this)); return this.b + x; }.bind({ b: 1 })', async: 'async (x) => x', generator: 'function* (x) { yield x; }',
+  proxy: 'new Proxy((x) => x > 1, {})', none: 'undefined', text: '"no"', leaf: '(x, y) => x - y', gone: '((x) => { let r = x; for (const k of ["a", "b"]) r = String(r).toUpperCase() + k; return r; })',
+};
+const forms = {
+  bare: 'f(cb)', two: 'f(cb, 7)', three: 'f(cb, 7, 8)', call: 'f.call(a, cb)', callThis: 'f.call(a, cb, q)', callMore: 'f.call(a, cb, q, 9)', callNone: 'f.call(undefined, cb)', callEmpty: 'f.call()', apply: 'f.apply(a, [cb, q])',
+  applyNone: 'f.apply(null, [cb])', reflect: 'Reflect.apply(f, a, [cb, q, 1])', reflectNone: 'Reflect.apply(f, undefined, [cb])', bound: 'f.bind(a, cb)()', boundMore: 'f.bind(a)(cb, q)', boundNone: 'f.bind(undefined)(cb)',
+  method: 'a[m](cb)', methodThis: 'a[m](cb, q)', other: '({ length: 2, 0: 5, 1: 4, m: f }).m(cb)', primitive: '"ba".m2(cb)', construct: 'new f(cb)', reflectNew: 'Reflect.construct(f, [cb])', newTarget: 'Reflect.construct(Object, [], f)',
+};
+const names = [...methods, 'sort', 'toSorted'], places = names.map((m) => ['Array', m]).concat([['Map', 'forEach'], ['Set', 'forEach']]);
+for (const [on, m] of places) for (const [c, callback] of Object.entries(callbacks)) {
+  const make = on === 'Array' ? 'Array.from({ length: 40 }, (_, i) => i < 3 ? 3 - i : 5)' : on === 'Map' ? 'new Map([[1, 2], [3, 4]])' : 'new Set([1, 2])';
+  const shown = on === 'Array' ? 'show(Array.isArray(r) ? r.slice(0, 5) : r)' : 'show(r)';
+  cases.push([`${on} ${m} ${c}`, `const m = '${m}', f = ${on}.prototype[m], q = { q: 1 }, cb = ${callback}; if (!('m2' in String.prototype)) Object.defineProperty(String.prototype, 'm2', { configurable: true, writable: true }); String.prototype.m2 = f;
+    const keep = [9, 8, 7]; const id = (x) => x;
+    ${Object.entries(forms).map(([k, call], i) => `const u${i} = (a) => { id(keep); keep.slice(0); id.call(keep, keep); return ${call}; }, d${i} = (a) => { keep.slice(0); id.call(keep, keep); ${call}; };`).join(' ')}
+    for (const [k, u, d] of [${Object.keys(forms).map((k, i) => `['${k}', u${i}, d${i}]`).join()}]) for (let t = 0; t < 5; t++) {
+      const a = ${make}; let r; const before = log.length; try { r = u(a); r = ${shown}; } catch (e) { r = 'threw ' + e.name; }
+      let z = 'fine'; const b = ${make}; try { d(b); } catch (e) { z = 'threw ' + e.name; }
+      const seen = log.splice(before).join(';'); let h = 0; for (let i = 0; i < seen.length; i++) h = (Math.imul(h, 31) + seen.charCodeAt(i)) | 0;
+      log.push(k + ':' + r + '/' + z + '/' + h + '/' + keep.join('') + (${on === 'Array' ? 'show(a.slice(0, 4))' : '""'}));
+    }`]);
+}
+// The same where a native up the stack has turned the tier off, by turns with where it hasn't, and with the method given
+// up by the tier in between: a callback that leaves compiled code all the time does that under the default settings.
+for (const [on, m] of places) cases.push([`${on} ${m} under a native`, `const f = ${on}.prototype.${m}, make = () => ${on === 'Array' ? 'Array.from({ length: 70 }, (_, i) => 70 - i)' : on === 'Map' ? 'new Map([[1, 2], [3, 4]])' : 'new Set([1, 2])'};
+  const bad = (x, y) => { let r = 0; for (const k of ['a', 'b', 'c']) r += (k + x).toUpperCase().trim().length + parseInt('7', 10); return r - (y > 3 ? 90 : 20); };
+  const all = (cb) => { const keep = make(), a = make(); keep.valueOf(); let out = []; const t = (g) => { try { const r = g(); out.push(show(Array.isArray(r) ? r.length + ':' + r.slice(0, 3) : typeof r === 'object' && r ? 1 : r)); } catch (e) { out.push(e.name); } };
+    t(() => f(cb)); t(() => { f(cb); return 0; }); t(() => f.call(a, cb)); t(() => f.call(a, cb, 5, 6)); t(() => f.apply(undefined, [cb])); t(() => Reflect.apply(f, a, [cb, 1])); t(() => a.${m}(cb)); t(() => new f(cb)); t(() => f.bind(a, cb)()); return out.join() + (keep.size ?? keep.slice(0, 3)); };
+  for (let i = 0; i < 4; i++) for (const cb of [Number, bad, (x) => x, bad.bind(null), 5]) { log.push(all(cb)); 'x'.replace(/x/, () => { log.push(all(cb)); return ''; }); JSON.parse('1', () => { log.push(all(cb)); }); }`]);
+// The fuzzer's program (C5): a detached built-in must not find the object of the call before. Every text, and every way to
+// hand the call back: no callback, a native, bound or async one, and for sort an array that is too short.
+extra.detached = `const sort = [].sort, keep = [3, 1, 2]; function use(a) { return a.length; } function run() { use(keep); try { sort(); return 'sorted'; } catch (e) { return e.name; } } let r; for (let i = 0; i < 9; i++) r = run(); log.push(r + ' ' + keep.join());`;
+for (const [on, m] of places) for (const [c, given] of Object.entries({ nothing: '', native: 'Number', bound: '((x) => x).bind(null)', async: 'async (x) => x', own: '(x, y) => x', wrong: '1' })) {
+  cases.push([`detached ${on} ${m} ${c}`, `const f = ${on}.prototype.${m}, keep = ${on === 'Array' ? '[3, 1, 2]' : on === 'Map' ? 'new Map([[1, 2]])' : 'new Set([1])'}; let ran = 0; function use(a) { return a.length ?? a.size; }
+    function kept() { use(keep); try { return typeof f(${given}); } catch (e) { return e.name; } } function dropped() { use(keep); try { f(${given}); return 'ran'; } catch (e) { return e.name; } }
+    let r, s; for (let i = 0; i < 90; i++) { r = kept(); s = dropped(); } log.push(r, s, [...keep].join());`]);
+}
 extra.sorting = `const f = (x, y) => x - y; const show2 = (a) => show(a) + a.length; for (const m of ['sort', 'toSorted']) {
     log.push(show2([3, , 1, undefined, 2][m]((x, y) => y - x)), show2([3, 1][m]()), show2([undefined, , undefined][m](() => 1)), show2([1.5, -0, 0, NaN][m]((x, y) => x < y ? -1 : 1)));
     for (const bad of [null, 1, {}, 'x']) try { [1, 2][m](bad); } catch (e) { log.push(e.name); } for (const t of [null, undefined]) try { [][m].call(t, () => 1); } catch (e) { log.push(e.name); }
@@ -88,6 +130,8 @@ extra.sorting = `const f = (x, y) => x - y; const show2 = (a) => show(a) + a.len
   const big = Array.from({ length: 3000 }, (_, i) => (i * 7919) % 3001); log.push(big.sort((x, y) => x < y ? -1 : x > y ? 1 : 0).every((x, i) => i === 0 || big[i - 1] < x));`;
 for (const [name, text] of Object.entries(extra)) cases.push([name, text]);
 
+if (process.env.ONLY) { const only = new RegExp(process.env.ONLY); for (let i = cases.length; i-- > 0;) if (!only.test(cases[i][0])) cases.splice(i, 1); }
+
 const dir = mkdtempSync(join(tmpdir(), 'selfhost-'));
 const text = ([, body]) => `(() => { ${show}
   return () => { let out = ''; for (let turn = 0; turn < 6; turn++) { const log = []; let n = 0; ${body}; out = log.join('|'); } return out; }; })()`;
@@ -95,10 +139,10 @@ let bad = 0;
 // Those node prints otherwise on purpose: Blood's natives do not appear in stacks.
 const own = new Set(['frames']);
 // This node looks through short arrays in another order than Chrome 151, so these are held against the native only.
-const apart = (name) => /^(sort|toSorted) /.test(name);
+const apart = (name) => /^(sort|toSorted|Array sort|Array toSorted) /.test(name);
 try {
   // One factory for many cases keeps this to seconds; a mismatch names its case.
-  const step = 24, parts = [];
+  const step = +(process.env.STEP || 24), parts = [];
   for (let i = 0; i < cases.length; i += step) parts.push(cases.slice(i, i + step));
   const run = promisify(execFile);
   let next = 0;

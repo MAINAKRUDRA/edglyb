@@ -145,12 +145,14 @@ test "cross-tab broadcasts preserve UTF-16 strings and property names" {
     a.host.tools.on = true
     let _ = a.set_content("<p>hi", "https://a.test/p")
     let _ = a.evaluate(r"var c=new BroadcastChannel('t');c.postMessage('\ud800');c.postMessage({'\udfff':'a\udfffb','\ufffd':'\x00u16:QQA='})")?
+    let _ = a.evaluate("var re=/abc/gi;re.lastIndex=2;c.postMessage([re,re])")?
     let b = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer b.close()
     let _ = b.set_content("<p>hi", "https://a.test/q")
     let _ = b.evaluate("var got=[],c=new BroadcastChannel('t');c.onmessage=e=>got.push(e.data)")?
     for m in a.host.take_broadcasts() { b.host.receive_broadcast(m.origin, m.name, m.body) }
-    assert worker_wait(mut b, "got.length===2")
+    assert worker_wait(mut b, "got.length===3")
+    assert b.evaluate("got[2][0]===got[2][1] && got[2][0] instanceof RegExp && got[2][0].flags==='gi' && got[2][0].lastIndex===0 && got[2][0].test('ABC')")? == "true"
     assert b.evaluate(r"got[0]==='\ud800'")? == "true"
     assert b.evaluate(r"got[1]['\udfff']==='a\udfffb' && got[1]['\ufffd']==='\x00u16:QQA='")? == "true"
 }

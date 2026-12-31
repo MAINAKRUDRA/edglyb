@@ -58,6 +58,7 @@ priv enum SavedPath { Text(str), Parts(Vec<str>) }
 @derive(std.Json)
 priv enum SavedCell {
     Undef, Null, Bool(bool), Number(u64), Text(str), Date(u64), Buffer(str)
+    Pattern { source: str, flags: str }
     Big { neg: bool, limbs: Vec<u64> }
     Resizable { bytes: str, max: u64 }
     View { buffer: u32, off: u64, size: u64, kind: u32, data: bool, tracking: bool }
@@ -142,6 +143,15 @@ priv fn pack_value(mut rt: js.Runtime, mut b: Pack, v: js.Value, depth: u32) -> 
                 values.push(pack_cell(mut rt, mut b, desc.value, depth)?)
             }
             .Object { size, names, values }
+        }
+        js.CLASS_REGEXP => {
+            if b.format is .Database { fail NotFound {} }
+            let pattern = rt.hidden(v, 0)
+            let options = rt.hidden(v, 1)
+            let source = storage_text(mut rt, pattern)?
+            let flags = storage_text(mut rt, options)?
+            spend(mut b, source.len() + flags.len())?
+            .Pattern { source, flags }
         }
         js.CLASS_DATE => .Date(rt.hidden(v, 0).as_num().to_bits())
         js.CLASS_ARRAY_BUFFER => {
@@ -242,6 +252,12 @@ priv fn live_cells(mut rt: js.Runtime, cells: Vec<SavedCell>, format: CellFormat
             .Number(bits) => js.Value.num(std.f64.from_bits(bits))
             .Text(s) => if format is .Broadcast { storage_js(mut rt, s) } else { rt.str(s) }
             .Big { neg, limbs } => rt.new_bigint(neg, limbs)
+            .Pattern { source, flags } => {
+                if format is .Database { fail NotFound {} }
+                let pattern = storage_js(mut rt, source)
+                let options = storage_js(mut rt, flags)
+                rt.new_regexp(pattern, options)?
+            }
             .Date(bits) => {
                 let d = rt.new_object_with(rt.proto(js.P_DATE), js.CLASS_DATE, 1)
                 rt.set_hidden(d, 0, js.Value.num(std.f64.from_bits(bits)))

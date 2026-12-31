@@ -13,6 +13,8 @@ struct Source {
     /// Bytes not decoded yet.
     raw: Vec<u8> = []
     consumed: u64 = 0
+    /// Retain the sniff window when showing an unnamed ASCII prefix early.
+    sniffing: bool = false
     /// From the header.
     label: str
     /// Input is text already; bytes and encodings don't matter.
@@ -98,6 +100,7 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
             if !enough { return false }
             if known is .Some(e) { s.settle(e, false) } else { s.settle(found ?? s.around ?? E_WINDOWS_1252, true) }
             s.named = known.is_some() || found.is_some()
+            s.sniffing = !s.named && !ended && s.raw.len() < SNIFF_BYTES
             if s.named || s.around.is_some() { s.guess = .Never }
         }
         news = true
@@ -106,6 +109,18 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
         // One piece at a time, and the next only when the parser has used this one.
         if out.len() > 0 { return news }
         for i in 0..s.piece.len() { if s.piece[i] >= 128 { s.ascii_so_far = false } }
+        // The first non-ASCII bytes still need the same prescan as a single delivery.
+        // Include previously consumed ASCII so split tags and comments keep their meaning.
+        if s.sniffing && (ended || s.raw.len() >= SNIFF_BYTES || !all_ascii(s.raw.view_of()[s.consumed..])) {
+            let upto = std.num.min(s.raw.len(), SNIFF_BYTES)
+            if prescan(s.raw.view_of()[0..upto]) is .Some(e) {
+                s.settle(e, true)
+                s.named = true
+                s.guess = .Never
+                news = true
+            } else if !ended && s.raw.len() < SNIFF_BYTES { return news }
+            s.sniffing = false
+        }
         // A cursor, not a copy of the remaining suffix for every piece.
         let end = std.num.min(s.raw.len(), s.consumed + GUESS_PIECE)
         if !(s.guess is .Never) {
@@ -121,7 +136,7 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
         s.piece.clear()
         s.piece.push_bytes(s.raw.view_of()[s.consumed..end])
         s.consumed = end
-        if end == s.raw.len() {
+        if end == s.raw.len() && !s.sniffing {
             s.raw.clear()
             s.consumed = 0
         }

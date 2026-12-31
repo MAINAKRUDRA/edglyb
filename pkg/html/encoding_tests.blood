@@ -113,3 +113,18 @@ test "plain body text starts early across fragments without losing encoding meta
     assert in_parts("Hello", "<meta charset=utf-8><p>é</p>") == "Hello|Helloé|UTF-8"
     assert head_scan(b"<meta charset=utf-8>\x00") is .Found(_)
 }
+
+test "an early ASCII body preserves the sniff window for later bytes" {
+    assert bytes_in_parts(.Never, b"<p>First</p>", b"<p>\xBF</p><meta charset=iso-8859-2>") == "First|Firstż"
+    assert bytes_in_parts(.Never, b"<p>First</p>", b"<p>\xBF</p>") == "First|First¿"
+    let p = Parser.new(Options {})
+    let doc = dom.Document.new()
+    p.feed(mut doc, "<p>First</p>")
+    let _ = p.run(mut doc)
+    p.feed(mut doc, b"<p>\xBF</p><meta char")
+    let _ = p.run(mut doc)
+    p.feed(mut doc, "set=iso-8859-2>")
+    p.finish()
+    while !(p.run(mut doc) is .Done) {}
+    assert doc.text_content(doc.root) == "Firstż"
+}

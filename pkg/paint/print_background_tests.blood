@@ -22,24 +22,27 @@ test "print background policy applies after lowering, not to the underlying styl
 }
 
 /// The colours of the text, and those of shapes, that a page with one element prints.
-priv fn printed_inks(tag: str, style: str, all: bool) -> (Vec<base.Color>, Vec<base.Color>) {
+priv fn printed_inks(tag: str, style: str, all: bool, label: bool = false) -> (Vec<base.Color>, Vec<base.Color>, Vec<base.Color>) {
     let d = dom.Document.new()
     let root = d.create_element("html")
     d.append(d.root,root)
     let n = d.create_element(tag)
     d.append(root,n)
     d.set_attr(n,base.atom.STYLE,style)
-    let word = d.create_text("x")
-    d.append(n,word)
+    if tag == "input" { d.set_attr(n,base.atom.VALUE,"x") }
+    else if tag == "img" { d.set_attr(n,base.atom.ALT,"x") }
+    else { d.append(n,d.create_text(if label { "xxxxxxxxxxxxxxxxxxxx" } else { "x" })) }
     let db = fonts.FontDb.new()
     let engine = css.Engine.new(css.Media { print:true })
     let st = engine.style_all(mut d)
     let tree = layout.run(d,st,mut db,Map.new(),layout.Options { viewport:base.Size { w:200.0,h:100.0 } })
     let list = print_list(tree,d,st,mut db,Images.new(),rect(0.0,0.0,200.0,100.0),all)
+    let labels: Vec<base.Color> = []
     let words: Vec<base.Color> = []
     let shapes: Vec<base.Color> = []
     for op in list {
         match op {
+            .Label(_,_,_,_,c,_) => labels.push(c)
             .Text(_,_,_,c) => words.push(c)
             .Rect(_,c) => shapes.push(c)
             .Fill(_,_,.Solid(c)) => shapes.push(c)
@@ -47,7 +50,7 @@ priv fn printed_inks(tag: str, style: str, all: bool) -> (Vec<base.Color>, Vec<b
             _ => {}
         }
     }
-    (move words,move shapes)
+    (move words,move shapes,move labels)
 }
 
 test "text too close to white is darkened when backgrounds are left out" {
@@ -78,5 +81,19 @@ test "strokes, emphasis marks and list markers are darkened too, shadows and lin
     for c in cases {
         assert printed_inks(c.0,c.1,false).1.contains(grey) == c.2
         assert !printed_inks(c.0,c.1,true).1.contains(grey)
+    }
+}
+
+test "printed control, image alt and ellipsis labels respect the ink policy" {
+    for tag in ["input","img","div"] {
+        for exact in [false,true] {
+            for all in [false,true] {
+                let style = "color:white;width:60px;height:32px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"
+                if exact { style.push(";print-color-adjust:exact") }
+                let inks = printed_inks(tag,style,all,true)
+                assert inks.2.len() == 1
+                assert inks.2[0] == (if all || exact { base.WHITE } else { rgb(171,171,171) })
+            }
+        }
     }
 }

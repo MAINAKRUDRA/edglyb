@@ -270,9 +270,14 @@ priv fn measure_editor(mut c:Ctx, mut p:Prep, doc:dom.Document, s:css.Styles, mu
     let n = c.t.boxes[b].node
     let area = doc.is_element(n,base.atom.TEXTAREA)
     let kind = std.text.ascii_lower_str(base.own(doc.attr(n,base.atom.TYPE) ?? "text"))
-    if !area && (!doc.is_element(n,base.atom.INPUT) || !(kind is "text" | "" | "search" | "url" | "tel" | "email" | "password" | "number")) { return false }
+    // Unknown input types fall back to text, just as in HTMLInputElement.type.
+    if !area {
+        if !doc.is_element(n,base.atom.INPUT) { return false }
+        if kind is "hidden" | "date" | "month" | "week" | "time" | "datetime-local" | "range" | "color" | "checkbox" | "radio" | "file" | "submit" | "image" | "reset" | "button" { return false }
+    }
     let value = editors.get(n.ix) ?? (if area { doc.text_content(n) } else { base.own(doc.attr(n,base.atom.VALUE) ?? "") })
-    if value.is_empty() {
+    let empty = value.is_empty()
+    if empty {
         value = base.own(doc.attr(n,base.atom.PLACEHOLDER) ?? "")
         if area && value.ends_with("\n") { value = base.own(value[..value.len()-1]) }
     } else if !area && kind == "password" && !editors.contains(n.ix) {
@@ -298,7 +303,14 @@ priv fn measure_editor(mut c:Ctx, mut p:Prep, doc:dom.Document, s:css.Styles, mu
         c.w[b].nat = Replaced { w, h:rows.to_f32()*t.line_height, ratio:0.0 }
     } else {
         w = fmax(w,label_width(mut c,mut p,s,mut db,tx,label_case(text_at(c,s,tx),value)))
-        if kind == "number" && !s.pool[c.t.boxes[b].style].appearance_none { w += 15.0 }
+        // The placeholder overlays the editor, not just its editable part.
+        // Reserve the spin button or the font-scaled search cancel button
+        // (9px at 13px, with 2px on each side), even before typing.
+        if kind is "number" | "search" {
+            let zoom = text_at(c,s,tx).zoom
+            let extra = if kind == "number" { 15.0*zoom } else { std.num.clamp((t.size*9.0/13.0).round(),5.0,21.0)+4.0*zoom }
+            w = if empty { fmax(w,1.0+extra) } else { w+extra }
+        }
         c.w[b].nat = Replaced { w, h, ratio:0.0 }
     }
     true

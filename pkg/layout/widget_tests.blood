@@ -9,7 +9,7 @@ test "field-sizing content uses the placeholder and ignores input size and texta
     d.set_attr(area,base.atom.STYLE,"field-sizing:content;font:14px/20px monospace;padding:10px;border:0")
     d.set_attr(area,base.atom.PLACEHOLDER,"one\ntwo\nthree")
     let fields: Vec<base.NodeId> = []
-    for kind in ["text","search","url","tel","email","password","number"] {
+    for kind in ["text","search","url","tel","email","password","number","unknown"] {
         for value in ["1","123456789"] {
             let n = d.create_element("input")
             d.append(root,n)
@@ -25,7 +25,7 @@ test "field-sizing content uses the placeholder and ignores input size and texta
     let db = fonts.FontDb.new()
     let t = run(d,st,mut db,Map.new(),Options { viewport:base.Size { w:600.0,h:400.0 } })
     assert t.boxes[t.of_node[area.ix]].h == 80.0
-    for i in 0..7 {
+    for i in 0..8 {
         assert t.boxes[t.of_node[fields[2*i].ix]].w < t.boxes[t.of_node[fields[2*i+1].ix]].w
     }
 }

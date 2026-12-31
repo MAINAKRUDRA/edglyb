@@ -87,7 +87,7 @@ priv fn page_event(mut p: Page, move ev: net.Event) {
         let from = std.mem.take(mut p.host.view.popup_referrer)
         // Neither reopening nor retiring the blank document may cancel the new load.
         if p.host.loads.remove(id.raw) is .Some(request) {
-            if !p.keep_window(url) { p.fresh_document(url) }
+            if !p.keep_window(url, head.headers) { p.fresh_document(url) }
             p.host.view.redirects = hops
             p.host.view.referrer = from
             p.host.view.phase = .Requested

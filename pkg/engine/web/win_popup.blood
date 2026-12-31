@@ -408,7 +408,7 @@ pub fn Page.close_window(mut p: Page, context: u32) {
 /// Let the document at `url` take the place of a popup's initial blank one in the same `Window`, as the HTML
 /// standard has it when both are of one origin. What the opener left on that window since `window.open`
 /// (properties, listeners, timers) stays. False when the document needs a window of its own.
-pub fn Page.keep_window(mut p: Page, url: str) -> bool {
+pub fn Page.keep_window(mut p: Page, url: str, headers: Vec<net.Header>) -> bool {
     let doc = p.host.at
     let context = p.host.window_of(doc)
     if !p.host.view.blank || p.host.view.scripts.opens != 0 || p.host.view.scripts.realm == NO_SLOT { return false }
@@ -416,6 +416,7 @@ pub fn Page.keep_window(mut p: Page, url: str) -> bool {
     if top_index(p.host, context) is .Some(i) && p.host.tops[i].opened_blank { return false }
     let to = std.url.parse(url) catch { std.Malformed { .. } => return false }
     if frame_origin(p.host, doc) != to.origin() { return false }
+    if !p.host.tools.no_policies && csp_opaque_origin(headers) { return false }
     let how = p.host.view.arrival
     let from = p.host.doc.url.clone()
     let creator = p.host.view.initiator
@@ -447,6 +448,8 @@ pub fn Page.keep_window(mut p: Page, url: str) -> bool {
     p.host.view.creator = creator
     p.host.view.initiator = NO_SLOT
     p.host.view.referer_policy = ""
+    p.host.view.base_node = base.NO_NODE
+    p.host.view.base_before = ""
     p.host.doc.base_url = ""
     journal_arrive(mut p.host, doc, how, from, true, url, .None)
     true

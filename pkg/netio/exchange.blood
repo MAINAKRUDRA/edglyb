@@ -403,7 +403,9 @@ pub fn Io.job_head(mut io: Io, j: u32, status: u16, reason: str, headers: Vec<ne
     io.jobs[ji].status = status
     if io.jobs[ji].req.dest is .Document | .Frame {
         let field = header_get(headers, "content-disposition") ?? ""
-        io.jobs[ji].attachment = std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment")
+        let mime = header_get(headers, "content-type") ?? ""
+        let essence = net.lower(mime[..mime.find(";") ?? mime.len()].trim())
+        io.jobs[ji].attachment = net.download_type(essence) || std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment")
     }
     io.jobs[ji].phase = .Body
     if io.jobs[ji].issuer { return true }

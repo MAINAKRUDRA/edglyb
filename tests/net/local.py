@@ -168,6 +168,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         'short-chunked-file': b'Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n',
                         'whole-file': b'Content-Length: 3\r\n\r\nabc' }
             return self.raw(b'HTTP/1.1 200 OK\r\n' + disposition + framing[path])
+        if path == 'short-binary':
+            return self.raw(b'HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1000\r\n\r\nabc')
         if path == 'truncated':
             return self.raw(b'HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nabc')
         if path == 'bad':
@@ -395,7 +397,7 @@ def main():
         assert plain.connects == 1
         for p in [*ENC, 'chunk', 'close', 'redirect']:
             check(p, http_url + p, ok)
-        for p in ['short-file', 'short-chunked-file']:
+        for p in ['short-file', 'short-chunked-file', 'short-binary']:
             check(p, http_url + p, 'http/1.1 200 Protocol:*', action='site')
         check('complete attachment', http_url + 'whole-file', 'http/1.1 200 3 bytes', action='site')
         check('partial document', http_url + 'truncated', 'http/1.1 200 3 bytes', action='site')

@@ -1285,7 +1285,10 @@ priv fn Lower.read_routine(mut c:Lower, rt:Runtime, ask:bool) {
     c.m.bind(string)
     c.m.alu_imm(jsjit.CMP,false,R10,TAG_STRING.to_u32())
     c.m.hop(NOT_EQUAL,no)
+    // Asked about a string, `in` throws and the rest is left alone: there
+    // is no entry of another kind than reading.
     c.m.imm32(R10,string_shape(rt))
+    if ask { c.m.alu(jsjit.OR,false,R10,R11) }
     c.m.jump(ALWAYS,find)
     c.refuse(no)
 }

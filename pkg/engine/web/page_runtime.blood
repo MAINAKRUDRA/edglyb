@@ -208,6 +208,7 @@ priv fn run_task(mut rt: js.Runtime) -> bool fails { js.Throw } {
         .HtmlResources => resource_events(mut rt)
         .Drawings(list) => drawings_loaded(mut rt, list)
         .Slots => slots_parsed(mut rt)
+        .Autofocus => flush_autofocus(mut rt)
         .Print => print_events(mut rt)
         .ScriptUrl(url) => script_url(mut rt, url)?
         .Unload { ask } => unload_here(mut rt, ask)
@@ -282,6 +283,7 @@ priv fn run_callback(mut rt: js.Runtime, kind: Callback, handle: u32, stamp_ms: 
         .Details => notify_details(mut rt, handle)
         .Timed => timed_due(mut rt, handle)
         .ScriptFailure => script_failure(mut rt, handle)
+        .ImportAgain => { for i in std.mem.take(mut rt.host.view.scripts.again) { rt.host.view.scripts.items[i].importing = true } }
 
         .Service => service_run(mut rt,handle)?
         .WebData => {

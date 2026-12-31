@@ -19,6 +19,8 @@ pub enum ListKind {
     Html
     /// Elements that `window[name]` stands for: win_named.blood.
     WindowNamed
+    /// Those that `document[name]` stands for.
+    DocumentNamed
 }
 
 /// What a list looks for under `root`, and what it found.
@@ -108,6 +110,7 @@ priv fn wanted(d: dom.Document, n: base.NodeId, f: Found) -> bool {
         .Images => e.ns is .Html && e.name == base.atom.IMG
         .Embeds => e.ns is .Html && e.name == base.atom.EMBED
         .WindowNamed => f.name != base.NO_ATOM && e.id == f.name || win_named_element(d, n) && d.attr(n, base.atom.NAME) is .Some(v) && v == d.atoms.text(f.name)
+        .DocumentNamed => document_names(d, n, d.atoms.text(f.name))
         _ => false
     }
 }

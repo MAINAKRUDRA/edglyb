@@ -1,4 +1,8 @@
-"""Instrument a disposable checkout, never the timed build. Run once from repo root."""
+"""Count instruction fetches by ambient permission, in a disposable checkout only.
+
+Run once from the root of the copy, build it, then `node bench/js/tiergap/permission.mjs BIN cuts.json`.
+Never time such a build.
+"""
 from pathlib import Path
 import json
 
@@ -10,37 +14,34 @@ def replace(path, old, new):
     p.write_text(text.replace(old, new))
 
 
-# The label follows the innermost refusing provider, not a guess based on
-# the current stack depth. Count once per instruction, not per operand word.
+# Site 0 is the page's provider, 1 is Off. Every other place that provides Off outside tests gets its
+# own number, so the label is the innermost refusing provider and not a guess from the stack depth.
 sites = ['Page', 'Off']
 for root in ('pkg/app', 'pkg/engine'):
     for path in sorted(Path(root).rglob('*.blood')):
-        if 'test' in path.name:
-            continue
         lines = path.read_text().splitlines(True)
-        changed = False
+        name = None
         for i, line in enumerate(lines):
-            if 'RunGenerated.Off' in line:
-                name = lines[i-1].split('fn ')[-1].split('(')[0]
+            if line.startswith('test '):
+                name = None
+            elif ' fn ' in ' ' + line and not line[0].isspace():
+                name = line.split('fn ')[-1].split('(')[0]
+            if name and 'provide { jsjit.RunGenerated.Off }' in line:
                 sites.append(f'{path}:{name}')
                 lines[i] = line.replace('RunGenerated.Off', f'RunGenerated.Count({len(sites)-1})')
-                changed = True
-        if changed:
+        if ''.join(lines) != path.read_text():
             path.write_text(''.join(lines))
 Path('cuts.json').write_text(json.dumps(sites))
 
-service = Path('pkg/jsjit/generated.blood')
+service = Path('pkg/engine/js/generated.blood')
 text = service.read_text()
-for marker, body in [('service RunGenerated', ''), ('RunGenerated.Off', ' { 1 }'),
-                     ('RunGenerated.Page', ' { 0 }')]:
-    start = text.index('\n', text.index(marker))
-    text = text[:start] + '\n    fn site() -> u64' + body + text[start:]
-service.write_text(text + '''
-pub layer RunGenerated.Count(id: u64): RunGenerated {
-    fn site() -> u64 { id }
-    fn enter(code: GeneratedEntry) -> Option<u64> { .None }
-}
-''')
+off = text[text.index('pub layer RunGenerated.Off'):]
+text = text.replace('service RunGenerated {', 'service RunGenerated {\n    fn site() -> u64', 1)
+text = text.replace('layer RunGenerated.Off: RunGenerated {', 'layer RunGenerated.Off: RunGenerated {\n    fn site() -> u64 { 1 }', 1)
+text += '\n' + off.replace('RunGenerated.Off:', 'RunGenerated.Count(id: u64):').replace(
+    ': RunGenerated {', ': RunGenerated {\n    fn site() -> u64 { id }').replace('RunGenerated.Off', 'RunGenerated.Count(id)')
+service.write_text(text)
+replace('pkg/app/generated.blood', 'jsjit.PageProcess } {', 'jsjit.PageProcess } {\n    fn site() -> u64 { 0 }')
 
 replace('pkg/engine/js/runtime.blood', 'pub linear struct Runtime {',
         'pub linear struct Runtime {\n    pub ops_by_site: Vec<u64> = []')

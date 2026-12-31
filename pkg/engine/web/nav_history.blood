@@ -827,10 +827,10 @@ priv fn navigation_scroll(mut rt: js.Runtime) {
     if fragment_scroll(mut rt, false) || at_scroll_origin(rt.host) { return }
     let _ = Window_scroll_to_2(mut rt, 0.0, 0.0)
 }
-/// Whether a new document has a fragment to go to, and somebody who could see that.
+/// A static document can still be scrolled and focused before the first script runs.
 priv fn arrives_at_fragment(h: Host) -> bool {
-    if h.view.arrival is .Traverse | .Reload || !h.doc.url.contains("#") { return false }
-    h.view.scripts.realm != NO_SLOT || h.doc.atoms.find("onfocus").is_some() || h.doc.atoms.find("onfocusin").is_some() || h.doc.atoms.find("onscroll").is_some() || h.doc.atoms.find("onscrollend").is_some()
+    if h.view.arrival is .Traverse | .Reload { return false }
+    h.doc.url.contains("#")
 }
 /// To the element or the top that the fragment of the address names. False if it names nothing here.
 priv fn fragment_scroll(mut rt: js.Runtime, focus: bool) -> bool {

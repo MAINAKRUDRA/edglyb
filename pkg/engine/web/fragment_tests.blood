@@ -63,3 +63,11 @@ test "fragment: a non-focusable target blurs the previous control" {
     assert p.evaluate("start.focus();location.hash='missing';document.activeElement===start")? == "true"
     assert p.evaluate("let blurs=0;start.onblur=()=>blurs++;location.hash='plain';document.activeElement===document.body && blurs===1")? == "true"
 }
+
+test "fragment: a static document scrolls and focuses without page listeners" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 800.0, height: 640.0 })
+    defer p.close()
+    let _ = p.set_content("<div style='height:3000px'></div><b id=x tabindex=0>x</b>", "https://events.test/#x")
+    p.wait(.Load, 1500)?
+    assert p.evaluate("document.activeElement.id === 'x' && scrollY > 1000")? == "true"
+}

@@ -86,7 +86,7 @@ priv fn auto_dir(d:dom.Document,n:base.NodeId) -> Option<bool> {
     }
     .None
 }
-priv fn rtl_node(d:dom.Document,n:base.NodeId) -> bool {
+pub fn rtl_node(d:dom.Document,n:base.NodeId) -> bool {
     let j = n
     while j.is_some() {
         let k = dir_attr(d,j)

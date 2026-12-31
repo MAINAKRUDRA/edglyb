@@ -45,7 +45,11 @@ pub fn HTMLInputElement_list(d: dom.Document, this: base.NodeId) -> base.NodeId 
 }
 
 priv fn input_type(d: dom.Document, n: base.NodeId) -> str {
-    let t = lower(ha(d, n, "type"))
+    normalized_input_type(ha(d, n, "type"))
+}
+
+priv fn normalized_input_type(raw: str) -> str {
+    let t = lower(raw)
     match t {
         "search" | "tel" | "url" | "email" | "password" | "hidden" | "date" | "month" | "week" | "time" | "datetime-local" | "number" | "range" | "color" | "checkbox" | "radio" | "file" | "submit" | "image" | "reset" | "button" => t
         _ => "text"
@@ -152,7 +156,10 @@ priv fn input_clean(d: dom.Document, n: base.NodeId, t: str, s: str) -> str {
 priv fn input_default_mode(t: str) -> bool { t is "hidden" | "submit" | "button" | "reset" | "image" | "checkbox" | "radio" }
 
 pub fn HTMLInputElement_value(rt: js.Runtime, this: base.NodeId) -> str {
-    let t = input_type(rt.host.doc, this)
+    input_value_for_type(rt, this, input_type(rt.host.doc, this))
+}
+
+priv fn input_value_for_type(rt: js.Runtime, this: base.NodeId, t: str) -> str {
     if (t == "radio" || t == "checkbox") && !has_html(rt.host.doc, this, "value") { return "on" }
     if t == "file" {
         let files = input_files(rt, this)
@@ -205,11 +212,18 @@ pub fn HTMLInputElement_set_value(mut rt: js.Runtime, this: base.NodeId, value: 
 }
 
 pub fn HTMLInputElement_set_type(mut rt: js.Runtime, this: base.NodeId, value: str) {
-    let before = input_type(rt.host.doc, this)
-    let old = HTMLInputElement_value(rt, this)
     html_attr(mut rt, this, "type", .Some(base.own(value)))
+}
+
+priv fn input_state_attr(d: dom.Document, n: base.NodeId, name: base.Atom) -> bool {
+    (name == base.atom.TYPE || name == base.atom.CHECKED) && d.is_element(n, base.atom.INPUT)
+}
+
+// Reflected properties and setAttribute both reach this point after the attribute changes.
+priv fn input_type_changed(mut rt: js.Runtime, this: base.NodeId, before: str) {
     let t = input_type(rt.host.doc, this)
     if t == before { return }
+    let old = if before == "file" { "" } else { input_value_for_type(rt, this, before) }
     if before == "file" { clear_files(mut rt, this) }
     let i = field_ix(mut rt.host, this)
     if input_default_mode(t) || input_default_mode(before) || t == "file" {
@@ -267,16 +281,17 @@ pub fn HTMLInputElement_checked(d: dom.Document, this: base.NodeId) -> bool {
     for n in radio_group(d, this) { if input_marked(d, n) { last = n } }
     last == this
 }
-pub fn HTMLInputElement_set_checked(mut d: dom.Document, this: base.NodeId, value: bool) {
-    if value && input_type(d, this) == "radio" {
-        let group = radio_group(d, this)
-        for n in group {
-            if n != this && input_marked(d, n) {
-                html_flag(mut d, n, dom.F_CHECKED_DIRTY, true)
-                html_flag(mut d, n, dom.F_CHECKED, false)
-            }
+priv fn uncheck_peers(mut d: dom.Document, this: base.NodeId) {
+    let group = radio_group(d, this)
+    for n in group {
+        if n != this && input_marked(d, n) {
+            html_flag(mut d, n, dom.F_CHECKED_DIRTY, true)
+            html_flag(mut d, n, dom.F_CHECKED, false)
         }
     }
+}
+pub fn HTMLInputElement_set_checked(mut d: dom.Document, this: base.NodeId, value: bool) {
+    if value && input_type(d, this) == "radio" { uncheck_peers(mut d, this) }
     html_flag(mut d, this, dom.F_CHECKED_DIRTY, true)
     html_flag(mut d, this, dom.F_CHECKED, value)
 }

@@ -111,7 +111,7 @@ pub fn html_entries(rt: js.Runtime, form: base.NodeId, submitter: base.NodeId, c
         out.push(HtmlEntry { key: base.own(name), value: move value, file: if t == "file" { n } else { base.NO_NODE } })
         let dir: view str = ha(rt.host.doc, n, "dirname")
         if dir != "" && (t is "text" | "textarea" | "search" | "url" | "tel" | "email" | "hidden") {
-            let rtl = std.text.eq_ignore_ascii_case(ha(rt.host.doc, n, "dir"), "rtl")
+            let rtl = css.rtl_node(rt.host.doc, n)
             out.push(HtmlEntry { key: base.own(dir), value: if rtl { "rtl" } else { "ltr" } })
         }
     }

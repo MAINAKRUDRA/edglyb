@@ -665,3 +665,19 @@ test "HTML: an indeterminate checkbox matches :indeterminate and not :checked" {
     check_html(mut rt, "x.click(); !x.indeterminate && !x.matches(':indeterminate') && !x.checked")?
     check_html(mut rt, "x.checked=true; x.matches(':checked')")?
 }
+
+test "FormData follows input attribute changes and inherited direction" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f dir=rtl><input id=q name=q value=old><input id=a type=radio name=g value=a><input id=b type=radio name=g value=b checked><input name=x dirname=x.dir><input name=y dir=ltr dirname=y.dir></form>")
+    check_html(mut rt, """
+      q.value='new'; q.setAttribute('TYPE','hidden');
+      a.setAttribute('checked','');
+      var data=new FormData(f);
+      q.defaultValue==='new' && data.get('q')==='new' && a.checked && !b.checked &&
+        data.get('g')==='a' && f.querySelectorAll(':checked').length===1 &&
+        data.get('x.dir')==='rtl' && data.get('y.dir')==='ltr'
+    """)?
+    check_html(mut rt, "a.removeAttribute('checked'); !a.checked")?
+    check_html(mut rt, "a.checked=false; a.defaultChecked=true; !a.checked")?
+}

@@ -440,7 +440,7 @@ priv fn attrs_watched(rt: js.Runtime) -> bool { (rt.host.observe || rt.host.dom.
 /// Set or change an attribute and tell everyone who wants to know.
 pub fn put_attr(mut rt: js.Runtime, n: base.NodeId, name: base.Atom, ns: dom.Namespace, prefix: base.Atom, value: str) {
     if name == base.atom.OPEN && ns.ns is .None && !rt.host.doc.has_attr(n, name) { queue_details(mut rt, n, false) }
-    if !attrs_watched(rt) && rt.host.doc.shadows == 0 {
+    if !attrs_watched(rt) && rt.host.doc.shadows == 0 && !input_state_attr(rt.host.doc, n, name) {
         rt.host.doc.set_attr_in(n, name, ns, prefix, value)
         if ns.ns is .None { event_attribute_changed(mut rt, n, name); rt.host.attr_changed(n, name); queue_images(mut rt) }
         return
@@ -454,7 +454,7 @@ pub fn put_attr(mut rt: js.Runtime, n: base.NodeId, name: base.Atom, ns: dom.Nam
 /// Like `put_attr`, taking ownership of `value` without an extra copy on the fast path.
 pub fn put_attr_owned(mut rt: js.Runtime, n: base.NodeId, name: base.Atom, ns: dom.Namespace, prefix: base.Atom, move value: str) {
     if name == base.atom.OPEN && ns.ns is .None && !rt.host.doc.has_attr(n, name) { queue_details(mut rt, n, false) }
-    if !attrs_watched(rt) && rt.host.doc.shadows == 0 {
+    if !attrs_watched(rt) && rt.host.doc.shadows == 0 && !input_state_attr(rt.host.doc, n, name) {
         rt.host.doc.set_attr_in_owned(n, name, ns, prefix, move value)
         if ns.ns is .None { event_attribute_changed(mut rt, n, name); rt.host.attr_changed(n, name); queue_images(mut rt) }
         return
@@ -484,6 +484,12 @@ priv fn attr_steps(mut rt: js.Runtime, n: base.NodeId, name: base.Atom, ns: dom.
     }
     if rt.host.dom.custom.active() { custom_attr(mut rt, n, name, ns, old, now) }
     if !(ns.ns is .None) { return }
+    if input_state_attr(rt.host.doc, n, name) {
+        if name == base.atom.TYPE { input_type_changed(mut rt, n, normalized_input_type(old ?? "")) }
+        else if old.is_none() && now.is_some() && rt.host.doc.at(n).flags & dom.F_CHECKED_DIRTY == 0 && input_type(rt.host.doc, n) == "radio" {
+            uncheck_peers(mut rt.host.doc, n)
+        }
+    }
     if !rt.host.dom.form_customs.is_empty() && (name == base.atom.FORM || name == base.atom.ID || name == base.atom.DISABLED) { check_forms(mut rt) }
     event_attribute_changed(mut rt, n, name)
     if rt.host.doc.shadows > 0 { slots_attr(mut rt, n, name, old, now) }

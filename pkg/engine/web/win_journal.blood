@@ -330,7 +330,17 @@ priv fn journal_address(mut h: Host, doc: u32, url: str) {
         // A redirect leads to another document than the one the entry shared.
         now.share = j.fresh_share()
         j.set_entry(move now)
-    } else if old is .Some(e) && e.doc == doc && h.o.scripts && !frame_view(h, doc).sandbox_scripts { j.rejoin(context) }
+    }
+    put_journal(mut h, doc, move j)
+}
+
+/// A download or an unsupported response cannot host the other entries.
+priv fn journal_accepted(mut h: Host) {
+    if !h.o.scripts || h.view.sandbox_scripts { return }
+    let doc = h.at
+    let context = context_of(h, doc)
+    let j = take_journal(mut h, doc)
+    if j.entry(context, j.at) is .Some(e) && e.doc == doc { j.rejoin(context) }
     put_journal(mut h, doc, move j)
 }
 

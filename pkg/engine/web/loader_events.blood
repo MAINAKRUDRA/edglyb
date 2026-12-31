@@ -212,6 +212,7 @@ priv fn take_type(mut h: Host, kind: str, charset: str) {
         fail_document(mut h, .Unsupported, "$kind can't be shown as a page")
         return
     }
+    journal_accepted(mut h)
     h.view.shape = if is_feed(kind) { .Text } else { shape }
     h.view.phase = .Loading
     h.doc.content_type = if is_feed(kind) { "text/plain" } else { base.own(kind) }

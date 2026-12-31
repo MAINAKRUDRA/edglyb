@@ -110,6 +110,24 @@ test "entries of one document stay in it after a reload and after coming back fr
     assert p.evaluate("[seen, draft, location.href].join()")? == "\"1,kept,https://events.test/reload?1\""
 }
 
+test "a refused reload cannot take over earlier history entries" {
+    for disposition in [true, false] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+        defer p.close()
+        let _ = p.set_content("<p>app", "https://events.test/reload")
+        p.wait(.Load, 2000)?
+        let _ = p.evaluate("history.pushState(1,'','?1'); history.pushState(2,'','?2'); location.reload(); 1")?
+        let _ = pending_navigation(mut p)
+        let id = net.ReqId { raw: p.host.io.next_id }
+        let field = if disposition { net.Header { name: "content-disposition", value: "attachment" } }
+            else { net.Header { name: "content-type", value: "application/octet-stream" } }
+        p.host.on_event(.Head { id, head: net.Head { url: "https://events.test/reload?2", status: 200, status_text: "OK", protocol: "h2", redirected: false, headers: [move field] } })
+        assert p.host.view.phase is .Failed
+        take_steps(mut p, -1)
+        assert p.host.view.refresh.is_some()
+    }
+}
+
 test "a reload that is redirected no longer shares its document with other entries" {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()

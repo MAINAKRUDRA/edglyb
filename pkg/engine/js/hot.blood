@@ -595,24 +595,100 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
     let regs = rt.stack.items.slice_mut(base.to_u64(), base.to_u64() + WINDOW)
     loop {
         let ins = rt.code[pc]
-        let a = (ins >> 8) & 255
-        let b = (ins >> 16) & 255
-        let c = ins >> 24
+        // Every arm decodes the operands it has: the longer forms have theirs in the words behind this one.
         match ins & 255 {
-            MOV => { regs[a] = regs[b]; pc += 1 }
-            LOAD => { regs[a] = rt.consts[ins >> 16]; pc += 1 }
-            HOT_ADD => { if !short_binary(mut regs, tags, 0, a, b, c) { return pc.to_u32() }; pc += 1 }
-            HOT_SUB => { if !short_binary(mut regs, tags, 1, a, b, c) { return pc.to_u32() }; pc += 1 }
-            HOT_MUL => { if !short_binary(mut regs, tags, 2, a, b, c) { return pc.to_u32() }; pc += 1 }
-            HOT_DIV => { if !short_binary(mut regs, tags, 3, a, b, c) { return pc.to_u32() }; pc += 1 }
-            HOT_MOD => { if !short_binary(mut regs, tags, 4, a, b, c) { return pc.to_u32() }; pc += 1 }
-            HOT_SHL => { if !short_binary(mut regs, tags, 6, a, b, c) { return pc.to_u32() }; pc += 1 }
-            HOT_SHR => { if !short_binary(mut regs, tags, 7, a, b, c) { return pc.to_u32() }; pc += 1 }
-            HOT_USHR => { if !short_binary(mut regs, tags, 8, a, b, c) { return pc.to_u32() }; pc += 1 }
-            HOT_BIT_AND => { if !short_binary(mut regs, tags, 9, a, b, c) { return pc.to_u32() }; pc += 1 }
-            HOT_BIT_OR => { if !short_binary(mut regs, tags, 10, a, b, c) { return pc.to_u32() }; pc += 1 }
-            HOT_BIT_XOR => { if !short_binary(mut regs, tags, 11, a, b, c) { return pc.to_u32() }; pc += 1 }
+            MOV => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                regs[a] = regs[b]
+                pc += 1
+            }
+            LOAD => {
+                let a = (ins >> 8) & 255
+                regs[a] = rt.consts[ins >> 16]
+                pc += 1
+            }
+            HOT_ADD => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 0, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
+            HOT_SUB => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 1, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
+            HOT_MUL => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 2, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
+            HOT_DIV => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 3, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
+            HOT_MOD => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 4, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
+            HOT_SHL => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 6, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
+            HOT_SHR => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 7, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
+            HOT_USHR => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 8, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
+            HOT_BIT_AND => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 9, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
+            HOT_BIT_OR => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 10, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
+            HOT_BIT_XOR => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
+                if !short_binary(mut regs, tags, 11, a, b, c) { return pc.to_u32() }
+                pc += 1
+            }
             HOT_EQ | HOT_NE | HOT_SAME | HOT_DIFFERS | HOT_LESS | HOT_LESS_EQ | HOT_MORE | HOT_MORE_EQ => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let x = regs[b]
                 let y = if c < 128 { regs[c] } else { Value.int((c - 128).to_i32()) }
                 let k = (ins & 127) - BIN
@@ -700,6 +776,8 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 pc = if next < limit { w[2].to_u64() } else { pc + 4 }
             }
             STEP_LOCAL => {
+                let a = (ins >> 8) & 255
+                let c = ins >> 24
                 let x = regs[a]
                 if !tags.is_int(x) { return pc.to_u32() }
                 let n = x.as_int().to_i64() + (if c == 0 { 1 } else { -1 })
@@ -708,6 +786,9 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 pc += 1
             }
             UN => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let x = regs[b]
                 if c == 2 { regs[a] = Value.bool(if x.tag() == TAG_SPECIAL { x.bits != TRUE.bits } else { !hot_truthy(rt.heap, x) }) }
                 else {
@@ -719,12 +800,17 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 pc += 1
             }
             AS_NUM => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
                 let x = regs[b]
                 if !x.is_number() { return pc.to_u32() }
                 regs[a] = x
                 pc += 1
             }
             GET => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let o = regs[b]
                 if tags.is_object(o) {
                     let s: view Site = rt.sites[first_site + c]
@@ -743,6 +829,9 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 } else { return pc.to_u32() }
             }
             PUT => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let o = regs[b]
                 if !tags.is_object(o) { return pc.to_u32() }
                 let s: view Site = rt.sites[first_site + c]
@@ -757,6 +846,9 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 }
             }
             INDEX => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let o = regs[b]
                 let key = regs[c]
                 let v = EMPTY
@@ -773,6 +865,9 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 pc += 1
             }
             SETINDEX => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let o = regs[b]
                 let key = regs[c]
                 let at = 0u32
@@ -793,6 +888,9 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 pc += 1
             }
             SCOPED => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let v = Value { bits: rt.heap[hot_scope(rt.heap, regs[1], b, c)] }
                 if v.is_empty() { return pc.to_u32() }
                 regs[a] = v
@@ -807,6 +905,9 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 pc += 4
             }
             SET_SCOPED => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let at = hot_scope(rt.heap, regs[1], b >> 1, c)
                 if b & 1 == 0 && rt.heap[at] == EMPTY.bits { return pc.to_u32() }
                 rt.heap[at] = regs[a].bits
@@ -820,18 +921,28 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 rt.heap[at] = regs[w[1] & 255].bits
                 pc += 4
             }
-            LEAVE => { regs[a] = Value { bits: rt.heap[regs[a].ix() + 2] }; pc += 1 }
+            LEAVE => {
+                let a = (ins >> 8) & 255
+                regs[a] = Value { bits: rt.heap[regs[a].ix() + 2] }
+                pc += 1
+            }
             CLEAR => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 if a + b > 256 { return pc.to_u32() }
                 let v = if c == 0 { UNDEFINED } else { EMPTY }
                 for i in a..a + b { regs[i & 255] = v }
                 pc += 1
             }
             COERCIBLE => {
+                let a = (ins >> 8) & 255
                 if regs[a].is_nullish() { return pc.to_u32() }
                 pc += 1
             }
             ARG => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
                 let f = rt.frames[rt.frames.len() - 1]
                 let v = if b < f.argc { rt.stack[f.args + b] } else { UNDEFINED }
                 regs = rt.stack.items.slice_mut(base.to_u64(), base.to_u64() + WINDOW)
@@ -839,6 +950,9 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 pc += 1
             }
             TOP | SET_TOP => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let unit = rt.funcs[rt.frames[rt.frames.len() - 1].func].unit
                 let at = hot_top(rt.heap, rt.shapes, rt.units, unit, regs[1], b, c, rt.realms[realm].lexical.ix(), rt.intrinsics[realm * INTRINSICS + P_GLOBAL].ix(), ins & 255 == SET_TOP)
                 if at == 0 || rt.heap[at] == EMPTY.bits { return pc.to_u32() }
@@ -859,6 +973,9 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 regs = rt.stack.items.slice_mut(base.to_u64(), base.to_u64() + WINDOW)
             }
             UPDATE => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let x = regs[b]
                 if !tags.is_int(x) { return pc.to_u32() }
                 let n = x.as_int().to_i64() + (if c == 0 { 1 } else { -1 })
@@ -867,6 +984,9 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 pc += 1
             }
             CALL | BARE_CALL | INVOKE => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 if !free || rt.fuel <= 1 { return pc.to_u32() }
                 let f = regs[b]
                 let this = UNDEFINED
@@ -956,6 +1076,7 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 }
             }
             RET => {
+                let a = (ins >> 8) & 255
                 let last = rt.frames.len() - 1
                 if !free { return pc.to_u32() }
                 let f: view Frame = rt.frames[last]
@@ -1020,17 +1141,23 @@ priv fn hot_run<T>(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit
                 pc = w[2].to_u64()
             }
             RESUME => {
+                let a = (ins >> 8) & 255
                 if !regs[(a + 1) & 255].is_undefined() || a == 255 { return pc.to_u32() }
                 regs[0] = regs[a]
                 pc += 1
             }
             NEXT => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                let c = ins >> 24
                 let v = hot_next(mut rt.heap, regs[b], rt.intrinsics[realm * INTRINSICS + F_ARRAY_ITERATOR_NEXT], c)
                 if v.is_empty() { return pc.to_u32() }
                 regs[a] = v
                 pc += 1
             }
             APPEND => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
                 let list = regs[a]
                 let v = regs[b]
                 rt.array_push(list, v)

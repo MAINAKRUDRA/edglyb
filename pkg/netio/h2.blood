@@ -347,7 +347,7 @@ priv fn H2.data(mut h: H2, id: u32, flags: u8, p: [u8], mut out: std.bytes.Bytes
     }
     if a == b { return if end { .Some(.End { stream: id }) } else { .None } }
     h.idle = 0
-    let bytes: Vec<u8> = []
+    let bytes: Vec<u8> = Vec.with_capacity_u8(b - a)
     bytes.push_bytes(p[a..b])
     .Some(.Data { stream: id, bytes: move bytes, end })
 }

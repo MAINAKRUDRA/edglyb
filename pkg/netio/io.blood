@@ -50,6 +50,8 @@ priv struct Job {
     issuer: bool = false
     /// Opaque response blocking applies, but the page asked with `fetch`: it gets the answer without its body.
     hollow: bool = false
+    /// Streaming gzip received bytes since the last flush.
+    gzip_dirty: bool = false
     status: u16 = 0
     decoding: Vec<Decoding> = []
     body: Vec<u8> = []
@@ -129,6 +131,7 @@ pub linear struct Io {
     /// Nothing times out before this.
     next: u64
     net_in: std.bytes.Bytes
+    tls_out: std.bytes.Bytes
     quit: bool
 }
 
@@ -269,7 +272,7 @@ priv fn io_open(config: net.Config, events: std.sync.Sink<net.Event>, boot: std.
         roots: [], root_checks: Vec.new_linear<RootCheck>()
         jar: Jar.new(), cache: Cache.new(config.cache_bytes, config.cache_dir), sockets: []
         rng: move rng, now: std.sys.Clock.now(), unix: std.sys.Clock.wall().ns / 1_000_000_000, next: 0
-        net_in: std.bytes.Bytes.with_capacity(65_536), quit: false
+        net_in: std.bytes.Bytes.with_capacity(65_536), tls_out: std.bytes.Bytes.new(), quit: false
     }
 }
 

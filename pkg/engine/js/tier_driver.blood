@@ -446,7 +446,8 @@ priv fn call_compiled(mut rt:Runtime,f:Value,this:Value,args:[Value]) -> Value n
 @overflow(wrap)
 priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let profiling = jsjit.RunGenerated.profiling()
-    let window = jsjit.RunGenerated.tuning().window
+    let cost = jsjit.RunGenerated.tuning().exit_cost
+    let window = if cost == 0 { HEAT_DONE } else { jsjit.RunGenerated.tuning().window*cost }
     if rt.tier.is_empty() { init_tier(mut rt) }
     let ready = false
     let hot = true
@@ -495,7 +496,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             let packet = jsjit.RunGenerated.enter(launcher,mut rt.stack,mut rt.heap,fuel,mut rt.tier[ROW_CONTROL],mut rt.frames[entry..])
             let reason = (packet>>24)&255
             let at = (packet>>32).to_u32()
-            let left = read_exit(mut rt.tier[ROW_CONTROL],reason,func)
+            let left = read_exit(mut rt.tier[ROW_CONTROL],reason,func,cost)
             if left.bump != bump {
                 if rt.entry.level != 0 { rt.handed += left.bump-bump }
                 rt.bump = left.bump.to_u32()
@@ -532,7 +533,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             base = rt.frames[live].base
             if ran != func {
                 // The miss belongs to the function that is on top now.
-                if reason != 0 { misses = move_miss(mut rt.tier[ROW_CONTROL],func,ran) }
+                if reason != 0 { misses = move_miss(mut rt.tier[ROW_CONTROL],func,ran,cost) }
                 func = ran
                 calls = tier_calls(rt,func)
             }
@@ -557,6 +558,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             }
             if next == STEP_OTHER {
                 // The interpreter goes on from here to its next event.
+                if reason != 0 && reason != 4 { rt.tier[ROW_CONTROL][TW_FUNCTIONS+func.to_u64()*TF_WORDS+TF_MISSES] += 2*cost }
                 rt.frames[fi].pc = at
                 let v = interpret(mut rt,entry)?
                 if !v.is_empty() { return v }
@@ -601,24 +603,24 @@ priv fn write_entry(mut c:[u64],pc:u32,depth:u64,base:u32,age:u64,w:EntryWords) 
     c[TW_LAUNCHER]
 }
 
-/// Take what the code left, and count the exit: in all, and unless it was a
-/// return against function `n`.
+/// Take what the code left, count the exit, and unless it was a return
+/// charge it to function `n`.
 @inline(always)
 @overflow(wrap)
-priv fn read_exit(mut c:[u64],reason:u64,n:u32) -> ExitWords {
+priv fn read_exit(mut c:[u64],reason:u64,n:u32,cost:u64) -> ExitWords {
     if c.len() < TW_FUNCTIONS { return ExitWords { depth:1, top:0, bump:0, handler:0, misses:0 } }
     c[TW_EXITS+(reason&7)] += 1
     let at = TW_FUNCTIONS+n.to_u64()*TF_WORDS+TF_MISSES
-    let misses = c[at]+(if reason == 0 { 0u64 } else { 1u64 })
+    let misses = c[at]+(if reason == 0 { 0u64 } else { cost })
     c[at] = misses
     ExitWords { depth:c[TW_DEPTH], top:c[TW_TOP], bump:c[TW_BUMP], handler:c[TW_HANDLER], misses }
 }
 
 @overflow(wrap)
-priv fn move_miss(mut c:[u64],from:u32,to:u32) -> u64 {
-    c[TW_FUNCTIONS+from.to_u64()*TF_WORDS+TF_MISSES] -= 1
+priv fn move_miss(mut c:[u64],from:u32,to:u32,cost:u64) -> u64 {
+    c[TW_FUNCTIONS+from.to_u64()*TF_WORDS+TF_MISSES] -= cost
     let at = TW_FUNCTIONS+to.to_u64()*TF_WORDS+TF_MISSES
-    c[at] += 1
+    c[at] += cost
     c[at]
 }
 
@@ -691,15 +693,15 @@ priv fn close_window(mut rt:Runtime,counter:u64) {
     rt.tier[ROW_CONTROL][counter+TF_MISSES] = 0
 }
 
-/// A window of side exits is full. Native code pays while the bytecodes it
-/// ran save more than its exits cost; the next window starts from nothing,
-/// so a function that was good for a long time is judged by what it does now.
+/// A window of side exits is full. Compiled code pays while the bytecodes it
+/// ran save more machine instructions than its exits cost; the next window
+/// starts from nothing, so a function that was good for a long time is judged
+/// by what it does now.
 @cold
 priv fn judge_trial(mut rt:Runtime,n:u32) needs { jsjit.RunGenerated } {
     let counter = TW_FUNCTIONS+n.to_u64()*TF_WORDS
-    let worth = rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS]
-    let paid = rt.tier[ROW_CONTROL][counter+TF_MISSES]*jsjit.RunGenerated.tuning().exit_cost
-    if paid > worth { retire_tier(mut rt,n,counter) } else { close_window(mut rt,counter) }
+    let saved = rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS]*jsjit.RunGenerated.tuning().saves
+    if rt.tier[ROW_CONTROL][counter+TF_MISSES] > saved { retire_tier(mut rt,n,counter) } else { close_window(mut rt,counter) }
 }
 
 /// Diagnostic suffix after the fixed-size site hash table: 10 fetch
@@ -719,7 +721,7 @@ priv fn record_trial(mut rt:Runtime,n:u32,reason:u64) {
     let cost = rt.tier[ROW_TRIAL_NS][n]
     if cost < 16 { return }
     let offset = TW_FUNCTIONS+n.to_u64()*TF_WORDS
-    let work = rt.tier[ROW_CONTROL][offset+TF_ATTEMPTS]-rt.tier[ROW_CONTROL][offset+TF_MISSES]
+    let work = rt.tier[ROW_CONTROL][offset+TF_ATTEMPTS]
     let bin = 0u64
     let limit = 1u64
     while bin < 7 && work >= limit { bin += 1; limit *= 8 }

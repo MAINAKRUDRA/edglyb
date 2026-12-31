@@ -275,12 +275,18 @@ priv fn settle_until(mut c: Cdp, mut p: web.Page, leave: bool) {
     control_check(mut c, mut p)
 }
 
+/// The shortest time between two frames without the limit. Not none: time stamps have to grow from frame to frame, and
+/// a page that always asks for the next one must leave time for its timers and the client.
+priv const FAST_FRAME_NS: u64 = 1_000_000
+
 priv fn page_options_of(c: CdpPageConfig) -> web.PageOptions {
-    web.PageOptions { memory_limit: c.memory_limit, native_depth: NATIVE_DEPTH, standalone:c.standalone, width: c.width.to_f32(), height: c.height.to_f32(), scripts: true, visuals: true, styles: true }
+    let o = web.PageOptions { memory_limit: c.memory_limit, native_depth: NATIVE_DEPTH, standalone:c.standalone, width: c.width.to_f32(), height: c.height.to_f32(), scripts: true, visuals: true, styles: true }
+    if c.fast_frames { o.frame_ns = FAST_FRAME_NS }
+    o
 }
 
 /// Run a page for the front process at descriptor 0 until it goes away.
-pub fn cdp_page_main(move seed: web.WindowSeed) -> u8 needs { std.sys.Host, std.tasks.Tasks, Sys } {
+pub fn cdp_page_main(move seed: web.WindowSeed) -> u8 needs { std.sys.Host, std.tasks.Tasks, Sys, jsjit.Native } {
     let code = page_with_seed(mut seed)
     seed.close()
     code
@@ -318,8 +324,9 @@ priv fn take_turn(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut page: web
     let _ = page.pump(by)
 }
 
-priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfig, out: std.sync.Sink<Vec<u8>>, sinks: std.sync.Channel<std.sync.Sink<net.Event>>, rest: std.sync.Channel<Vec<u8>>, mut line: Line, mut window: web.WindowSeed) -> (u64, bool) needs { std.tasks.Tasks, Replies } {
+priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfig, out: std.sync.Sink<Vec<u8>>, sinks: std.sync.Channel<std.sync.Sink<net.Event>>, rest: std.sync.Channel<Vec<u8>>, mut line: Line, mut window: web.WindowSeed, move jit: Option<jsjit.Port>) -> (u64, bool) needs { std.tasks.Tasks, Replies } {
     if j_str(open,"op") == "install" {
+        if move jit is .Some(port) { port.close() }
         let handle = move io
         let result = app_install(mut handle,open) ?? "{}"
         handle.close()
@@ -331,6 +338,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     let seed = std.bytes.load_u64_le(io.seed, 0)
     let events = io.rx.sink()
     let page = web.Page.open(move io, page_options_of(config))
+    page.host.attach_jit(move jit)
     page.prepare_navigation(window)
     page.lend_sheet(mut window)
     page.host.tools.connect(out.share(), .Some(web.Relay.new(sinks.sink(), move events)))
@@ -346,6 +354,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     }
     let cookies = cookies_of(j_at(open, "cookies"))
     if !cookies.is_empty() { page.host.io.send(.LoadCookies(move cookies)) }
+    page.host.io.send(.WatchCookies)
     let stores = j_at(open, "storage")
     for i in 0..stores.len() {
         if stores.at_view(i) is .Some(s) { if s.at_view(0) is .Some(o) && s.at_view(1) is .Some(items) { load_storage(mut page, o.as_str() ?? "", items) } }
@@ -563,6 +572,7 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
         if known == "" {
             p.host.tools.windows += 1
             win = p.host.tools.windows
+            p.host.tops[i].number = win
         }
         let c = Cdp {
             id: if known == "" { reserved_window(mut tabs[by], context) } else { known.clone() }, ctx: tabs[by].ctx.clone(), config: tabs[by].config.clone(), objects: Map.new(), functions: Map.new()
@@ -681,6 +691,11 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value)
             if p.host.observe && p.host.changes.owner == session { p.host.end_observation(); p.host.changes = web.ChangeLog {} }
             if c.saved_checkpoint is .Some(saved) && saved.owner == session { clear_checkpoint(mut c, mut p) }
             c.sess.retain { s => s.ix != session }
+            forget_objects(mut c, mut p, { r => r.session == session }, .AllTargets)
+            c.waits.retain { w =>
+                if w.session == session { p.unroot(w.doc, w.promise) }
+                w.session != session
+            }
             if session == c.driver.session { c.driver = Control {} }
             for a in mut c.asleep { a.sess.retain { s => s.ix != session } }
             if c.trace.on && c.trace.session == session {

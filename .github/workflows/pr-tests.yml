@@ -25,6 +25,26 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/jog-access.yml
 
+  update-helper:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          pwsh -NoProfile -File packaging/windows/test/update-linux.ps1
+          pwsh -NoProfile -File packaging/windows/test/transaction.ps1
+      - if: runner.os == 'Windows'
+        # Windows PowerShell Add-Type can emit a standalone console fixture.
+        shell: powershell
+        run: ./packaging/windows/test/transaction.ps1
+
   integration:
     needs: jog-access
     if: ${{ !cancelled() }}
@@ -86,6 +106,14 @@ jobs:
           test -x "$HOME/.local/bin/blood-browser"
           "$HOME/.local/bin/blood-browser" version
 
+      - name: Test native installer and managed updates offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh packaging/test-install-path.sh
+          sh tests/buildtime/installer.sh
+          python3 packaging/test-update-notice.py "$HOME/.local/bin/blood-browser"
+
       - name: Browser smoke, native WebDriver, and Docker integration
         shell: bash
         run: |
@@ -93,6 +121,12 @@ jobs:
           browser="$HOME/.local/bin/blood-browser"
           (
             node tests/smoke/smoke.mjs "$browser" --js
+            tests/jsjit/check.sh
+            node tests/jsjit/execution.mjs "$browser" --require-native
+            node tests/jsjit/affine.mjs "$browser" --require-native
+            node tests/jsjit/arrays.mjs "$browser" --require-native
+            node tests/jsjit/flow.mjs "$browser" --require-native
+            python3 -B tests/jsjit/assignments.py "$browser" --require-native
             node packaging/font-smoke.mjs "$browser"
             python3 tests/webdriver/native.py "$browser"
           ) &
@@ -169,13 +203,15 @@ jobs:
     name: PR tests
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [integration, validate]
+    needs: [integration, validate, update-helper]
     if: always()
     steps:
       - name: Require every test gate
         env:
           INTEGRATION: ${{ needs.integration.result }}
+          UPDATE_HELPER: ${{ needs['update-helper'].result }}
           VALIDATE: ${{ needs.validate.result }}
         run: |
           test "$INTEGRATION" = success
           test "$VALIDATE" = success
+          test "$UPDATE_HELPER" = success

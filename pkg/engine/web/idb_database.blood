@@ -27,7 +27,6 @@ pub struct IDBDatabase {
     priv stores: Vec<IdbStore> = []
     priv upgrade: js.Value = js.NULL
     priv closed: bool = false
-    priv closed_names: Vec<str> = []
     priv image_chain: u64 = 0
     priv image_revision: u64 = 0
 }
@@ -318,7 +317,11 @@ priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
 priv fn snapshot_connection(mut rt: js.Runtime, conn: u32, db: u32) {
     let names = store_names(rt.host.slots.idb_database.at[db])
     let version = rt.host.slots.idb_database.at[db].version
-    rt.host.slots.idb_database.at[conn].closed_names = move names
+    // Reuse the connection slot for schema-only stores. A separate names vector
+    // pushes Page beyond the compiler’s ownership analysis budget.
+    let schema: Vec<IdbStore> = []
+    for name in names { schema.push(IdbStore { name: name.clone() }) }
+    rt.host.slots.idb_database.at[conn].stores = move schema
     rt.host.slots.idb_database.at[conn].version = version
 }
 
@@ -430,7 +433,7 @@ priv fn idb_names(mut rt: js.Runtime, names: Vec<str>) -> js.Value {
 }
 pub fn IDBDatabase_object_store_names(mut rt: js.Runtime, this: Handle) -> js.Value {
     let conn: view IDBDatabase = rt.host.slots.idb_database.at[this.ix]
-    let names = if conn.closed { conn.closed_names.clone() } else { store_names(rt.host.slots.idb_database.at[idb_backing(rt, this.ix)]) }
+    let names = if conn.closed { store_names(conn) } else { store_names(rt.host.slots.idb_database.at[idb_backing(rt, this.ix)]) }
     idb_names(mut rt, names)
 }
 pub fn IDBDatabase_transaction(mut rt: js.Runtime, this: Handle, stores: js.Value, mode: IDBTransactionMode, opts: IDBTransactionOptions) -> Handle fails { js.Throw } {

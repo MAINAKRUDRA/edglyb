@@ -63,6 +63,14 @@ test "page memory guard reclaims allocator scratch once and still refuses excess
     assert rt.gc_due
 }
 
+test "a full collection lets the next pressure episode trim again" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    assert claim_trim(mut rt, PAGE_LIMIT + 1, 0)
+    rt.collect()
+    assert claim_trim(mut rt, PAGE_LIMIT + 1, 0)
+}
+
 test "a collection is asked for once, and not for a limit that is raised or a process that was never weighed" {
     let rt = Runtime.new()?
     defer rt.close()

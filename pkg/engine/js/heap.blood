@@ -741,7 +741,12 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     rt.gc_due = false
     rt.sifted_from = if partial { rt.entry.handed } else { 0 }
     rt.sifted_to = rt.handed
-    if !partial { rt.gc_at = std.num.max(rt.gc_min, rt.live_bytes) }
+    if !partial {
+        rt.gc_at = std.num.max(rt.gc_min, rt.live_bytes)
+        // Hand what the sweep freed back to the system, and let the next pressure episode trim again.
+        let _ = std.mem.trim_heap()
+        rt.trimmed_pressure = false
+    }
     let size = std.perf.rss_bytes() ?? 0
     rt.gc_size = enough(size)
     rt.gc_ns += std.perf.now_ns() - t0

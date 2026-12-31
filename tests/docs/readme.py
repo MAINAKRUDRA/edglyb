@@ -94,6 +94,7 @@ print(run('blood-browser version').strip())
 ok('install')
 page = run(take('Quickstart'))
 assert page.startswith('<!DOCTYPE html>') and '<title>Example Domain</title>' in page and SAYS in page, page[:500]
+assert json.loads(run(take('Quickstart')))['content'] == '42'
 run(take('Quickstart'))
 png(home / 'page.png')
 ok('first HTML, first screenshot')

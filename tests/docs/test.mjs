@@ -78,7 +78,7 @@ const checks = {
     assert.match(text,/Field notes/);
     assert.match(text,/Meet at noon/);
   }],
-  'guides/waiting': ['Done','Ready','North','Saved'],
+  'guides/waiting': ['Done','Ready','North','Saved',out=>assert.equal(JSON.parse(out).content,'42')],
   'guides/forms': ['Welcome, Ada','"m"',json(['Kyoto',true])],
   'guides/sessions': ['"theme=dark"','theme=dark\n'],
   'guides/interception': ['200 Local guide\n','Final\n'],

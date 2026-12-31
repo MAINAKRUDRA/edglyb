@@ -28,6 +28,13 @@ version_flag() {
 }
 check '--version matches version without server output' version_flag --version
 check '-V matches version without server output' version_flag -V
+help_flag() {
+    out=$(run "$1" 2>&1) || return 1
+    printf '%s\n' "$out" | grep -q '^blood-browser COMMAND' &&
+        ! printf '%s\n' "$out" | grep -Eq 'BLOOD_BROWSER_TOKEN|^Generated token file:'
+}
+check '--help prints top-level help without server output' help_flag --help
+check '-h prints top-level help without server output' help_flag -h
 check 'docker run --rm IMAGE html example.com' sh -c "docker run --rm $platform $image html example.com | grep -q '<title>Example Domain</title>'"
 check 'screenshot to stdout is a PNG' sh -c "docker run --rm $platform $image screenshot --html '<h1>Hi</h1>' -o - | head -c 8 | od -An -tx1 | tr -d ' \n' | grep -qx 89504e470d0a1a0a"
 check 'exit status comes through (bad host: 4)' sh -c "docker run --rm $platform $image html nonexistent.invalid; test \$? -eq 4"

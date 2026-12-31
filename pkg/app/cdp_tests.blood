@@ -1,5 +1,32 @@
 namespace app
 
+test "Network.setUserAgentOverride applies userAgentMetadata to Sec-CH-UA headers and navigator.userAgentData" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first", url: "https://example.test/" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>ok</p>", "https://example.test/")
+
+    let params = std.json.Value.parse(r#"{"userAgent":"Mozilla/5.0 Chrome/123.0.0.0","acceptLanguage":"pt-BR","platform":"Win32","userAgentMetadata":{"brands":[{"brand":"Chromium","version":"123"}],"fullVersionList":[{"brand":"Chromium","version":"123.0.0.0"}],"fullVersion":"123.0.0.0","platform":"Windows","platformVersion":"10.0.0","architecture":"x86","model":"","mobile":false}}"#)?
+    let _ = network_command(mut c, mut p, 1, "Network.setUserAgentOverride", params)?
+    assert p.evaluate("navigator.userAgentData.platform + '|' + navigator.userAgentData.brands[0].brand + '|' + navigator.userAgentData.brands[0].version + '|' + navigator.userAgentData.mobile")? == "\"Windows|Chromium|123|false\""
+    assert p.evaluate("navigator.userAgentData.getHighEntropyValues(['uaFullVersion','platformVersion','fullVersionList']).then(v => v.uaFullVersion + '|' + v.platformVersion + '|' + v.fullVersionList[0].version)")? == "\"123.0.0.0|10.0.0|123.0.0.0\""
+
+    let headers: Vec<net.Header> = []
+    hint_headers(mut headers, p.host.tools.client_hints)
+    assert headers.any({ h => h.name == "Sec-CH-UA" && h.value == "\"Chromium\";v=\"123\"" })
+    assert headers.any({ h => h.name == "Sec-CH-UA-Platform" && h.value == "\"Windows\"" })
+    assert headers.any({ h => h.name == "Sec-CH-UA-Mobile" && h.value == "?0" })
+
+    // Calling setUserAgentOverride from CDP without userAgentMetadata resets overrides to defaults.
+    let _ = network_command(mut c, mut p, 1, "Network.setUserAgentOverride", std.json.Value.parse("{\"userAgent\":\"Plain/1\"}")?)?
+    assert p.evaluate("navigator.userAgentData.platform + '|' + navigator.userAgentData.brands[0].brand")? == "\"Linux|blood-browser\""
+}
+
 test "Chrome's command line is understood, and unknown flags are let through" {
     let c = cdp_config(["--headless=new", "--no-sandbox", "--remote-debugging-port=0", "--window-size=640,480", "--user-agent=X/1", "--ignore-certificate-errors", "--some-new-flag=1", "about:blank"], "")?
     assert c.port == 0 && c.page.width == 640 && c.page.height == 480 && c.page.user_agent == "X/1" && c.page.insecure && c.first_page

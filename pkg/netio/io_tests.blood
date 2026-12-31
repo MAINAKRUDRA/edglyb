@@ -234,7 +234,7 @@ test "a public-only proxy target waits for and checks a late private A answer" {
 
 test "a SOCKS target can fall back to late IPv4 on address failure but never on denial" {
     if std.os.target() is .Windows { return }
-    for reply in [8u8, 2u8] {
+    for reply in [8u8, 2u8, 5u8] {
         provide { DnsTestHost, std.sys.TlsRoots.Empty } {
             std.sim.Env.seed(1)
             let io = dns_test_io()?
@@ -258,6 +258,16 @@ test "a SOCKS target can fall back to late IPv4 on address failure but never on 
             std.sys.Net.send(peer, b"\x05\x00")?
             io.conn_event(ci, MAIN_ATTEMPT.to_u32(), gen, true, false)
             assert io.conns[c].stage == .SocksReply
+            if reply == 5 {
+                // Lose the first A query. The proxy is still deciding at the retry.
+                std.sim.Env.advance_ns(750_000_000)
+                io.now = std.sys.Clock.now()
+                dns_tick(mut io, 0)
+                let retry = std.bytes.Bytes.new()
+                assert std.sys.Net.recv_from(dns, mut retry, 512)?.addr == client
+                assert retry.view_of() == a.view_of()
+                assert io.conns[c].stage == .SocksReply
+            }
             std.sys.Net.send(peer, [5u8, reply, 0, 1, 0, 0, 0, 0, 0, 0])?
             io.conn_event(ci, MAIN_ATTEMPT.to_u32(), gen, true, false)
             let _ = std.sys.Net.send_to(dns, client, dns_a_answer(a))?

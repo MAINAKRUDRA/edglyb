@@ -595,6 +595,7 @@ priv fn Io.conn_advance(mut io: Io, ci: u32)
                 if size == 0 { io.conn_fail(ci, .Proxy, "the SOCKS proxy's answer is malformed"); return }
                 if n < size { return }
                 io.conns[c].mid.consume(size)
+                io.conns[c].target_ns = std.u64.MAX
                 io.conn_secure(ci)
             }
             .Tls | .Ready => {

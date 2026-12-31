@@ -79,3 +79,15 @@ test "parent getComputedStyle resolves a root element adopted into an iframe" {
         getComputedStyle(d.documentElement).backgroundColor + '|' + i.contentWindow.getComputedStyle(d.documentElement).backgroundColor + '|' + document.contains(d.documentElement)
         """)? == "\"rgba(0, 0, 0, 0)|rgba(0, 0, 0, 0)|false\""
 }
+
+test "parent getComputedStyle keeps wrapper identity after a return adoption" {
+    let p = input_page("<p>x</p>")?
+    defer p.close()
+    assert p.evaluate("""
+        const i=document.body.appendChild(document.createElement('iframe')), d=i.contentDocument;
+        const x=document.createElement('div'); x.marker=7; x.style.color='red';
+        d.body.appendChild(d.adoptNode(x));
+        const y=document.adoptNode(x); document.body.appendChild(y);
+        y===x && y.marker===7 && x.ownerDocument===document && document.contains(x) && getComputedStyle(x).color==='rgb(255, 0, 0)'
+        """)? == "true"
+}

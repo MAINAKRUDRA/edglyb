@@ -31,4 +31,4 @@ The website's landing page is built from the two lists below, so keep each item 
 
 ## Details
 
-- **Audio and video.** `canPlayType` answers as Chrome does, so that pages show their player and its cover instead of an "unsupported" message. The element then stays without data, and `play()` is rejected.
+- **Audio and video.** `canPlayType` answers as Chrome does, so that pages show their player and its cover instead of an "unsupported" message. Window exposes `MediaSource.isTypeSupported` for streaming player detection. Constructing a MediaSource, appending buffers and decoding media are unsupported. The element stays without data, and `play()` is rejected.

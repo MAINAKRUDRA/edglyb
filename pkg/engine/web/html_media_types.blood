@@ -44,3 +44,16 @@ priv fn media_codecs(params: str) -> str {
     }
     base.own(v[..v.find(";") ?? v.len()].trim())
 }
+
+/// MSE accepts byte stream formats, not playlists or standalone files such as WAV.
+pub fn MediaSource_is_type_supported(t: str) -> bool {
+    let kind = t[..t.find(";") ?? t.len()].trim().lower()
+    if !(kind is "video/mp4" | "audio/mp4" | "video/webm" | "audio/webm" | "audio/mpeg" | "audio/aac") { return false }
+    if kind == "audio/mp4" || kind == "audio/webm" {
+        for item in media_codecs(t[t.find(";") ?? t.len()..]).split(",") {
+            let c = item.trim().lower()
+            if !(c[..c.find(".") ?? c.len()] is "mp4a" | "opus" | "vorbis" | "flac" | "mp3") { return false }
+        }
+    }
+    HTMLMediaElement_can_play_type(t) == "probably"
+}

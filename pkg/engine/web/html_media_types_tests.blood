@@ -72,3 +72,24 @@ test "PCM WAV metadata walks bounded RIFF chunks" {
     let zero_rate = good.clone(); zero_rate[24] = 0; zero_rate[25] = 0; zero_rate[26] = 0; zero_rate[27] = 0
     assert pcm_wav_metadata(zero_rate).is_none()
 }
+
+test "MediaSource recognizes streaming codecs without treating playlists as byte streams" {
+    assert MediaSource_is_type_supported("video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"")
+    assert MediaSource_is_type_supported("audio/mp4; codecs=mp4a.40.2")
+    assert MediaSource_is_type_supported("video/webm; codecs=vp9")
+    assert MediaSource_is_type_supported("audio/mpeg")
+    for t in ["", "video/mp4", "video/mp4; codecs=avc1", "audio/mp4; codecs=avc1.42E01E", "audio/webm; codecs=vp9", "application/vnd.apple.mpegurl", "audio/wav", "video/webm; codecs=unknown"] {
+        assert !MediaSource_is_type_supported(t)
+    }
+}
+
+test "a streaming player can probe MediaSource on Window" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<body>")
+    check_html(mut rt, """
+      typeof window.MediaSource === 'function' &&
+        MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E, mp4a.40.2"') &&
+        !MediaSource.isTypeSupported('video/mp4; codecs="unknown"')
+    """)?
+}

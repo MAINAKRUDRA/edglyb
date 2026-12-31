@@ -2623,3 +2623,9 @@ interface TrackEvent : Event {
   readonly attribute any track;
 };
 dictionary TrackEventInit : EventInit { any track = null; };
+
+// Feature detection for streaming players. No media data is decoded.
+[Exposed=Window]
+interface MediaSource : EventTarget {
+  static boolean isTypeSupported(DOMString type);
+};

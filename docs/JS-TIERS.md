@@ -13,6 +13,7 @@ emitter, guards and lifetime protocol.
     (cd bench/js && python3 -c 'import run; run.fetch(True)')
     taskset -c 4-11 python3 bench/js/all.py /tmp/jsbench 1 gc
     taskset -c 4-11 python3 bench/js/all.py /tmp/jsbench 16
+    /tmp/jsbench codegen file.js setup.js sizes   # code size by opcode, compile time, hash of all code
     python3 bench/js/encodings.py
     python3 bench/js/abi/templates.py
 

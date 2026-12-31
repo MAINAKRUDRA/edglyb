@@ -10,6 +10,8 @@ pub const WORKER_ARG: str = "__worker"
 /// descriptor numbers.
 pub shareable extern service Sys {
     @target(os: "windows")
+    fn check_updates() -> i32 = "blood_windows_update";
+    @target(os: "windows")
     fn resolve_root(der: [u8]) -> i32 = "blood_windows_chain";
     @target(os: "linux")
     fn parent_pid() -> i32 = "getppid";
@@ -114,14 +116,14 @@ priv fn watch_parent_fd(fd: i32, wake_r: i32, on_close: () -> ()) needs { std.sy
 /// On platforms without PR_SET_PDEATHSIG (macOS), watch descriptor 0 on a background task while a
 /// job runs so the worker exits immediately via `_exit(0)` if the parent dies mid-job.
 priv fn render_worker_watched(job: Job, mut fonts: web.WorkerFonts) -> Output
-    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, std.sys.Env, Sys } {
-    if std.os.target() is .Linux { return render_worker(job, mut fonts) }
-    let .Ok((wr, ww)) = try std.os.unix_pair() else { return render_worker(job, mut fonts) }
+    needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, std.sys.Env, Sys, jsjit.Native } {
+    if std.os.target() is .Linux { return render_assigned(job, mut fonts) }
+    let .Ok((wr, ww)) = try std.os.unix_pair() else { return render_assigned(job, mut fonts) }
     let wake_r = std.os.into_raw(move wr)
     let wake_w = std.os.into_raw(move ww)
     let out = scope {
         let watcher = fork { watch_parent_fd(0, wake_r, { => std.sys.ProcSys._exit(0) }) }
-        let res = render_worker(job, mut fonts)
+        let res = render_assigned(job, mut fonts)
         let _ = Sys.close(wake_w)
         std.tasks.Task.join_ok(move watcher)
         move res
@@ -130,15 +132,15 @@ priv fn render_worker_watched(job: Job, mut fonts: web.WorkerFonts) -> Output
     move out
 }
 
-priv fn render_pooled_watched(job: Job, zone: str, move io: net.Handle, mut fonts: web.WorkerFonts) -> (Output, net.Handle)
-    needs { std.sys.Clock, std.sys.Poll, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, Sys } {
-    if std.os.target() is .Linux { return render_pooled(job, zone, move io, mut fonts) }
-    let .Ok((wr, ww)) = try std.os.unix_pair() else { return render_pooled(job, zone, move io, mut fonts) }
+priv fn render_pooled_watched(job: Job, zone: str, move io: net.Handle, mut fonts: web.WorkerFonts, mode:str) -> (Output, net.Handle)
+    needs { std.sys.Clock, std.sys.Poll, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, std.sys.Stdio, Sys, jsjit.Native } {
+    if std.os.target() is .Linux { return render_pooled(job, zone, move io, mut fonts, mode) }
+    let .Ok((wr, ww)) = try std.os.unix_pair() else { return render_pooled(job, zone, move io, mut fonts, mode) }
     let wake_r = std.os.into_raw(move wr)
     let wake_w = std.os.into_raw(move ww)
     let out = scope {
         let watcher = fork { watch_parent_fd(0, wake_r, { => std.sys.ProcSys._exit(0) }) }
-        let res = render_pooled(job, zone, move io, mut fonts)
+        let res = render_pooled(job, zone, move io, mut fonts, mode)
         let _ = Sys.close(wake_w)
         std.tasks.Task.join_ok(move watcher)
         move res
@@ -204,7 +206,7 @@ const MAX_FRAME: u64 = 0xF000_0000
 
 /// Serves jobs until the pool closes the other end. `args` are the output limit and the hard memory
 /// limit in bytes.
-pub fn worker_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, std.sys.Env, Sys } {
+pub fn worker_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, std.sys.Env, Sys, jsjit.Native } {
     let max_output = if args.len() > 1 { std.num.parse_u64(args[1]) ?? 0 } else { 0 }
     let hard = if args.len() > 2 { std.num.parse_u64(args[2]) ?? 0 } else { 0 }
     if max_output == 0 {
@@ -216,7 +218,8 @@ pub fn worker_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.os.Libc, std.
         let scripts = std.sys.Env.var("BLOOD_JS_CACHE") != .Some("0")
         let replay = std.sys.Env.var("BLOOD_REPLAY_TASKS") == .Some("1")
         let timezone = std.sys.Env.var("TZ") ?? ""
-        return net.with_io(net.Config {}, { move io => page_loop(move io,max_output,scripts,replay,timezone) })
+        let mode = std.sys.Env.var("BLOOD_JS_JIT") ?? ""
+        return net.with_io(net.Config {}, { move io => page_loop(move io,max_output,scripts,replay,timezone,mode) })
     }
     // An empty frame says we are up.
     if !write_frame([]) { return 0 }
@@ -240,7 +243,7 @@ pub fn worker_main(args: Vec<str>) -> u8 needs { std.sys.Host, std.os.Libc, std.
     }
 }
 
-priv fn page_loop(move pipe:net.Handle,max_output:u64,scripts:bool,replay:bool,timezone:str) -> u8 needs { std.sys.Clock, std.sys.Poll, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, Sys } {
+priv fn page_loop(move pipe:net.Handle,max_output:u64,scripts:bool,replay:bool,timezone:str,mode:str) -> u8 needs { std.sys.Clock, std.sys.Poll, std.os.Libc, std.sys.ProcSys, std.tasks.Tasks, std.sys.Stdio, Sys, jsjit.Native } {
     let io = move pipe
     let head: [u8; 4] = [0; 4]
     let fonts = web.WorkerFonts.new(true)
@@ -261,7 +264,7 @@ priv fn page_loop(move pipe:net.Handle,max_output:u64,scripts:bool,replay:bool,t
             }
             let out = if move parsed is .Some(job) {
                 let zone = if job.timezone.is_empty() { timezone.clone() } else { job.timezone.clone() }
-                let (o,next) = render_pooled_watched(job,zone,move io,mut fonts)
+                let (o,next) = render_pooled_watched(job,zone,move io,mut fonts,mode)
                 io = move next
                 move o
             } else { Output.failed(.BadJob, "the job didn't decode") }

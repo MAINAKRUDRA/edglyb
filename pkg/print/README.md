@@ -46,7 +46,8 @@ not just the pages selected by the user.
   horizontal line clipped to the margin. Side boxes align at the top,
   middle or bottom of the content height; corner text aligns inward.
   No running elements, named pages or full margin box layout. An inherited print-color-adjust:exact
-  keeps author backgrounds even without --print-background.
+  keeps author backgrounds even without --print-background. Elsewhere, text too close to white is
+  then printed darker, by Chrome's rule.
 * Fragment the continuous layout at vertical cuts, prioritizing forced
   breaks, lines, replaced elements and table rows. Repeat a table's header by
   replaying its clipped band. This isn't full CSS fragmentation: no reflow

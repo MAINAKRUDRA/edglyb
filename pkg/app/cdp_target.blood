@@ -274,6 +274,7 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
         "worker_info" => if find_worker(f, j_str(v, "id")) is .Some(w) { worker_moved(mut f, w, j_str(v, "url")) }
         "worker_gone" => if find_worker(f, j_str(v, "id")) is .Some(w) { worker_went(mut f, w) }
         "download" | "downloaded" | "progress" => front_download(mut f, ctx, v)
+        "leaving" => if f.targets[t].leave_by == 0 { f.targets[t].leave_by = std.perf.now_ns() + LEAVE_NS }
         "close" => { f.targets[t].leave_by = 0; close_target(mut f, t.to_u32()) }
         _ => {}
     }

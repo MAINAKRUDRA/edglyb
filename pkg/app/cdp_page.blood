@@ -415,7 +415,12 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
             if tabs[k].tools.seq != 0 { tool_turn(mut tabs[k],mut page) }
             if tabs[k].closing {
                 tabs[k].closing = false
-                if tabs[k].leaving(mut page, page.top) { leave_page(mut tabs[k], mut page) }
+                if tabs[k].leaving(mut page, page.top) {
+                    // Arm the front only after beforeunload agrees, before pagehide can block.
+                    tabs[k].tell_front("{\"op\":\"leaving\"}")
+                    send_reply(mut tabs[k], page.host.tools)
+                    leave_page(mut tabs[k], mut page)
+                }
             }
             if tabs[k].leave_by != 0 && (page.host.network.persistent.is_empty() || std.perf.now_ns() >= tabs[k].leave_by) {
                 tabs[k].leave_by = 0
@@ -676,6 +681,7 @@ priv fn wire_frame(mut c: Cdp, mut p: web.Page, f: [u8]) needs { std.tasks.Tasks
 priv fn leave_page(mut c: Cdp, mut p: web.Page) {
     if c.leave_by != 0 { return }
     p.depart()
+    share_page_storage(mut c, mut p)
     runtime_events(mut c, mut p)
     publish_storage(mut c, mut p)
     publish_databases(mut c, mut p)

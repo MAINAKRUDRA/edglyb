@@ -126,6 +126,37 @@ for (const [method, how] of [['Target.closeTarget', 'closed by the client'], ['P
     eq([left, beacons], ['saved', ['/beacon']]);
   } finally { site.closeAllConnections(); site.close(); }
 });
+t('Page.close publishes a cookie set in pagehide without a beacon', async ({ cdp, base, eq }) => {
+  const open = async () => {
+    const p = await cdp.page();
+    await p.send('Page.enable');
+    await p.send('Page.navigate', { url: base + '/' });
+    await p.wait('Page.loadEventFired');
+    return p;
+  };
+  const peer = await open(), p = await open();
+  await p.send('Runtime.evaluate', { expression: "addEventListener('pagehide', () => { document.cookie = 'onclose=yes; Path=/'; })" });
+  await p.send('Page.close');
+  let saved = false;
+  for (let i = 0; i < 50 && !saved; i++) {
+    await sleep(20);
+    saved = (await peer.send('Runtime.evaluate', { expression: "document.cookie.includes('onclose=yes')" })).result.value;
+  }
+  eq(saved, true);
+});
+t('Page.close bounds a slow pagehide handler', async ({ cdp, base, ok }) => {
+  await cdp.send('Target.setDiscoverTargets', { discover: true });
+  const p = await cdp.page();
+  await p.send('Page.enable');
+  await p.send('Page.navigate', { url: base + '/' });
+  await p.wait('Page.loadEventFired');
+  await p.send('Runtime.evaluate', { expression: "addEventListener('pagehide', () => { const end = Date.now() + 2000; while (Date.now() < end) {} })" });
+  const start = Date.now();
+  await p.send('Page.close');
+  const gone = () => cdp.events.some(e => e.method === 'Target.targetDestroyed' && e.params.targetId === p.targetId);
+  while (!gone() && Date.now() - start < 1500) await sleep(20);
+  ok(gone() && Date.now() - start < 1500);
+});
 t('a page stuck in a loop can be closed', async ({ cdp, eq }) => { const p = await cdp.page(); p.send('Runtime.evaluate', { expression: 'for(;;);' }).catch(() => {}); await sleep(50); eq((await cdp.send('Target.closeTarget', { targetId: p.targetId })).success, true); });
 t('evaluate with a timeout stops a loop', async ({ cdp, ok, eq }) => { const p = await cdp.page(); const r = await p.send('Runtime.evaluate', { expression: 'for(;;);', timeout: 100 }).catch(e => e); ok(r instanceof Error || r.exceptionDetails); eq((await p.send('Runtime.evaluate', { expression: '7' })).result.value, 7); });
 t('a crashed page says so', async ({ cdp, ok, eq }) => { const p = await cdp.page(); await p.send('Inspector.enable'); p.send('Page.crash').catch(() => {}); ok(await p.wait('Inspector.targetCrashed')); eq((await cdp.send('Browser.getVersion')).protocolVersion, '1.3'); });

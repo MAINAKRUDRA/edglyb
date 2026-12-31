@@ -71,3 +71,11 @@ test "fragment: a static document scrolls and focuses without page listeners" {
     p.wait(.Load, 1500)?
     assert p.evaluate("document.activeElement.id === 'x' && scrollY > 1000")? == "true"
 }
+
+test "fragment: disabling page scripts still permits initial scrolling and focus" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: false, width: 800.0, height: 640.0 })
+    defer p.close()
+    let _ = p.set_content("<div style='height:3000px'></div><b id=x tabindex=0 onfocus='window.ran=true'>x</b>", "https://events.test/#x")
+    p.wait(.Load, 1500)?
+    assert p.evaluate("document.activeElement.id === 'x' && scrollY > 1000 && !window.ran")? == "true"
+}

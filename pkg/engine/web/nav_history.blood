@@ -832,18 +832,37 @@ priv fn arrives_at_fragment(h: Host) -> bool {
     if h.view.arrival is .Traverse | .Reload { return false }
     h.doc.url.contains("#")
 }
-/// To the element or the top that the fragment of the address names. False if it names nothing here.
-priv fn fragment_scroll(mut rt: js.Runtime, focus: bool) -> bool {
-    let url = rt.host.doc.url.clone()
-    let at = url.find("#") ?? return false
+/// No result for an unknown fragment. NO_NODE denotes the top of the document.
+priv fn fragment_destination(d: dom.Document) -> Option<base.NodeId> {
+    let url = d.url.clone()
+    let at = url.find("#") ?? return .None
     let name = base.own(url[at + 1..])
-    let on = if name.is_empty() { base.NO_NODE } else { html_by_id(rt.host.doc, rt.host.doc.root, name) }
+    let on = if name.is_empty() { base.NO_NODE } else { html_by_id(d, d.root, name) }
     if on.is_none() && !name.is_empty() {
         let plain = ""
-        std.url.decode_segment(name, mut plain) catch { std.Malformed { .. } => return false }
-        on = html_by_id(rt.host.doc, rt.host.doc.root, plain)
+        std.url.decode_segment(name, mut plain) catch { std.Malformed { .. } => return .None }
+        on = html_by_id(d, d.root, plain)
         name = move plain
     }
+    if on.is_none() && !name.is_empty() && lower(name) != "top" { return .None }
+    .Some(on)
+}
+
+/// Without page scripts there is no script turn on which to dispatch Fragment.
+/// Apply the initial position and focus without running any page handlers.
+priv fn static_fragment(mut h: Host) {
+    let on = fragment_destination(h.doc) ?? return
+    if on.is_none() { return }
+    scroll_into_view(mut h, on, .Start, .Nearest, false)
+    if focus_target(mut h, on) == on && input_focused(h).is_none() {
+        h.html_api.focused.insert(h.at, on)
+        html_flag(mut h.doc, on, dom.F_FOCUS, true)
+    }
+}
+
+/// To the element or the top that the fragment of the address names. False if it names nothing here.
+priv fn fragment_scroll(mut rt: js.Runtime, focus: bool) -> bool {
+    let on = fragment_destination(rt.host.doc) ?? return false
     if on.is_some() {
         // Restyle before checking focusability: :target may hide the target.
         rt.host.ensure_style()
@@ -855,7 +874,6 @@ priv fn fragment_scroll(mut rt: js.Runtime, focus: bool) -> bool {
         }
         return true
     }
-    if !name.is_empty() && lower(name) != "top" { return false }
     if !at_scroll_origin(rt.host) { let _ = Window_scroll_to_2(mut rt, 0.0, 0.0) }
     true
 }

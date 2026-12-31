@@ -113,6 +113,9 @@ in the JS stack or frame. See bench/js/abi for annotated reference
 assembly; templates.py checks the fixed bytes against clang/objdump.
 The runtime emits and publishes code in Blood without an external tool.
 
+A callee whose first_site is -1 is a built-in with internal text (JS-SELFHOST.md): a tail site pushes a frame for
+it, so error stacks keep the caller. Instructions from 144 on are its own and are lowered in selfhost.blood.
+
 ## Still needed
 
 Persistent code ownership across page turns, tighter memory budgets,

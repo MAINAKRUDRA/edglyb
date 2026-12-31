@@ -16,7 +16,8 @@ export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion
   shapes:10, accessors:7, numeric:8, arrays:8, resumable:7, dynamic:4, depth:2, long:2, natives:6, loops:7, strings:4,
   builtin:7, wide:3, globals:4, primitives:3, web:4, turns:6,
   early:4, nested:6, chain:4,
-  later:9, realms:9, arena:7, frames:5, shadow:7 };
+  later:9, realms:9, arena:7, frames:5, shadow:7,
+  lookup:16, ropes:9, sets:9, instance:8, convert:9, cases:8, forms:9, handlers:7 };
 
 // What every realm of a `realms` program has a copy of, under its own tag.
 // Each answer depends on the realm the function belongs to.
@@ -602,6 +603,86 @@ work(${pick([4, 40, 400])}); ${pick(['', `setTimeout(() => work(200), 0); setTim
         cx.turn = Array.from({ length: 2 + int(5) }, (_, k) => `await loaded(${v}f, ${JSON.stringify(doc(int(90)))}); ${v} = ${v}f.contentWindow;
 for (let ${i} = 0; ${i} < ${pick([3, 9, 60])}; ${i}++) { try { mix(${v}.work(${i} & 7)); mix(${v}.make(${i})); mix(${v}.tag); mix(${invoke(c, 1)}); ${chance(1, 2) ? `for (const q of ${v}old) mix(q(${i} & 3));` : ''} } catch (e) { note(e); } }
 ${pick([`${v}old.push(${v}.work);`, `${v}old.push(${v}.make, ${v}.work);`, 'await sleep(2);', 'await sleep();', 'junk(60000);', `try { mix(typeof poke === "function" ? poke() : 0); } catch (e) { note(e); }`, `${v}.location.reload(); await sleep(3);`])}`).join('\n') + `\n${chance(1, 2) ? `${v}f.remove(); await sleep(2); for (const q of ${v}old) try { mix(q(3)); } catch (e) { note(e); }` : ''}`;
+        break;
+      }
+      case 'lookup': {
+        // Any number of shapes and keys through one site, so facts come from the shared table, and then stop being true.
+        const n = pick([6, 14, 40]), L = fresh('L'), B = fresh('B'), i = fresh('i'), keys = pick([['x', 'y', 'z', 'w'], ['x', 'length', 'name', 'toString', 'constructor'], ['0', '1', 'x', '-1', '1.5'], Array.from({ length: 24 }, (_, k) => 'k' + k)]);
+        const K = fresh('K'), f = n => `${n}${L}`, val = () => pick([lit(), small(), small(), '"v"']);
+        say(`const ${K} = ${JSON.stringify(keys)}${chance(1, 4) ? '.concat([Symbol.iterator, Symbol.toStringTag])' : ''}, ${B} = { ${pick(props)}: ${val()} }, ${L} = [];`);
+        say(`for (let n = 0; n < ${n}; n++) { const o = ${pick([`n & 1 ? Object.create(${B}) : {}`, `n % 3 === 0 ? Object.create(${B}) : n % 3 === 1 ? { x: n, y: 1 } : [n]`, `n % 4 === 0 ? function(a, b) {} : n % 4 === 1 ? Object.create(null) : n % 4 === 2 ? Object.create(Object.create(${B})) : new (class Z { z = n; })`])}; for (let k = 0; k < n % 7; k++) try { o[${K}[(n * 5 + k) % ${K}.length]] = k; } catch {} ${L}.push(o); }`);
+        if (chance(1, 3)) say(`for (let k = 0; k < 70; k++) ${L}[0]["d" + k] = k; delete ${L}[0].d5;`);
+        if (chance(1, 3)) say(`${L}.push("str", 5, ${pick(['new Proxy({ x: 1 }, {})', 'new String("ab")', 'new Uint8Array(3)', '(function() { return arguments; })(1, 2)', 'Object.freeze({ x: 1 })', 'Object.preventExtensions({ y: 2 })'])});`);
+        const ops = { get: 'return o[k];', in: 'return k in o;', own: pick(['return Object.prototype.hasOwnProperty.call(o, k);', 'return Object.hasOwn(o, k);', 'return o.hasOwnProperty(k);']), set: `${chance(1, 3) ? '"use strict"; ' : ''}o[k] = v; return o[k];`, del: 'return delete o[k];', dot: `return o.${pick(props)};`, put: `o.${pick(props)} = v; return o.${pick(props)};`, walk: `let t = ""; for (const q in o) { t += q; ${pick(['', '', 'if (t.length === 3) delete o[k];', 'if (t.length === 2) o[k] = v;', 'if (t.length > 40) break;'])} } return t;` };
+        const use = Object.keys(ops).filter(() => chance(3, 5)); if (!use.length) use.push('get', 'in');
+        for (const q of use) say(`function ${f(q)}(o, k, v) { ${ops[q]} }`);
+        const some = c => `${L}[${pick([`(${c} >>> 0) % ${L}.length`, `(${c} * 7 >>> 0) % ${L}.length`, '0', '1'])}]`, key = c => pick([`${K}[(${c} >>> 0) % ${K}.length]`, `${K}[(${c} * 3 >>> 0) % ${K}.length]`, `"" + ${K}[1]`, `("k" + (${c} & 7))`, '"x"']);
+        for (const q of use) cx.funs.push({ name: f(q), n: 3, cost: 20, on: (pk, a, k) => `${f(q)}(${some(k.loop || '3')}, ${key(k.loop || '2')}, ${E({ ...k, fuel: 5 }, 1)})` });
+        const cap = c => `Object.${pick(['defineProperty', 'defineProperty'])}(${pick([B, B, `${L}[${int(6)}]`, 'Object.prototype'])}, ${K}[${int(4)}], { configurable: true, ${pick(['get() { return 5; }, set(v) { mix(v); }', 'get() { return 6; }', `value: ${val()}, writable: false`, `value: ${val()}, writable: true, enumerable: true`])} });`;
+        cx.events = [...(cx.events || []), ...Array.from({ length: 3 }, cap), `${B}[${K}[${int(4)}]] = ${val()};`, `delete ${B}[${K}[${int(4)}]];`, `Object.prototype[${K}[${int(4)}]] = ${val()};`, `delete Object.prototype[${K}[${int(4)}]];`, `Object.setPrototypeOf(${L}[${int(6)}], ${pick([B, 'null', '{ x: 7 }', 'new Proxy({}, {})', '[]'])});`, `Object.setPrototypeOf(${B}, ${pick(['null', '{ y: 8 }'])});`, `${pick(['Object.freeze', 'Object.preventExtensions', 'Object.seal'])}(${L}[${int(6)}]);`, `Array.prototype[${K}[${int(3)}]] = ${val()};`, `Function.prototype.zz = 1;`, `${L}[${int(6)}] = { ${pick(props)}: 1, 2: ${val()} };`, `String.prototype[${K}[${int(4)}]] = 3;`];
+        // The table sees most of the facts here, before and after each change.
+        say(`for (let r = 0; r < ${4 + int(5)}; r++) { for (let ${i} = 0; ${i} < ${pick([30, 90, 250])}; ${i}++) { try { ${use.map(q => `mix(${f(q)}(${some(i)}, ${key(i)}, ${i}));`).join(' ')} } catch (e) { note(e); } } try { ${cx.events.slice(-14).filter(() => chance(1, 2)).map((e, k) => `if (r === ${k % 6}) { ${e} }`).join(' ')} } catch (e) { note(e); } }`);
+        break;
+      }
+      case 'ropes': {
+        const f = fresh('ro'), g = fresh('ro'), o = fresh('o'), v = fresh('s'), piece = () => pick(['"ab"', '"x".repeat(9)', 'a', '"\u00e9"', '"\u4e2d"', '1.5', '-0', 'null', '""', '"k"', 'i', '"a rather long literal piece of text, "']);
+        say(`let ${v} = ${pick(['""', '"start"', '"\ud83d"'])}; const ${o} = { k1: 1, xab: 2 };`);
+        say(`function ${f}(a, i) { let t = ${piece()} + ""; for (let j = 0; j < ${pick([1, 3, 12])}; j++) t ${pick(['= t + ' + piece(), '+= ' + piece(), '= ' + piece() + ' + t', `= \`\${t}\${${piece()}}\``])}; ${pick(['return t;', 'return t.length;', 'return t.charCodeAt(j2(t));', `return t === ${piece()} + a;`, `${o}[t] = i; return ${o}[t];`, `return t in ${o};`, 'return t[2] + t.length;', 'switch (t) { case "k1": return 1; case "ab" + a: return 2; case "": return 3; default: return t.length; }', 'return t < "b";', 'return t == a;', 'return t ? 1 : 2;', 'return typeof t + t.slice(1, 4);', `${v} = ${v}.length > 60 ? "" : ${v} + t; return ${v}.length;`, 'return new Map([[t, 5]]).get("" + t);'])} }\nfunction j2(t) { return t.length >> 1; }`);
+        cx.reads.push(v); cx.funs.push({ name: f, n: 2, cost: 40, plain: true }); break;
+      }
+      case 'sets': {
+        const M1 = fresh('m'), S1 = fresh('m'), f = fresh('mf'), key = () => pick(['k', 'k', '"q" + (k & 7)', 'k * 0.5', '-0', '0', 'NaN', 'k % 5', `${pick(cx.objs.length ? cx.objs : ['null'])}`, '"" + k', 'k > 3', 'undefined', '3n', '1e10 + k']);
+        say(`let ${M1} = new Map, ${S1} = new Set([1, "q1", NaN]);`);
+        const op = () => pick([`mix(${M1}.get(${key()}));`, `mix(${M1}.has(${key()}));`, `${M1}.set(${key()}, k);`, `${S1}.add(${key()});`, `mix(${S1}.has(${key()}));`, `mix(${M1}.delete(${key()}));`, `mix(${S1}.delete(${key()}));`, `mix(${M1}.size + ${S1}.size);`, `for (const [a, b] of ${M1}) { mix(a); if (++t > 9) break; ${pick(['', `${M1}.delete(a);`, `${M1}.set(k + t, 1);`])} }`, `${S1}.forEach((a) => { if (t++ < 9) { mix(a); ${pick(['', `${S1}.delete(a);`, `${S1}.add(t);`])} } });`, `if (${M1}.size > 40) ${M1}.clear();`, `${M1}.set(${key()}, (${M1}.get(${key()}) || 0) + 1);`]);
+        say(`function ${f}(k) { let t = 0; ${op()} ${op()} ${op()} ${op()} return t; }`);
+        cx.funs.push({ name: f, n: 1, cost: 60, plain: true }, { name: f, n: 0, cost: 60, on: (pk, a, k) => `${f}(${k.loop || 4})` });
+        cx.events = [...(cx.events || []), `${M1}.get = () => 7;`, `Map.prototype.get = function(k) { return 8; };`, `Set.prototype.has = () => "h";`, `${M1} = new (class extends Map { has(k) { return super.has(k) ? 2 : 3; } })(${M1});`, `${S1} = new WeakSet;`, `${M1} = new Map(Array.from({ length: 300 }, (_, k) => [k, k]));`, `${S1} = null;`, `${M1} = { get(k) { return k; }, has: 1, set() {}, size: 3 };`];
+        break;
+      }
+      case 'instance': {
+        const K = Array.from({ length: 3 }, () => fresh('Q')), f = fresh('is'), O = fresh('O');
+        say(`class ${K[0]} {} class ${K[1]} extends ${K[0]} {} function ${K[2]}() {} let ${O} = [new ${K[0]}, new ${K[1]}, new ${K[2]}, {}, [], null, 5, () => 1, Object.create(null), new Proxy(new ${K[1]}, {}), Object.create(${K[0]}.prototype), new Map];`);
+        say(`let ${f}R = [${K}, Object, Array, Function, Map, ${K[0]}.bind(null)]; function ${f}(o, c) { ${pick(['return o instanceof c;', 'if (o instanceof c) return 1; return 2;', `return (o instanceof ${K[0]}) + (o instanceof c) * 2;`, `return !(o instanceof ${pick(K)}) || o instanceof c;`])} }`);
+        cx.funs.push({ name: f, n: 2, cost: 10, on: (pk, a, k) => `${f}(${O}[(${k.loop || 1} >>> 0) % ${O}.length], ${f}R[(${k.loop || 1} * ${pick([3, 5, 1])} >>> 0) % ${f}R.length])` }, { name: f, n: 2, cost: 10, on: (pk, a, k) => `${f}(${O}[(${k.loop || 1} >>> 0) % ${O}.length], ${pick(K)})` });
+        cx.events = [...(cx.events || []), `Object.defineProperty(${pick(K)}, Symbol.hasInstance, { configurable: true, value: (o) => { mix(3); return ${pick(['true', 'false', '"y"', '0'])}; } });`, `${K[2]}.prototype = ${pick([`${K[0]}.prototype`, '{}', 'null', 'Array.prototype'])};`, `Object.setPrototypeOf(${K[1]}.prototype, ${pick(['null', 'Array.prototype', `${K[2]}.prototype`])});`, `Object.setPrototypeOf(${O}[${int(5)}], ${pick([`${K[0]}.prototype`, `${K[1]}.prototype`, 'null'])});`, `delete ${K[0]}[Symbol.hasInstance];`, `Object.setPrototypeOf(${K[0]}, { [Symbol.hasInstance]() { return 1; } });`, `${f}R[${int(8)}] = ${pick(['{}', '5', '(() => 1)', 'class {}', 'Date', '{ [Symbol.hasInstance]: () => 1 }'])};`, `${O}[${int(11)}] = ${pick([`new ${K[1]}`, '7', '{}', '"s"'])};`];
+        break;
+      }
+      case 'convert': {
+        // Doubles that are whole numbers but not int32 values, and every way an operand is converted.
+        const F = fresh('F'), f = fresh('co'), vals = pick(['[0, -0, 1, 2, 3, 2.5, -1, 100]', '[2147483647, 2147483648, -2147483648, -2147483649, 4294967295, 4294967296, 4294967301]', '[1e20, -1e20, 9007199254740993, 1.8446744073709556e19, 3e25, 5e-324, NaN, Infinity]']);
+        const op = () => pick([`a ${pick(bin.concat(['%', '/', '>>>', '|', '^']))} b`, `a ${pick(cmp)} b`, `(a ${pick(['|', '&', '^', '>>', '<<', '>>>'])} ${pick(['0', '1', '31', '32', '-1', '255'])})`, `Math.${pick(['floor', 'ceil', 'abs', 'round', 'trunc', 'sqrt', 'sign'])}(a)`, `Math.${pick(['max', 'min', 'imul'])}(a, b)`, `Object.is(a, b)`, '-a', '~a', '+a', 'a++', '--b', '[7, 8, 9][a]', `({ 1: "o", 2.5: "h" })[a]`, 'a ? 1 : 2', '!b', `${F}[a & 3]`, 'typeof a', '"" + a']);
+        say(`const ${F} = new Float64Array(${vals}), ${F}m = [1, 2.5, -0, null, undefined, true, "3", "x", ${pick(rare)}];`);
+        say(`function ${f}(a, b) { let t = ${op()}; mix(${op()}); mix(${op()}); return ${pick(['t', `t ${pick(bin)} (${op()})`])}; }`);
+        const v = c => pick([`${F}[(${c} >>> 0) % 7]`, `${F}[(${c} * 3 >>> 0) % 7]`, `${F}m[(${c} >>> 0) % ${chance(1, 4) ? 9 : 6}]`, c, `${c} * 0.5`, `${c} * 65536`, `${c} * 1e9`]);
+        cx.funs.push({ name: f, n: 2, cost: 15, on: (pk, a, k) => `${f}(${v(k.loop || '2')}, ${v(k.loop || '2')})` }); break;
+      }
+      case 'cases': {
+        const f = fresh('sw'), pool = pick([['0', '1', '2', '3', '4', '5', '6', '7', '8'], ['-1', '0', '100', '1000000', '2147483647', '-2147483648', '7'], ['"a"', '"b"', '"ab"', '"0"', '""', '"length"'], ['0', '"0"', 'null', 'undefined', 'true', 'false', '1.5', '-0', 'NaN', '"x"', '1'], ['0', '1', 'q', '2', 'mix(1)', '1'], ['2.5', '1', '3', '1e10', '4294967296']]);
+        const used = pool.filter(() => chance(4, 5)), at = int(used.length + 1), c = inner(cx, { fuel: 15, funs: [], ctors: [] });
+        const arm = () => `${S(c, 0)} ${pick(['break;', 'break;', 'return 1;', '', 'continue;'])}`, list = used.map(v => `case ${v}: ${arm()}`); if (chance(3, 4)) list.splice(at, 0, `default: ${arm()}`);
+        say(`let ${f}F = new Float64Array([0, -0, 1, 2, 2.5, NaN, 7, 100]); function ${f}(v, q) { let t = 0; for (let j = 0; j < 3; j++) { t++; switch (${pick(['v', 'v', 'v', 'v + j', '"" + v', 'v * 1'])}) {\n${list.join('\n')}\n} t += 10; } return t; }`);
+        cx.funs.push({ name: f, n: 2, cost: 45, on: (pk, a, k) => `${f}(${pick([`${k.loop || 1} % 9`, `${f}F[(${k.loop || 1} >>> 0) % 8]`, pick(pool).replace(/^q$|^mix.*/, '1'), pick(pool).replace(/^q$|^mix.*/, '1'), `["a", "a" + "b", "", null, 0, "0", true, 1.5][(${k.loop || 1} >>> 0) % 8]`])}, ${small()})` }); break;
+      }
+      case 'forms': {
+        // call, apply, bind and arguments objects in all their forms.
+        const f = fresh('fo'), g = fresh('fo'), strict = chance(1, 2), n = int(4), p = Array.from({ length: n }, () => fresh('p')), P = p[0] || '5';
+        const a = pick(['arguments', '(() => arguments)()', 'arguments']);
+        say(`function ${f}(${p.join(', ')}) { ${strict ? '"use strict"; ' : ''}${pick(['', `arguments[${int(3)}] = 9;`, p.length ? `${P} = 8;` : '', 'arguments.length = 2;', 'arguments[7] = 1;', 'delete arguments[0];', 'arguments.x = 1;', 'const q = arguments; q[1] = q[0];'])} ${pick([`let t = 0; for (let i = 0; i < ${a}.length; i++) t = (t * 3 + (${a}[i] | 0)) | 0; return t;`, `return ${a}.length + (${P} | 0);`, `return [...${a}].length * 10 + (${a}[1] | 0);`, 'let t = 0; for (const v of arguments) t += v | 0; return t;', 'return Array.prototype.slice.call(arguments, 1).length;', 'return Math.max.apply(null, arguments);', `return (typeof this) + ${a}[0];`, 'return arguments[arguments.length - 1];', 'return arguments;', 'try { return arguments.callee === ' + f + '; } catch (e) { return e.name; }', 'return JSON.stringify(arguments);', 'return arguments[1.5] + arguments["0"] + arguments[-1];'])} }`);
+        const how = pick([`return ${f}.call(this, a, b);`, `return ${f}.apply(b, [a, b, 3]);`, `return ${f}.apply(this, arguments);`, `return ${f}.call();`, `return ${f}(...arguments, 4);`, `return ${f}.bind(a, 1)(b);`, `return Function.prototype.call.call(${f}, null, a, b);`, `return Reflect.apply(${f}, a, [b]);`, `return ${f}.call(a, b, 1, 2, 3, 4, 5, 6, 7, 8);`, `const h = ${f}; return h(a) + "" + h(a, b, a);`, `return new ${f}(a, b) instanceof ${f};`]);
+        say(`function ${g}(a, b) { ${chance(1, 3) ? '"use strict"; ' : ''}${how} }`);
+        cx.funs.push({ name: f, n: Math.max(n, 1), cost: 25, plain: true }, { name: g, n: 2, cost: 30, plain: true }, { name: g, n: 2, cost: 30, on: (pk, x, k) => `${g}(${k.loop || 3}, ${pick(['1', '"s"', 'null', '{ length: 2 }', 'undefined', '[1]'])})` });
+        cx.events = [...(cx.events || []), `${f}.call = () => 11;`, `Function.prototype.call = function() { mix(2); return 12; };`, `Function.prototype.apply = () => 13;`, `Array.prototype[Symbol.iterator] = function*() { yield 5; };`];
+        break;
+      }
+      case 'handlers': {
+        // Handlers pushed by one engine and dropped by the other, at depth.
+        const f = fresh('hd'), g = fresh('hd'), D = pick([5, 40, 1022, 1025, 2500]), e = fresh('e'), wrap = pick([b => `try { ${b} } finally { hn++; }`, b => `try { ${b} } catch (${e}) { hn += 3; if (n & 1) throw ${e}; return n; }`, b => `try { try { ${b} } finally { hn++; } } catch (${e}) { hn ^= 1; throw ${e}; }`, b => `for (const q of [1, 2]) { try { ${b} } finally { hn++; if (n % 5 === 4) continue; } }`]);
+        const call = pick([`${f}(n - 1, x)`, `[n - 1].map(m => ${f}(m, x))[0]`, `${f}(n - 1, x) + 1`]), big = /map/.test(call) ? Math.min(D, 40) : /for/.test(wrap('')) ? Math.min(D, 9) : D;
+        say(`var hn = 0; function ${f}(n, x) { ${wrap(`if (n <= 0) { if (x & 1) throw x; return x; } ${pick(['', `if (n === 3 && x & 2) throw "m";`])} return ${call};`)} return -n; }`);
+        say(`function ${g}(x) { let t = 0; ${pick(['', 'try {'])} for (let k = 0; k < 3; k++) { try { t += ${f}(${pick(['k', '2', String(big), '6'])}, x + k) | 0; } catch (${e}) { t ^= 9; ${pick(['', 'continue;', 'break;'])} } finally { t++; } }`);
+        const open = top.pop(); say(open + (open.includes('0; try {') ? ' } finally { hn += 7; }' : '') + ' return t + hn; }');
+        cx.funs.push({ name: g, n: 1, cost: big > 50 ? 350 : 90, on: (pk, x, k) => `${g}(${k.loop || 1})` });
+        say(`for (let k = 0; k < 5; k++) { try { mix(${f}(${big}, k)); } catch (${e}) { note(${e}); } mix(hn); }`);
         break;
       }
       case 'loops': variable(pick(edge)); func(); break;

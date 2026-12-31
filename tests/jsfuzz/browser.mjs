@@ -18,7 +18,11 @@ import {ast, edits} from './reduce.mjs';
 const BROWSER=process.env.BROWSER, STRESS=process.env.STRESS;
 // Another binary or mode in place of the tier, as for defects.patch.
 const TIERED=process.env.TIERED||BROWSER, MODE=process.env.MODE||'baseline';
-// BLOOD_JS_TIER for one program, by its seed: the defaults, code given up at
+// Every program runs under each of these settings of BLOOD_JS_TIER: as
+// shipped, never giving code up, and also compiling at the first event.
+const settings=process.env.SETTINGS?process.env.SETTINGS.split(';'):['','exit=0','heat=1 exit=0'];
+let pinned;
+// With SETTINGS=seed there is one setting for one program, by its seed: the defaults, code given up at
 // nearly every exit and compiled again, code that is never given up, and in between.
 const plans=process.env.TIERS?process.env.TIERS.split(';'):['','heat=1 window=4 exit=1000 trials=1000000','heat=1 exit=0','heat=1 window=2 exit=100 trials=2 cooldown=20','exit=0','heat=2 window=8 exit=30 trials=5 cooldown=300'];
 // The same for the binary built with stress.patch: collections at exits, a new arena after so many functions.
@@ -93,6 +97,7 @@ async function page(src){
 }
 // Drop the notes: engine specific text, only for the Blood modes.
 function plain(text){
+  if(/^throw:(\[object )?Object\]?$/.test(text))return 'throw:Object';
   if(text.startsWith('throw:'))return text.split(/[:\n]/).slice(0,2).join(':').trim().replace(/^throw:Uncaught /,'throw:');
   try{const v=JSON.parse(text);if(Array.isArray(v)&&v.length===3&&Array.isArray(v[2]))return JSON.stringify(v.slice(0,2));}catch{}
   return text;
@@ -111,7 +116,8 @@ function confirm(src,stack){
 const bad=t=>t.startsWith('crash:');
 /// only: 'engine' | 'compiler' | 'stress' limits the runs, for reducing.
 export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
-  const plan=plans[seed%plans.length],rough=harsh[(seed>>>3)%harsh.length];
+  let plan=pinned;
+  const rough=harsh[(seed>>>3)%harsh.length];
   // Programs using the page have no reference but the interpreter.
   const host=src.startsWith('//host only');
   const r={node:host?only?only!=='engine'?undefined:await page(src):seed%3?undefined:await page(src):await node(src,ms)};
@@ -121,10 +127,16 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
   r.interpreter=blood(BROWSER,'0');
   if(r.interpreter==='timeout'){
     if(only)return {kind:'slow',...r};
-    r.compiled=blood(TIERED,MODE,plan);
     return {kind:'slow',...r};
   }
-  if(only!=='engine'&&only!=='stress')r.compiled=blood(TIERED,MODE,plan);
+  if(only!=='engine'&&only!=='stress'){
+    const list=pinned!==undefined?[pinned]:settings[0]==='seed'?[plans[seed%plans.length]]:settings;
+    for(const t of list){
+      const text=blood(TIERED,MODE,t);
+      if(r.compiled===undefined||r.compiled===r.interpreter){r.compiled=text;plan=t;}
+      if(text!==r.interpreter)(r.settings??=[]).push(t||'default');
+    }
+  }
   if(STRESS&&only!=='engine'&&only!=='compiler')r.stress=blood(STRESS,'baseline',rough);
   // How deep a stack goes is the engine's own business; the two Blood
   // modes must still agree about it exactly.
@@ -165,6 +177,7 @@ export async function reduce(src,limit=2500,seed=0){
   let result=await check(src,undefined,400,seed);
   if(!['engine','compiler','stress'].includes(result.kind))return {src,tests:1,...result,unstable:true};
   const only=result.kind,sig=signature(result),tried=new Set([src]);
+  if(only==='compiler')pinned=result.plan;
   let tests=0;
   async function accept(t){
     t=t.trim();
@@ -193,6 +206,7 @@ export async function reduce(src,limit=2500,seed=0){
     }
   }
   await accept(src.split('\n').map(s=>s.trim()).filter(Boolean).join('\n'));
+  pinned=undefined;
   const again=await check(src,undefined,400,seed);
   return {src,tests,...again,unstable:signature(again)!==sig};
 }
@@ -223,7 +237,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       if(r.interpreter?.startsWith('throw:'))for(const k of p.kinds)(stats.ended??={})[k]=(stats.ended[k]||0)+1;
       stats.done++;stats.next=i+stride;
       for(const k of p.kinds)stats.kinds[k]=(stats.kinds[k]||0)+1;
-      for(const k of ['node','interpreter','compiled','stress'])if(r[k]!==undefined)stats.runs[k==='node'&&p.kinds.includes('host')?'chrome':k]=(stats.runs[k==='node'&&p.kinds.includes('host')?'chrome':k]||0)+1;
+      for(const k of ['node','interpreter','compiled','stress'])if(r[k]!==undefined)stats.runs[k==='node'&&p.kinds.includes('host')?'chrome':k]=(stats.runs[k==='node'&&p.kinds.includes('host')?'chrome':k]||0)+(k==='compiled'&&settings[0]!=='seed'?settings.length:1);
       stats.results[r.kind]=(stats.results[r.kind]||0)+1;
       if(r.kind==='slow'&&(r.compiled==='timeout'||r.stress==='timeout'))r.kind='ok';
       if(!['ok','invalid','depth','flaky'].includes(r.kind))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
@@ -235,7 +249,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     await chrome?.close();
   } else if(cmd==='run'){
     fs.mkdirSync(out,{recursive:true});
-    fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,TIERED,MODE,weights:process.env.WEIGHTS}));
+    fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,TIERED,MODE,settings,weights:process.env.WEIGHTS}));
     let crashes=0;
     const start=j=>fork(fileURLToPath(import.meta.url),['worker',j,count,out,jobs],{execArgv:['--experimental-shadow-realm','--no-warnings'],env:{...process.env,START:first}})
       .on('exit',(code,signal)=>{if(code===75||signal&&crashes++<500){if(signal)console.error('worker',j,signal,'restarted');start(j);}else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
@@ -270,7 +284,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       if(!known){
         fs.writeFileSync(path.join(dest,id+'.js'),r.src+'\n');
         fs.writeFileSync(path.join(dest,id+'.json'),JSON.stringify({...r,seed:p.seed},null,2));
-        console.log(`\n== ${id} seed ${p.seed} ${r.kind}${r.unstable?' UNSTABLE':''} (${r.tests} tests)\n${r.src}`);
+        console.log(`\n== ${id} seed ${p.seed} ${r.kind}${r.settings?' ['+r.settings.join(' | ')+']':''}${r.unstable?' UNSTABLE':''} (${r.tests} tests)\n${r.src}`);
         for(const k of ['interpreter','compiled','stress','node'])if(r[k]!==undefined)console.log('  '+k+':',r[k].slice(0,300));
       }
       fs.appendFileSync(done,JSON.stringify({seed:p.seed,id})+'\n');

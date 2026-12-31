@@ -76,19 +76,26 @@ pub fn Host.sources_changed(mut h: Host, parent: base.NodeId) {
     }
 }
 
+/// Only the real base element reports violations; predictions use NO_NODE.
+priv fn allowed_base(mut h: Host, from: str, href: str, n: base.NodeId) -> Option<str> {
+    let .Some(v) = url_resolve(from, href) else { return .None }
+    if !csp_url(mut h, "base-uri", v.text, n, true, n.is_none()) || v.scheme is "data" | "javascript" { return .None }
+    .Some(v.text.clone())
+}
+
 priv fn take_base(mut h: Host, n: base.NodeId) {
+    invalidate_ahead(mut h)
     if h.view.base_node.is_none() { h.view.base_before = h.doc.base_url.clone() }
     h.view.base_node = n
     h.doc.base_url = h.view.base_before.clone()
-    let from: view str = if h.view.base_before.is_empty() { h.doc.url } else { h.view.base_before }
-    let u = url_resolve(from, attr_or_empty(h.doc, n, base.atom.HREF))
-    if u is .Some(v) && csp_url(mut h, "base-uri", v.text, n, true, false) {
-        if v.scheme != "data" && v.scheme != "javascript" { h.doc.base_url = v.text.clone() }
-    }
+    let from = if h.view.base_before.is_empty() { h.doc.url.clone() } else { h.view.base_before.clone() }
+    let href = base.own(attr_or_empty(h.doc, n, base.atom.HREF))
+    if allowed_base(mut h, from, href, n) is .Some(url) { h.doc.base_url = move url }
 }
 
 /// The `<base>` in use changed or went: the first one there is counts.
 priv fn find_base(mut h: Host) {
+    invalidate_ahead(mut h)
     h.doc.base_url = h.view.base_before.clone()
     h.view.base_node = base.NO_NODE
     let at = h.doc.root
@@ -245,7 +252,12 @@ priv fn discover(mut h: Host, n: base.NodeId) {
         if h.doc.has_attr(n, base.atom.HREF) && connected(h.doc, n) && (h.view.base_node.is_none() || h.doc.precedes(n, h.view.base_node)) { take_base(mut h, n) }
     } else if tag == base.atom.META && h.doc.root_of(n) == h.doc.root {
         h.view.phone_dirty = true
-        if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "content-security-policy") { csp_meta(mut h, n) }
+        if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "content-security-policy") {
+            csp_meta(mut h, n)
+            // Release the scanner barrier after applying (or ignoring) the meta.
+            h.view.spec.scan.clear()
+            h.view.spec.scanned = false
+        }
         if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "refresh") && h.view.declared is .None && h.view.refresh is .None {
             if parse_refresh(attr_or_empty(h.doc, n, base.atom.CONTENT)) is .Some(r) {
                 declare_refresh(mut h, r)

@@ -37,7 +37,7 @@ function blood(bin,mode,tier=''){
   return first==='timeout'&&!tier.includes('gc=')?attempt(bin,mode,tier):first;
 }
 function attempt(bin,mode,tier){
-  const r=spawnSync(bin,['eval','--html','','--script','@'+file],{encoding:'utf8',timeout:20000,killSignal:'SIGKILL',
+  const r=spawnSync(bin,['eval','--html','','--script','@'+file],{encoding:'utf8',timeout:9000,killSignal:'SIGKILL',
     maxBuffer:1<<26,env:{PATH:process.env.PATH,HOME:dir,TZ:'UTC',BLOOD_JS_JIT:mode,BLOOD_JS_TIER:tier}});
   if(r.error&&r.error.code!=='ETIMEDOUT')throw r.error;
   if(r.status===0)return r.stdout;

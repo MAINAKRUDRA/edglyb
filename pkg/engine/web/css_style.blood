@@ -145,7 +145,7 @@ pub fn CSSStyleDeclaration_length(mut rt: js.Runtime, this: Handle) -> u32 {
 /// Custom properties with a value come after the listed ones. Copying a style asks for them one by one, so
 /// the last list is kept.
 priv fn list_custom(mut h: Host, n: base.NodeId, pseudo: css.Pseudo) -> bool {
-    h.ensure_style()
+    ensure_computed_style(mut h)
     let id = pseudo_id(mut h, n, pseudo)
     if id == css.NO_STYLE { return false }
     if h.view.custom_names.id == id && h.view.custom_names.pass == h.view.style_pass { return true }
@@ -167,7 +167,7 @@ pub fn CSSStyleDeclaration_get_property_value(mut rt: js.Runtime, this: Handle, 
     if property.starts_with("--") {
         match rt.host.slots.css_style_declaration.at[this.ix].of {
             .Computed { node, pseudo } => {
-                rt.host.ensure_style()
+                ensure_computed_style(mut rt.host)
                 let _ = pseudo_id(mut rt.host, node, pseudo)
                 return css.computed_text(rt.host.view.styles, node, pseudo, property)
             }

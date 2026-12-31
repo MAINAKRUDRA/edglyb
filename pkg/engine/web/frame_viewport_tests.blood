@@ -64,3 +64,33 @@ test "reads in a frame don't sample the animations of both documents again and a
     assert p.evaluate("B.currentTime=250;C.currentTime=1000;[d.body.offsetWidth,d.body.offsetHeight,f.offsetWidth].join()")? == "\"150,30,150\""
     assert p.evaluate("C.currentTime=0;B.currentTime=1000;[f.offsetWidth,d.body.offsetHeight,d.body.offsetWidth].join()")? == "\"300,10,300\""
 }
+
+test "live computed styles and visualViewport see a frame resize before innerWidth is read" {
+    let p = input_page("<iframe style='width:310px;border:0'></iframe>")?
+    defer p.close()
+    assert p.evaluate("""
+      var f=document.querySelector('iframe'),w=f.contentWindow,d=f.contentDocument;
+      d.body.innerHTML='<style>body{color:red;--wide:no}@media(min-width:400px){body{color:blue;--wide:yes}}</style>';
+      var s=w.getComputedStyle(d.body), initial=w.innerWidth===310 && s.color==='rgb(255, 0, 0)';
+      f.style.width='500px';
+      var wide=s.color==='rgb(0, 0, 255)';
+      f.style.width='310px';
+      var narrow=s.getPropertyValue('--wide')==='no';
+      f.style.width='500px';
+      f.style.height='120px';
+      initial && wide && narrow && w.visualViewport.width===500 && w.visualViewport.height===120
+    """)? == "true"
+}
+
+test "a frame translated into the screenshot paints its document" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { width:300.0, height:200.0, scripts:true, visuals:true })
+    defer p.close()
+    let _ = p.set_content("""
+      <!doctype html><body style="margin:0;background:red">
+      <iframe srcdoc="<style>html{background:lime}</style>"
+        style="position:absolute;left:500px;top:0;border:0;width:80px;height:40px;transform:translateX(-500px)"></iframe>
+    """, "https://example.test/")
+    p.wait(.Load, 2000)?
+    let shot = p.screenshot(ShotOptions {})?
+    assert shot.px[0] == 0 && shot.px[1] == 255 && shot.px[2] == 0
+}

@@ -654,10 +654,13 @@ pub fn Host.prepare_pictures(mut h: Host, clip: base.Rect) {
 priv fn paint_frames(mut h: Host, clip: base.Rect) {
     if h.view.frames.is_empty() { return }
     h.size_frames(true)
+    let viewport_clip = clip.offset(0.0 - h.view.scroll.x, 0.0 - h.view.scroll.y)
     let todo: Vec<(u32, u32)> = []
     h.view.frames.for_each { node, d =>
-        if h.content_box(base.NodeId { ix: node }) is .Some(r) {
-            if !r.intersect(clip).is_empty() { todo.push((node, d)) }
+        if node < h.view.tree.of_node.len() {
+            let b = h.view.tree.of_node[node]
+            // Cull at the transformed position, keeping the layout size for the child viewport.
+            if b != layout.NONE && !rect_of_box(h, b).intersect(viewport_clip).is_empty() { todo.push((node, d)) }
         }
     }
     let me = h.at

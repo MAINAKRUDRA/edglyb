@@ -11,10 +11,16 @@ pub fn pseudo_id(mut h: Host, n: base.NodeId, pseudo: css.Pseudo) -> u32 {
     if pseudo is .None { css.style_id(h.view.styles, n, pseudo) } else { h.view.css.ask_pseudo(mut h.doc, mut h.view.styles, n, pseudo) }
 }
 
+// A live declaration can outlast a resize of its frame in the parent document.
+priv fn ensure_computed_style(mut h: Host) {
+    if h.view.parent != NO_SLOT { sync_frame_viewport(mut h) }
+    h.ensure_style()
+}
+
 /// The resolved value of property `p` of `n` or of one of its pseudo-elements.
 pub fn resolved(mut h: Host, n: base.NodeId, pseudo: css.Pseudo, p: u16) -> str {
     if p == 0 || !computed_list(h, n) { return "" }
-    h.ensure_style()
+    ensure_computed_style(mut h)
     // Layout measures the containers, and may style what is in them again. Fonts can do the same to an em
     // value which currently looks like a literal px. Resolve the ID afterwards.
     if h.view.styles.sized_by_container(h.doc, n, pseudo) || !h.view.styles.size_parents.is_empty() { h.layout_for("computed") }

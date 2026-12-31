@@ -36,9 +36,11 @@ RunGenerated is in the jsjit namespace on the engine side of the package
 boundary because its signatures need js.Value and js.Frame. The browser, jsprobe and jsbench
 privileged roots declare typed indirect entry and provide Generated.
 The page root checks platform and mapping policy. Off never publishes or
-executes. As in the permission merge, stored native callbacks may install
-Off locally. Synchronous entries which retain the permission share the
-cache, with a new return floor. Leaf, scalar, array and other existing
+executes. Natives run through an operation of the same service and keep the
+permission, so a script they call back may enter compiled code at any depth:
+it shares the cache, with a new return floor. The arena, the generation number and
+the tuning are state of the process (pkg/jsjit/process.c), reached through
+PageProcess; see generated-code-permission.md. Leaf, scalar, array and other existing
 helpers that bypass dispatch are not generated dispatches.
 
 dispatch selects the ordinary loop or a cold specialization that checks

@@ -36,25 +36,25 @@ Path('cuts.json').write_text(json.dumps(sites))
 service = Path('pkg/engine/js/generated.blood')
 text = service.read_text()
 off = text[text.index('pub layer RunGenerated.Off'):]
+off = off[:off.index('\n}\n') + 3]
 text = text.replace('service RunGenerated {', 'service RunGenerated {\n    fn site() -> u64', 1)
 text = text.replace('layer RunGenerated.Off: RunGenerated {', 'layer RunGenerated.Off: RunGenerated {\n    fn site() -> u64 { 1 }', 1)
 text += '\n' + off.replace('RunGenerated.Off:', 'RunGenerated.Count(id: u64):').replace(
     ': RunGenerated {', ': RunGenerated {\n    fn site() -> u64 { id }').replace('RunGenerated.Off', 'RunGenerated.Count(id)')
 service.write_text(text)
-replace('pkg/app/generated.blood', 'jsjit.PageProcess } {', 'jsjit.PageProcess } {\n    fn site() -> u64 { 0 }')
+replace('pkg/app/generated.blood', 'needs { jsjit.PageProcess, Machine } {', 'needs { jsjit.PageProcess, Machine } {\n    fn site() -> u64 { 0 }')
 
 replace('pkg/engine/js/runtime.blood', 'pub linear struct Runtime {',
         'pub linear struct Runtime {\n    pub ops_by_site: Vec<u64> = []')
-fetch = '''    let fi = rt.frames.len() - 1
-    let frame = rt.frames[fi]
-    let base = frame.base
-    let pc = frame.pc
+replace('pkg/engine/js/interpreter.blood', '''    let first = true
     loop {
-        let ins = rt.code[pc]'''
-replace('pkg/engine/js/interpreter.blood', fetch,
-        '''    let site = jsjit.RunGenerated.site()
+''', '''    let first = true
+    let site = jsjit.RunGenerated.site()
     while rt.ops_by_site.len() <= site { rt.ops_by_site.push(0) }
-''' + fetch.replace('        let ins', '        rt.ops_by_site[site] += 1\n        let ins'))
+    loop {
+''')
+# A fetch by the loop, whether it is an ordinary one or a step on behalf of compiled code.
+replace('pkg/engine/js/interpreter.blood', '        let ins = 0u32\n', '        rt.ops_by_site[site] += 1\n        let ins = 0u32\n')
 replace('pkg/app/cdp_commands.blood', '            "Blood.getJitStats"', r'''            "Blood.counts" => {
                 let sums: Vec<u64> = []
                 for i in 0..p.runtimes.len() {

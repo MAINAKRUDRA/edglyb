@@ -71,6 +71,8 @@ pub struct Engine {
     /// Cascade layers in force, by rank, and whether the last change of sheets left their order as it was.
     priv layers:Map<str,u32> = Map.new()
     priv layers_kept:bool = false
+    /// A selector that doesn't match yet may start an animation after a DOM change.
+    pub has_keyframes: bool = false
     /// Parsed `@keyframes` by name, until the sheets change.
     priv frames:Map<str,Option<RawRule>> = Map.new()
     /// The author sheets of the last index, and what has come and gone since the last style pass.
@@ -284,6 +286,7 @@ pub fn Engine.append_rules(mut e: Engine, cascade_index: u32, move new_rules: Ve
         k += 1
     }
     for at in move new_at_rules {
+        if at.name is "keyframes" | "-webkit-keyframes" { e.has_keyframes = true }
         e.sheets[sheet_idx].at_rules.push(move at)
     }
     e.dirty = true
@@ -436,6 +439,7 @@ priv fn reindex(mut e: Engine) {
     e.asks_containers = false
     e.pseudo_rules.clear()
     e.frames.clear()
+    e.has_keyframes = false
     e.registrations.clear()
     e.cyclic.clear()
     e.escapes = Escapes {}
@@ -448,6 +452,7 @@ priv fn reindex(mut e: Engine) {
         let sh = e.sheets[i]
         let held = e.sheets[holder(e.sheets,i.to_u32(),e.author_start)]
         for at in held.at_rules {
+            if at.name is "keyframes" | "-webkit-keyframes" { e.has_keyframes = true }
             if at.name != "property" && at.name != "counter-style" { continue }
             let active = true
             for cond in at.conditions {

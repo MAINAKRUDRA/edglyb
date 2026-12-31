@@ -338,7 +338,11 @@ pub fn Io.load_roots(mut io: Io) needs { std.sys.Fs, std.sys.TlsRoots } {
 }
 
 pub fn Io.read_roots(io: Io) -> tls.TrustStore needs { std.sys.Fs, std.sys.TlsRoots } {
-    let store = tls.TrustStore.system() ?? tls.TrustStore.new()
+    let given: Option<std.sys.RootSource> = if roots_fresh(io.root_bytes, io.unix) { unpack_roots(io.root_bytes) } else { .None }
+    let store = match given {
+        .Some(src) => tls.TrustStore.from_source(src) ?? tls.TrustStore.new()
+        .None => tls.TrustStore.system() ?? tls.TrustStore.new()
+    }
     for path in io.config.ca_files.clone() {
         for der in pem_certificates(std.sys.Fs.read(path) ?? []) { let _ = try store.insert_der(der) }
     }

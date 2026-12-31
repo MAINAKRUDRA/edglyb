@@ -234,6 +234,8 @@ pub enum Cmd {
     /// Only changes the configured proxy. Never attach these to a request.
     ProxyLogin { user: str, password: str }
     SetHeaders(Vec<Header>)
+    /// The system's trusted certificates, already read by the browser process (`packed_system_roots`).
+    Roots(Vec<u8>)
     IgnoreCertificateErrors(bool)
     Quit
 }

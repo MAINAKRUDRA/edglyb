@@ -68,6 +68,7 @@ priv fn agent_start(args:Vec<str>) -> u8 needs { std.tasks.Tasks, std.sys.Host, 
     let f = Front { cfg:move cfg,poller:std.sys.Poll.open()?,port:0,browser_id:uuid(),by_sid:Map.new(),env:tool_worker_env(),scratch:std.bytes.Bytes.zeroed(262144) }
     defer {
         for t in 0..f.targets.len() { stop_page(mut f,t) }
+        stop_roots(mut f)
         for k in 0..f.dead.len() { let pid = f.dead[k]; let st = std.sys.SpawnStatus { value:0 }; let _ = std.sys.ProcSys.wait(pid,mut st,0) ?? 0 }
         std.sys.Poll.close(mut f.poller) ?? ()
     }
@@ -100,6 +101,7 @@ priv fn agent_reply(mut f:Front,t:u64,v:std.json.Value) {
 }
 
 priv fn agent_poll(mut f:Front,signals:std.sys.SignalWatcher,wait:u64) -> bool needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
+    expire_roots(mut f)
     reap(mut f)
     // Frames to pages wait in their buffers until the loop sleeps, here as in `front_loop`.
     flush_owed(mut f)
@@ -108,6 +110,7 @@ priv fn agent_poll(mut f:Front,signals:std.sys.SignalWatcher,wait:u64) -> bool n
     for e in events {
         let tag = e.token.raw
         if tag == TAG_INPUT { f.local_input = true; continue }
+        if tag == TAG_ROOTS { roots_event(mut f); continue }
         if tag == TAG_SIGNAL {
             if std.sys.Signals.try_recv(signals)? is .Some(signal) {
                 // Pages share the terminal's Ctrl+C. Only we act on it.

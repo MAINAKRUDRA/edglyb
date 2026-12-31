@@ -23,6 +23,7 @@ pub fn main() -> u8 {
             let seed = web.WindowSeed.prepare() ?? return 1
             return cdp_page_main(move seed)
         }
+        if args.len() == 1 && args[0] == ROOTS_ARG { return roots_main() }
         if args.len() == 2 && args[0] == PAGE_LAUNCHER_ARG {
             if std.os.target() is .Linux { return page_launcher(args[1]) }
             return 1

@@ -1,0 +1,16 @@
+namespace net
+
+test "certificates read by another process arrive whole or not at all" {
+    let certs: Vec<Vec<u8>> = [[1, 2, 3], [4]]
+    let denied: Vec<Vec<u8>> = [[5, 6]]
+    let b = pack_roots(std.sys.RootSource.Der { certs: certs.clone(), ca_only: true, denied: denied.clone() }, 1000)
+    let .Some(.Der { certs: c, ca_only, denied: d }) = unpack_roots(b) else { assert false; return }
+    assert c == certs && ca_only && d == denied
+    for n in 0..b.len() { assert unpack_roots(b[0..n]).is_none() }
+    let more = b.clone()
+    more.push(0)
+    assert unpack_roots(more).is_none()
+    assert roots_fresh(b, 1000) && roots_fresh(b, 1599) && !roots_fresh(b, 1600) && !roots_fresh(b, 999) && !roots_fresh([], 0)
+    // Without any certificate there is nothing to share: the page asks the system itself.
+    assert pack_roots(std.sys.RootSource.Der { certs: [], ca_only: true, denied: [] }, 1000).is_empty()
+}

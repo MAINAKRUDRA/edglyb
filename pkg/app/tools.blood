@@ -15,7 +15,7 @@ pub fn browser_tools() -> Vec<Tool> {
     let pick = "ref selector role name text frame"
     let page = "offset limit frame"
     [
-        Tool { name:"goto", description:"Open an absolute HTTP(S) URL in the current tab. Wait for load.", fields:"url!", network:true, destructive:true }
+        Tool { name:"goto", description:"Open an absolute HTTP(S) URL in the current tab. Wait for load, domcontentloaded, networkidle2 or networkidle0.", fields:"url! waitUntil", network:true, destructive:true }
         Tool { name:"search", description:"Navigate to web search results. The query goes to the configured search provider.", fields:"query!", network:true, destructive:true }
         Tool { name:"markdown", description:"Read the rendered page or a CSS subtree as Markdown.", fields:"selector $page", read:true }
         Tool { name:"html", description:"Read serialized live HTML, optionally scoped by CSS selector.", fields:"selector $page", read:true }
@@ -76,6 +76,7 @@ priv fn tool_detail(t: Tool, k: str) -> str {
         "text" => ",\"description\":\"Visible text to locate, not the value to enter.\""
         "ref" => ",\"description\":\"Short reference from tree or elements, e.g. e3.\""
         "action" => if t.name == "tabs" { ",\"enum\":[\"list\",\"open\",\"switch\",\"close\"]" } else { ",\"enum\":[\"list\",\"clear\"]" }
+        "waitUntil" => ",\"enum\":[\"load\",\"domcontentloaded\",\"networkidle2\",\"networkidle0\"],\"description\":\"Lifecycle milestone to wait for, default load.\""
         _ => ""
     }
 }
@@ -126,6 +127,10 @@ priv fn tool_validate(t: Tool, args: std.json.Value) -> str {
     if j_has(args,"action") {
         let a = j_str(args,"action")
         if a != "list" && !(t.name == "tabs" && a is "open" | "switch" | "close") && !(t.name == "cookies" && a == "clear") { return "Unknown action. Start with list." }
+    }
+    if j_has(args,"waitUntil") {
+        let w = j_str(args,"waitUntil")
+        if !(w is "load" | "domcontentloaded" | "networkidle2" | "networkidle0") { return "Unknown waitUntil. Use load, domcontentloaded, networkidle2 or networkidle0." }
     }
     ""
 }

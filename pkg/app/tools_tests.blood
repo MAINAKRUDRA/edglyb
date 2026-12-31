@@ -15,6 +15,12 @@ test "browser tools share a strict model-readable contract" {
     let go = tool_named("goto") ?? fail bad("goto missing")
     assert tool_validate(go,std.json.Value.parse("{}")?) != ""
     assert tool_validate(go,std.json.Value.parse("{\"url\":\"https://fixture.test/\"}")?) == ""
+    assert tool_validate(go,std.json.Value.parse("{\"url\":\"https://fixture.test/\",\"waitUntil\":\"load\"}")?) == ""
+    assert tool_validate(go,std.json.Value.parse("{\"url\":\"https://fixture.test/\",\"waitUntil\":\"domcontentloaded\"}")?) == ""
+    assert tool_validate(go,std.json.Value.parse("{\"url\":\"https://fixture.test/\",\"waitUntil\":\"networkidle2\"}")?) == ""
+    assert tool_validate(go,std.json.Value.parse("{\"url\":\"https://fixture.test/\",\"waitUntil\":\"networkidle0\"}")?) == ""
+    assert tool_validate(go,std.json.Value.parse("{\"url\":\"https://fixture.test/\",\"waitUntil\":\"bogus\"}")?) != ""
+    assert tool_validate(go,std.json.Value.parse("{\"url\":\"https://fixture.test/\",\"waitUntil\":123}")?) != ""
     assert tool_validate(go,std.json.Value.parse("{\"url\":false}")?) != ""
     assert tool_validate(go,std.json.Value.parse("{\"url\":\"u\",\"timeoutMs\":-2}")?) != ""
     assert tool_validate(go,std.json.Value.parse("{\"url\":\"u\",\"unknown\":true}")?) != ""

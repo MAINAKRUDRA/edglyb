@@ -1,11 +1,19 @@
 """Run against the real browser and an isolated local fixture, without credentials."""
-import json, os, subprocess, sys, tempfile, threading
+import json, os, queue, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 bin=str(Path(sys.argv[1]).resolve())
+release=threading.Event()
+started=queue.SimpleQueue()
 class Fixture(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def do_GET(self):
+        if self.path=='/hang' or self.path.startswith('/hang/'):
+            if self.path!='/hang':
+                started.put(self.path)
+            release.wait(10)
+            self.send_response(204);self.end_headers()
+            return
         self.send_response(200);self.send_header('Content-Type','text/html');self.end_headers()
         if self.path=='/editor':
             self.wfile.write(b'''<title>Editor</title><h1>Editor</h1><button id="b">Edit</button>
@@ -13,6 +21,15 @@ class Fixture(BaseHTTPRequestHandler):
             return
         if self.path=='/next':
             self.wfile.write(b'<title>Next</title><h1>Next</h1>')
+            return
+        if self.path in ('/busy/0','/busy/1','/busy/2','/busy/3'):
+            # Fetch keeps the network busy without blocking the load event.
+            count=int(self.path[-1])
+            script=''.join(f'fetch("/hang/{i}");' for i in range(count))
+            self.wfile.write(f'<script>{script}</script>'.encode())
+            return
+        if self.path=='/slow':
+            self.wfile.write(b'<title>Fast DOM</title><h1>Ready</h1><img src="/hang">')
             return
         self.wfile.write(b'''<title>Shop</title><h1>Mint</h1><input id="q">
           <button onclick="document.querySelector('h1').textContent=document.getElementById('q').value">Change</button>
@@ -62,6 +79,21 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(('127.0.0.1',0),Fix
         vp=run('''await page.goto("__url__");
           return await page.evaluate(()=>[window.innerWidth,window.innerHeight]);''','--viewport','1280x720')
         assert json.loads(vp.stdout)==[1280,720],vp.stdout
+        slow=run('''await page.goto("__url__/slow",{waitUntil:"domcontentloaded",timeoutMs:4000});
+          const heading=await page.extract({name:"h1"});
+          return heading.name;''')
+        assert slow.stdout.strip()=='Ready',slow.stdout
+        run('await page.goto({url:"__url__/slow",waitUntil:"bogus"});',ok=False)
+        for mode,count,ok in [('networkidle2',2,True),('networkidle2',3,False),
+                              ('networkidle0',1,False),('networkidle0',0,True)]:
+            url=f'__url__/busy/{count}'
+            result=run(f'await page.goto("{url}",{{waitUntil:"{mode}",timeoutMs:2000}}); return "done";',ok=ok)
+            seen=sorted(started.get_nowait() for _ in range(count))
+            assert seen==[f'/hang/{i}' for i in range(count)],(mode,count,seen)
+            if ok:
+                assert result.stdout.strip()=='done',result.stdout
+            else:
+                assert 'goto: Timed out' in result.stderr,result.stderr
         assert 'step' in run('await page.click("button");',ok=False).stderr
         run('await page.screenshot("../escape.png");',ok=False)
         run('return require("fs");',ok=False)
@@ -69,6 +101,7 @@ with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(('127.0.0.1',0),Fix
         run('await new Promise(()=>{});',ok=False)
         run('bad + ;',ok=False)
         run('while(true){}',ok=False)
-        print('script API, trace, screenshot, restrictions and failures passed')
+        print('script API, trace, screenshot, waitUntil, restrictions and failures passed')
     finally:
+        release.set()
         server.shutdown();th.join()

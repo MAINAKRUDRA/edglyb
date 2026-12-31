@@ -28,6 +28,10 @@ test "only the answers whose body Chrome saves complete a download" {
     for status in [204u16, 205u16, 206u16, 207u16, 226u16, 300u16, 304u16, 400u16, 401u16, 403u16, 404u16, 410u16, 416u16, 429u16, 500u16, 503u16] {
         assert !saves_body(file_answer(status, ""))
     }
+    assert saves_body(file_answer(206, "ByTeS 00-2/3"))
+    for bad in ["bytes 0-abc/3", "bytes 0-2/2", "bytes 0-2", "bytes 0-2/3x", "bytes 0--2/3", "bytes 0-2/0"] {
+        assert !saves_body(file_answer(206, bad))
+    }
     assert saves_body(file_answer(206, "bytes 0-12/13")) && saves_body(file_answer(206, "bytes 0-12/40"))
     assert !saves_body(file_answer(206, "bytes 5-17/18")) && !saves_body(file_answer(206, "bytes 0-12/*"))
 }
@@ -39,7 +43,7 @@ test "a download link answered with an HTTP error ends without a file and fails 
     let _ = p.set_content("", "https://example.test/")
     tool_enter(mut c, mut p, std.json.Value.parse("{\"seq\":1,\"name\":\"click\"}")?)
     c.tools.acted = true
-    c.downloads.push(Download { req: 5, guid: "one", name: "report.pdf", url: "https://example.test/report.pdf", body: std.bytes.Bytes.new() })
+    c.downloads.push(Download { tool_seq: 1, req: 5, guid: "one", name: "report.pdf", url: "https://example.test/report.pdf", body: std.bytes.Bytes.new() })
     download_head(mut c, mut p, 5, file_answer(404, ""))
     assert c.downloads.is_empty()
     provide { std.tasks.PoolTasks } { tool_turn(mut c, mut p) }
@@ -77,4 +81,19 @@ test "download save never overwrites a file of the same name" {
         assert std.sys.Fs.read_text(first)? == "first"
         assert std.sys.Fs.read_text(second)? == "next"
     }
+}
+
+test "late download errors do not fail a different tool call" {
+    let c = download_target()
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("", "https://example.test/")
+    c.tools.seq = 1
+    p.host.tools.downloads.push(("https://example.test/file", "file", .None))
+    link_downloads(mut c, mut p)
+    assert c.downloads.len() == 1 && c.downloads[0].tool_seq == 1
+    let id = c.downloads[0].req
+    c.tools.seq = 2
+    download_head(mut c, mut p, id, file_answer(404, ""))
+    assert c.downloads.is_empty() && c.tools.refused == 0
 }

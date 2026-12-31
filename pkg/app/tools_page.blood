@@ -47,7 +47,7 @@ priv fn tool_enter(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
 }
 
 priv fn tool_send(mut c:Cdp,result:ToolResult) {
-    c.tell_front("{\"op\":\"tool\",\"replay\":${q(c.tools.replay)},\"seq\":${c.tools.seq},\"failed\":${result.failed},\"text\":${q(result.text)},\"png\":${q(result.png)}}")
+    c.tell_front("{\"op\":\"tool\",\"replay\":${q(c.tools.replay)},\"seq\":${c.tools.seq},\"failed\":${result.failed},\"text\":${q(result.text)},\"png\":${q(result.png)},\"nextOffset\":${result.next_offset}}")
     c.tools.seq = 0
     c.tools.message = .Null
 }
@@ -68,6 +68,9 @@ priv fn tool_turn(mut c:Cdp,mut p:web.Page) needs { std.tasks.Tasks } {
         settle(mut c,mut p)
         result = try tool_step(mut c,mut p)
     }
+    // A caller can close this tab as soon as its result arrives. Publish
+    // completed effects first, while deferring navigation and close wishes.
+    if c.tools.name == "evaluate" && !(result is .Ok(.None)) { settle_until(mut c,mut p,false) }
     p.host.deadline = old
     p.host.enter(p.top)
     match result {
@@ -115,7 +118,11 @@ priv fn tool_step(mut c:Cdp,mut p:web.Page) -> Option<ToolResult> needs { std.ta
         let url = j_str(c.tools.message,"url")
         let .Ok(u) = try std.url.parse(url) else { fail invalid_arg("Use an absolute http:// or https:// URL.") }
         if !(u.scheme is "http" | "https") || !u.userinfo.is_empty() { fail invalid_arg("Only HTTP and HTTPS without embedded credentials are allowed.") }
-        let _ = navigate(mut c,mut p,0,url,"",0,0) ?? fail invalid_arg("Navigation failed. Check URL and network policy.")
+        let reply = navigate(mut c,mut p,0,url,"",0,0) catch { _ => fail invalid_arg("Navigation failed. Check URL and network policy.") }
+        if reply is .Some(body) {
+            let err = j_str(std.json.Value.parse(body) ?? .Null,"errorText")
+            if err != "" { return .Some(tool_bad("Navigation failed: $err.")) }
+        }
         c.tools.acted = true
         return .None
     }
@@ -125,7 +132,7 @@ priv fn tool_step(mut c:Cdp,mut p:web.Page) -> Option<ToolResult> needs { std.ta
         p.host.enter(p.top)
     }
     if name == "screenshot" {
-        let s = capture(mut c,mut p,.Null) ?? fail invalid_arg("Viewport capture failed. Try a smaller window.")
+        let s = capture_background(mut p,.Null,j_bool(args,"transparent",false)) ?? fail invalid_arg("Viewport capture failed. Try a smaller window.")
         if s.len() > 8388608 { fail invalid_arg("Screenshot exceeds 8 MiB. Reduce --window-size.") }
         let obj = std.json.Value.parse(s) ?? fail invalid_arg("Screenshot encoding failed.")
         return .Some(ToolResult { text:"Current viewport (PNG)",png:j_str(obj,"data") })
@@ -136,11 +143,11 @@ priv fn tool_step(mut c:Cdp,mut p:web.Page) -> Option<ToolResult> needs { std.ta
     if name is "markdown" | "links" | "html" | "structured_data" | "extract" {
         p.host.enter(c.frames[f].doc)
         let text = tool_read(mut p,name,args)?
-        return .Some(ToolResult { text:tool_slice(tool_mask(text,c.tools.masks),args) })
+        return .Some(tool_sliced(tool_mask(text,c.tools.masks),args))
     }
     if name is "tree" | "find" | "elements" | "forms" {
         let text = tool_tree(mut c,mut p,name,args)?
-        return .Some(ToolResult { text:tool_slice(tool_mask(text,c.tools.masks),args) })
+        return .Some(tool_sliced(tool_mask(text,c.tools.masks),args))
     }
     let target = tool_has_locator(args)
     if name == "wait" {
@@ -206,7 +213,7 @@ priv fn tool_eval(mut c:Cdp,mut p:web.Page,f:u32,args:std.json.Value) -> Option<
     let r = try tool_js(mut p.runtimes[h.ix],mut c.tools.waiting,ctx,args)
     p.close_heap(h)
     match r {
-        .Ok(.Some(text)) => .Some(ToolResult { text:tool_slice(text,args) })
+        .Ok(.Some(text)) => .Some(tool_sliced(text,args))
         .Ok(.None) => .None
         .Err(e) => fail script_error(e.message)
     }

@@ -11,14 +11,15 @@ cmp DWORD PTR [rax+32],0
 je flags_ok
 cmp DWORD PTR [rax+32],2
 jne fail
-# Only a profiled ordinary constructor, never derived.
+# A constructor that gives its object unless it returns one: bit 1 of the
+# last descriptor word, never set for a derived one.
 mov r10d,[rax+20]
 cmp r10,[r9+272]
 jae fail
 mov r11,[r9+264]
 lea r11,[r11+r10*8]
-cmp QWORD PTR [r9+r11*8+24],0
-je fail
+test BYTE PTR [r9+r11*8+56],2
+jz fail
 mov r10,rsi
 shr r10,48
 cmp r10d,0xfffb

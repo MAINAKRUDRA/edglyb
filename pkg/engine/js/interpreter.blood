@@ -332,7 +332,16 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs 
 /// With permission to run generated code the driver takes turns with the loop below. Without it, there is only the
 /// loop, and nothing of the tier in it: `enabled` is a constant of the provider, and each has its own instance.
 priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    if jsjit.RunGenerated.enabled() { tier_dispatch(mut rt, entry)? } else { interpret(mut rt, entry)? }
+    if jsjit.RunGenerated.enabled() {
+        let fi = rt.frames.len() - 1
+        let pc = rt.frames[fi].pc
+        if !(heat_event(mut rt.funcs[rt.frames[fi].func], true) && tier_check(mut rt, fi, pc, true)) {
+            let v = interpret(mut rt, entry)?
+            if !v.is_empty() { return v }
+        }
+        return tier_dispatch(mut rt, entry)?
+    }
+    interpret(mut rt, entry)?
 }
 
 /// Set for a private build to count what is interpreted, and why, in profile mode: a test at every instruction.
@@ -471,7 +480,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                     rt.frames[fi].pc = pc
                     if binary(mut rt, 16, left, right)? == TRUE { pc = b }
                 }
-                if cold && pc == b && tier_ready(mut rt,fi,pc,true) { return EMPTY }
+                if cold && pc == b && heat_event(mut rt.funcs[frame.func], true) && tier_check(mut rt, fi, pc, true) { return EMPTY }
             }
             STEP_LOCAL => {
                 let x = rt.stack[dst]
@@ -501,7 +510,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                 rt.realm = frame.realm
                 base = frame.base
                 pc = frame.pc
-                if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
+                if cold && heat_event(mut rt.funcs[frame.func], false) && tier_check(mut rt, fi, pc, false) { return EMPTY }
             }
             REJECT_ASYNC => {
                 let g = frame.new_target
@@ -538,7 +547,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                             rt.refuel()
                         }
                     }
-                    if cold && b < pc && tier_ready(mut rt,fi,b,true) { return EMPTY }
+                    if cold && b < pc && heat_event(mut rt.funcs[frame.func], true) && tier_check(mut rt, fi, b, true) { return EMPTY }
                     pc = b
                 }
             }
@@ -615,7 +624,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                             rt.stack[base + ((c >> 8) & 255)] = limit
                             rt.fuel -= 1
                             pc = if next < limit.as_int() { b + 5 } else { rt.code[b + 3] }
-                            if cold && next < limit.as_int() && tier_ready(mut rt,fi,pc,true) { return EMPTY }
+                            if cold && next < limit.as_int() && heat_event(mut rt.funcs[frame.func], true) && tier_check(mut rt, fi, pc, true) { return EMPTY }
                         }
                     }
                     continue
@@ -645,7 +654,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                         rt.frames[fi].pc = pc
                         if binary(mut rt, 18, left, right)? == TRUE { pc = b }
                     }
-                    if cold && pc == b && tier_ready(mut rt,fi,pc,true) { return EMPTY }
+                    if cold && pc == b && heat_event(mut rt.funcs[frame.func], true) && tier_check(mut rt, fi, pc, true) { return EMPTY }
                     continue
                 }
                 if (ins >> 8) & 255 == SWITCH {
@@ -964,7 +973,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                             fi += 1
                             base = top
                             pc = frame.pc
-                            if cold && tier_ready(mut rt,fi,pc,true) { return EMPTY }
+                            if cold && heat_event(mut rt.funcs[frame.func], true) && tier_check(mut rt, fi, pc, true) { return EMPTY }
                             continue
                         }
                         push_frame(mut rt, args, c, target, dst)?
@@ -973,7 +982,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                     frame = rt.frames[fi]
                     base = frame.base
                     pc = frame.pc
-                    if cold && tier_ready(mut rt,fi,pc,true) { return EMPTY }
+                    if cold && heat_event(mut rt.funcs[frame.func], true) && tier_check(mut rt, fi, pc, true) { return EMPTY }
                 } else if kind == CLASS_NATIVE {
                     if op != NEW {
                         let q = quick_number(rt, f)
@@ -1019,7 +1028,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                         frame = rt.frames[fi]
                         base = frame.base
                         pc = frame.pc
-                        if cold && tier_ready(mut rt,fi,pc,true) { return EMPTY }
+                        if cold && heat_event(mut rt.funcs[frame.func], true) && tier_check(mut rt, fi, pc, true) { return EMPTY }
                     } else {
                         let result = native_window(mut rt, f, base + b + 2, c, target)?
                         rt.stack[dst] = result
@@ -1046,7 +1055,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                         rt.realm = frame.realm
                         base = frame.base
                         pc = frame.pc
-                        if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
+                        if cold && heat_event(mut rt.funcs[frame.func], false) && tier_check(mut rt, fi, pc, false) { return EMPTY }
                         continue
                     }
                     if frame.flags == FRAME_CONSTRUCT && rt.funcs[frame.func].kind != js.ast.FuncKind.DerivedConstructor {
@@ -1059,7 +1068,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                         rt.realm = frame.realm
                         base = frame.base
                         pc = frame.pc
-                        if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
+                        if cold && heat_event(mut rt.funcs[frame.func], false) && tier_check(mut rt, fi, pc, false) { return EMPTY }
                         continue
                     }
                 }
@@ -1129,7 +1138,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                 rt.realm = frame.realm
                 base = frame.base
                 pc = frame.pc
-                if cold && tier_ready(mut rt,fi,pc,false) { return EMPTY }
+                if cold && heat_event(mut rt.funcs[frame.func], false) && tier_check(mut rt, fi, pc, false) { return EMPTY }
             }
             RAISE => {
                 if b == 1 { fail rt.reference_error("Invalid left-hand side in assignment") }

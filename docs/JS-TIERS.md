@@ -15,6 +15,9 @@ emitter, guards and lifetime protocol.
     taskset -c 4-11 python3 bench/js/all.py /tmp/jsbench 16
     /tmp/jsbench codegen file.js setup.js sizes   # code size by opcode, compile time, hash of all code
     python3 bench/js/encodings.py
+    python3 bench/js/instructions.py off=BIN on=BIN:baseline keep=BIN:baseline:exit=0
+    python3 bench/js/instructions.py off=BIN on=BIN:baseline --kernels bench/js/exits-kernels.js
+    python3 bench/js/exits.py /tmp/jsbench
     python3 bench/js/abi/templates.py
 
 The file evaluates to a repeatable zero-argument function. Setup, three
@@ -56,7 +59,7 @@ no page is ever both. JavaScript runs on one thread per process and generated
 code never calls out, so nothing executes in the arena meanwhile. When it is
 full, or the system refuses, the runtime that noticed resets it: everything is
 unmapped and the next generation begins. A Runtime compares its generation
-before every entry and in tier_ready, and on a difference forgets targets,
+before every entry and in tier_check, and on a difference forgets targets,
 descriptors, stubs and counters. It keeps heat, so what still runs compiles
 again at its next event. Three refusals in a row end compilation for that
 Runtime. There is nothing to release when a heap dies, is traded, restored
@@ -89,7 +92,7 @@ resumable functions, cross-realm activations and switch tables. Merely
 having other realms or a CDP session is not a veto.
 
 Policy is in jsjit.Tuning, which BLOOD_JS_TIER overrides for experiments
-("heat=64 exit=200 saves=48 window=256 trials=4 cooldown=65536"). A function compiles
+("heat=64 exit=280 saves=48 window=256 trials=4 cooldown=65536"). A function compiles
 after `heat` calls and backedges in the interpreter, including OSR at a loop
 latch, when its inline caches are warm. Every side exit is charged to it in
 machine instructions: `exit` when the driver runs the operation and goes back
@@ -98,7 +101,7 @@ exits' worth have come together it is judged, and given up if they cost more
 than its native bytecodes since the last judgement saved, at `saves` each, and
 the calls it took natively, at 700 each. It
 then compiles again at once, with the sites as the interpreter has filled them, `trials` times in
-all, before a cooldown. Heat and the control words live in the Runtime, not
+all, before a cooldown. Heat (`Func.heat`) and the control words live in the Runtime, not
 in JS objects. Runtime.trade swaps them with their owner; checkpoints start
 empty. Publication is private RW then RX, never RWX. The compiler accepts
 VM-produced code, not arbitrary supplied bytecode. Register slots are
@@ -122,13 +125,14 @@ remaining fuel below. Debt goes in as zero and is preserved on exit.
 No slice borrow survives a poll, callback, exception or collection.
 
 Runtime.tier is packed to fit the Blood access-analysis budget. Rows: the
-control row; heat; decoded instructions (three words each: word and a, b and
+control row; decoded instructions (three words each: word and a, b and
 c, opcode and next PC); compile time of the running trial, when profiling.
 The control row has the control words, then from word 44 four counters per
 function (native bytecodes and side exits of this window, native calls in,
 trials), then eight descriptor words per function (start/regs,
 first_site/prefix, realm/mode, constructor shape, spill offset, prototype, new
-object header, whether it has called a script function through the driver), then a native address per bytecode position.
+object header, flags: 1 for having called a script function through the
+driver, 2 for a constructor that is not derived), then a native address per bytecode position.
 The constants TW_*, TF_* and TD_* in tier_driver.blood name them.
 
 | Word | Meaning |

@@ -17,6 +17,8 @@ pub struct Func {
     pub first_site: u32 = 0
     pub scalar: u32 = 0
     pub self_name: u32 = 0
+    /// Calls and backedges left until it is compiled (tier_driver.blood); 0 before the first.
+    pub heat: u32 = 0
     /// Of a field initializer: its value takes the field's name, being a function without one.
     pub names_value: bool = false
     /// Names the function sets on `this`: how many properties its instances will have room for.
@@ -162,7 +164,8 @@ pub fn Runtime.call_open(mut rt: Runtime, f: Value, this: Value, args: [Value]) 
 pub fn Runtime.call_rooted(mut rt: Runtime, f: Value, this: Value, args: [Value]) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let v = call_leaf(mut rt, f, args, this)
     if !v.is_empty() { return v }
-    if jsjit.RunGenerated.enabled() && rt.no_gc == rt.entry.level + 1 {
+    if jsjit.RunGenerated.enabled() && rt.no_gc == rt.entry.level + 1 && rt.class_of(f) == CLASS_FUNCTION &&
+        heat_event(mut rt.funcs[rt.heap[f.ix() + 2].to_u32()], true) {
         v = call_compiled(mut rt, f, this, args)?
         if !v.is_empty() { return v }
     }

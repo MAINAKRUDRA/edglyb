@@ -5,9 +5,9 @@ namespace js
 /// Blood access analysis: rows of words, not new collection types.
 ///
 /// Rows: everything generated code reads (control words, counters and
-/// descriptors of functions, native address per bytecode PC); heat per
-/// function; decoded instructions, three words each; compile time of the
-/// running trial (profile only).
+/// descriptors of functions, native address per bytecode PC); decoded
+/// instructions, three words each; compile time of the running trial
+/// (profile only).
 /// The control words, whose byte offsets baseline.blood and the stubs in
 /// bench/js/abi know, are described in docs/JS-TIERS.md.
 pub const TW_TARGETS:u64 = 0
@@ -63,11 +63,13 @@ pub const TF_ATTEMPTS:u64 = 0
 pub const TF_ENTRIES:u64 = 1
 pub const TF_MISSES:u64 = 2
 pub const TF_TRIALS:u64 = 3
+/// In the word of trials: judged once and kept. What still leaves then has no
+/// remedy, and `learn` is asked for one at few of the exits.
+priv const TF_SETTLED:u64 = 0x1_0000_0000
 
 priv const ROW_CONTROL:u64 = 0
-priv const ROW_HEAT:u64 = 1
-priv const ROW_DECODED:u64 = 2
-priv const ROW_TRIAL_NS:u64 = 3
+priv const ROW_DECODED:u64 = 1
+priv const ROW_TRIAL_NS:u64 = 2
 
 /// Descriptor of a function for the call stub, eight words.
 priv const TD_WORDS:u64 = 8
@@ -78,14 +80,19 @@ priv const TD_CTOR_SHAPE:u64 = 3
 priv const TD_CTOR_SPILL:u64 = 4
 priv const TD_CTOR_PROTO:u64 = 5
 priv const TD_CTOR_HEAD:u64 = 6
-priv const TD_CALLS:u64 = 7
+priv const TD_FLAGS:u64 = 7
+/// It has called a script function through the driver.
+priv const TD_CALLS:u64 = 1
+/// A constructor whose object is there before it runs.
+priv const TD_PLAIN_CTOR:u64 = 2
 
-/// Heat counts down to compilation. Compiled and refused functions stop:
-/// only a function that is DONE can have code in the current generation.
-priv const HEAT_DONE:u64 = 0xffff_ffff_ffff_ffff
+/// `Func.heat` counts down to compilation, from Tuning.heat at the first
+/// event. Compiled and refused functions stop: only a function that is DONE
+/// can have code in the current generation.
+priv const HEAT_DONE:u32 = 0xffff_ffff
 /// Never compiled: activations of this function are resumed or cannot start
 /// in generated code.
-priv const HEAT_NEVER:u64 = 0xffff_ffff_ffff_fffe
+priv const HEAT_NEVER:u32 = 0xffff_fffe
 /// Machine instructions that a native call and its return save over the
 /// interpreter's, for the function called.
 priv const CALL_SAVES:u64 = 700
@@ -97,7 +104,7 @@ pub fn init_tier(mut rt:Runtime) {
     rt.tier.push(Vec.filled<u64>(TW_FUNCTIONS,0))
     rt.tier[ROW_CONTROL][TW_FUNCS_AT] = TW_FUNCTIONS
     rt.tier[ROW_CONTROL][TW_TARGETS_AT] = TW_FUNCTIONS
-    for _ in 0..3 { rt.tier.push([]) }
+    for _ in 0..2 { rt.tier.push([]) }
 }
 
 /// Room for function `n` and all bytecode there is. Counters stay where the
@@ -191,8 +198,8 @@ priv fn publish_function(mut rt:Runtime, bytes:[u8]) -> u64 needs { jsjit.RunGen
 pub fn forget_tier(mut rt:Runtime) {
     if rt.tier.is_empty() { return }
     rt.tier[ROW_CONTROL][TW_ATTEMPTS] = tier_attempts(rt)
-    for i in 0..rt.tier[ROW_HEAT].len() {
-        if rt.tier[ROW_HEAT][i] == HEAT_DONE { rt.tier[ROW_HEAT][i] = 1 }
+    for i in 0..rt.funcs.len() {
+        if rt.funcs[i].heat == HEAT_DONE { rt.funcs[i].heat = 1 }
     }
     for i in TW_FUNCTIONS..rt.tier[ROW_CONTROL].len() { rt.tier[ROW_CONTROL][i] = 0 }
     for i in 0..rt.tier[ROW_TRIAL_NS].len() { rt.tier[ROW_TRIAL_NS][i] = 0 }
@@ -271,7 +278,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     rt.tier[ROW_CONTROL][ix+TD_START_REGS] = f.start.to_u64() | (f.regs.to_u64()<<32)
     rt.tier[ROW_CONTROL][ix+TD_SITES_PREFIX] = f.first_site.to_u64() | (f.prefix.to_u64()<<32)
     rt.tier[ROW_CONTROL][ix+TD_REALM_MODE] = rt.units[f.unit].realm.to_u64() | (mode<<32)
-    rt.tier[ROW_CONTROL][ix+TD_CALLS] = 0
+    rt.tier[ROW_CONTROL][ix+TD_FLAGS] = if f.ctor && !(f.kind is .DerivedConstructor) { TD_PLAIN_CTOR } else { 0 }
     if f.ctor && f.kind is .Normal && f.slots <= 4 {
         let fun = rt.stack[rt.frames[rt.frames.len()-1].base+3]
         if rt.class_of(fun) != CLASS_FUNCTION || rt.heap[fun.ix()] & HF_LAZY != 0 { return }
@@ -313,24 +320,19 @@ priv fn renew_tier(mut rt:Runtime,now:u64,policy:u64) {
     rt.tier[ROW_CONTROL][TW_GENERATION] = now
 }
 
-/// Cold interception points: activation entry, backedge (`heat`) and return.
-/// The interpreter asks at every one, so what it nearly always hears, not
-/// yet or not at all, is one load away.
+/// Cold interception points: activation entry and backedge (`heat`), and
+/// return. The interpreter asks at every one, and hears nearly always "not
+/// yet" or "not at all": whether the function may have code, or is now due
+/// for it or for its first count. Ask it as `heat_event(..) && tier_check(..)`
+/// in the loop itself. A function around the two is not inlined and costs 40
+/// instructions, as it carries the provider's state.
 @inline(always)
-priv fn tier_ready(mut rt:Runtime,fi:u64,pc:u32,heat:bool) -> bool needs { jsjit.RunGenerated } {
-    if !heat_event(mut rt.tier[ROW_HEAT],rt.frames[fi].func,heat) { return false }
-    tier_check(mut rt,fi,pc,heat)
-}
-
-/// Whether function `n` may have code, or with `heat` is now due for it.
-@inline(always)
-priv fn heat_event(mut row:[u64],n:u32,heat:bool) -> bool {
-    if n >= row.len() { return heat }
-    let left = row[n]
-    if left == HEAT_DONE { return true }
-    if !heat || left == HEAT_NEVER { return false }
-    row[n] = left-1
-    left <= 1
+@overflow(wrap)
+priv fn heat_event(mut f:Func,heat:bool) -> bool {
+    let left = f.heat
+    if !heat { return left == HEAT_DONE }
+    if left-2 < HEAT_NEVER-2 { f.heat = left-1; return false }
+    left != HEAT_NEVER
 }
 
 /// Realms and isolated worlds share the runtime and this cache. A function
@@ -338,6 +340,7 @@ priv fn heat_event(mut row:[u64],n:u32,heat:bool) -> bool {
 /// the same before they move between functions.
 @inline(never)
 priv fn tier_check(mut rt:Runtime,fi:u64,pc:u32,heat:bool) -> bool needs { jsjit.RunGenerated } {
+    if rt.tier.is_empty() { init_tier(mut rt) }
     let n = rt.frames[fi].func
     // Code that is there: a function that is DONE was found fit before.
     if rt.tier[ROW_CONTROL][TW_GENERATION] == jsjit.RunGenerated.generation() && tier_target(rt,pc) != 0 &&
@@ -347,28 +350,26 @@ priv fn tier_check(mut rt:Runtime,fi:u64,pc:u32,heat:bool) -> bool needs { jsjit
         return true
     }
     let info = rt.funcs[n]
-    if n >= rt.tier[ROW_HEAT].len() {
-        let first = jsjit.RunGenerated.tuning().heat
-        while rt.tier[ROW_HEAT].len() <= n { rt.tier[ROW_HEAT].push(first) }
-        if first > 1 { rt.tier[ROW_HEAT][n] = first-1; return false }
-        rt.tier[ROW_HEAT][n] = 0
-    }
-    if info.async_fn || info.generator || std.mem.size_of<Frame>() != 56 {
-        rt.tier[ROW_HEAT][n] = HEAT_NEVER
-        return false
+    if info.heat == 0 {
+        if info.async_fn || info.generator || std.mem.size_of<Frame>() != 56 {
+            rt.funcs[n].heat = HEAT_NEVER
+            return false
+        }
+        let first = std.num.clamp(jsjit.RunGenerated.tuning().heat,1,0x7fff_ffff).to_u32()
+        rt.funcs[n].heat = std.num.max(first-1,1)
+        if first > 1 { return false }
     }
     let _ = tier_current(mut rt)
-    let due = rt.tier[ROW_HEAT][n] != HEAT_DONE
+    let due = rt.funcs[n].heat != HEAT_DONE
     if rt.frames[fi].flags & FRAME_RESUMED != 0 || rt.host.tools.recording_coverage ||
         rt.realm != rt.units[info.unit].realm || pc < info.start || pc >= info.end {
-        if due { rt.tier[ROW_HEAT][n] = 1 }
         return false
     }
     if due {
         if !heat { return false }
         tier_up(mut rt,n)
         // Last, as beginning a new generation revives finished ones.
-        rt.tier[ROW_HEAT][n] = HEAT_DONE
+        rt.funcs[n].heat = HEAT_DONE
     }
     if tier_target(rt,pc) == 0 { return false }
     rt.frames[fi].pc = pc
@@ -391,19 +392,17 @@ priv fn target_word(c:[u64],pc:u32) -> u64 {
 /// nothing done but the heat counted.
 @overflow(wrap)
 priv fn call_compiled(mut rt:Runtime,f:Value,this:Value,args:[Value]) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    if rt.class_of(f) != CLASS_FUNCTION || rt.tier.is_empty() { return EMPTY }
+    if rt.tier.is_empty() { return EMPTY }
     let n = rt.heap[f.ix()+2].to_u32()
     // `call_leaf` runs a single expression without a frame, quicker still.
-    if rt.funcs[n].start == NIL || rt.funcs[n].leaf != 0 || rt.funcs[n].callback || !heat_event(mut rt.tier[ROW_HEAT],n,true) { return EMPTY }
-    if n >= rt.tier[ROW_HEAT].len() { return EMPTY }
-    if rt.tier[ROW_HEAT][n] != HEAT_DONE { rt.tier[ROW_HEAT][n] = 1 }
+    if rt.funcs[n].start == NIL || rt.funcs[n].leaf != 0 || rt.funcs[n].callback || rt.funcs[n].heat == 0 { return EMPTY }
     let strict = rt.funcs[n].strict
     let arrow = rt.funcs[n].kind is .Arrow
     if !(arrow || rt.funcs[n].kind is .Normal | .Method) || rt.funcs[n].async_fn || rt.funcs[n].generator { return EMPTY }
     let unit = rt.funcs[n].unit
     let pc = rt.funcs[n].start
     let copied = std.num.min(rt.funcs[n].prefix.to_u64(),args.len())
-    if rt.tier[ROW_HEAT][n] == HEAT_DONE && tier_target(rt,pc+copied.to_u32()) == 0 { return EMPTY }
+    if rt.funcs[n].heat == HEAT_DONE && tier_target(rt,pc+copied.to_u32()) == 0 { return EMPTY }
     if rt.units[unit].realm != rt.realm || rt.host.tools.recording_coverage || rt.fuel <= 16 ||
         rt.terminated || rt.out_of_memory || rt.gc_due || rt.full_due || rt.gc_stress ||
         rt.live_bytes+rt.debt > rt.heap_limit || rt.depth >= rt.max_depth || rt.frames.len() >= 16000 ||
@@ -451,24 +450,26 @@ priv fn call_compiled(mut rt:Runtime,f:Value,this:Value,args:[Value]) -> Value n
 }
 
 /// The driver. It moves between generated code and the interpreter until
-/// the activation at `entry` returns.
+/// the activation at `entry` returns; its caller has seen a target for the
+/// top frame.
 @overflow(wrap)
 priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if rt.tier.is_empty() { init_tier(mut rt) }
-    let ready = false
-    let hot = true
+    let ready = true
+    let hot = false
     let _ = tier_current(mut rt)
     let (policy,stress) = settings(rt.tier[ROW_CONTROL])
     let profiling = policy>>63 != 0
     let watched = profiling || stress
     let cost = policy & 0xffff_ffff
-    let window = if cost == 0 { HEAT_DONE } else { ((policy>>32) & 0x7fff_ffff)*cost }
+    let window = if cost == 0 { 0xffff_ffff_ffff_ffffu64 } else { ((policy>>32) & 0x7fff_ffff)*cost }
     let last = 0u64
     let stamp = 0u64
     loop {
         let fi = rt.frames.len()-1
         let pc = rt.frames[fi].pc
-        if !(ready && tier_current(mut rt)) && !tier_ready(mut rt,fi,pc,hot) {
+        if !(ready && tier_current(mut rt)) &&
+            !(heat_event(mut rt.funcs[rt.frames[fi].func],hot) && tier_check(mut rt,fi,pc,hot)) {
             stamp = 0
             let v = interpret(mut rt,entry)?
             if !v.is_empty() { return v }
@@ -494,7 +495,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             let bump = rt.bump.to_u64()
             let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
             // Work done since the last turn may have begun a new generation or
-            // given this function up; 0 sends the turn through tier_ready.
+            // given this function up; 0 sends the turn through tier_check.
             let launcher = write_entry(mut rt.tier[ROW_CONTROL],pc,fi+1-entry,base,jsjit.RunGenerated.generation(),EntryWords {
                 top:rt.top.to_u64(), limit:std.num.min(rt.max_stack.to_u64(),rt.stack.len()), handlers:rt.handlers.len()
                 epoch:rt.epoch.to_u64(), bump, bump_end:rt.bump_end.to_u64(), realm:rt.realm.to_u64(), global:global.bits
@@ -569,7 +570,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
                 }
             } else {
                 if misses >= window { judge_trial(mut rt,func) }
-                next = tier_step(mut rt,step_at(rt.tier[ROW_DECODED],at,fi,base,misses <= window>>2))?
+                next = tier_step(mut rt,step_at(rt.tier[ROW_DECODED],at,fi,base,misses <= window>>left.settled))?
             }
             if next == STEP_OTHER {
                 // The interpreter goes on from here to its next event.
@@ -594,7 +595,7 @@ priv struct EntryWords { top:u64, limit:u64, handlers:u64, epoch:u64, bump:u64, 
 
 /// What it may have changed.
 @derive(Copy)
-priv struct ExitWords { depth:u64, top:u64, bump:u64, handler:u64, misses:u64 }
+priv struct ExitWords { depth:u64, top:u64, bump:u64, handler:u64, misses:u64, settled:u32 }
 
 /// The control words of one entry, behind one check of the slice's length.
 /// 0 when `pc` has no code of this generation.
@@ -623,12 +624,13 @@ priv fn write_entry(mut c:[u64],pc:u32,depth:u64,base:u32,age:u64,w:EntryWords) 
 @inline(always)
 @overflow(wrap)
 priv fn read_exit(mut c:[u64],reason:u64,n:u32,cost:u64) -> ExitWords {
-    if c.len() < TW_FUNCTIONS { return ExitWords { depth:1, top:0, bump:0, handler:0, misses:0 } }
+    if c.len() < TW_FUNCTIONS { return ExitWords { depth:1, top:0, bump:0, handler:0, misses:0, settled:2 } }
     c[TW_EXITS+(reason&7)] += 1
     let at = TW_FUNCTIONS+n.to_u64()*TF_WORDS+TF_MISSES
     let misses = c[at]+(if reason == 0 { 0u64 } else { cost })
     c[at] = misses
-    ExitWords { depth:c[TW_DEPTH], top:c[TW_TOP], bump:c[TW_BUMP], handler:c[TW_HANDLER], misses }
+    ExitWords { depth:c[TW_DEPTH], top:c[TW_TOP], bump:c[TW_BUMP], handler:c[TW_HANDLER], misses
+        settled:if c[at+TF_TRIALS-TF_MISSES] & TF_SETTLED != 0 { 5 } else { 2 } }
 }
 
 @overflow(wrap)
@@ -644,13 +646,13 @@ priv fn settings(c:[u64]) -> (u64,bool) { (c[TW_POLICY],c[TW_STRESS] != 0) }
 
 /// Function `n` has called a script function through the driver.
 @overflow(wrap)
-priv fn note_calls(mut c:[u64],n:u32) { c[c[TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_CALLS] = 1 }
+priv fn note_calls(mut c:[u64],n:u32) { c[c[TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_FLAGS] |= TD_CALLS }
 
 /// Whether function `n` calls script functions, and so needs spare frames.
 /// Most calls of many functions are of built-ins, which need none.
 @inline
 priv fn tier_calls(rt:Runtime,n:u32) -> bool {
-    rt.tier[ROW_CONTROL][rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_CALLS] != 0
+    rt.tier[ROW_CONTROL][rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_FLAGS] & TD_CALLS != 0
 }
 
 /// Up to two handlers opened natively become the interpreter's, the outer
@@ -699,14 +701,14 @@ priv fn retire_tier(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated
     close_window(mut rt,counter)
     // The interpreter has filled the sites on the paths that missed: compile
     // again with those a few times before leaving the function alone.
-    let trials = rt.tier[ROW_CONTROL][counter+TF_TRIALS]+1
+    let trials = (rt.tier[ROW_CONTROL][counter+TF_TRIALS] & (TF_SETTLED-1))+1
     let limits = jsjit.RunGenerated.tuning()
     if trials < limits.trials {
         rt.tier[ROW_CONTROL][counter+TF_TRIALS] = trials
-        rt.tier[ROW_HEAT][n] = 1
+        rt.funcs[n].heat = 1
     } else {
         rt.tier[ROW_CONTROL][counter+TF_TRIALS] = 0
-        rt.tier[ROW_HEAT][n] = limits.cooldown+limits.heat
+        rt.funcs[n].heat = std.num.clamp(limits.cooldown+limits.heat,1,0x7fff_ffff).to_u32()
     }
 }
 
@@ -727,7 +729,11 @@ priv fn judge_trial(mut rt:Runtime,n:u32) needs { jsjit.RunGenerated } {
     let counter = TW_FUNCTIONS+n.to_u64()*TF_WORDS
     let saved = rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS]*jsjit.RunGenerated.tuning().saves+
         rt.tier[ROW_CONTROL][counter+TF_ENTRIES]*CALL_SAVES
-    if rt.tier[ROW_CONTROL][counter+TF_MISSES] > saved { retire_tier(mut rt,n,counter) } else { close_window(mut rt,counter) }
+    if rt.tier[ROW_CONTROL][counter+TF_MISSES] > saved { retire_tier(mut rt,n,counter) }
+    else {
+        close_window(mut rt,counter)
+        rt.tier[ROW_CONTROL][counter+TF_TRIALS] |= TF_SETTLED
+    }
 }
 
 /// Diagnostic suffix after the fixed-size site hash table: 10 fetch
@@ -768,7 +774,7 @@ priv fn profile_cold(mut rt:Runtime,frame:Frame) needs { jsjit.RunGenerated } {
         if n < rt.tier[ROW_TRIAL_NS].len() {
             let code = rt.tier[ROW_TRIAL_NS][n]
             if code >= 16 { reason = 9 }
-            else if code > 2 || (n < rt.tier[ROW_HEAT].len() && rt.tier[ROW_HEAT][n] > jsjit.RunGenerated.tuning().heat && rt.tier[ROW_HEAT][n] < HEAT_NEVER) { reason = code }
+            else if code > 2 || (rt.funcs[n].heat.to_u64() > jsjit.RunGenerated.tuning().heat && rt.funcs[n].heat < HEAT_NEVER) { reason = code }
         }
     }
     rt.host.jit_stats[PROFILE_START+reason] += 1

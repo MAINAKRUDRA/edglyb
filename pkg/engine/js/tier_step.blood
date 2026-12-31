@@ -160,10 +160,36 @@ priv fn step_property(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated }
     rt.frames[fi].pc = next
     let func = rt.frames[fi].func
     if slot == NIL {
+        if read && push_getter(mut rt,fi,site,o,dst)? { return STEP_FRAME }
         let v = accessor_hit(mut rt,site,o,rt.stack[dst],read,rt.funcs[func].strict)?
         if read { rt.stack[dst] = v }
     } else { property_miss(mut rt,func,read,dst,site,o)? }
     next
+}
+
+/// A getter written in script runs as a call of this activation, not as an
+/// entry of its own from a built-in. False for any other, with nothing done.
+priv fn push_getter(mut rt:Runtime,fi:u64,site:u32,o:Value,dst:u32) -> bool needs { jsjit.RunGenerated } fails { Throw } {
+    if rt.fuel <= 1 { return false }
+    let at = rt.sites[site].holder
+    let pair = rt.heap[if rt.sites[site].slot == OWN_ACCESS { own_address(rt,o.ix(),at) } else { at }].to_u32()
+    let f = Value { bits: rt.heap[pair+1] }
+    if rt.class_of(f) != CLASS_FUNCTION { return false }
+    let n = rt.heap[f.ix()+2].to_u32()
+    // A getter that only reads a variable is quicker without a frame.
+    if rt.funcs[n].expression.op != 0 || rt.funcs[n].generator || rt.funcs[n].async_fn { return false }
+    let top = rt.top
+    if top.to_u64()+2 > rt.max_stack { return false }
+    rt.reserve_stack(top+2)
+    rt.stack[top] = f
+    rt.stack[top+1] = o
+    rt.top = top+2
+    rt.fuel -= 1
+    note_calls(mut rt.tier[ROW_CONTROL],rt.frames[fi].func)
+    push_frame(mut rt,top,0,UNDEFINED,dst)?
+    // Its own window: the stack goes back to where it was.
+    rt.frames[fi+1].window = top
+    true
 }
 
 /// Consumes the exit only when every check before an effect has passed.
@@ -235,6 +261,12 @@ priv fn step_index(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fa
     let Step { base, op, dst, b, c, next, .. } = s
     let read = op == INDEX
     if s.learn && !rt.stack[base+c].is_int() { learn(mut rt,s) }
+    let list = rt.stack[base+b]
+    let place = rt.stack[base+c]
+    if read && place.is_int() && place.as_int() >= 0 && rt.class_of(list) == CLASS_HOST && !rt.worlds && rt.realm == rt.host.bindings.realm {
+        let v = web.fast_host_index(mut rt,list.ix(),place.ix())
+        if !v.is_empty() { rt.stack[dst] = v; return next }
+    }
     if !read {
         if set_index_fast(mut rt,rt.stack[base+b],rt.stack[base+c],rt.stack[dst]) { return next }
         return step_slow_op(mut rt,s)?

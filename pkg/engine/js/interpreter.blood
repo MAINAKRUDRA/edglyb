@@ -976,7 +976,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                         if !v.is_empty() { record_hit(mut rt, n); rt.stack[dst] = v; continue }
                     }
                     if op != NEW && frame.flags == 0 && rt.handlers.len() == frame.handler &&
-                        rt.funcs[frame.func].strict && !is_selfhosted(rt, n) && tail_return(rt.code, pc, a) {
+                        rt.funcs[frame.func].strict && tail_return(rt.code, pc, a) && !is_selfhosted(rt, n) {
                         // Never overwrite argument registers borrowed from our caller.
                         // Reuse the same private window across the entire tail chain.
                         let start = if frame.window == NIL { base } else { frame.window }

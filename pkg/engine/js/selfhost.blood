@@ -25,6 +25,9 @@
 /// | `$element(o, k)` | Get(o, k) if HasProperty(o, k), else nothing: only for `$absent` |
 /// | `$absent(v)` | whether that was nothing; a condition of `if` or `while` |
 /// | `$create(o, k, v)` | CreateDataPropertyOrThrow |
+/// | `$map(v)`, `$set(v)` | `v`, or a TypeError if it isn't a Map or a Set |
+/// | `$next(m, at)` | the place of the first entry of a Map or Set from `at` on, or nothing: for `$absent`. Places are the entries' serials, so they survive whatever a callback does |
+/// | `$key(m, at)`, `$value(m, at)` | of the entry at a place just given |
 /// | `$species(o, n)` | ArraySpeciesCreate |
 /// | `$type_error(text)` | throws one of the function's realm |
 /// | `$native()` | the result of the native, or nothing to go on here |
@@ -33,9 +36,10 @@
 /// rest of the engine knows it: it's in no stack, script list or coverage.
 namespace js
 
-priv struct Selfhosted { name: str, len: u32, text: str }
+/// `on` is the intrinsic that has the method.
+priv struct Selfhosted { name: str, len: u32, on: u32 = P_ARRAY, text: str }
 
-priv const SELFHOSTED: [Selfhosted; 12] = [
+priv const SELFHOSTED: [Selfhosted; 14] = [
     Selfhosted { name: "forEach", len: 1, text: r#"function f(callback, receiver) {
         const native = $native(); if (!$absent(native)) return native;
         const o = $object(this), n = $length(o);
@@ -197,6 +201,28 @@ priv const SELFHOSTED: [Selfhosted; 12] = [
         }
         return out;
     }"# }
+    Selfhosted { name: "forEach", len: 1, on: P_MAP, text: r#"function f(callback, receiver) {
+        const native = $native(); if (!$absent(native)) return native;
+        const o = $map(this);
+        if (!$callable(callback)) $type_error('Callback is not callable');
+        for (let at = 0; ; at++) {
+            at = $next(o, at);
+            if ($absent(at)) return;
+            const k = $key(o, at), v = $value(o, at);
+            $call(callback, receiver, v, k, o);
+        }
+    }"# }
+    Selfhosted { name: "forEach", len: 1, on: P_SET, text: r#"function f(callback, receiver) {
+        const native = $native(); if (!$absent(native)) return native;
+        const o = $set(this);
+        if (!$callable(callback)) $type_error('Callback is not callable');
+        for (let at = 0; ; at++) {
+            at = $next(o, at);
+            if ($absent(at)) return;
+            const k = $key(o, at), v = $value(o, at);
+            $call(callback, receiver, v, k, o);
+        }
+    }"# }
 ]
 
 /// In `rt.quick`, natives with a number from here on have text at that place of `SELFHOSTED`. Those the
@@ -215,8 +241,8 @@ priv fn selfhosted_at(q: u8) -> u64 {
 
 priv fn number_selfhosted(mut rt: Runtime) needs { jsjit.RunGenerated } {
     for i in 0..SELFHOSTED.len() {
-        if SELFHOSTED[i].name is "forEach" | "map" | "filter" | "reduce" { continue }
-        let f = rt.get(rt.proto(P_ARRAY), rt.key(SELFHOSTED[i].name)) ?? UNDEFINED
+        if SELFHOSTED[i].on == P_ARRAY && SELFHOSTED[i].name is "forEach" | "map" | "filter" | "reduce" { continue }
+        let f = rt.get(rt.proto(SELFHOSTED[i].on), rt.key(SELFHOSTED[i].name)) ?? UNDEFINED
         note_quick(mut rt, f, Q_SELFHOSTED + i.to_u8())
     }
 }
@@ -231,6 +257,10 @@ priv const SH_ELEMENT: u32 = 150
 priv const SH_CREATE: u32 = 151
 priv const SH_SPECIES: u32 = 152
 priv const SH_THROW: u32 = 153
+priv const SH_CLASS: u32 = 154
+priv const SH_NEXT: u32 = 155
+priv const SH_KEY: u32 = 156
+priv const SH_VALUE: u32 = 157
 
 /// Whether function `n` has its text here.
 @inline
@@ -262,7 +292,9 @@ priv fn selfhost(mut rt: Runtime, f: Value, this: Value) -> bool needs { jsjit.R
     if realm != rt.realm { return false }
     let calls = rt.hidden(f, 5)
     let count = if calls.is_undefined() { 1u64 } else { calls.bits + 1 }
-    if count < SELFHOST_CALLS && !(rt.class_of(this) == CLASS_ARRAY && rt.array_len(this.ix()) >= SELFHOST_LENGTH) {
+    let class = rt.class_of(this)
+    let length = if class == CLASS_ARRAY { rt.array_len(this.ix()) } else if class == CLASS_MAP || class == CLASS_SET { ordered_size(rt, this) } else { 0 }
+    if count < SELFHOST_CALLS && length < SELFHOST_LENGTH {
         rt.set_hidden(f, 5, Value.raw(count))
         return false
     }
@@ -304,12 +336,31 @@ priv fn selfhost_call(mut rt: Runtime, f: Value, at: u32, argc: u32, dst: u32) -
     true
 }
 
-/// `$native()`. Compiled code goes on without asking. The interpreter goes on only where the loop will
-/// soon be compiled code again: on its own it is slower than the native.
+/// Whether calls of callback `f` run as compiled code, or may soon. If not, the loop would leave compiled
+/// code for each, and the native is faster. Compiled functions that gave up are tried again after a number
+/// of calls, which the ones the native makes now don't count, so `turns` does.
+priv fn selfhost_suits(mut rt: Runtime, f: Value, turns: u64) -> bool {
+    if rt.class_of(f) != CLASS_FUNCTION { return !rt.is_callable(f) }
+    let n = rt.hidden(f, 0).ix().to_u64()
+    let info = rt.funcs[n]
+    if info.async_fn || info.generator || rt.units[info.unit].realm != rt.realm { return false }
+    if n >= rt.tier[3].len() || rt.tier[3][n] < 3 { return true }
+    // Three edges have been seen: published, or refused.
+    if rt.tier[3][n] == 3 { return n * 8 + 7 < rt.tier[1].len() && rt.tier[1][n * 8 + 2] >> 32 != 0 }
+    rt.tier[3][n] = std.num.max(4, rt.tier[3][n].saturating_sub(turns))
+    false
+}
+
+/// `$native()`. Compiled code goes on by itself if the callback is compiled. The interpreter goes on only
+/// where the loop will soon be compiled code again: on its own it is slower than the native.
 priv fn selfhost_native(mut rt: Runtime, frame: Frame) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let n = frame.func.to_u64()
     if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !rt.tier.is_empty() &&
-        (rt.tier[0][32] == 0 || rt.tier[0][28] == rt.realm.to_u64()) && (n >= rt.tier[3].len() || rt.tier[3][n] <= 3) { return EMPTY }
+        (rt.tier[0][32] == 0 || rt.tier[0][28] == rt.realm.to_u64()) && (n >= rt.tier[3].len() || rt.tier[3][n] <= 3) {
+        let this = rt.stack[frame.args - 1]
+        let turns = if rt.class_of(this) == CLASS_ARRAY { rt.array_len(this.ix()).to_u64() } else { 1 }
+        if selfhost_suits(mut rt, if frame.argc > 0 { rt.stack[frame.args] } else { UNDEFINED }, turns) { return EMPTY }
+    }
     if rt.depth >= rt.max_depth || (rt.recursion_guard && rt.depth >= rt.native_limit) {
         fail rt.range_error("Maximum call stack size exceeded")
     }
@@ -361,6 +412,16 @@ priv fn selfhost_op(mut rt: Runtime, frame: Frame, op: u32, x: Value, b: u32, c:
             array_alloc(mut rt, ctor, rt.stack[base + c].as_num().to_u64())?
         }
         SH_THROW => { fail rt.type_error(rt.to_utf8(o)) }
+        SH_CLASS => {
+            if rt.class_of(o).to_u32() != c { fail rt.type_error("Incompatible collection receiver") }
+            o
+        }
+        SH_NEXT | SH_KEY | SH_VALUE => {
+            // Past the end, the hint makes `ordered_next` search for the serial.
+            let cursor = OrderedCursor { index: rt.hidden(o, 2).ix() + 1, serial: rt.stack[base + c].as_num().to_u64() }
+            let p = ordered_next(rt, o, mut cursor)
+            if p == 0 { EMPTY } else if op == SH_NEXT { Value.uint(rt.heap[p + 2]) } else { rt.val(p + (if op == SH_KEY { 0 } else { 1 })) }
+        }
         _ => { fail rt.syntax_error("Unknown instruction") }
     }
 }
@@ -398,6 +459,7 @@ priv fn selfhost_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
     let regs: [u32; 3] = [0; 3]
     if args.len() > 3 { b.error = "Too many operands"; return }
     for i in 0..args.len() { regs[i] = selfhost_register(mut b, u, args[i]) }
+    if name is "$$map" | "$$set" { b.emit(SH_CLASS, dst, regs[0], (if name == "$$map" { CLASS_MAP } else { CLASS_SET }).to_u32()); return }
     if name == "$$create" { b.emit(SH_CREATE, regs[2], regs[0], regs[1]); return }
     let op = match name {
         "$$native" => SH_NATIVE
@@ -409,6 +471,9 @@ priv fn selfhost_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
         "$$element" => SH_ELEMENT
         "$$species" => SH_SPECIES
         "$$type_error" => SH_THROW
+        "$$next" => SH_NEXT
+        "$$key" => SH_KEY
+        "$$value" => SH_VALUE
         _ => { b.error = "No such internal function: $name"; return }
     }
     b.emit(op, dst, regs[0], regs[1])
@@ -440,9 +505,27 @@ priv fn selfhost_object(mut m: jsjit.X64, b: u32, miss: u32) {
 /// kind of exit, as for the instructions of scripts. RAX, RSI, R10 and R11 are free.
 priv fn selfhost_lower(mut m: jsjit.X64, rt: Runtime, f: Func, d: BaselineOp, miss: u32) -> u8 {
     let a = d.a
-    if d.b >= f.regs || d.c >= f.regs { return 1 }
+    if d.b >= f.regs || (d.op != SH_CLASS && d.c >= f.regs) { return 1 }
     match d.op {
-        SH_NATIVE => { m.imm(0, EMPTY.bits); m.slot(false, 0, a) }
+        SH_NATIVE => {
+            // The callback is the first parameter, copied to register 5 on entry. Its descriptor has a mode if it is
+            // compiled: see the call stub.
+            if f.prefix == 0 { return 1 }
+            selfhost_object(mut m, 5, miss)
+            m.emit([0x80, 0x7c, 0xc2, 4, CLASS_FUNCTION])
+            m.jump(5, miss)
+            heap_add(mut m, 2, miss)
+            m.emit([0x8b, 0x34, 0xc2]) // mov esi,[rdx+rax*8]
+            m.emit([0x4c, 0x8d, 0x14, 0xf5, 7, 0, 0, 0]) // lea r10,[rsi*8+7]
+            m.emit([0x4c, 0x3b, 0x54, 0x24, 40]) // cmp r10,[rsp+40]
+            m.jump(3, miss)
+            m.emit([0x48, 0xc1, 0xe6, 6]) // shl rsi,6
+            m.emit([0x48, 0x03, 0x74, 0x24, 32]) // add rsi,[rsp+32]
+            m.emit([0x83, 0x7e, 20, 0]) // cmp dword [rsi+20],0
+            m.jump(4, miss)
+            m.imm(0, EMPTY.bits)
+            m.slot(false, 0, a)
+        }
         SH_OBJECT => {
             m.slot(true, 0, d.b)
             check_tag(mut m, false, TAG_OBJECT)
@@ -500,15 +583,197 @@ priv fn selfhost_lower(mut m: jsjit.X64, rt: Runtime, f: Func, d: BaselineOp, mi
             return 3
         }
         SH_CREATE => { selfhost_create(mut m, rt, a, d.b, d.c, miss); return 3 }
+        SH_SPECIES => {
+            if !selfhost_species(mut m, rt, a, d.b, d.c, miss) { return 1 }
+            return 3
+        }
+        SH_CLASS => {
+            selfhost_object(mut m, d.b, miss)
+            m.emit([0x80, 0x7c, 0xc2, 4, d.c.to_u8()])
+            m.jump(5, miss)
+            m.slot(true, 0, d.b)
+            m.slot(false, 0, a)
+        }
+        SH_NEXT | SH_KEY | SH_VALUE => { selfhost_entry(mut m, d.op, a, d.b, d.c, miss); return 3 }
         _ => { return 1 }
     }
     2
 }
 
+/// Leave unless the heap has `bits` at `at`.
+priv fn selfhost_same(mut m: jsjit.X64, at: u32, bits: u64, miss: u32) {
+    m.bytes.push(0xb8)
+    m.word(at)
+    bounded(mut m, miss)
+    m.imm(6, bits)
+    m.emit([0x48, 0x39, 0x34, 0xc2])
+    m.jump(5, miss)
+}
+
+/// Leave unless the object at `at` has this shape.
+priv fn selfhost_shape(mut m: jsjit.X64, at: u32, shape: u32, miss: u32) {
+    m.bytes.push(0xb8)
+    m.word(at)
+    bounded(mut m, miss)
+    m.emit([0x81, 0x3c, 0xc2])
+    m.word(shape)
+    m.jump(5, miss)
+}
+
+/// The first shape of the realm's arrays, or 0.
+priv fn plain_array_shape(rt: Runtime) -> u32 {
+    find_transition(rt, rt.proto(P_ARRAY).ix() | 0x8000_0000, 0, (4 << 16) | (1 << 8) | CLASS_ARRAY.to_u32())
+}
+
+/// ArraySpeciesCreate of a short array for an array without properties of its own, while `Array.prototype`
+/// still has the constructor it was made with and that the species it was made with. Shapes that aren't
+/// dictionaries never change, so they say where both are; what is there is compared each time.
+priv fn selfhost_species(mut m: jsjit.X64, rt: Runtime, dst: u32, object: u32, length: u32, miss: u32) -> bool {
+    let shape = plain_array_shape(rt)
+    let proto = rt.proto(P_ARRAY).ix()
+    let ctor = rt.proto(F_ARRAY)
+    let s = rt.shape_of(proto)
+    let t = rt.shape_of(ctor.ix())
+    if shape == 0 || (rt.shapes[s].flags | rt.shapes[t].flags) & SF_DICT != 0 { return false }
+    let i = rt.find_prop(s, js.sym.CONSTRUCTOR)
+    let j = rt.find_prop(t, js.sym.AT_SPECIES)
+    if i == NIL || j == NIL || rt.prop_at(s, i).flags & ACCESSOR != 0 || rt.prop_at(t, j).flags & ACCESSOR == 0 { return false }
+    let at = rt.slot_at(proto, s, rt.prop_at(s, i).slot)
+    let species = rt.slot_at(ctor.ix(), t, rt.prop_at(t, j).slot)
+    let pair = rt.val(species)
+    let get = rt.val(pair.ix() + 1)
+    if rt.val(at) != ctor || rt.class_of(get) != CLASS_NATIVE || quick_number(rt, get) != Q_ARRAY_SPECIES { return false }
+    selfhost_object(mut m, object, miss)
+    m.emit([0x81, 0x3c, 0xc2])
+    m.word(shape)
+    m.jump(5, miss)
+    selfhost_shape(mut m, proto, s, miss)
+    selfhost_same(mut m, at, ctor.bits, miss)
+    selfhost_shape(mut m, ctor.ix(), t, miss)
+    selfhost_same(mut m, species, pair.bits, miss)
+    selfhost_same(mut m, pair.ix() + 1, get.bits, miss)
+    m.slot(true, 6, length)
+    check_tag(mut m, true, TAG_INT)
+    m.jump(5, miss)
+    m.emit([0x83, 0xfe, 64]) // cmp esi,64
+    m.jump(7, miss)
+    // Room in the list: an odd number, and some for an array that is going to grow.
+    let some = m.label()
+    m.emit([0x89, 0xf0, 0x85, 0xc0]) // mov eax,esi; test eax,eax
+    m.jump(5, some)
+    m.emit([0xb8, 7, 0, 0, 0]) // mov eax,7
+    m.bind(some)
+    m.emit([0x83, 0xc8, 1, 0x41, 0x89, 0xc2]) // or eax,1; mov r10d,eax
+    // Four words for the array, then the list with its header.
+    m.emit([0x41, 0x8b, 0x81]) // mov eax,[r9+144]
+    m.word(144)
+    m.emit([0x4e, 0x8d, 0x5c, 0x10, 5]) // lea r11,[rax+r10+5]
+    m.emit([0x4d, 0x3b, 0x99]) // cmp r11,[r9+152]
+    m.word(152)
+    m.jump(7, miss)
+    m.emit([0x49, 0x39, 0xcb]) // cmp r11,rcx
+    m.jump(7, miss)
+    m.emit([0x4d, 0x89, 0x99]) // mov [r9+144],r11
+    m.word(144)
+    m.emit([0x48, 0x89, 0x74, 0xc2, 16]) // mov [rdx+rax*8+16],rsi
+    m.imm(6, head(CLASS_ARRAY, shape, 4))
+    m.emit([0x48, 0x89, 0x34, 0xc2]) // mov [rdx+rax*8],rsi
+    m.emit([0x48, 0x8d, 0x70, 4, 0x48, 0x89, 0x74, 0xc2, 8]) // lea rsi,[rax+4]; mov [rdx+rax*8+8],rsi
+    m.imm(6, UNDEFINED.bits)
+    m.emit([0x48, 0x89, 0x74, 0xc2, 24]) // mov [rdx+rax*8+24],rsi
+    m.imm(6, KIND_LIST.to_u64() << 32)
+    m.emit([0x4c, 0x09, 0xd6, 0x48, 0x89, 0x74, 0xc2, 32]) // or rsi,r10; mov [rdx+rax*8+32],rsi
+    m.imm(6, EMPTY.bits)
+    let fill = m.label()
+    m.bind(fill)
+    m.emit([0x49, 0xff, 0xcb, 0x4a, 0x89, 0x34, 0xda]) // dec r11; mov [rdx+r11*8],rsi
+    m.emit([0x49, 0xff, 0xca]) // dec r10
+    m.jump(5, fill)
+    m.imm(6, TAG_OBJECT << 48)
+    m.emit([0x48, 0x09, 0xf0])
+    m.slot(false, 0, dst)
+    true
+}
+
+/// An entry of a Map or Set by its serial. Serials in the log count up by one, also over deleted entries,
+/// until it is written anew; so the distance from the first one is nearly always the place. If not, or if
+/// the entry was deleted, leave.
+priv fn selfhost_entry(mut m: jsjit.X64, op: u32, dst: u32, object: u32, serial: u32, miss: u32) {
+    let end = m.label()
+    let done = m.label()
+    let known = m.label()
+    selfhost_object(mut m, object, miss)
+    m.emit([0x80, 0x7c, 0xc2, 4, CLASS_MAP])
+    m.jump(4, known)
+    m.emit([0x80, 0x7c, 0xc2, 4, CLASS_SET])
+    m.jump(5, miss)
+    m.bind(known)
+    m.slot(true, 6, serial)
+    check_tag(mut m, true, TAG_INT)
+    m.jump(5, miss)
+    m.emit([0x89, 0xf6]) // mov esi,esi
+    m.emit([0x4c, 0x8d, 0x50, 4, 0x49, 0x39, 0xca]) // lea r10,[rax+4]; cmp r10,rcx
+    m.jump(3, miss)
+    m.emit([0x44, 0x8b, 0x5c, 0xc2, 16]) // mov r11d,[rdx+rax*8+16]: the list
+    m.emit([0x44, 0x8b, 0x54, 0xc2, 24]) // mov r10d,[rdx+rax*8+24]: its buckets
+    m.emit([0x4f, 0x8d, 0x5c, 0x13, 1]) // lea r11,[r11+r10+1]: the log
+    if op == SH_NEXT {
+        m.emit([0x44, 0x8b, 0x54, 0xc2, 32, 0x45, 0x85, 0xd2]) // mov r10d,[rdx+rax*8+32]; test r10d,r10d
+        m.jump(4, end)
+        m.emit([0x4f, 0x8d, 0x14, 0x52]) // lea r10,[r10+r10*2]
+        m.emit([0x4f, 0x8d, 0x54, 0x13, 0xff]) // lea r10,[r11+r10-1]: the last serial
+        m.emit([0x49, 0x39, 0xca]) // cmp r10,rcx
+        m.jump(3, miss)
+        m.emit([0x4a, 0x39, 0x34, 0xd2]) // cmp [rdx+r10*8],rsi
+        m.jump(2, end)
+    }
+    m.emit([0x4d, 0x8d, 0x53, 2, 0x49, 0x39, 0xca]) // lea r10,[r11+2]; cmp r10,rcx
+    m.jump(3, miss)
+    m.emit([0x4e, 0x8b, 0x54, 0xda, 16]) // mov r10,[rdx+r11*8+16]: the first serial
+    m.emit([0x4c, 0x29, 0xd6]) // sub rsi,r10
+    m.emit([0x44, 0x8b, 0x54, 0xc2, 32]) // mov r10d,[rdx+rax*8+32]: the log's length
+    m.emit([0x4c, 0x39, 0xd6]) // cmp rsi,r10
+    m.jump(3, miss)
+    m.emit([0x48, 0x8d, 0x34, 0x76, 0x49, 0x01, 0xf3]) // lea rsi,[rsi+rsi*2]; add r11,rsi
+    m.emit([0x4d, 0x8d, 0x53, 2, 0x49, 0x39, 0xca]) // lea r10,[r11+2]; cmp r10,rcx
+    m.jump(3, miss)
+    m.slot(true, 6, serial)
+    m.emit([0x89, 0xf6]) // mov esi,esi
+    m.emit([0x4a, 0x3b, 0x74, 0xda, 16]) // cmp rsi,[rdx+r11*8+16]
+    m.jump(5, miss)
+    m.imm(6, EMPTY.bits)
+    m.emit([0x4a, 0x39, 0x34, 0xda]) // cmp [rdx+r11*8],rsi
+    m.jump(4, miss)
+    match op {
+        SH_NEXT => m.slot(true, 6, serial)
+        SH_KEY => m.emit([0x4a, 0x8b, 0x34, 0xda]) // mov rsi,[rdx+r11*8]
+        _ => m.emit([0x4a, 0x8b, 0x74, 0xda, 8]) // mov rsi,[rdx+r11*8+8]
+    }
+    m.jump(16, done)
+    m.bind(end)
+    m.imm(6, EMPTY.bits)
+    m.bind(done)
+    m.slot(false, 6, dst)
+}
+
+/// `key in array` for an element that is there.
+priv fn dense_has(mut m: jsjit.X64, rt: Runtime, f: Func, d: BaselineOp, miss: u32) -> u8 {
+    if d.b >= f.regs || !rhs_load(mut m, rt, f, d.c) { return 1 }
+    m.emit([0x48, 0x89, 0xf0]) // mov rax,rsi
+    check_tag(mut m, false, TAG_OBJECT)
+    m.jump(5, miss)
+    m.emit([0x89, 0xc0])
+    bounded(mut m, miss)
+    dense(mut m, d.a, d.b, true, miss)
+    m.imm(0, TRUE.bits)
+    m.slot(false, 0, d.a)
+    3
+}
+
 /// CreateDataProperty of an element that the list of an array has room for. The first shape of arrays
 /// says that there are no elements among the properties.
 priv fn selfhost_create(mut m: jsjit.X64, rt: Runtime, value: u32, object: u32, key: u32, miss: u32) {
-    let shape = find_transition(rt, rt.proto(P_ARRAY).ix() | 0x8000_0000, 0, (4 << 16) | (1 << 8) | CLASS_ARRAY.to_u32())
+    let shape = plain_array_shape(rt)
     if shape == 0 { m.jump(16, miss); return }
     selfhost_object(mut m, object, miss)
     m.emit([0x81, 0x3c, 0xc2]) // cmp dword [rdx+rax*8],shape

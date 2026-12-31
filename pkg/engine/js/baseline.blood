@@ -559,6 +559,8 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
         m.imm(6,NULL.bits)
         m.emit([0x48,0x39,0xf0])
         m.jump(if d.extra&1 == 0 { 5 } else { 4 },target)
+    } else if op == BIN+20 {
+        return dense_has(mut m,rt,f,d,miss)
     } else if (op >= BIN && op < UN) || op == JFCMP {
         let branch = op == JFCMP
         let k = if branch { d.extra } else { op-BIN }

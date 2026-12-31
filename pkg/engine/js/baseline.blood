@@ -243,6 +243,11 @@ priv const COST_CALL:u32 = 9
 priv const COST_STEP:u32 = 16
 priv const LOOP_TURNS:u64 = 7
 
+/// A loop that has ended: where it began, and over its turns the bytecodes
+/// it runs and what has to leave.
+@derive(Copy)
+priv struct Loop { start:u32, runs:u64, costs:u64 }
+
 /// The label for leaving at this instruction, which hasn't done anything yet.
 fn Lower.out(mut c:Lower) -> u32 {
     if c.miss == NIL { c.miss = c.m.label() }
@@ -3419,8 +3424,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
     // Bytecodes and costs before each position, and both again for every
     // turn a loop is likely to take.
     let before = Vec.filled<u64>(words,0)
-    let runs = 0u64
-    let costs = 0u64
+    let loops:Vec<Loop> = []
     // Calls enter here, after the arguments they have copied.
     let entry = f.start+f.prefix.to_u32()
     while pc < f.end {
@@ -3455,8 +3459,17 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
         c.foresee(rt,f,d)
         if d.b < pc && d.b >= f.start && (d.op == JMP || d.op == JF || d.op == JT || d.op == LOOP_LT || d.op == LOOP_GT) {
             let start = before[d.b-f.start]
-            runs += (count.to_u64()-(start & 0xffff_ffff))*LOOP_TURNS
-            costs += (c.leaving.to_u64()-(start>>32))*LOOP_TURNS
+            let runs = count.to_u64()-(start & 0xffff_ffff)
+            let costs = c.leaving.to_u64()-(start>>32)
+            // What the loops inside do, they do on every turn of this one.
+            while loops.len() > 0 && loops[loops.len()-1].start >= d.b {
+                let inner = loops[loops.len()-1]
+                runs += inner.runs
+                costs += inner.costs
+                loops.truncate(loops.len()-1)
+            }
+            let most = 1u64<<40
+            loops.push(Loop { start:d.b, runs:std.num.min(runs*LOOP_TURNS,most), costs:std.num.min(costs*LOOP_TURNS,most) })
         }
         pc = after
         count += 1
@@ -3465,6 +3478,9 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
     // saves, the interpreter is the faster of the two. Without a loop it is
     // compiled in any case: its callers would leave at the call instead.
     // The texts of selfhost.blood decide that for themselves.
+    let runs = 0u64
+    let costs = 0u64
+    for l in loops { runs += l.runs; costs += l.costs }
     if !measure && costs > runs && f.first_site != NIL { return Baseline { declined:true } }
     c.slow_paths(rt)
     c.leave()

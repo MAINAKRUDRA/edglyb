@@ -115,6 +115,21 @@ cases.push(
   ['text', matrix(`
     const join=(a,b,c)=>a+b+c,build=n=>{let s='';for(let i=0;i<n;i++)s+='x'+cut;return s},key=(o,s)=>o['a'+s],tag=(a,b)=>\`\${a}-\${b}!\`;
     return ()=>{const out=[];const T=['','a',cut,'\u4e2d','x'.repeat(300),'\u{1F600}'];for(let r=0;r<4;r++){for(const a of T)for(const b of T)for(const c of T){const t=join(a,b,c);out.push(t.length,t===a+(b+c),t.charCodeAt(t.length-1),t.indexOf(c),tag(a,b))}const s=build(300);out.push(s.length,s.slice(-5),s===build(300),s<'xb',key({abx:3},'bx'))}return digest(out)}`)],
+  ['maps and sets', matrix(`
+    const get=(m,k)=>m.get(k),has=(m,k)=>m.has(k),set=(m,k,v)=>m.set(k,v)===m,add=(s,k)=>s.add(k)===s,keys=()=>[...V,'k'+cut,'name','length',s1,NaN,-0,0];const s1=Symbol('s');
+    return ()=>{const out=[];for(let r=0;r<4;r++){const m=new Map,s=new Set,w=new WeakMap;for(let i=0;i<6;i++){m.set(i,i);attempt(get,m,i);attempt(has,m,i);attempt(set,m,i,i+1);attempt(add,s,i);attempt(has,s,i)}
+      for(const pass of [0,1,2])for(const k of keys()){out.push(attempt(get,m,k),attempt(has,m,k),attempt(has,s,k));if(pass===0||r%2)out.push(attempt(set,m,k,pass),attempt(add,s,k));if(pass===1){m.delete(k);s.delete(k)}out.push(attempt(get,m,k),attempt(has,s,k))}
+      for(let i=0;i<300;i++){m.set('n'+i,i);out.push(m.get('n'+(i>>1)),m.has('n'+(i+1)))}for(const bad of [s,w,{},null,5,arr])out.push(attempt(get,bad,1),attempt(set,bad,obj,1),attempt(has,bad,obj));m.clear();out.push(attempt(get,m,1),m.size,s.size)}return digest(out)}`)],
+  ['deep handlers', matrix(`
+    const bad=x=>{if(x%4===0)throw x;return x};
+    const three=x=>{let t='';try{t+='a';try{t+='b';try{t+=bad(x)}finally{t+='c'}t+=bad(x+1)}catch(e){t+='d'+e;bad(e+x)}finally{t+='e'}}catch(e){t+='f'+e}return t},
+      loop=x=>{let t='';for(let i=0;i<6;i++){try{try{if(i===4)break;try{t+=bad(i+x)}catch(e){if(e===x)continue;t+='x'}}finally{t+='y'}}catch(e){t+='z'}try{t+=three(i)}catch(e){t+='!'}}return t},
+      deep=(n,x)=>{try{try{return n?deep(n-1,x)+1:bad(x)}finally{if(n===2)x++}}catch(e){if(n===1)return 100+e;throw e}},leave=x=>{a:{try{b:{try{if(x&1)break b;if(x&2)break a;return 'r'}finally{x+=4}}x+=8}finally{x+=16}}return x},over=x=>{try{return bad(x)}finally{if(x===4)return 'o'}};
+    return ()=>{const out=[];for(let i=0;i<24;i++)for(const f of [three,loop,x=>deep(5,x),leave,over])out.push(attempt(f,i));return digest(out)}`)],
+  ['literals built up', matrix(`
+    const list=a=>[0,...a,1,...a,2],nested=(a,b)=>[a,[b,...[a,b]],...'xy'],first=([p,...q])=>show(p)+q.length,close=a=>{const [p]=a;return p};let closed=0;
+    const it=()=>({[Symbol.iterator](){let i=0;return {next:()=>({value:i++,done:i>3}),return(){closed++;return {}}}}});
+    return ()=>{const out=[];closed=0;for(let i=0;i<8;i++)out.push(list([1,2,i]).join(),nested(i,2).length,attempt(first,[1,2,3]),attempt(first,'abc'),attempt(first,[]),attempt(close,it()),attempt(close,[]),attempt(close,[7]),attempt(close,null),closed);return digest(out)}`)],
   ['arguments and call', matrix(`
     function all(){let t=arguments.length+';';for(let i=0;i<arguments.length+1;i++)t+=show(arguments[i])+',';return t+Object.keys(arguments)+[...arguments].length+Object.prototype.toString.call(arguments)}
     function two(a,b){a=9;return show(arguments[0])+arguments.length+b}function poison(){return arguments.callee}function edit(a){arguments[0]=5;arguments[3]=1;arguments.length=2;return a+[].slice.call(arguments).join()}

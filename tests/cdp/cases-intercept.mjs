@@ -9,6 +9,7 @@ const cdp = async (context, page, patterns) => {
   return s;
 };
 const pause = s => new Promise(resolve => s.once('Fetch.requestPaused', resolve));
+const documents = ['Request', 'Response'].map(requestStage => ({resourceType:'Document', requestStage}));
 const response = urlPattern => [{urlPattern, requestStage:'Response'}];
 const text = v => v.base64Encoded ? Buffer.from(v.body ?? v.data, 'base64').toString() : v.body ?? v.data;
 
@@ -49,6 +50,112 @@ t('navigation fragment and back share one document', async ({ page, base, eq }) 
   await page.goto(base + '/#a');
   await page.goBack();
   eq([page.url(), await page.evaluate(() => window.marker)], [base + '/', 5]);
+});
+
+t('Fetch sessions: a document interceptor and a wildcard route both decide', async ({ context, page, base, server, eq, ok }) => {
+  const routed = [];
+  await context.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    routed.push(path);
+    return path === '/script.js' ? route.abort() : route.continue();
+  });
+  const docs = await cdp(context, page, documents);
+  const start = pause(docs);
+  const nav = page.goto(base + '/assets');
+  const req = await start;
+  eq([req.resourceType, req.responseStatusCode], ['Document', undefined]);
+  const reply = pause(docs);
+  await docs.send('Fetch.continueRequest', {requestId:req.requestId});
+  const res = await reply;
+  eq([res.networkId, res.responseStatusCode], [req.networkId, 200]);
+  await docs.send('Fetch.continueRequest', {requestId:res.requestId});
+  await nav;
+  ok(routed.includes('/assets') && routed.includes('/script.js'));
+  eq(await page.evaluate(() => typeof window.fromScript), 'undefined');
+
+  const next = pause(docs);
+  const denied = rejects(page.goto(base + '/second?denied-by-session'), /ERR_BLOCKED_BY_CLIENT/);
+  await docs.send('Fetch.failRequest', {requestId:(await next).requestId, errorReason:'BlockedByClient'});
+  await denied;
+  eq(server.seen.some(r => r.query === '?denied-by-session'), false);
+});
+
+t('Fetch sessions: a continued route cannot follow a refused redirect', async ({ context, page, base, server, eq }) => {
+  await context.route('**/*', route => route.continue());
+  const docs = await cdp(context, page, documents);
+  const start = pause(docs);
+  const denied = rejects(page.goto(base + '/redirect307'), /ERR_BLOCKED_BY_CLIENT/);
+  const {requestId} = await start;
+  const reply = pause(docs);
+  await docs.send('Fetch.continueRequest', {requestId});
+  const res = await reply;
+  eq(res.responseStatusCode, 307);
+  await docs.send('Fetch.failRequest', {requestId:res.requestId, errorReason:'BlockedByClient'});
+  await denied;
+  eq(server.seen.some(r => r.query === '?after-307'), false);
+});
+
+t('Fetch sessions: another client can refuse a replacement response', async ({ context, page, base, eq }) => {
+  const open = () => cdp(context, page, response('*/second'));
+  const sessions = [await open(), await open()];
+  const pending = sessions.map(pause);
+  const denied = rejects(page.goto(base + '/second'), /ERR_BLOCKED_BY_CLIENT/);
+  const i = await Promise.race(pending.map((event, i) => event.then(() => i)));
+  const original = await pending[i];
+  eq(original.responseStatusCode, 200);
+  await sessions[i].send('Fetch.fulfillRequest', {
+    requestId:original.requestId, responseCode:429, body:Buffer.from('retry later').toString('base64'),
+  });
+  const replacement = await pending[1-i];
+  eq(replacement.responseStatusCode, 429);
+  const requestId = replacement.requestId;
+  eq(text(await sessions[1-i].send('Fetch.getResponseBody', {requestId})), 'retry later');
+  await sessions[1-i].send('Fetch.failRequest', {requestId, errorReason:'BlockedByClient'});
+  await denied;
+});
+
+t('Fetch sessions: a response listener can read a route fulfillment', async ({ context, page, base, eq }) => {
+  await context.route('**/second', route => route.fulfill({contentType:'text/html', body:'<title>offline</title>'}));
+  const s = await cdp(context, page, documents);
+  const start = pause(s);
+  const nav = page.goto(base + '/second');
+  const req = await start;
+  eq(req.responseStatusCode, undefined);
+  const reply = pause(s);
+  await s.send('Fetch.continueRequest', {requestId:req.requestId});
+  const {requestId} = await reply;
+  eq(text(await s.send('Fetch.getResponseBody', {requestId})), '<title>offline</title>');
+  await s.send('Fetch.continueRequest', {requestId});
+  await nav;
+  eq(await page.title(), 'offline');
+});
+
+t('Fetch sessions: disable and detach pass a held request to the remaining client', async ({ context, page, base, eq }) => {
+  await page.goto(base + '/');
+  const open = () => cdp(context, page, [{urlPattern:'*/plain.txt*'}]);
+  const sessions = [await open(), await open()];
+  const pending = sessions.map(pause);
+  const result = page.evaluate(() => fetch('/plain.txt?handoff').then(r => r.text()));
+  // Session order is not part of the protocol.
+  const i = await Promise.race(pending.map((event, i) => event.then(() => i)));
+  const a = sessions[i], b = sessions[1-i];
+  const {requestId} = await pending[i];
+  await rejects(b.send('Fetch.continueRequest', {requestId}));
+  await a.send('Fetch.disable');
+  const held = await pending[1-i];
+  await rejects(a.send('Fetch.continueRequest', {requestId:held.requestId}));
+  await b.send('Fetch.continueRequest', {requestId:held.requestId});
+  eq(await result, 'plain body');
+
+  await a.send('Fetch.enable', {patterns:response('*/plain.txt*')});
+  const before = pause(b), after = pause(a);
+  const again = page.evaluate(() => fetch('/plain.txt?detach').then(() => true, () => false));
+  await before;
+  await b.detach();
+  const res = await after;
+  eq(res.responseStatusCode, 200);
+  await a.send('Fetch.failRequest', {requestId:res.requestId, errorReason:'Aborted'});
+  eq(await again, false);
 });
 
 t('response intercept navigation: read and fulfill', async ({ context, page, base, eq, ok }) => {

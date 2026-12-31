@@ -451,7 +451,7 @@ export function program(seed, weights = {}) {
         const f = fresh('deep'), d = fresh('dep'), pad = pick(['', 'let a = n, b = 1, c = a;', 'const [q, w] = [n, 1];']);
         const strict = chance(1, 3) ? '"use strict";' : '';
         cx.tail = `let ${d} = 0;\nfunction ${f}(n${pick(['', ', b1', ', ...r'])}) { ${strict && pad ? '' : ''}${pad} ${d}++; ${pick([`return ${f}(n + 1) + 1;`, `try { return ${f}(n + 1) + 1; } finally { ${d} += 0; }`, `const v = ${f}(n + 1); return v;`, `return new.target ? 0 : ${f}(n + 1, 1, 2) - 1;`, `return [1].map(() => ${f}(n + 1))[0] + 1;`, `return ${f}.call(this, n + 1) + 1;`])} }
-for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof RangeError ? 1 : 2); M.push(e.name + ":" + e.message + ":" + ${d}); } }`;
+for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof RangeError ? 1 : 2); put(e.name + ":" + e.message + ":" + ${d}); } }`;
         func(); break;
       }
       case 'long': {
@@ -619,14 +619,14 @@ ${pick([`${v}old.push(${v}.work);`, `${v}old.push(${v}.make, ${v}.work);`, 'awai
         const some = c => `${L}[${pick([`(${c} >>> 0) % ${L}.length`, `(${c} * 7 >>> 0) % ${L}.length`, '0', '1'])}]`, key = c => pick([`${K}[(${c} >>> 0) % ${K}.length]`, `${K}[(${c} * 3 >>> 0) % ${K}.length]`, `"" + ${K}[1]`, `("k" + (${c} & 7))`, '"x"']);
         for (const q of use) cx.funs.push({ name: f(q), n: 3, cost: 20, on: (pk, a, k) => `${f(q)}(${some(k.loop || '3')}, ${key(k.loop || '2')}, ${E({ ...k, fuel: 5 }, 1)})` });
         const cap = c => `Object.${pick(['defineProperty', 'defineProperty'])}(${pick([B, B, `${L}[${int(6)}]`, 'Object.prototype'])}, ${K}[${int(4)}], { configurable: true, ${pick(['get() { return 5; }, set(v) { mix(v); }', 'get() { return 6; }', `value: ${val()}, writable: false`, `value: ${val()}, writable: true, enumerable: true`])} });`;
-        cx.events = [...(cx.events || []), ...Array.from({ length: 3 }, cap), `${B}[${K}[${int(4)}]] = ${val()};`, `delete ${B}[${K}[${int(4)}]];`, `Object.prototype[${K}[${int(4)}]] = ${val()};`, `delete Object.prototype[${K}[${int(4)}]];`, `Object.setPrototypeOf(${L}[${int(6)}], ${pick([B, 'null', '{ x: 7 }', 'new Proxy({}, {})', '[]'])});`, `Object.setPrototypeOf(${B}, ${pick(['null', '{ y: 8 }'])});`, `${pick(['Object.freeze', 'Object.preventExtensions', 'Object.seal'])}(${L}[${int(6)}]);`, `Array.prototype[${K}[${int(3)}]] = ${val()};`, `Function.prototype.zz = 1;`, `${L}[${int(6)}] = { ${pick(props)}: 1, 2: ${val()} };`, `String.prototype[${K}[${int(4)}]] = 3;`];
+        cx.events = [...(cx.events || []), ...Array.from({ length: 3 }, cap), `${B}[${K}[${int(4)}]] = ${val()};`, `delete ${B}[${K}[${int(4)}]];`, `Object.prototype[${K}[${int(4)}]] = ${val()};`, `delete Object.prototype[${K}[${int(4)}]];`, `Object.setPrototypeOf(${L}[${int(6)}], ${pick([B, 'null', '{ x: 7 }', '[]'])});`, `Object.setPrototypeOf(${B}, ${pick(['null', '{ y: 8 }'])});`, `${pick(['Object.freeze', 'Object.preventExtensions', 'Object.seal'])}(${L}[${int(6)}]);`, `Array.prototype[${K}[${int(3)}]] = ${val()};`, `Function.prototype.zz = 1;`, `${L}[${int(6)}] = { ${pick(props)}: 1, 2: ${val()} };`, `String.prototype[${K}[${int(4)}]] = 3;`];
         // The table sees most of the facts here, before and after each change.
         say(`for (let r = 0; r < ${4 + int(5)}; r++) { for (let ${i} = 0; ${i} < ${pick([30, 90, 250])}; ${i}++) { try { ${use.map(q => `mix(${f(q)}(${some(i)}, ${key(i)}, ${i}));`).join(' ')} } catch (e) { note(e); } } try { ${cx.events.slice(-14).filter(() => chance(1, 2)).map((e, k) => `if (r === ${k % 6}) { ${e} }`).join(' ')} } catch (e) { note(e); } }`);
         break;
       }
       case 'ropes': {
         const f = fresh('ro'), g = fresh('ro'), o = fresh('o'), v = fresh('s'), piece = () => pick(['"ab"', '"x".repeat(9)', 'a', '"\u00e9"', '"\u4e2d"', '1.5', '-0', 'null', '""', '"k"', 'i', '"a rather long literal piece of text, "']);
-        say(`let ${v} = ${pick(['""', '"start"', '"\ud83d"'])}; const ${o} = { k1: 1, xab: 2 };`);
+        say(`let ${v} = ${pick(['""', '"start"', '"\\ud83d"'])}; const ${o} = { k1: 1, xab: 2 };`);
         say(`function ${f}(a, i) { let t = ${piece()} + ""; for (let j = 0; j < ${pick([1, 3, 12])}; j++) t ${pick(['= t + ' + piece(), '+= ' + piece(), '= ' + piece() + ' + t', `= \`\${t}\${${piece()}}\``])}; ${pick(['return t;', 'return t.length;', 'return t.charCodeAt(j2(t));', `return t === ${piece()} + a;`, `${o}[t] = i; return ${o}[t];`, `return t in ${o};`, 'return t[2] + t.length;', 'switch (t) { case "k1": return 1; case "ab" + a: return 2; case "": return 3; default: return t.length; }', 'return t < "b";', 'return t == a;', 'return t ? 1 : 2;', 'return typeof t + t.slice(1, 4);', `${v} = ${v}.length > 60 ? "" : ${v} + t; return ${v}.length;`, 'return new Map([[t, 5]]).get("" + t);'])} }\nfunction j2(t) { return t.length >> 1; }`);
         cx.reads.push(v); cx.funs.push({ name: f, n: 2, cost: 40, plain: true }); break;
       }
@@ -642,9 +642,9 @@ ${pick([`${v}old.push(${v}.work);`, `${v}old.push(${v}.make, ${v}.work);`, 'awai
       case 'instance': {
         const K = Array.from({ length: 3 }, () => fresh('Q')), f = fresh('is'), O = fresh('O');
         say(`class ${K[0]} {} class ${K[1]} extends ${K[0]} {} function ${K[2]}() {} let ${O} = [new ${K[0]}, new ${K[1]}, new ${K[2]}, {}, [], null, 5, () => 1, Object.create(null), new Proxy(new ${K[1]}, {}), Object.create(${K[0]}.prototype), new Map];`);
-        say(`let ${f}R = [${K}, Object, Array, Function, Map, ${K[0]}.bind(null)]; function ${f}(o, c) { ${pick(['return o instanceof c;', 'if (o instanceof c) return 1; return 2;', `return (o instanceof ${K[0]}) + (o instanceof c) * 2;`, `return !(o instanceof ${pick(K)}) || o instanceof c;`])} }`);
+        say(`let ${f}R = [${K}, Object, Array, Function, Map]; function ${f}(o, c) { ${pick(['return o instanceof c;', 'if (o instanceof c) return 1; return 2;', `return (o instanceof ${K[0]}) + (o instanceof c) * 2;`, `return !(o instanceof ${pick(K)}) || o instanceof c;`])} }`);
         cx.funs.push({ name: f, n: 2, cost: 10, on: (pk, a, k) => `${f}(${O}[(${k.loop || 1} >>> 0) % ${O}.length], ${f}R[(${k.loop || 1} * ${pick([3, 5, 1])} >>> 0) % ${f}R.length])` }, { name: f, n: 2, cost: 10, on: (pk, a, k) => `${f}(${O}[(${k.loop || 1} >>> 0) % ${O}.length], ${pick(K)})` });
-        cx.events = [...(cx.events || []), `Object.defineProperty(${pick(K)}, Symbol.hasInstance, { configurable: true, value: (o) => { mix(3); return ${pick(['true', 'false', '"y"', '0'])}; } });`, `${K[2]}.prototype = ${pick([`${K[0]}.prototype`, '{}', 'null', 'Array.prototype'])};`, `Object.setPrototypeOf(${K[1]}.prototype, ${pick(['null', 'Array.prototype', `${K[2]}.prototype`])});`, `Object.setPrototypeOf(${O}[${int(5)}], ${pick([`${K[0]}.prototype`, `${K[1]}.prototype`, 'null'])});`, `delete ${K[0]}[Symbol.hasInstance];`, `Object.setPrototypeOf(${K[0]}, { [Symbol.hasInstance]() { return 1; } });`, `${f}R[${int(8)}] = ${pick(['{}', '5', '(() => 1)', 'class {}', 'Date', '{ [Symbol.hasInstance]: () => 1 }'])};`, `${O}[${int(11)}] = ${pick([`new ${K[1]}`, '7', '{}', '"s"'])};`];
+        cx.events = [...(cx.events || []), `Object.defineProperty(${pick(K)}, Symbol.hasInstance, { configurable: true, value: (o) => { mix(3); return ${pick(['true', 'false', '"y"', '0'])}; } });`, `${K[2]}.prototype = ${pick([`${K[0]}.prototype`, '{}', 'null', 'Array.prototype'])};`, `Object.setPrototypeOf(${K[1]}.prototype, ${pick(['null', 'Array.prototype', `${K[2]}.prototype`])});`, `Object.setPrototypeOf(${O}[${int(5)}], ${pick([`${K[0]}.prototype`, `${K[1]}.prototype`, 'null'])});`, `delete ${K[0]}[Symbol.hasInstance];`, `Object.setPrototypeOf(${K[0]}, { [Symbol.hasInstance]() { return 1; } });`, `${f}R[${int(7)}] = ${pick(['{}', '5', '(() => 1)', 'class {}', 'Date', '{ [Symbol.hasInstance]: () => 1 }'])};`, `${O}[${int(11)}] = ${pick([`new ${K[1]}`, '7', '{}', '"s"'])};`];
         break;
       }
       case 'convert': {
@@ -780,9 +780,10 @@ ${clean ? cheap : 'function mix(v) {'}
 }
 function note(e) {
   mix(e instanceof Error ? e.name : e);
-  if (M.length < 10) M.push(e instanceof Error ? String(e.stack).slice(0, 400) : typeof e);
+  if (M.length < 10) put(e instanceof Error ? String(e.stack).slice(0, 400) : typeof e);
 }
-function trace() { if (M.length < 10) M.push(String(new Error("at").stack).slice(0, 500)); }
+function put(v) { Object.defineProperty(M, M.length, { value: v, writable: true, enumerable: true, configurable: true }); }
+function trace() { if (M.length < 10) put(String(new Error("at").stack).slice(0, 500)); }
 var OV = { valueOf() { mix(1); return 4; } }, OS = { toString() { trace(); return "os"; } };
 var ST = "abcAB", MP = new Map([[1, 2], ["k", 3]]), SE = new Set([1, "q"]), RX = /b/;
 function show(v) { if (typeof v === "undefined") return "undefined"; return typeof v === "number" ? (Object.is(v, -0) ? "-0" : String(v)) : typeof v === "string" ? v.slice(0, 40) : v === null || typeof v !== "object" ? typeof v + ":" + (typeof v === "function" ? "" : String(v)) : Array.isArray(v) ? "[" + v.length + "]" : "{" + Object.keys(v).slice(0, 8) + "}"; }`;

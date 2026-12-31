@@ -1,0 +1,4 @@
+(()=>{let out="";const F=new Float64Array([0,-0,1,2,3,7,100,1.5,NaN,-1,2147483647,2147483648,4294967296,1e20]);function s(x){switch(x){case 0:return "a";case 1:return "b";case 2:return "c";case 7:return "d";case 100:return "e";case 1.5:return "f";case -1:return "g";case 2147483647:return "h";case 2147483648:return "i";default:return "-"}}
+function t(x){switch(x){case "0":return "s";case 0:return "n";case "a":case "b":return "ab";case null:return "N";case undefined:return "U";case true:return "T";case "long string that is a rope maybe":return "R";default:return "."}}
+for(let r=0;r<20;r++){for(let i=0;i<F.length;i++)out+=s(F[i])+s(F[i]+0)+s(F[i]*1);for(const v of [0,-0,"0","a","b","ab".slice(1),null,undefined,true,false,"long string that "+"is a rope maybe",1n,NaN,{},"c"+r])out+=t(v)}
+let h=0;for(let i=0;i<out.length;i++)h=(h*31+out.charCodeAt(i))|0;return [h,[out.slice(0,90)],[]]})()

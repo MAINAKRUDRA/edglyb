@@ -12,167 +12,111 @@ index 7c05690..36b2e8a 100644
          arena.with { mut a => jsjit.Arena.reset(mut a) }
          let _ = age.fetch_add(1u64,std.sync.Ordering.Relaxed)
 diff --git a/pkg/engine/js/baseline.blood b/pkg/engine/js/baseline.blood
-index f9da898..b6fc780 100644
+index 7999ef0..62f99a5 100644
 --- a/pkg/engine/js/baseline.blood
 +++ b/pkg/engine/js/baseline.blood
-@@ -63,7 +63,7 @@ priv fn box_int(mut m:jsjit.X64, dst:u32) {
-     m.slot(false,0,dst)
+@@ -218,6 +218,8 @@ priv struct Lower {
+     guess:Vec<u64> = []
+     epoch:u32 = 0
+     profile:bool = false
++    /// Tests only: the guard to leave out (Tuning.defect).
++    defect:u64 = 0
  }
  
--priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, miss:u32) {
-+priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, miss:u32, bug:u64=0) {
-     let done = m.label()
-     let fp = m.label()
-     if k != 3 {
-@@ -76,7 +76,7 @@ priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, mis
-             compare_result(mut m,relation(k,false),dst,branch,target)
-         } else {
-             match k {
--                0 | 1 => { m.emit([if k == 0 { 1 } else { 0x29 },0xf0]); m.jump(0,miss) }
-+                0 | 1 => { m.emit([if k == 0 { 1 } else { 0x29 },0xf0]); if bug != 1 { m.jump(0,miss) } }
-                 2 => {
-                     m.emit([0x41,0x89,0xc3,0x0f,0xaf,0xc6])
-                     m.jump(0,miss)
-@@ -84,13 +84,13 @@ priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, mis
-                     let nonzero = m.label()
-                     m.jump(5,nonzero)
-                     m.emit([0x41,0x09,0xf3])
--                    m.jump(8,miss) // negative zero
-+                    if bug != 2 { m.jump(8,miss) } // negative zero
-                     m.bind(nonzero)
-                 }
-                 4 => {
-                     // Unsigned remainder is exact for nonnegative inputs.
-                     m.emit([0x85,0xc0])
--                    m.jump(8,miss)
-+                    if bug != 12 { m.jump(8,miss) }
-                     m.emit([0x85,0xf6])
-                     m.jump(14,miss)
-                     m.emit([0x52,0x31,0xd2,0xf7,0xf6,0x89,0xd0,0x5a])
-@@ -171,7 +171,7 @@ priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, mis
-         to_scalar(mut m,true,miss)
-         if k >= 12 {
-             m.emit([0x66,0x0f,0x2e,0xc1])
--            m.jump(10,miss)
-+            if bug != 11 { m.jump(10,miss) }
-             compare_result(mut m,relation(k,true),dst,branch,target)
-         } else {
-             m.scalar(match k { 0 => 0x58, 1 => 0x5c, 2 => 0x59, _ => 0x5e })
-@@ -228,10 +228,10 @@ priv fn property_index(mut m:jsjit.X64, rt:Runtime, site:Site, read:bool, miss:u
-         m.jump(5,other)
-         m.emit([0x41,0x81,0x79,112])
-         m.word(site.epoch)
--        m.jump(5,miss)
-+        if rt.tier[0][35] != 4 { m.jump(5,miss) }
-         if transition {
-             m.emit([0xf6,0x44,0xc2,5,3]) // HF_WATCHED | HF_LAZY
--            m.jump(5,miss)
-+            if rt.tier[0][35] != 13 { m.jump(5,miss) }
-             m.emit([0x49,0x89,0xc2])
-             heap_add(mut m,2+rt.shapes[site.inherited].count,miss)
-             m.emit([0x42,0xc7,0x04,0xd2])
-@@ -256,7 +256,7 @@ priv fn property_index(mut m:jsjit.X64, rt:Runtime, site:Site, read:bool, miss:u
-         if watched {
-             m.emit([0x41,0x81,0x79,112])
-             m.word(site.epoch)
--            m.jump(5,miss)
-+            if rt.tier[0][35] != 4 { m.jump(5,miss) }
-             m.bytes.push(0xb8)
-             m.word(off)
-             bounded(mut m,miss)
-@@ -272,7 +272,7 @@ priv fn property_index(mut m:jsjit.X64, rt:Runtime, site:Site, read:bool, miss:u
-     m.bind(hit)
- }
- 
--priv fn dense(mut m:jsjit.X64, dst:u32, key:u32, read:bool, miss:u32) {
-+priv fn dense(mut m:jsjit.X64, dst:u32, key:u32, read:bool, miss:u32, bug:u64=0) {
-     m.emit([0x80,0x7c,0xc2,4,CLASS_ARRAY])
-     m.jump(5,miss)
-     if !read {
-@@ -282,10 +282,10 @@ priv fn dense(mut m:jsjit.X64, dst:u32, key:u32, read:bool, miss:u32) {
-     m.slot(true,6,key)
-     check_tag(mut m,true,TAG_INT)
-     m.jump(5,miss)
--    dense_element(mut m,dst,read,miss)
-+    dense_element(mut m,dst,read,miss,bug)
- }
- 
--priv fn dense_element(mut m:jsjit.X64,dst:u32,read:bool,miss:u32) {
-+priv fn dense_element(mut m:jsjit.X64,dst:u32,read:bool,miss:u32,bug:u64=0) {
-     heap_add(mut m,1,miss)
-     m.emit([0x8b,0x04,0xc2])
-     bounded(mut m,miss)
-@@ -295,7 +295,7 @@ priv fn dense_element(mut m:jsjit.X64,dst:u32,read:bool,miss:u32) {
-     heap_add(mut m,1,miss)
-     m.imm(6,EMPTY.bits)
-     m.emit([0x48,0x39,0x34,0xc2])
--    m.jump(4,miss)
-+    if bug != 5 { m.jump(4,miss) }
-     transfer_slot(mut m,dst,read)
- }
- 
-@@ -369,7 +369,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
-         m.emit([0x49,0x8b,0x41,24,0x48,0xff,0xc8,0x48,0x3b,0x44,0x24,24])
-         m.jump(3,miss)
-         m.emit([0x48,0x6b,0xc0,56,0x48,0x03,0x44,0x24,16,0x83,0x78,28,b.to_u8()])
--        m.jump(6,missing)
-+        if rt.tier[0][35] != 10 { m.jump(6,missing) }
-         m.emit([0x8b,0x70,4,0x48,0x83,0xc6,b.to_u8(),0x49,0x3b,0x71,32])
-         m.jump(3,miss)
-         m.emit([0x8b,0x40,16,0x48,0x29,0xc6,0x48,0x8b,0x04,0xf7])
-@@ -405,6 +405,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
-         m.word(344)
-         m.emit([0x49,0x89,0x41,16,0x31,0xc0,0x49,0x89,0x81])
-         m.word(336)
-+        if rt.tier[0][35] == 7 { m.emit([0x49,0x89,0x41,8]) }
-         m.emit([0x49,0xff,0x49,48])
-     } else if op == RESUME && a+1 < f.regs {
-         m.slot(true,0,a+1)
-@@ -444,7 +445,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
-         if op == SCOPED || b&1 == 0 {
-             m.imm(6,EMPTY.bits)
-             m.emit([0x48,0x39,0x34,0xc2])
--            m.jump(4,miss)
-+            if rt.tier[0][35] != 6 { m.jump(4,miss) }
+ /// The label for leaving at this instruction, which hasn't done anything yet.
+@@ -356,7 +358,7 @@ priv fn Lower.binary(mut c:Lower, k:u32, x:Operand, y:Operand, dst:u32, target:u
+         return
+     }
+     match k {
+-        0 => { c.int_op(jsjit.ADD,RAX,y); c.m.jump(OVERFLOW,slow) }
++        0 => { c.int_op(jsjit.ADD,RAX,y); if c.defect != 1 { c.m.jump(OVERFLOW,slow) } }
+         1 => { c.int_op(jsjit.SUB,RAX,y); c.m.jump(OVERFLOW,slow) }
+         2 => {
+             c.int_value(RSI,y)
+@@ -405,7 +407,7 @@ priv fn Lower.int_bits(mut c:Lower, k:u32, y:Operand, dst:u32) {
+         let done = c.m.label()
+         let big = c.defer_to(LATER_UNSIGNED,k,y,y,dst,0,done)
+         c.m.test(false,RAX,RAX)
+-        c.m.jump(NEGATIVE,big)
++        if c.defect != 40 { c.m.jump(NEGATIVE,big) }
+         c.store_int(dst)
+         c.m.bind(done)
+     } else { c.store_int(dst) }
+@@ -485,7 +487,7 @@ priv fn Lower.known(mut c:Lower, list:Vec<Known>, read:bool, done:u32, other:u32
+         let at = cell(RAX,e.offset*8)
+         if e.address != 0 {
+             c.m.cmp_id(control(14),c.epoch)
+-            c.m.jump(NOT_EQUAL,other)
++            if c.defect != 31 { c.m.jump(NOT_EQUAL,other) }
+             at = word_at(e.address)
+         } else if e.offset & OVERFLOW_OFFSET != 0 {
+             c.m.load(false,RAX,cell(RAX,12))
+@@ -565,7 +567,7 @@ priv fn Lower.put(mut c:Lower, rt:Runtime, site:Site, src:u32, recv:u32) {
+         c.m.cmp_id(cell(RAX,0),site.inherited)
+         c.m.jump(NOT_EQUAL,next)
+         c.m.cmp_id(control(14),site.epoch)
+-        c.m.jump(NOT_EQUAL,slow)
++        if c.defect != 32 { c.m.jump(NOT_EQUAL,slow) }
+         c.m.test_byte(cell(RAX,5),3) // HF_WATCHED | HF_LAZY
+         c.m.jump(NOT_EQUAL,slow)
+         c.m.store_imm(cell(RAX,0),site.slot)
+@@ -758,7 +760,7 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
+             c.m.cmp_id(cell(RAX,0),w.x.bits.to_u32())
+             c.m.jump(NOT_EQUAL,w.target)
+             c.m.cmp_id(control(14),(w.x.bits>>32).to_u32())
+-            c.m.jump(NOT_EQUAL,w.target)
++            if c.defect != 33 { c.m.jump(NOT_EQUAL,w.target) }
+             c.m.load(false,RAX,word_at(w.k))
+             c.m.load(true,RAX,cell(RAX,8))
+             c.m.slot(true,RSI,w.y.reg)
+@@ -1283,7 +1285,7 @@ priv fn Lower.read_routine(mut c:Lower, rt:Runtime, ask:bool) {
+     c.m.mov(true,R11,R10)
+     c.m.shift(jsjit.SHR,true,R11,32)
+     c.m.alu_load(jsjit.CMP,false,R11,control(14))
+-    c.m.hop(NOT_EQUAL,no)
++    if c.defect != 34 { c.m.hop(NOT_EQUAL,no) }
+     c.m.bind(number)
+     c.m.mov(false,RAX,R10)
+     c.m.alu_imm(jsjit.AND,false,RAX,0x1fff_ffff)
+@@ -1354,9 +1356,9 @@ priv fn Lower.write_routine(mut c:Lower, rt:Runtime) {
+     c.m.mov(true,RSI,R10)
+     c.m.shift(jsjit.SHR,true,RSI,32)
+     c.m.alu_load(jsjit.CMP,false,RSI,control(14))
+-    c.m.jump(NOT_EQUAL,no)
++    if c.defect != 35 { c.m.jump(NOT_EQUAL,no) }
+     c.m.test_byte(cell(RAX,5),3) // HF_WATCHED | HF_LAZY
+-    c.m.jump(NOT_EQUAL,no)
++    if c.defect != 38 { c.m.jump(NOT_EQUAL,no) }
+     c.m.load(false,R11,cell(R11,rt.lookup*8+16))
+     c.m.test(false,R10,R10)
+     c.m.hop(NEGATIVE,spill)
+@@ -2689,7 +2691,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32
+             c.m.mov(false,RAX,R10)
+             c.m.shift(jsjit.SHR,true,R10,32)
+             c.m.alu_load(jsjit.CMP,false,R10,control(14))
+-            c.m.jump(NOT_EQUAL,miss)
++            if c.defect != 36 { c.m.jump(NOT_EQUAL,miss) }
+             c.m.test_imm(RAX,1)
+             c.finish(NOT_EQUAL,a,0)
+             return 2
+@@ -2839,7 +2841,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32
+             c.m.jump(BELOW,miss)
+             c.m.load(false,R10,cell(R11,rt.lookup*8+12))
+             c.m.alu_load(jsjit.CMP,false,R10,control(14))
+-            c.m.jump(NOT_EQUAL,miss)
++            if c.defect != 37 { c.m.jump(NOT_EQUAL,miss) }
+             c.m.slot(false,RAX,a)
          }
-         transfer_slot(mut m,a,op == SCOPED)
-     } else if (op == TO_KEY || op == TO_TEXT) && b < f.regs {
-@@ -486,7 +487,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
-         if op == GET || op == PUT {
-             property_index(mut m,rt,rt.sites[f.first_site+c],op == GET,miss)
-             transfer_slot(mut m,a,op == GET)
--        } else if c < f.regs { dense(mut m,a,c,op == INDEX,miss) }
-+        } else if c < f.regs { dense(mut m,a,c,op == INDEX,miss,rt.tier[0][35]) }
-         else { return 1 }
-         m.bind(complete)
-         return 3
-@@ -539,7 +540,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
-         check_tag(mut m,false,TAG_INT)
-         m.jump(5,miss)
-         m.emit([0xff,if c == 0 { 0xc0 } else { 0xc8 }])
--        m.jump(0,miss)
-+        if rt.tier[0][35] != 3 { m.jump(0,miss) }
-         box_int(mut m,a)
-     } else if op == JFCMP && c == NIL && b >= f.start && b < f.end {
-         // Loose equality with null also includes document.all.
-@@ -564,7 +565,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
-         if k > 19 || (branch && (k < 12 || b < f.start || b >= f.end)) || (!branch && b >= f.regs) { return 1 }
-         m.slot(true,0,if branch { a } else { b })
-         if !rhs_load(mut m,rt,f,c) { return 1 }
--        arithmetic(mut m,k,a,branch,target,miss)
-+        arithmetic(mut m,k,a,branch,target,miss,rt.tier[0][35])
-     } else if op == STEP_LOCAL || op == LOOP_LT || op == LOOP_GT {
-         let counted = op != STEP_LOCAL
-         let dec = op == LOOP_GT || (!counted && c != 0)
-@@ -610,7 +611,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
- pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0) -> Baseline {
-     let m = jsjit.X64.new()
-     // Prototypes, intrinsics and the lexical scope below are the realm's.
--    if rt.realm != rt.units[f.unit].realm { return Baseline {} }
-+    if rt.realm != rt.units[f.unit].realm && rt.tier[0][35] != 26 { return Baseline {} }
-     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.regs >= 0x1000_0000 { return Baseline {} }
-     m.reserve_plan((f.end-f.start).to_u64())
-     for _ in f.start..f.end { let _ = m.label() }
+         ENUM_NEXT => {
+@@ -3128,7 +3130,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
+     if rt.realm != rt.units[f.unit].realm { return Baseline {} }
+     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.end > 0x10_0000 || f.regs >= 0x100_0000 { return Baseline {} }
+     let words = (f.end-f.start).to_u64()
+-    let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile }
++    let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile, defect:if rt.tier.is_empty() { 0u64 } else { rt.tier[0][35] } }
+     c.m.reserve_plan(words)
+     for _ in f.start..f.end { let _ = c.m.label() }
+     c.shared = c.m.label()
 diff --git a/pkg/engine/js/generated.blood b/pkg/engine/js/generated.blood
 index 1e8cbec..7f0c767 100644
 --- a/pkg/engine/js/generated.blood

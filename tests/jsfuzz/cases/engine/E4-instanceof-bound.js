@@ -1,0 +1,1 @@
+(()=>{let r=[];function Q(){} Object.setPrototypeOf(Q,{[Symbol.hasInstance](v){return true},__proto__:Function.prototype});const B=Function.prototype.bind.call(Q);const P=Object.setPrototypeOf(B,Function.prototype);r.push(0 instanceof B,"s" instanceof B,null instanceof B,({}) instanceof B,Function.prototype[Symbol.hasInstance].call(B,5));return r.join()})()

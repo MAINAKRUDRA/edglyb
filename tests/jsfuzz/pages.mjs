@@ -119,11 +119,11 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   }
   if(id===undefined){
     fs.mkdirSync(out,{recursive:true});
-    for(let j=0;j<+jobs;j++)fork(fileURLToPath(import.meta.url),[first,count,out,jobs,j]).on('exit',c=>{if(c)console.error('worker',j,c);});
+    for(let j=0;j<+jobs;j++){let crashes=0;const start=()=>fork(fileURLToPath(import.meta.url),[first,count,out,jobs,j]).on('exit',(c,s)=>{if((c||s)&&crashes++<200){console.error('worker',j,c,s,'restarted');start();}});start();}
   }else{
     await serve();
-    let plan=plans[+id%plans.length];const cache=+id%2===1,b=new Browsers(plan,cache),stats={cache,plans:{},done:0,steps:0,results:{},chrome:0};
-    for(let i=+id;i<+count&&!fs.existsSync(out+'/STOP');i+=+jobs){
+    let plan=plans[+id%plans.length];const cache=+id%2===1,b=new Browsers(plan,cache),state=`${out}/stats-${id}.json`,stats=fs.existsSync(state)?JSON.parse(fs.readFileSync(state)):{cache,plans:{},done:0,steps:0,results:{},chrome:0};
+    for(let i=+id+stats.done*+jobs;i<+count&&!fs.existsSync(out+'/STOP');i+=+jobs){
       const sc=scenario(+first+i),sides=process.env.CHROME&&!cache&&Math.floor(i/jobs)%3===0?['interpreter','compiled','chrome']:['interpreter','compiled'];
       let r=await check(b,sc,sides);
       if(r.kind!=='ok'){const again=await check(b,sc,sides);if(again.kind!==r.kind){fs.appendFileSync(`${out}/flaky-${id}.jsonl`,JSON.stringify({seed:sc.seed,plan,first:r,again})+'\n');r.kind='flaky';}}

@@ -238,6 +238,8 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       stats.done++;stats.next=i+stride;
       for(const k of p.kinds)stats.kinds[k]=(stats.kinds[k]||0)+1;
       for(const k of ['node','interpreter','compiled','stress'])if(r[k]!==undefined)stats.runs[k==='node'&&p.kinds.includes('host')?'chrome':k]=(stats.runs[k==='node'&&p.kinds.includes('host')?'chrome':k]||0)+(k==='compiled'&&settings[0]!=='seed'?settings.length:1);
+      // Only a message, a stack or a depth differs, not a value.
+      if(r.kind==='compiler'&&plain(r.compiled)===plain(r.interpreter))r.kind='compiler-notes';
       stats.results[r.kind]=(stats.results[r.kind]||0)+1;
       if(r.kind==='slow'&&(r.compiled==='timeout'||r.stress==='timeout'))r.kind='ok';
       if(!['ok','invalid','depth','flaky'].includes(r.kind))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
@@ -252,7 +254,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,TIERED,MODE,settings,weights:process.env.WEIGHTS}));
     let crashes=0;
     const start=j=>fork(fileURLToPath(import.meta.url),['worker',j,count,out,jobs],{execArgv:['--experimental-shadow-realm','--no-warnings'],env:{...process.env,START:first}})
-      .on('exit',(code,signal)=>{if(code===75||signal&&crashes++<500){if(signal)console.error('worker',j,signal,'restarted');start(j);}else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
+      .on('exit',(code,signal)=>{if(code===75||(code||signal)&&crashes++<500){if(code!==75)console.error('worker',j,code,signal,'restarted');start(j);}else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
     for(let j=0;j<+jobs;j++)start(j);
   } else if(cmd==='stats'){
     const total={done:0,runs:{},results:{},kinds:{},ended:{}};
@@ -274,7 +276,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     all.sort((a,b)=>a.src.length-b.src.length);
     const mine=(+process.env.SHARD||0),of=(+process.env.SHARDS||1);
     for(const [n,p] of all.entries()){
-      if(n%of!==mine||seen.has(p.seed)||want&&p.kind!==want||['slow','memory','depth'].includes(p.kind))continue;
+      if(n%of!==mine||seen.has(p.seed)||want&&!p.kind.startsWith(want)||['slow','memory','depth'].includes(p.kind))continue;
       const sig=signature(p);
       if((per[sig]=(per[sig]||0)+1)>max)continue;
       const r=await reduce(p.src,+(process.env.LIMIT||2500),p.seed);

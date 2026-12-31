@@ -85,9 +85,23 @@ priv fn insert_peer(mut rt:js.Runtime, parent:base.NodeId, source:u32, n:base.No
     for alias in aliases {
         while i < alias.0 && at.is_some() { at = rt.host.doc.next_in(at,target); i += 1 }
         if at.is_none() { fail rt.type_error("Incomplete frame copy") }
-        let wrapper = wrap_node(mut rt,at)
-        let local = peer_export(mut rt,wrapper)
         let key = peer_key(source,alias.1.ix)
+        let wrapper = wrap_node(mut rt,at)
+        // When a node comes back, rebind its original wrapper instead of
+        // leaving it forwarding to the frame it has just left.
+        if rt.host.html_api.bridge.imports.lookup((dest,key)) is .Some(old) && is_moved_wrapper(rt, old) {
+            let previous = unwrap(rt, old).as_node()
+            if previous.ix < rt.host.bindings.nodes.len() && rt.host.bindings.nodes[previous.ix] == old.ix() {
+                let old_key = peer_key(dest,old.ix())
+                let _ = rt.host.html_api.bridge.wrappers.remove(old_key)
+                rt.host.bindings.nodes[previous.ix] = NO_OBJ
+                rt.host.bindings.nodes[at.ix] = old.ix()
+                let ref = rt.hidden(wrapper,0)
+                rt.set_hidden(old,0,ref)
+                wrapper = old
+            }
+        }
+        let local = peer_export(mut rt,wrapper)
         let index = rt.host.html_api.bridge.refs.len().to_u32()
         rt.host.html_api.bridge.refs.push(local.object)
         rt.host.html_api.bridge.wrappers.insert(key,index)

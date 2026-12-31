@@ -21,6 +21,13 @@ priv fn batch_step(mut p: Pool, done: u64) -> BatchStep {
     if p.stats.spawn_failed >= 3 && count(p, .Empty) == p.config.size { .GiveUp } else { .Wait }
 }
 
+/// A page whose time is up still hands over what it has, or says what it was waiting for.
+/// This is how long a batch waits for that before it gives up on the page.
+priv const BATCH_GRACE_NS: u64 = 2_000_000_000
+
+/// When a batch gives up on a page given out at `start`.
+priv fn batch_deadline(job: Job, start: u64) -> u64 { start + job.timeout_ms * 1_000_000 + BATCH_GRACE_NS }
+
 /// A sliding window bounds both process count and out-of-order results behind a slow URL.
 priv fn many(b: Batch) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
@@ -40,7 +47,7 @@ priv fn many(b: Batch) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys,
             let job = b.job.clone()
             job.url = b.urls[next].clone()
             next += 1
-            p.give(mut poller, slot, next, job.encode(), std.perf.now_ns() + job.timeout_ms * 1_000_000)
+            p.give(mut poller, slot, next, job.encode(), batch_deadline(job, std.perf.now_ns()))
         }
         match move batch_step(mut p, done) {
             .Print(f) => {

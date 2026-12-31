@@ -285,7 +285,8 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
                 let owner_id = rt.frames[live].func
                 let base = 44+owner_id.to_u64()*4
                 rt.tier[0][base+2] += 1
-                if rt.tier[0][base+2] >= 64 && rt.tier[0][base+2]*10 > rt.tier[0][base] {
+                // EXPERIMENT, not for merge: never retire a function for exit density.
+                if false && rt.tier[0][base+2] >= 64 && rt.tier[0][base+2]*10 > rt.tier[0][base] {
                     retire_tier(mut rt,owner_id,base)
                 }
             }
@@ -443,7 +444,7 @@ priv fn profile_cold(mut rt:Runtime,frame:Frame) {
     let reason = 0u64
     if frame.flags & FRAME_RESUMED != 0 || rt.funcs[n].generator || rt.funcs[n].async_fn { reason = 3 }
     else if !rt.tier.is_empty() {
-        if rt.tier[0][32] != 0 && rt.tier[0][28] != rt.realm { reason = 4 }
+        if false { reason = 4 }
         else if n < rt.tier[7].len() {
             let code = rt.tier[7][n]
             if code >= 16 { reason = 9 }

@@ -2,6 +2,9 @@
 /// form submissions, but never URLSearchParams or a script's new URL().
 namespace web
 
+/// Keep the web cache type used by form submission; the encoder itself is shared with extract.
+priv struct LegacyIndex { name: str, table: html.LegacyIndex }
+
 priv fn legacy_index(mut h: Host, label: str) -> u32 {
     if label is "UTF-8" | "utf-8" | "" { return NO_SLOT }
     let name = html.encoding_name(label) ?? "UTF-8"
@@ -10,28 +13,18 @@ priv fn legacy_index(mut h: Host, label: str) -> u32 {
     }
     let .Some(e) = html.legacy_table(name) else { return NO_SLOT }
     let id = h.network.encodings.len().to_u32()
-    h.network.encodings.push(move e)
+    h.network.encodings.push(LegacyIndex { name: e.name.clone(), table: move e })
     id
 }
 
-priv fn legacy_encode(e: html.LegacyIndex, text: str, form: bool) -> str { html.legacy_encode(e,text,form) }
+priv fn legacy_encode(e: LegacyIndex, text: str, form: bool) -> str { html.legacy_encode(e.table,text,form) }
 
 priv fn legacy_href(mut rt: js.Runtime, node: base.NodeId) -> str {
     let raw = base.own(ha(rt.host.doc,node,"href"))
     let doc = doc_of(rt.host.doc,node)
     let from = base_of(rt.host.doc,doc)
-    let url = raw.clone()
-    let hash = raw.find("#") ?? raw.len()
-    let q = raw.find("?") ?? hash
-    if q < hash {
-        let label = Document_character_set(rt.host.doc,doc)
-        let index = legacy_index(mut rt.host,label)
-        if index != NO_SLOT && (try std.url.resolve(from,raw)) is .Ok(parsed) && parsed.scheme is "https" | "http" | "file" | "ftp" {
-            let query = base.own(raw[q+1..hash]).replace("\n","").replace("\r","").replace("\t","")
-            let encoded = legacy_encode(rt.host.network.encodings[index],query,false)
-            url = "${raw[..q]}?$encoded${raw[hash..]}"
-        }
-    }
+    let label = Document_character_set(rt.host.doc,doc)
+    let url = legacy_query(mut rt.host,from,raw,label)
     if url_resolve(from,url) is .Some(u) { return u.href() }
     raw
 }
@@ -85,4 +78,20 @@ priv fn form_to_frame(mut h: Host, old: u32, move req: net.Request) {
     req.dest = .Frame
     let _ = h.request(move req,.Document)
     h.enter(parent)
+}
+
+/// Encode before resolving so relative references can inherit a base query.
+priv fn legacy_query(mut h: Host, from: str, raw: str, label: str) -> str {
+    let url = raw.clone()
+    let hash = raw.find("#") ?? raw.len()
+    let q = raw.find("?") ?? hash
+    if q < hash {
+        let index = legacy_index(mut h,label)
+        if index != NO_SLOT && (try std.url.resolve(from,raw)) is .Ok(parsed) && parsed.scheme is "https" | "http" | "file" | "ftp" {
+            let query = base.own(raw[q+1..hash]).replace("\n","").replace("\r","").replace("\t","")
+            let encoded = legacy_encode(h.network.encodings[index],query,false)
+            url = "${raw[..q]}?$encoded${raw[hash..]}"
+        }
+    }
+    url
 }

@@ -95,3 +95,10 @@ test "a single slash after the base scheme keeps the authority" {
     assert absolute("https://other.test/tea", b) == "https://other.test/tea"
     assert absolute("http:/other.test/tea", b) == "http://other.test/tea"
 }
+
+test "fragment and empty references inherit the encoded query of a raw base" {
+    let d = html.parse(b"<meta charset=gbk><base href='/s?q=\xD6\xD0'><a href='#x'>X</a><a href=''>Y</a>", html.Options {})
+    d.url = "http://a.test/"
+    let spec = r#"{"u":{"selector":"a","all":true,"attr":"href","absolute":true}}"#
+    assert select(d, spec) == r#"{"u":["http://a.test/s?q=%D6%D0#x","http://a.test/s?q=%D6%D0"]}"#
+}

@@ -344,21 +344,19 @@ priv fn resolve_rel(mut out: std.bytes.Bytes, b: Base, s: [u8]) -> Href {
 
 /// The address relative links in `doc` resolve against, and the encoding of their queries.
 priv fn base_of(doc: dom.Document, given: str) -> Base {
-    let b = base_address(doc, given)
-    b.enc = html.legacy_table(doc.encoding)
-    b
-}
-
-priv fn base_address(doc: dom.Document, given: str) -> Base {
-    if !given.is_empty() { return parse_base(given) }
-    if !doc.base_url.is_empty() { return parse_base(doc.base_url) }
-    let own = parse_base(doc.url)
+    let own = parse_base(if !given.is_empty() { given } else if !doc.base_url.is_empty() { doc.base_url } else { doc.url })
+    own.enc = html.legacy_table(doc.encoding)
+    if !given.is_empty() || !doc.base_url.is_empty() { return own }
     let el = doc.find(doc.root, base.atom.HEAD)
     if el.is_none() { return own }
     let b = doc.find(el, base.atom.BASE)
     if b.is_none() || !doc.has_attr(b, base.atom.HREF) { return own }
     let out = std.bytes.Bytes.new()
-    if resolve(mut out, own, attr_or(doc, b, base.atom.HREF)) is .Web { return parse_base(text_of(out.view_of())) }
+    if resolve(mut out, own, attr_or(doc, b, base.atom.HREF)) is .Web {
+        let resolved = parse_base(text_of(out.view_of()))
+        resolved.enc = std.mem.take(mut own.enc)
+        return resolved
+    }
     own
 }
 

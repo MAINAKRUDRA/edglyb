@@ -170,6 +170,15 @@ test "CSSOM: adopted shadow sheets stay scoped" {
     assert run(mut rt, "getComputedStyle(b).color") == "rgb(0, 0, 0)"
 }
 
+test "CSSOM: appending after a style flush preserves pending values without exposing them in cssText" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><style id=st></style><div id=b></div>")
+    assert run(mut rt, "getComputedStyle(b).marginLeft") == "0px"
+    assert run(mut rt, "st.sheet.insertRule('#b{--m:5px;margin:var(--m);margin-top:11px}',0);getComputedStyle(b).marginLeft") == "5px"
+    assert run(mut rt, "let r=st.sheet.cssRules[0];r.cssText==='#b { '+r.style.cssText+' }' && r.style.marginLeft===''") == "true"
+}
+
 test "CSSOM: constructed and mutated sheets keep var() shorthands when a longhand follows" {
     let rt = js.Runtime.new()?
     defer rt.close()

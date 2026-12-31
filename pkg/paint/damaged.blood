@@ -102,6 +102,15 @@ priv fn fill_up(move top: image.Image, h: u32) -> image.Image {
     image.Image { w: top.w, h, pixels: move px }
 }
 
+priv fn recovery_chunk(mut out: std.bytes.Bytes, tag: str, data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    let i = out.len()
+    out.push_str(tag)
+    out.push_bytes(data)
+    let crc = std.hash.crc32(out.view_of()[i..])
+    out.push_u32_be(crc)
+}
+
 /// Unpack as many whole rows as there are and decode them as a picture of that height.
 priv fn png_part(b: [u8]) -> Option<image.Image> {
     let w = tiff_int(b, 16, 4, false)
@@ -137,10 +146,10 @@ priv fn png_part(b: [u8]) -> Option<image.Image> {
     head.push_bytes(b[24..29])
     let file = std.bytes.Bytes.with_capacity(first + data.len() + 64)
     file.push_bytes(b[0..8])
-    png_chunk(mut file, "IHDR", head)
+    recovery_chunk(mut file, "IHDR", head)
     file.push_bytes(b[33..first])
-    png_chunk(mut file, "IDAT", data)
-    png_chunk(mut file, "IEND", b"")
+    recovery_chunk(mut file, "IDAT", data)
+    recovery_chunk(mut file, "IEND", b"")
     let .Some(img) = (try image.decode(file, IMAGE_CAPS)).ok() else { return .None }
     .Some(fill_up(move img, h.to_u32()))
 }

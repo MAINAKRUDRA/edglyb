@@ -27,10 +27,14 @@ priv fn old_id(b: StylesBefore, n: u32, p: css.Pseudo) -> u32 {
     b.pseudos.lookup((n, p)) ?? css.NO_STYLE
 }
 priv fn hidden(h: Host, n: base.NodeId) -> bool {
+    let exits: Set<u32> = Set.new()
+    hidden_except(h, n, exits)
+}
+priv fn hidden_except(h: Host, n: base.NodeId, exits: Set<u32>) -> bool {
     let at = n
     while at.is_some() {
         let id = css.style_id(h.view.styles, at, .None)
-        if h.doc.at(at).kind is .Element && (id == css.NO_STYLE || h.view.styles.pool[id].display is .None) { return true }
+        if h.doc.at(at).kind is .Element && (id == css.NO_STYLE || h.view.styles.pool[id].display is .None && !exits.contains(at.ix)) { return true }
         at = flat_parent(h.doc, at)
     }
     false
@@ -77,6 +81,7 @@ pub fn styles_changed(mut h: Host, before: StylesBefore, sheets: bool = false) -
         if !every && bare && i < old_keys.len() && old_keys[i] == k && was[i] == now[i] { continue }
         if every || plain_id(h.view.styles, k.0, k.1) != old_id(before, k.0, k.1) { sites.push((k.0, k.1)) }
     }
+    let first_new = h.cssom.anims.len().to_u32()
     if have || any & 1 != 0 && (before.styled || !h.view.styles.starts.is_empty()) {
         // Siblings often share both style IDs. Cache equal pairs only
         // within this pass; cancellation still runs per element.
@@ -93,7 +98,7 @@ pub fn styles_changed(mut h: Host, before: StylesBefore, sheets: bool = false) -
                 // A newly rendered element has no before-change style.
                 // Compare two ids from the new pool, not one from each.
                 let shown = if old is .Some(o) { css.rendered_style(o, was) } else { css.rendered_style(h.view.styles, was) }
-                if shown { transitions_for(mut h,s.0,s.1,now,was,old,mut equal,mut known,runs.view_of()) }
+                if shown || transition_of(h,runs.view_of(),css.prop.DISPLAY).is_some() { transitions_for(mut h,s.0,s.1,now,was,old,mut equal,mut known,runs.view_of()) }
                 else if h.view.styles.starts.lookup(now) is .Some(start) { transitions_for(mut h,s.0,s.1,now,start,.None,mut same_start,mut known,runs.view_of()) }
             }
         }
@@ -104,13 +109,20 @@ pub fn styles_changed(mut h: Host, before: StylesBefore, sheets: bool = false) -
             if now != css.NO_STYLE && css.has_animation(h.view.styles, now) { animations_for(mut h, s.0, s.1, now) }
         }
     }
+    // Until the first sample the cascade already says none. Keep the exiting
+    // element and its subtree rendered for the cancellation pass.
+    let exits: Set<u32> = Set.new()
+    for a in first_new..h.cssom.anims.len().to_u32() {
+        if h.cssom.anims[a].kind is .Transition { prop, node, pseudo } && prop == css.prop.DISPLAY && pseudo is .None &&
+            h.cssom.anims[a].to is .Kw(css.kw.NONE) { let _ = exits.insert(node.ix) }
+    }
     // Those whose element has gone, isn't shown, or no longer asks for them.
     for a in 0..h.cssom.anims.len().to_u32() {
         if h.cssom.anims[a].doc != h.at || h.cssom.anims[a].loose { continue }
         let site: Option<(base.NodeId, css.Pseudo)> = match h.cssom.anims[a].kind { .Script => .None, .Css { node, pseudo, .. } => .Some((node, pseudo)), .Transition { node, pseudo, .. } => .Some((node, pseudo)) }
         let .Some(w) = site else { continue }
         let id = plain_id(h.view.styles, w.0.ix, w.1)
-        let gone = id == css.NO_STYLE || !connected(h.doc, w.0) || hidden(h, w.0) || !(h.cssom.anims[a].kind is .Transition { .. }) && !css.has_animation(h.view.styles, id)
+        let gone = id == css.NO_STYLE || !connected(h.doc, w.0) || hidden_except(h, w.0, exits) || !(h.cssom.anims[a].kind is .Transition { .. }) && !css.has_animation(h.view.styles, id)
         if gone { let_go(mut h, a) }
     }
     retained
@@ -203,9 +215,14 @@ priv fn transitions_for(mut h: Host, n: u32, pseudo: css.Pseudo, now: u32, was: 
             let_go(mut h,a)
         }
     }
-    if props.is_empty() || was == css.NO_STYLE || hidden(h, node) { return }
+    if props.is_empty() || was == css.NO_STYLE { return }
+    if hidden(h, node) {
+        if !(pseudo is .None) || !props.contains(css.prop.DISPLAY) || hidden(h, flat_parent(h.doc, node)) { return }
+        let .Some(rule) = transition_rule(h.view.styles, now, css.prop.DISPLAY) else { return }
+        if !rule.discrete || rule.duration + rule.delay <= 0.0 { return }
+    }
     let shown = if old is .Some(o) { !(css.display_of(o, was) is .None) } else { !(css.display_of(h.view.styles, was) is .None) }
-    if !shown { return }
+    if !shown && transition_of(h,runs,css.prop.DISPLAY).is_none() { return }
     for p in props {
         // The loop above has already cancelled every transition whose
         // rule disappeared. Unlisted properties cannot start a new one.
@@ -225,7 +242,7 @@ priv fn transitions_for(mut h: Host, n: u32, pseudo: css.Pseudo, now: u32, was: 
                 let way = h.cssom.anims[a].way.at(c.progress ?? 0.0, false)
                 let x = h.cssom.anims[a].from.clone()
                 let y = h.cssom.anims[a].to.clone()
-                from = css.interpolate(p, x, y, way) ?? (if way < 0.5 { x.clone() } else { y.clone() })
+                from = css.sample_value(p, x, y, way)
                 back = from.clone()
                 if css.same_value(h.cssom.anims[a].reverse_from, after) {
                     let old_turn = h.cssom.anims[a].shortening

@@ -42,12 +42,12 @@ test "the tap keeps the bytes of a frame's answer unless it's a plain page" {
         h.observe_local(.Done { id, bytes: [1, 2, 3] })
         assert h.tap.notes[2] is .Data { bytes, .. } && bytes.len() == kept
         assert h.tap.notes[3] is .Done { bytes: last, .. } && last.len() == kept
-        assert h.tap.frames.is_empty()
+        assert h.tap.gate.frames.is_empty()
     }
     // A redirect starts again under the same id, and a client may answer in the network's place.
     let id = h.fresh_id()
     for _ in 0..2 { h.tap.start(id, Request { url: "https://a.test/x", dest: .Frame }, true, 0.0) }
-    assert h.tap.frames.len() == 1
+    assert h.tap.gate.frames.len() == 1
     let _ = h.withhold(id)
-    assert h.tap.frames.is_empty()
+    assert h.tap.gate.frames.is_empty()
 }

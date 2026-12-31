@@ -36,23 +36,19 @@ pub struct Tap {
     pub patient: bool = false
     /// Keep the bytes of answers in the notes, not only that they came.
     pub bodies: bool = false
-    /// Requests of frames, whose bytes are kept anyway: the answer may be a file to save, and all of it here
-    /// before anyone has read its head.
-    pub frames: Vec<u64> = []
+
 }
 
 /// Note that a request starts.
 pub fn Tap.start(mut t: Tap, id: ReqId, req: Request, held: bool, at: f64) {
     // Every hop of a redirect starts again under the same id.
-    if req.dest is .Frame && !t.frames.contains(id.raw) { t.frames.push(id.raw) }
+    if req.dest is .Frame { let _ = t.gate.frames.insert(id.raw) }
     t.notes.push(.Start { id, req: req.clone(), held, at })
 }
 
 /// The bytes of request `id` need no keeping from now on. True when they were kept for its frame.
 priv fn Tap.drop_frame(mut t: Tap, id: u64) -> bool {
-    let n = t.frames.len()
-    t.frames.retain { x => x != id }
-    t.frames.len() < n
+    t.gate.frames.remove(id)
 }
 
 /// The answer to a frame's request `id` is a file, for whoever reads the note of it.
@@ -143,7 +139,7 @@ priv fn tapped_event(mut h: Handle, ev: Event) {
             if plain_page(head) { let _ = h.tap.drop_frame(id.raw) }
             h.tap.notes.push(.Head { id, head: head.clone(), at })
         }
-        .Data { id, bytes } => h.tap.notes.push(.Data { id, bytes: if h.tap.bodies || h.tap.frames.contains(id.raw) { bytes.clone() } else { [] }, at })
+        .Data { id, bytes } => h.tap.notes.push(.Data { id, bytes: if h.tap.bodies || h.tap.gate.frames.contains(id.raw) { bytes.clone() } else { [] }, at })
         .Done { id, bytes } => {
             let kept = h.tap.drop_frame(id.raw) || h.tap.bodies
             h.tap.notes.push(.Done { id, bytes: if kept { bytes.clone() } else { [] }, at })

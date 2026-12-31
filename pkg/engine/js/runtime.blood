@@ -766,8 +766,7 @@ pub fn Runtime.install(mut rt: Runtime, o: Value, m: u32, defs: [Def]) {
         }
         let flags = if d.safe { NATIVE_SAFE } else { 0 }
         if d.kind is .Method {
-            let room = [UNDEFINED; 4]
-            let f = native_cell(mut rt, m, d.id, d.len, flags, name, room[0..if d.text { 4 } else { 0 }])
+            let f = if d.text { native_cell(mut rt, m, d.id, d.len, flags, name, [UNDEFINED; 4]) } else { native_cell(mut rt, m, d.id, d.len, flags, name, []) }
             rt.define_flags(o, key, f, d.flags)
             continue
         }

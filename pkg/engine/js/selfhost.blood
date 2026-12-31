@@ -472,10 +472,32 @@ priv const SELFHOSTED: [Selfhosted; 16] = [
 /// know four of them by name.
 priv const Q_SELFHOSTED: u8 = 64
 
+/// The same methods in the same order, for every new realm. Reading a name out of `SELFHOSTED` copies its text.
+priv const SELFHOST_NAMES: [(str, u32); 16] = [
+    ("forEach", P_ARRAY)
+    ("map", P_ARRAY)
+    ("filter", P_ARRAY)
+    ("some", P_ARRAY)
+    ("every", P_ARRAY)
+    ("find", P_ARRAY)
+    ("findIndex", P_ARRAY)
+    ("findLast", P_ARRAY)
+    ("findLastIndex", P_ARRAY)
+    ("reduce", P_ARRAY)
+    ("reduceRight", P_ARRAY)
+    ("flatMap", P_ARRAY)
+    ("forEach", P_MAP)
+    ("forEach", P_SET)
+    ("sort", P_ARRAY)
+    ("toSorted", P_ARRAY)
+]
+
 priv fn number_selfhosted(mut rt: Runtime) needs { jsjit.RunGenerated } {
-    for i in 0..SELFHOSTED.len() {
-        let f = rt.get(rt.proto(SELFHOSTED[i].on), rt.key(SELFHOSTED[i].name)) ?? UNDEFINED
-        note_quick(mut rt, f, Q_SELFHOSTED + i.to_u8())
+    let q = Q_SELFHOSTED
+    for x in SELFHOST_NAMES {
+        let f = rt.get(rt.proto(x.1), rt.key(x.0)) ?? UNDEFINED
+        note_quick(mut rt, f, q)
+        q += 1
     }
 }
 

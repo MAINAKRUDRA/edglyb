@@ -47,6 +47,7 @@ test "every internal text compiles and becomes the function that its native was"
         assert again is .Ok(false)
     }
     assert rt.funcs.len() > before
+    for i in 0..SELFHOSTED.len() { assert SELFHOSTED[i].name == SELFHOST_NAMES[i].0 && SELFHOSTED[i].on == SELFHOST_NAMES[i].1 }
     assert SELFHOSTED[Q_PROJECT - Q_SELFHOSTED].name == "map" && SELFHOSTED[Q_FILTER - Q_SELFHOSTED].name == "filter" && SELFHOSTED[Q_REDUCE - Q_SELFHOSTED].name == "reduce"
     assert SELFHOSTED[Q_FOR_EACH - Q_SELFHOSTED].name == "forEach" && SELFHOSTED[Q_ARRAY_SORT - Q_SELFHOSTED].name == "sort"
     assert told(mut rt, "Array.prototype.map.extra + String(Array.prototype.map) + Array.prototype.map.name + Array.prototype.map.length + Object.getOwnPropertyNames(Array.prototype.some)") == "7function map() { [native code] }map1length,name"

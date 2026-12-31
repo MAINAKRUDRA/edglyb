@@ -126,7 +126,9 @@ CALL, BARE_CALL and INVOKE validate kind, realm, fuel, capacity and
 published metadata. Copy the available argument prefix and initialize
 the fixed registers. Method hits reload the function; a miss runs the
 ordinary arm. Sloppy nullish substitution uses the realm global; boxing
-exits. Eligible strict tail calls slide arguments and initialized prefix
+exits. Modes in a descriptor: 1 strict, 2 sloppy, 3 arrow (global), 4 arrow
+of a module (undefined); 0 can't be called from compiled code. Eligible
+strict tail calls slide arguments and initialized prefix
 down to the current private window. NEW handles warmed ordinary
 constructors with an own data prototype and six-word instance shape;
 other constructors exit. RET checks flags and handler depth, substitutes

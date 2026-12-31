@@ -67,6 +67,12 @@ cmp DWORD PTR [r14+20],1
 je receiver
 cmp DWORD PTR [r14+20],3
 je global
+cmp DWORD PTR [r14+20],4
+jne sloppy
+# An arrow function of a module: its own `this`, when it has one, is a variable.
+movabs rsi,0xfffa000000000000
+jmp receiver
+sloppy:
 mov r15,rsi
 shr r15,48
 cmp r15d,0xfffb

@@ -47,6 +47,20 @@ test "input: focus rejects hidden and inert descendants; delegates through a clo
     assert actual == "true"
 }
 
+test "input: the default focus ring follows Tab, not a click, and yields to the page" {
+    let p = input_page("<button id=x>one</button><a id=y href='#'>two</a><select id=z><option>three</select>")?
+    defer p.close()
+    let _ = p.evaluate("var ring=q=>{let s=getComputedStyle(document.querySelector(q));return [s.outlineStyle,s.outlineWidth,s.outlineColor,s.outlineOffset].join(' ')}")?
+    p.click("#x")?
+    assert p.evaluate("document.activeElement.id+' '+getComputedStyle(document.activeElement).outlineStyle")? == "\"x none\""
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id+' '+ring('#y')")? == "\"y auto 1px rgb(16, 16, 16) 1px\""
+    p.press("Tab")?
+    assert p.evaluate("document.activeElement.id+' '+ring('#z')")? == "\"z auto 1px rgb(16, 16, 16) 0px\""
+    assert p.evaluate("getComputedStyle(document.querySelector('#y')).outlineStyle")? == "\"none\""
+    assert p.evaluate("document.querySelector('#z').style.outline='none';getComputedStyle(document.querySelector('#z')).outlineStyle")? == "\"none\""
+}
+
 test "input: preventScroll and focusVisible apply only on focus changes" {
     let p = input_page("<div style='height:1800px'></div><input id=field>")?
     defer p.close()

@@ -30,6 +30,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Added
 
+- `blood-browser run` takes `--storage-state-in FILE` and `--storage-state-out FILE`: cookies and
+  local storage in Playwright's `storageState` form, so that one script can sign in for the next.
 - `--disable-frame-rate-limit` for the DevTools server: pages run up to 1000 frames a
   second instead of 60, so tests that wait for frames wait less.
 - `--urls-file` for page commands reads URLs from a text file, one per line, or

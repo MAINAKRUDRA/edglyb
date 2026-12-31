@@ -306,6 +306,24 @@ test "a picture in strips is the picture, whatever is in it" {
     }
 }
 
+test "a shorter final PNG strip forgets the previous rows in RGB and RGBA" {
+    for rgba in [false, true] {
+        let px: Vec<u8> = []
+        for i in 0u64..97*7 {
+            px.push((i & 255).to_u8())
+            px.push(((i*3) & 255).to_u8())
+            px.push(((i*7) & 255).to_u8())
+            px.push(if rgba { ((i*11) & 255).to_u8() } else { 255 })
+        }
+        let t = TallPng.new(97, 7, rgba)
+        let split = 97u64 * 5 * 4
+        t.rows(px[0..split])
+        t.rows(px[split..])
+        let d = image.decode(t.finish(), image.Caps.default())?
+        assert d.w == 97 && d.h == 7 && d.pixels == px
+    }
+}
+
 test "Huffman codes are complete and never longer than 15 bits" {
     // Fibonacci numbers make the deepest trees.
     let counts: Vec<u64> = [1, 1]

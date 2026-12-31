@@ -389,3 +389,13 @@
 {"html":"A <br> B","expected":"A\nB","mode":"text","roundtrip":false}
 {"html":"<pre>x<span style='visibility:hidden'>Secret</span>y</pre>","expected":"```\nxy\n```\n","mode":"md","roundtrip":true}
 {"html":"A<span style='content-visibility:hidden'>Secret</span>B","expected":"AB\n","mode":"md","roundtrip":true}
+{"html": "<h2>Order #</h2>", "expected": "## Order \\#\n", "mode": "md", "roundtrip": true}
+{"html": "<h2>#</h2>", "expected": "## \\#\n", "mode": "md", "roundtrip": true}
+{"html": "<h3>Rating ###</h3>", "expected": "### Rating \\###\n", "mode": "md", "roundtrip": true}
+{"html": "<h2>C#</h2>", "expected": "## C#\n", "mode": "md", "roundtrip": true}
+{"html": "<h2># of items</h2>", "expected": "## # of items\n", "mode": "md", "roundtrip": true}
+{"html": "<h2>Order <b>#</b></h2>", "expected": "## Order \\#\n", "mode": "md", "roundtrip": true}
+{"html": "<h2>Order<br>#</h2>", "expected": "## Order \\#\n", "mode": "md", "roundtrip": true}
+{"html": "<h2>Key <code>#</code></h2>", "expected": "## Key `#`\n", "mode": "md", "roundtrip": true}
+{"html": "<p>Order #</p><h2> </h2><p>next</p>", "expected": "Order #\n\nnext\n", "mode": "md", "roundtrip": true}
+{"html": "<ul><li><h3>Item #</h3></li></ul>", "expected": "- ### Item \\#\n", "mode": "md", "roundtrip": true}

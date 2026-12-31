@@ -111,6 +111,8 @@ pub struct Cdp {
     transparent: bool = false
     /// The request a form or link makes, while `navigate` starts it.
     form: Option<net.Request> = .None
+    /// Why the page's own script or refresh goes elsewhere, while `navigate` starts it.
+    requested: str = ""
     bindings: Vec<BindingRec> = []
     target_insecure: bool = false
     parkable: bool = false
@@ -538,7 +540,7 @@ priv fn tab_for(tabs: Vec<Cdp>, f: [u8]) -> u64 {
     let op = j_str(v, "op")
     // Worker/frame removal can precede the front's detach message.
     if op == "detach" { return tabs.find_index({ c => has_session(c, n) || c.trace.on && c.trace.session == n }) ?? tabs.len() }
-    if op is "cookies" | "storage_change" { return 0 }
+    if op is "cookies" | "storage_change" | "broadcast" { return 0 }
     let win = if op == "attach" { j_num(v, "win", 0.0).to_u32() } else { n }
     tabs.find_index({ c => c.win == win }) ?? tabs.len()
 }
@@ -613,7 +615,8 @@ priv fn wire_frame(mut c: Cdp, mut p: web.Page, f: [u8]) needs { std.tasks.Tasks
         c.whole = false
         return
     }
-    if f[0] == FRAME_CTL { front_says(mut c, mut p, session, v); return }
+    // wire_commands stripped only the four-byte length prefix.
+    if f[0] == FRAME_CTL { front_says(mut c, mut p, session, v, f.len() + 4); return }
     let id = if v.get_view("id") is .Some(x) { x.as_i64() ?? 0 } else { 0 }
     let method = j_str(v, "method")
     p.host.enter(p.top)
@@ -663,7 +666,7 @@ priv fn wire_frame(mut c: Cdp, mut p: web.Page, f: [u8]) needs { std.tasks.Tasks
     }
 }
 
-priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value) {
+priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value, frame_size: u64 = 0) {
     match j_str(v, "op") {
         "desktop" => apply_desktop(mut c,mut p,v)
         "inspectorInfo" => p.inspector_info(j_str(v,"url"),j_str(v,"title"))
@@ -732,6 +735,10 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value)
         }
         "permissions" => load_grants(mut p, v)
         "storage_change" => p.host.receive_storage_change(j_str(v,"origin"),storage_change_value(j_at(v,"key")),storage_change_value(j_at(v,"old")),storage_change_value(j_at(v,"value")),j_str(v,"url"),j_bool(v,"notify",true))
+        "broadcast" => {
+            p.host.receive_broadcast(j_str(v,"origin"),j_str(v,"name"),j_str(v,"body"))
+            c.tell_front("{\"op\":\"broadcast_taken\",\"size\":$frame_size}")
+        }
         _ => {}
     }
 }

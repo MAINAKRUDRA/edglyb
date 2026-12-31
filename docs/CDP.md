@@ -62,10 +62,17 @@ blood-browser serve --cdp --port 9222 --page-memory-mb=1536
 ```
 
 Connect with `chromium.connectOverCDP('http://127.0.0.1:9222')` instead
-of launching another browser. Only `serve --cdp` accepts this flag.
-The default is 768 MiB per page and the range is 768–1536 MiB. Allow
-for all the pages open at once. The render pool's `--memory-mb` setting
-does not change this limit.
+of launching another browser. CDP launchers also accept this flag with
+`--remote-debugging-port` or `--remote-debugging-pipe`, including via
+Playwright's `args: ['--page-memory-mb=256']`.
+
+The default is 768 MiB per page and the range is 256–1536 MiB. The
+conservative 256 MiB floor leaves headroom above the runtime's 32 MiB
+memory pressure hysteresis. Lower budgets are useful for small pages on
+constrained hosts; memory-heavy pages may fail earlier with the same
+`RangeError`. This is a per-page runtime budget, not a total browser memory
+cap. Allow for all the pages open at once. The render pool's `--memory-mb`
+setting does not change this limit.
 
 ## Page process lifetime
 

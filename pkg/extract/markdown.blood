@@ -332,6 +332,7 @@ priv fn leave(mut k: Walk, doc: dom.Document, styles: Option<view css.Styles>, f
         .Heading => {
             // An empty heading leaves nothing behind, not even its marks.
             close_all(mut k.w)
+            if k.w.head == 0 { keep_last_hashes(mut k.w) }
             k.w.flat = .No
             k.w.head = 0
             if k.w.pending == BR_NONE { k.w.mid = true }

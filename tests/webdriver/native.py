@@ -58,6 +58,17 @@ def session(i):
         barrier.wait()
         assert command('GET', url + '/title') == title
         assert command('GET', url + '/screenshot').startswith('iVBORw0KGgo')
+        # An async script answers with its callback or with a promise that it returns.
+        for script, want in [('arguments[0](42)', 42), ('return Promise.resolve(43)', 43),
+                             ('return {then(done) { setTimeout(() => done(44), 5) }}', 44),
+                             ('setTimeout(arguments[0], 5, 46); return new Promise(r => setTimeout(r, 80, 47))', 46),
+                             ('setTimeout(arguments[0], 80, 48); return Promise.resolve(49)', 49),
+                             ('return {get then(){if(this.seen++)throw Error();return r=>r(50)},seen:0}', 50),
+                             ('setTimeout(arguments[0], 5, 45); return {ready: false}', 45),
+                             ('Reflect.apply = undefined; return Promise.resolve(51)', 51),
+                             ('return {value: 52, then(done) { done(this.value) }}', 52)]:
+            got = command('POST', url + '/execute/async', dict(script=script, args=[]))
+            assert got == want, (script, got)
         return info['sessionId']
     except BaseException:
         barrier.abort()

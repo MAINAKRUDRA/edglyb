@@ -34,6 +34,7 @@ priv fn input_type_text(mut p: Page, node: base.NodeId, text: str) fails { LoadE
 }
 
 priv struct KeyStroke {
+    insert_text: str = ""
     key: str
     code: str
     vk: u32
@@ -328,7 +329,7 @@ priv fn rich_key(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {
     if rich_move(mut rt, top, k) { return }
     let kind = edit_kind(k, true)
     if kind == "" { return }
-    let data: Option<str> = if kind == "insertText" { .Some(k.key.clone()) } else { .None }
+    let data: Option<str> = if kind == "insertText" { .Some(if k.insert_text.is_empty() { k.key.clone() } else { k.insert_text.clone() }) } else { .None }
     if !edit_notify(mut rt, n, kind, data, true) || !connected(rt.host.doc, n) { return }
     if data is .Some(piece) { if !text_input(mut rt, n, piece) { return } }
     let _ = edit_apply(mut rt, n, kind, data)
@@ -424,7 +425,7 @@ priv fn edit_key(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {
     if rt.host.doc.has_attr(n, base.atom.READONLY) { return }
     let kind = edit_kind(k, false)
     if kind == "" { return }
-    let data: Option<str> = if kind == "insertText" { .Some(k.key.clone()) } else { .None }
+    let data: Option<str> = if kind == "insertText" { .Some(if k.insert_text.is_empty() { k.key.clone() } else { k.insert_text.clone() }) } else { .None }
     if !edit_notify(mut rt, n, kind, data, true) || !connected(rt.host.doc, n) { return }
     if data is .Some(piece) { if !text_input(mut rt, n, piece) { return } }
     let _ = edit_apply(mut rt, n, kind, data)

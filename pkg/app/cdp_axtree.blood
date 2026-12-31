@@ -28,6 +28,8 @@ priv struct AxMaker {
     controls: Map<u32, AxControl>
     /// Elements that name or describe others.
     refers: Set<u32>
+    /// Shared fragment index across all `shown_lines_indexed` lookups in this snapshot.
+    lines: web.LineIndex = web.LineIndex.new()
     /// The document shown has the focus and none of its elements does.
     root_focus: bool = false
     made: i64 = 0
@@ -180,7 +182,7 @@ priv fn AxMaker.describe(mut m: AxMaker, h: web.Host, n: base.NodeId, role: str,
         "button" => if kind == "file" { text = if held == "" { "No file chosen" } else { held.clone() } }
         _ => {}
     }
-    if tag == "select" && !(ax_native(h, m.labels, n) == "listbox") { let seen: Set<u32> = Set.new(); text = ax_held(h, m.labels, n, role, AxAsk {}, mut seen) }
+    if tag == "select" && !(ax_native(h, m.labels, n) == "listbox") { let seen: Set<u32> = Set.new(); text = ax_held(h, m.labels, mut m.lines, n, role, AxAsk {}, mut seen) }
     if text == "" && !control && (editable != 0 && web.editable_region(d, n) == n || role is "textbox" | "searchbox" || role == "combobox" && web.takes_focus(d, n)) { text = web.inner_text_now(h, n) }
     if tag == "textarea" { text = held.clone() }
     if text != "" { x.value = "{\"type\":\"string\",\"value\":${q(text)}}" }
@@ -233,8 +235,8 @@ priv fn ax_typed(d: dom.Document, n: base.NodeId) -> bool {
 
 priv fn AxMaker.area(mut m: AxMaker, h: web.Host, n: base.NodeId, at: AxPlace) {
     let role = ax_role(h, m.labels, n)
-    let said = ax_name(h, m.labels, n)
-    let x = AxItem { id: node_number(h.at, n).to_i64(), node: n, name: ax_told(said), about: ax_description(h, m.labels, n, said) }
+    let said = ax_name_indexed(h, m.labels, mut m.lines, n)
+    let x = AxItem { id: node_number(h.at, n).to_i64(), node: n, name: ax_told(said), about: ax_description_indexed(h, m.labels, mut m.lines, n, said) }
     m.describe(h, n, role, at, 0, said.from is .Label, mut x)
     x.role = move role
     let _ = m.add(move x, at)
@@ -257,7 +259,7 @@ priv fn AxMaker.walk(mut m: AxMaker, h: web.Host, n: base.NodeId, move at: AxPla
     let d: view dom.Document = h.doc
     let id = node_number(h.at, n).to_i64()
     if d.at(n).kind is .Text {
-        let lines = web.shown_lines(h, n)
+        let lines = web.shown_lines_indexed(h, n, mut m.lines)
         if lines.is_empty() && web.collapse(d.at(n).text) != "" && ax_in_canvas(d, n) { m.text(id, n, web.collapse(d.at(n).text), [], at); return }
         if lines.is_empty() || web.collapse(d.at(n).text) == "" && !(at.editable != 0) { return }
         if at.unsaid != 0 { let _ = m.add(AxItem { id, node: n, ignored: if at.unsaid == 1 { "presentationalRole" } else { "-" } }, at) }
@@ -288,7 +290,7 @@ priv fn AxMaker.walk(mut m: AxMaker, h: web.Host, n: base.NodeId, move at: AxPla
         }
         return
     }
-    if tag == "canvas" && d.at(n).first.is_none() && !ax_marked(h, n) { return }
+    if tag == "canvas" && d.at(n).first.is_none() && !ax_marked(h, m.labels, n) { return }
     if tag == "br" {
         let up = m.add(AxItem { id, node: n, role: "LineBreak", name: "\n" }, at)
         let _ = m.add(AxItem { id: 0, role: "InlineTextBox", name: "\n" }, AxPlace { up })
@@ -322,9 +324,9 @@ priv fn AxMaker.walk(mut m: AxMaker, h: web.Host, n: base.NodeId, move at: AxPla
     if reason != "drop" {
         let x = AxItem { id, node: n }
         if reason != "" { x.ignored = reason } else {
-            let said = ax_name(h, m.labels, n)
+            let said = ax_name_indexed(h, m.labels, mut m.lines, n)
             x.name = ax_told(said)
-            x.about = ax_description(h, m.labels, n, said)
+            x.about = ax_description_indexed(h, m.labels, mut m.lines, n, said)
             m.describe(h, n, role, at, if role == "image" && editable != 0 { 1 } else { editable }, said.from is .Label, mut x)
             x.role = role.clone()
         }

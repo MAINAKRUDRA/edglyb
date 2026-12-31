@@ -258,6 +258,8 @@ priv fn discover(mut h: Host, n: base.NodeId) {
 /// Do not replay their insertion in allocation order after a later mutation.
 priv fn meta_referrer(mut h: Host, n: base.NodeId, scanning: bool = false) {
     if meta_policy(h.doc, n) is .Some(policy) {
+        // Ordinary parser tokens also reach the scanner, DOM mutations do not.
+        if !scanning && policy != h.view.referer_policy { invalidate_ahead(mut h) }
         h.view.referer_policy = move policy
         if !scanning && n.ix >= h.view.seen && !h.view.parser.is_empty() {
             let _ = h.view.handled_referrers.insert(n.ix)

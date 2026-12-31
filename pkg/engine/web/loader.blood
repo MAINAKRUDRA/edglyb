@@ -264,12 +264,13 @@ priv fn feed_doc(mut h: Host, bytes: [u8]) {
     let start = now()
     h.view.parser[0].feed(mut h.doc, bytes)
     h.clock.add("parse", (now() - start) / 1000)
-    // A newly started scanner clones the already-fed parser. Only a
-    // scanner left over from an earlier chunk needs these bytes again.
-    let scanning = !h.view.spec.scan.is_empty()
     h.view.spec.fed = h.view.spec.fed.saturating_add(bytes.len())
+    // Let an existing scanner go first so the parser claims its requests
+    // instead of both starting the next blocker. A fresh clone already has
+    // these bytes, whether still blocked here or newly blocked in parse_more.
+    if !h.view.spec.scan.is_empty() { ahead(mut h, bytes, false) }
+    else if h.view.scripts.blocking != NO_SLOT && !h.view.spec.scanned && h.view.spec.fed <= 524288 { ahead(mut h, [], false) }
     h.parse_more()
-    if scanning && !h.view.spec.scan.is_empty() { ahead(mut h,bytes,false) }
 }
 
 /// No more input: parse what is left.

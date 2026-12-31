@@ -132,7 +132,8 @@ priv fn streamed_meta(initial: str, script: str, expected: str, markup: str = ""
     assert p.host.io.tap.held[2].1.url == "https://events.test/after"
     assert p.host.io.tap.held[2].1.referer_policy == expected
     end_input(mut p.host)
-    p.host.on_event(.Done { id: net.ReqId { raw: id.raw + 1 }, bytes: [] })
+    let second = p.host.io.tap.held[1].0
+    p.host.on_event(.Done { id: second, bytes: [] })
     let _ = script_tasks(mut p)
     assert p.host.doc.find(p.host.doc.root, base.atom.IMG).is_some()
     assert p.host.io.tap.held.len() == 3
@@ -156,4 +157,28 @@ test "meta referrer: streamed write updates speculative policy" {
 
 test "meta referrer: streamed parser metadata preserves the scanner" {
     streamed_meta("origin", "void 0", "no-referrer", "<meta name=referrer content=no-referrer>")?
+}
+
+test "meta referrer: rebuilding while still blocked keeps earlier preloads and feeds new input once" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    p.host.doc.url = "https://events.test/page"
+    begin_parse(mut p.host, "utf-8")
+    feed_doc(mut p.host, "<!doctype html><meta name=referrer content=origin><script src=/block.js></script><img src=/early>")
+    assert p.host.io.tap.held.len() == 2
+    let _ = p.evaluate("document.querySelector('meta').content='no-referrer'; 1")?
+    assert p.host.view.spec.scan.is_empty() && !p.host.view.spec.scanned
+    feed_doc(mut p.host, "<img src=/late>")
+    assert p.host.io.tap.held.len() == 3
+    assert p.host.io.tap.held[1].1.referer_policy == "origin"
+    assert p.host.io.tap.held[2].1.url == "https://events.test/late"
+    assert p.host.io.tap.held[2].1.referer_policy == "no-referrer"
+    end_input(mut p.host)
+    let id = p.host.io.tap.held[0].0
+    p.host.on_event(.Done { id, bytes: [] })
+    let _ = script_tasks(mut p)
+    assert p.host.view.spec.entries.len() == 2
+    assert p.host.view.spec.entries[0].used && p.host.view.spec.entries[1].used
+    assert p.host.io.tap.held.len() == 3
 }

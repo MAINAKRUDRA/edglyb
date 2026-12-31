@@ -95,6 +95,14 @@ priv fn claim(mut h: Host, req: net.Request, move what: Load, i: u64) -> net.Req
     other
 }
 
+/// A script changed input the clone cannot see. Keep requests already
+/// started so the live parser or a replacement scanner can reuse them.
+priv fn invalidate_ahead(mut h: Host) {
+    if h.view.spec.scan.is_empty() { return }
+    h.view.spec.scan.clear()
+    h.view.spec.scanned = false
+}
+
 /// Bounded speculation. Pages without blocking scripts only walk the real tree.
 priv fn ahead(mut h: Host, more: [u8], finish: bool) {
     let ix = h.view.scripts.blocking

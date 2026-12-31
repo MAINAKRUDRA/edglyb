@@ -229,11 +229,11 @@ priv fn clear_detached_modals(mut h: Host) {
     }
 }
 
-priv fn take_out(mut rt: js.Runtime, n: base.NodeId, record: bool) {
+priv fn take_out(mut rt: js.Runtime, n: base.NodeId, record: bool, known: u32 = NO_SLOT) {
     if registry_of(rt.host, n) == NO_SLOT && template_content(rt.host, rt.host.doc.root_of(n)) { left_template(mut rt.host, n) }
     let parent = rt.host.doc.at(n).parent
     if parent.is_none() { return }
-    if rt.host.dom.live_ranges > 0 { ranges_removing(mut rt, n) }
+    if rt.host.dom.live_ranges > 0 { ranges_removing(mut rt, n, known) }
     if rt.host.dom.live_iterators > 0 { iterators_removing(mut rt, n) }
     let prev = rt.host.doc.at(n).prev
     let next = rt.host.doc.at(n).next

@@ -336,6 +336,9 @@ pub linear struct Runtime {
     /// What was thrown last without a stack to tell where, and where that was: file, line and column from 1.
     pub thrown: Value = UNDEFINED
     pub thrown_at: Option<(str, u32, u32)> = .None
+    /// Only for the host evaluation that failed to parse. Keep Throw one word:
+    /// widening it costs native stack at every level of recursive JS calls.
+    pub unparsed: bool = false
     pub made_at: u64 = 0
     pub random: u64
     /// Set from supplied TZif bytes before running scripts. UTC unless configured.
@@ -523,10 +526,11 @@ pub fn Runtime.array_push(mut rt: Runtime, o: Value, v: Value) {
 }
 
 /// Whether `v` is an ordinary array whose elements `0..length` can be read and written straight from
-/// its list, except for holes.
+/// its list, except for holes. Accessors and elements with other attributes are kept as properties.
 @inline
 pub fn Runtime.is_dense(rt: Runtime, v: Value) -> bool {
-    v.is_object() && rt.kind_of(v.ix()) == CLASS_ARRAY && rt.array_len(v.ix()) <= rt.list_cap(rt.elems(v.ix()))
+    v.is_object() && rt.kind_of(v.ix()) == CLASS_ARRAY && rt.array_len(v.ix()) <= rt.list_cap(rt.elems(v.ix())) &&
+        rt.shapes[rt.shape_of(v.ix())].flags & SF_INDEXES == 0
 }
 
 @inline

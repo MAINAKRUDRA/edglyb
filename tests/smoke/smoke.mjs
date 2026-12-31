@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { decode } from '../lab/png.mjs';
 import { depth } from './depth.mjs';
+import { workerCleanup } from './worker-cleanup.mjs';
 
 const bin = path.resolve(process.argv[2] ?? 'out/blood-browser');
 const PAGE = `<!doctype html><html><head><meta charset=utf-8><title>Smoke</title><link rel=stylesheet href="s/style.css"></head>
@@ -47,6 +48,7 @@ const server = http.createServer((req, res) => {
   else if (req.url === '/hung') send(200, 'text/html', `<!doctype html><script src=/never.js></script><h1>Content</h1><script>document.body.append('ran')</script><p>end</p>`);
   else if (req.url === '/never.js') setTimeout(() => send(200, 'text/javascript', ''), 15000).unref();
   else if (req.url === '/slow.css') setTimeout(() => send(200, 'text/css', 'body{background:rgb(1,2,3)}'), 400);
+  else if (req.url === '/moved') send(302, 'text/plain', '', { location: '/nowhere' });
   else send(404, 'text/plain', 'no');
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -63,6 +65,15 @@ const run = (...args) => new Promise((resolve) => {
 });
 let pass = 0, fail = 0;
 const check = (name, ok, detail = '') => { ok ? pass++ : fail++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : `  ${String(detail).slice(0, 600)}`}`); };
+
+// Exercise the real batch loop. Only result 2 points at a directory.
+fs.mkdirSync(path.join(dir, 'result-2.txt'));
+const mixed = await run('text', '-j', '2', '--selector', 'b', '-o', path.join(dir, 'result-{n}.txt'),
+  'data:text/html,<p>A', 'data:text/html,<b>B', 'data:text/html,<b>C');
+const last = path.join(dir, 'result-3.txt');
+check('batch: retain the page error and continue after a write error',
+  mixed.code === 6 && mixed.err.includes('no_such_element') && mixed.err.includes('result-2.txt') &&
+  fs.existsSync(last) && fs.readFileSync(last, 'utf8').trim() === 'C', mixed.err);
 
 async function page(kind, url, linkBase) {
   const md = await run('markdown', url), t = md.out.toString();
@@ -117,6 +128,17 @@ const direct = await run(...chrome);
 check("Chrome's PDF command line keeps its network flags", proxied.code === 4 && !leaked && direct.code === 0 && fs.existsSync(pdf) && agents[0] === 'Smoke/1', `${proxied.code} ${direct.code} ${agents} ${proxied.err} ${direct.err}`);
 const missing = await run('markdown', `${base}/nowhere`), refused = await run('markdown', 'http://127.0.0.1:1/');
 check('a 404 page still renders', missing.code === 0 && /^no$/m.test(missing.out.toString()), missing.out + missing.err);
+check('a 404 page is reported on stderr', missing.err.trim() === 'blood-browser: page 1: the site answered 404', missing.err);
+const kept = path.join(dir, 'page-{n}.txt'), first = path.join(dir, 'page-1.txt'), second = path.join(dir, 'page-2.txt');
+const strict = await run('text', '--fail', `${base}/moved`), moved = await run('text', '--fail', `${base}/start`), local = await run('text', '--fail', 'data:text/plain,local');
+check('--fail: a redirect to a 404 page fails', strict.code === 4 && strict.out.length === 0 && strict.err.startsWith('blood-browser: page 1: http_status: the site answered 404'), `${strict.code} ${strict.out} ${strict.err}`);
+check('--fail: a redirect to a good page and a data: URL pass', moved.code === 0 && !moved.err && local.code === 0 && !local.err, moved.err + local.err);
+const several = await run('text', '--fail', '-o', kept, `${base}/start`, `${base}/nowhere`);
+check('--fail: only the good page of a batch is saved', several.code === 4 && fs.existsSync(first) && !fs.existsSync(second) && several.err.includes('page 2: http_status:'), `${several.code} ${several.err}`);
+const jar = path.join(dir, 'jar.json'), denied = await run('text', '--fail', '--cookie-jar', jar, `${base}/nowhere`);
+check('--fail: the cookie jar is left alone', denied.code === 4 && !fs.existsSync(jar), `${denied.code} ${denied.err}`);
+const lines = await run('text', '--fail', `${base}/nowhere`, `${base}/start`), rows = lines.out.toString().trim().split('\n');
+check('--fail: JSON Lines hold an error for the bad page', lines.code === 4 && rows.length === 2 && rows[0].includes('"code":"http_status"') && rows[1].includes('"status":200'), lines.out);
 check('a refused connection is an error', refused.code > 0 && refused.err.length > 0, refused.code);
 if (process.argv.includes('--js')) {
   const t = (await run('markdown', `${base}/js`)).out.toString();
@@ -153,6 +175,7 @@ if (process.platform === 'win32') {
   const saved = await run('run', `${dir}/saved.js`, '--allow-private-networks');
   check('run: a saved script', saved.code === 0 && saved.out.toString().trim() === '{"first":"first"}', saved.out + saved.err);
 }
+await workerCleanup(bin, check);
 await depth(bin, check);
 server.close(); fs.rmSync(dir, { recursive: true });
 console.log(`${pass} passed, ${fail} failed`);

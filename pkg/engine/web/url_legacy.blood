@@ -149,6 +149,9 @@ priv fn legacy_encode(e: LegacyIndex, text: str, form: bool) -> str {
     out
 }
 
+/// The same as the bytes themselves, for a form that isn't sent URL-encoded.
+priv fn legacy_bytes(e: LegacyIndex, text: str) -> Vec<u8> { net.percent_bytes(std.bytes.of_str(legacy_encode(e, text, true).replace("+", " "))) }
+
 priv fn legacy_href(mut rt: js.Runtime, node: base.NodeId) -> str {
     let raw = base.own(ha(rt.host.doc,node,"href"))
     let doc = doc_of(rt.host.doc,node)

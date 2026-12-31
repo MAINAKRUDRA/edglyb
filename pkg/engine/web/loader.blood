@@ -40,13 +40,8 @@ pub fn header(head: net.Head, name: str) -> view str {
     ""
 }
 
-priv fn is_xml_type(t: str) -> bool { t == "text/xml" || t == "application/xml" || t.ends_with("+xml") }
-
-priv fn is_text_type(t: str) -> bool {
-    if t.starts_with("text/") || t.ends_with("+json") { return true }
-    t == "application/json" || t == "application/javascript" || t == "application/x-javascript" || t == "application/ecmascript"
-        || t == "application/x-sh" || t == "application/manifest+json" || t == "application/yaml" || t == "application/toml"
-}
+priv fn is_xml_type(t: str) -> bool { net.is_xml_type(t) }
+priv fn is_text_type(t: str) -> bool { net.is_text_type(t) }
 
 /// How a response of this type is shown, or `None` when Chrome would download it.
 pub fn shape_of(t: str) -> Option<Shape> {

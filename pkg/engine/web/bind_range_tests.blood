@@ -69,3 +69,25 @@ test "Selection.toString retains selected breaks and crosses nested paragraph ed
     assert p.evaluate("s.selectAllChildren(c);both()")? == "\"A\\nB|AB\""
     assert p.evaluate("s.selectAllChildren(d);both()")? == "\"AB|AbadB\""
 }
+
+test "Selection.toString omits a terminal break in either direction but not a selected interior break" {
+    let p = input_page("<div id=a><span>123</span><br></div><p id=b>next</p>")?
+    defer p.close()
+    let _ = p.evaluate("var s=getSelection(), t=a.firstChild.firstChild, both=()=>[s.toString(),s.getRangeAt(0).toString()].join('|')")?
+    assert p.evaluate("s.setBaseAndExtent(a,2,t,2); both()")? == "\"3|3\""
+    assert p.evaluate("s.setBaseAndExtent(a,2,t,1); both()")? == "\"23|23\""
+    assert p.evaluate("s.setBaseAndExtent(t,2,a,2); both()")? == "\"3|3\""
+    assert p.evaluate("s.setBaseAndExtent(a,1,a,2); both()")? == "\"|\""
+    assert p.evaluate("s.setBaseAndExtent(t,2,b.firstChild,1); both()")? == "\"3\\nn|3n\""
+    assert p.evaluate("a.append('x'); s.setBaseAndExtent(a,2,a,1); both()")? == "\"\\n|\""
+}
+
+test "Selection.toString keeps earlier breaks and preformatted spaces at a block end" {
+    let p = input_page("<div id=a>a<br><br></div><div id=b><span>b<br></span><i hidden>hidden</i> </div><pre id=c>c<br> </pre><div id=d>d<br><br>e</div>")?
+    defer p.close()
+    let _ = p.evaluate("var s=getSelection(), all=n=>{s.selectAllChildren(n);return s.toString()}")?
+    assert p.evaluate("all(a)")? == "\"a\\n\""
+    assert p.evaluate("all(b)")? == "\"b\""
+    assert p.evaluate("all(c)")? == "\"c\\n \""
+    assert p.evaluate("all(d)")? == "\"d\\n\\ne\""
+}

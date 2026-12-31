@@ -1,7 +1,7 @@
 /// From a page's bytes to text: finding the encoding, and decoding while the parser goes on.
 namespace html
 
-/// How many bytes to wait for before guessing without a `charset` in the header.
+/// How many bytes to wait for before guessing without a `charset` in the header, while the head goes on.
 const SNIFF_BYTES: u64 = 1024
 /// A longer head is looked through to its end, but no further than this.
 const HEAD_BYTES: u64 = 524288
@@ -13,6 +13,8 @@ struct Source {
     /// Bytes not decoded yet.
     raw: Vec<u8> = []
     consumed: u64 = 0
+    /// Retain the sniff window when showing an unnamed ASCII prefix early.
+    sniffing: bool = false
     /// From the header.
     label: str
     /// Input is text already; bytes and encodings don't matter.
@@ -49,6 +51,11 @@ fn Source.set_text(mut s: Source) {
 
 fn Source.push(mut s: Source, b: [u8]) { s.raw.push_bytes(b) }
 
+priv fn all_ascii(b: [u8]) -> bool {
+    for c in b { if c >= 128 { return false } }
+    true
+}
+
 fn Source.name(s: Source) -> str { ENCODINGS[s.encoding].clone() }
 
 fn Source.settle(mut s: Source, e: u64, tentative: bool) {
@@ -72,7 +79,13 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
             s.raw.push_bytes(raw.view_of()[m.1..])
         } else {
             let known = find_encoding(s.label)
-            let enough = known.is_some() || ended || raw.len() >= SNIFF_BYTES
+            // A page that comes in parts is read from where its head is over: nothing there would name an encoding, as in Chrome.
+            // Bytes past ASCII wait: a `<meta>` can still say what they are, and one alone may be half a character.
+            let enough = known.is_some() || ended || raw.len() >= SNIFF_BYTES || match head_scan(raw) {
+                .Found(_) => true
+                .Over => all_ascii(raw)
+                .More => false
+            }
             let upto = std.num.min(raw.len(), SNIFF_BYTES)
             let found: Option<u64> = if enough && known.is_none() { prescan(raw.view_of()[0..upto]) } else { .None }
             if enough && known.is_none() && found.is_none() && raw.len() > SNIFF_BYTES {
@@ -87,6 +100,7 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
             if !enough { return false }
             if known is .Some(e) { s.settle(e, false) } else { s.settle(found ?? s.around ?? E_WINDOWS_1252, true) }
             s.named = known.is_some() || found.is_some()
+            s.sniffing = !s.named && !ended && s.raw.len() < SNIFF_BYTES
             if s.named || s.around.is_some() { s.guess = .Never }
         }
         news = true
@@ -95,6 +109,18 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
         // One piece at a time, and the next only when the parser has used this one.
         if out.len() > 0 { return news }
         for i in 0..s.piece.len() { if s.piece[i] >= 128 { s.ascii_so_far = false } }
+        // The first non-ASCII bytes still need the same prescan as a single delivery.
+        // Include previously consumed ASCII so split tags and comments keep their meaning.
+        if s.sniffing && (ended || s.raw.len() >= SNIFF_BYTES || !all_ascii(s.raw.view_of()[s.consumed..])) {
+            let upto = std.num.min(s.raw.len(), SNIFF_BYTES)
+            if prescan(s.raw.view_of()[0..upto]) is .Some(e) {
+                s.settle(e, true)
+                s.named = true
+                s.guess = .Never
+                news = true
+            } else if !ended && s.raw.len() < SNIFF_BYTES { return news }
+            s.sniffing = false
+        }
         // A cursor, not a copy of the remaining suffix for every piece.
         let end = std.num.min(s.raw.len(), s.consumed + GUESS_PIECE)
         if !(s.guess is .Never) {
@@ -110,7 +136,7 @@ fn Source.take(mut s: Source, mut out: str, ended: bool) -> bool {
         s.piece.clear()
         s.piece.push_bytes(s.raw.view_of()[s.consumed..end])
         s.consumed = end
-        if end == s.raw.len() {
+        if end == s.raw.len() && !s.sniffing {
             s.raw.clear()
             s.consumed = 0
         }
@@ -264,13 +290,29 @@ priv enum HeadScan { Found(u64), Over, More }
 priv fn head_scan(b: [u8]) -> HeadScan {
     let i: u64 = 0
     loop {
+        // The short-prefix probe may end at ordinary ASCII body text.
+        // Leave the long-head scan and ambiguous multibyte prefixes alone.
+        if b.len() < SNIFF_BYTES {
+            i = skip_space(b, i)
+            if i < b.len() && b[i] >= 32 && b[i] < 127 && b[i] != '<' {
+                for byte in b { if byte == 0 { return .More } }
+                return .Over
+            }
+        }
         i = scan1(b, i, '<')
         if i + 3 >= b.len() { return .More }
         if b[i + 1] == '!' && b[i + 2] == '-' && b[i + 3] == '-' {
             i = b.find(i + 2, b.len(), "-->")
+            if i >= b.len() { return .More }
+            i += 3
             continue
         }
-        if b[i + 1] == '!' || b[i + 1] == '?' { i = scan1(b, i, '>'); continue }
+        if b[i + 1] == '!' || b[i + 1] == '?' {
+            i = scan1(b, i, '>')
+            if i >= b.len() { return .More }
+            i += 1
+            continue
+        }
         let closes = b[i + 1] == '/'
         let from = if closes { i + 2 } else { i + 1 }
         if !is_alpha(b[from]) { i += 1; continue }
@@ -285,8 +327,10 @@ priv fn head_scan(b: [u8]) -> HeadScan {
             let one: Vec<u8> = std.bytes.of_str("<meta")
             one.push_bytes(b[start..i + 1])
             if prescan(one) is .Some(e) { return .Found(e) }
+            i += 1
             continue
         }
+        i += 1
         let own = name is "script" | "noscript" | "style" | "link" | "object" | "title" | "base" | "meta"
         if !own && (closes || !(name is "html" | "head")) { return .Over }
         if !closes && name is "script" | "noscript" | "style" | "title" {
@@ -296,7 +340,8 @@ priv fn head_scan(b: [u8]) -> HeadScan {
                 if i + 2 + name.len() >= b.len() { return .More }
                 let same = true
                 for k in 0..name.len() { if lower(b[i + 2 + k]) != name.byte(k) { same = false } }
-                if same { break }
+                let end = i + 2 + name.len()
+                if same && (b[end] == '>' || b[end] == '/' || is_space(b[end])) { break }
                 i += 2
             }
         }

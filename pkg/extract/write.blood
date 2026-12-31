@@ -861,6 +861,12 @@ priv fn put_run(mut w: Out, s: [u8], from: u64, to: u64) {
     let link = false
     for o in w.open { if o.mark is .Link { link = true } }
     let even = !link || balanced(s, from, to)
+    // A plain span can split an address into consecutive runs without
+    // writing anything between them. Do not lose the end of the address.
+    if !link && w.address_end == w.out.len() {
+        i = address_tail(s, i, to)
+        if i == to { w.address_end += to - mark }
+    }
     while i < to {
         if TEXT_CLASS[s[i]] != K_SPECIAL {
             i += 1
@@ -872,7 +878,7 @@ priv fn put_run(mut w: Out, s: [u8], from: u64, to: u64) {
         let www = c == '.' && !link && i + 1 < to && is_wordish(s[i + 1]) && is_www(s, from, i)
         if http || www {
             let e = if http { i + 3 } else { i + 1 }
-            while e < to && s[e] > ' ' && s[e] != '<' && s[e] != '|' && s[e] != '`' && s[e] != '\\' && s[e] != ']' && s[e] != '*' { e += 1 }
+            e = address_tail(s, e, to)
             if e == to && !link { w.address_end = w.out.len() + (to - mark) }
             i = e
             continue
@@ -896,6 +902,12 @@ priv fn put_run(mut w: Out, s: [u8], from: u64, to: u64) {
     w.out.push_bytes(s[mark..to])
 }
 
+priv fn address_tail(s: [u8], start: u64, to: u64) -> u64 {
+    let e = start
+    while e < to && s[e] > ' ' && s[e] != '<' && s[e] != '|' && s[e] != '`' && s[e] != '\\' && s[e] != ']' && s[e] != '*' { e += 1 }
+    e
+}
+
 priv fn is_www(s: [u8], from: u64, dot: u64) -> bool {
     if dot < from + 3 || s[dot - 3..dot] != b"www" { return false }
     dot == from + 3 || !(cls_at(s, dot - 4) is .Word)
@@ -904,8 +916,8 @@ priv fn is_www(s: [u8], from: u64, dot: u64) -> bool {
 /// Whether `s[..colon]` ends in `http` or `https` as a word of its own.
 priv fn is_http(s: [u8], from: u64, colon: u64) -> bool {
     let k = colon
-    if k > from && s[k - 1] == 's' { k -= 1 }
-    if k < from + 4 || s[k - 4..k] != b"http" { return false }
+    if k > from && lower(s[k - 1]) == 's' { k -= 1 }
+    if k < from + 4 || lower(s[k - 4]) != 'h' || lower(s[k - 3]) != 't' || lower(s[k - 2]) != 't' || lower(s[k - 1]) != 'p' { return false }
     k == from + 4 || !(cls_at(s, k - 5) is .Word)
 }
 

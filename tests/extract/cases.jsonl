@@ -386,3 +386,6 @@
 {"html":"<p>www.example.edu/~smith<i>name</i> https://example.org/x<code>id</code></p>","expected":"www.example.edu/~smith<!---->*name* https://example.org/x<!---->`id`\n","mode":"md","roundtrip":true}
 {"html":"<p>https://example.org/ <b>name</b> <a href='/'>www.example.edu</a><i>next</i></p>","expected":"https://example.org/ **name** [www.example.edu](https://example.org/)*next*\n","mode":"md","roundtrip":true}
 {"html":"<p>notwww.example.edu/~smith in text</p>","expected":"notwww.example.edu/\\~smith in text\n","mode":"md","roundtrip":true}
+{"html":"<p>HtTp://localhost/x<b>name</b> HTTPS://example.org/a<i>go</i></p>","expected":"HtTp://localhost/x<!---->**name** HTTPS://example.org/a<!---->*go*\n","mode":"md","roundtrip":true}
+{"html":"<p>https://example.org/<span>path</span><code>id</code></p>","expected":"https://example.org/path<!---->`id`\n","mode":"md","roundtrip":true}
+{"html":"<p>www.example.org/<span>~smith</span><b>name</b> <span>plain</span><i>next</i></p>","expected":"www.example.org/~smith<!---->**name** plain*next*\n","mode":"md","roundtrip":true}

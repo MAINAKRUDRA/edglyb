@@ -14,6 +14,10 @@ pub trait Unit {
     fn find(xs: [Self], from: u64, to: u64, c: u32) -> u64;
     /// The first place in `from..to` where all of `want` stands (two units or more), or `to`.
     fn find_text(xs: [Self], from: u64, to: u64, want: [u16]) -> u64;
+    /// The first place from `from` of a pattern that is literal text, or the end.
+    fn literal(r: Regex, xs: [Self], from: u64) -> u64;
+    /// The first unit from `from` a match can start with, for a pattern with `byte_pair`, or the end.
+    fn either(r: Regex, xs: [Self], from: u64) -> u64;
 }
 
 @inline
@@ -43,7 +47,41 @@ priv fn in_wide(r: Regex, class: u32, c: u32) -> bool {
     ((lo - w.from.to_u64()) & 1) == 1
 }
 
+priv fn any_literal<T: Unit>(r: Regex, xs: [T], from: u64) -> u64 {
+    if r.literal == 1 { return T.find(xs, from, xs.len(), r.seek_from) }
+    let a: u64 = r.seek_from.to_u64()
+    T.find_text(xs, from, xs.len(), r.text.view_of()[a..a + r.literal.to_u64()])
+}
+
+/// The vector search costs more to set up than looking at a few places does.
+@overflow(wrap)
+priv fn u8_literal(r: Regex, xs: [u8], from: u64) -> u64 {
+    let want: [u8] = r.literal_bytes
+    let size: u64 = xs.len()
+    if want.len() > size - from { return size }
+    let first: u8 = want[0]
+    let i: u64 = from
+    let last: u64 = size - want.len()
+    let near: u64 = if last - from > 24 { from + 8 } else { last + 1 }
+    while i < near {
+        if xs[i] == first && xs[i..i + want.len()].eq(want) { return i }
+        i += 1
+    }
+    if i > last { return size }
+    std.bytes.find(xs, i, size, want)
+}
+
+@inline
+priv fn any_run<T: Unit>(r: Regex, class: u32, xs: [T], from: u64) -> u64 { T.run(r, class, xs, from, xs.len()) }
+
 impl Unit for u8 {
+    fn literal(r: Regex, xs: [u8], from: u64) -> u64 { if r.literal_bytes.is_empty() { xs.len() } else { u8_literal(r, xs, from) } }
+
+    fn either(r: Regex, xs: [u8], from: u64) -> u64 {
+        let pair: u32 = r.byte_pair - 1
+        std.bytes.find_byte2(xs, from, xs.len(), (pair >> 8).to_u8(), (pair & 255).to_u8())
+    }
+
     @inline
     fn at(xs: [u8], i: u64) -> u32 { xs[i].to_u32() }
 
@@ -142,6 +180,9 @@ impl Unit for u8 {
 }
 
 impl Unit for u16 {
+    fn literal(r: Regex, xs: [u16], from: u64) -> u64 { any_literal(r, xs, from) }
+    fn either(r: Regex, xs: [u16], from: u64) -> u64 { any_run(r, r.seek_class, xs, from) }
+
     @inline
     fn at(xs: [u16], i: u64) -> u32 { xs[i].to_u32() }
 

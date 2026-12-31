@@ -1,0 +1,139 @@
+namespace app
+
+priv fn snapshot_array(values: Vec<str>) -> str { "[${std.text.join(values, ",")}]" }
+
+priv fn snapshot_rect(r: base.Rect) -> str {
+    "[${num(r.x.to_f64())},${num(r.y.to_f64())},${num(r.w.to_f64())},${num(r.h.to_f64())}]"
+}
+
+/// Keep the node and layout columns separate. A node with display:none still has a backend ID.
+priv struct SnapshotRows {
+    parents: Vec<str> = []
+    ids: Vec<str> = []
+    types: Vec<str> = []
+    names: Vec<str> = []
+    values: Vec<str> = []
+    attrs: Vec<str> = []
+    nodes: Vec<str> = []
+    styles: Vec<str> = []
+    bounds: Vec<str> = []
+    text: Vec<str> = []
+    contexts: Vec<str> = []
+    orders: Vec<str> = []
+    offsets: Vec<str> = []
+    clients: Vec<str> = []
+    scrolls: Vec<str> = []
+}
+
+priv fn snapshot_node(mut rows: SnapshotRows, mut strings: HeapNames, h: web.Host, n: base.NodeId, parent: i64) {
+    let x: view dom.Node = h.doc.at(n)
+    let kind: u32 = match x.kind {
+        .Element => 1, .Attribute => 2, .Text => 3, .CData => 4, .ProcessingInstruction => 7
+        .Comment => 8, .Document => 9, .Doctype => 10, .Fragment => 11
+    }
+    let name = match x.kind {
+        .Document => "#document", .Text => "#text", .Comment => "#comment", .CData => "#cdata-section"
+        .Fragment => "#document-fragment"
+        .Element => if x.ns is .Html { base.own(h.doc.atoms.text(x.name)).ascii_upper_str() } else { base.own(h.doc.atoms.text(x.name)) }
+        _ => base.own(h.doc.atoms.text(x.name))
+    }
+    rows.parents.push("$parent")
+    rows.ids.push("${node_number(h.at,n)}")
+    rows.types.push("$kind")
+    rows.names.push("${heap_name(mut strings,name)}")
+    rows.values.push(if x.kind is .Text | .CData | .Comment { "${heap_name(mut strings,x.text)}" } else { "-1" })
+    let attrs: Vec<str> = []
+    for a in x.attrs {
+        attrs.push("${heap_name(mut strings,h.doc.atoms.text(a.name))}")
+        attrs.push("${heap_name(mut strings,a.value)}")
+    }
+    rows.attrs.push(snapshot_array(attrs))
+}
+
+priv fn snapshot_layout(mut rows: SnapshotRows, mut strings: HeapNames, h: web.Host, n: base.NodeId, b: u32,
+    props: Vec<str>, layers: Vec<(u32,bool)>, rects: bool, order: bool) {
+    let doc = n == h.doc.root
+    let el = h.doc.at(n).kind is .Element
+    let text = h.doc.at(n).kind is .Text
+    let scroll = h.view.scroll
+    let bounds = if doc { base.Rect { x:0.0,y:0.0,w:h.view.size.w,h:h.view.size.h } }
+        else { web.bounds_of(web.box_rects(h,b)).offset(scroll.x,scroll.y) }
+    let style: Vec<str> = []
+    if !doc {
+        let target = if text { h.doc.at(n).parent } else { n }
+        for prop in props {
+            let value = css.computed_text(h.view.styles,target,.None,prop)
+            style.push(if value.is_empty() { "-1" } else { "${heap_name(mut strings,value)}" })
+        }
+    }
+    if doc || layers[b].1 { rows.contexts.push("${rows.nodes.len()}") }
+    if order { rows.orders.push(if doc { "0" } else { "${layers[b].0}" }) }
+    rows.nodes.push("${rows.ids.len() - 1}")
+    rows.bounds.push(snapshot_rect(bounds))
+    rows.styles.push(snapshot_array(style))
+    rows.text.push(if text { "${heap_name(mut strings,h.doc.at(n).text)}" } else { "-1" })
+    if !rects { return }
+    if !el {
+        rows.offsets.push("[]")
+        rows.clients.push("[]")
+        rows.scrolls.push("[]")
+        return
+    }
+    let x: view layout.LBox = h.view.tree.boxes[b]
+    let w = x.client_width()
+    let height = std.f32.max(0.0,x.h - x.border.t - x.border.b)
+    rows.offsets.push(snapshot_rect(base.Rect { x:x.x,y:x.y,w:x.w,h:x.h }))
+    rows.clients.push(snapshot_rect(base.Rect { x:x.border.l,y:x.border.t,w,h:height }))
+    rows.scrolls.push(snapshot_rect(base.Rect { x:x.scroll_x,y:x.scroll_y,w:std.f32.max(w,x.scroll_w),h:std.f32.max(height,x.scroll_h) }))
+}
+
+priv fn capture_snapshot(c: Cdp, mut p: web.Page, v: std.json.Value) -> str fails { CdpError } {
+    let requested = j_at(v,"computedStyles")
+    if !requested.is_array() { fail cdp_params("Expected computedStyles array") }
+    let props: Vec<str> = []
+    for i in 0..requested.len() {
+        let .Some(x) = requested.at_view(i) else { fail cdp_params("Expected property name") }
+        props.push(x.as_str() ?? fail cdp_params("Expected property name"))
+    }
+    let order = j_bool(v,"includePaintOrder",false)
+    let rects = j_bool(v,"includeDOMRects",false)
+    let back = p.host.at
+    defer p.host.enter(back)
+    p.host.enter(p.top)
+    p.host.ensure_layout()
+    let title = p.title()
+    let h: view web.Host = p.host
+    let strings = HeapNames { at:Map.new() }
+    let url = heap_name(mut strings,h.doc.url)
+    let base_url = heap_name(mut strings,if h.doc.base_url.is_empty() { h.doc.url } else { h.doc.base_url })
+    let frame = heap_name(mut strings,frame_id_of(c,h,h.at))
+    let heading = heap_name(mut strings,title)
+    let encoding = heap_name(mut strings,"UTF-8")
+    let layers = paint.snapshot_layers(h.view.tree,h.doc,h.view.styles)
+    let rows = SnapshotRows {}
+    let indices: Vec<i64> = Vec.filled(h.doc.nodes.len(),-1)
+    let n = h.doc.root
+    while n.is_some() {
+        let parent = h.doc.at(n).parent
+        indices[n.ix] = rows.ids.len().to_i64()
+        snapshot_node(mut rows,mut strings,h,n,if parent.is_some() { indices[parent.ix] } else { -1 })
+        let b = if n.ix < h.view.tree.of_node.len() { h.view.tree.of_node[n.ix] } else { layout.NONE }
+        if n == h.doc.root || b != layout.NONE {
+            snapshot_layout(mut rows,mut strings,h,n,b,props,layers,rects,order)
+        }
+        n = h.doc.next_in(n,h.doc.root)
+    }
+    let table: Vec<str> = []
+    for s in strings.list { table.push(q(s)) }
+    let nodes = "{\"parentIndex\":${snapshot_array(rows.parents)},\"nodeType\":${snapshot_array(rows.types)},\"nodeName\":${snapshot_array(rows.names)},\"nodeValue\":${snapshot_array(rows.values)},\"backendNodeId\":${snapshot_array(rows.ids)},\"attributes\":${snapshot_array(rows.attrs)}}"
+    let boxes = "{\"nodeIndex\":${snapshot_array(rows.nodes)},\"bounds\":${snapshot_array(rows.bounds)},\"styles\":${snapshot_array(rows.styles)},\"text\":${snapshot_array(rows.text)},\"stackingContexts\":{\"index\":${snapshot_array(rows.contexts)}}"
+    if order { boxes.push(",\"paintOrders\":${snapshot_array(rows.orders)}") }
+    if rects { boxes.push(",\"offsetRects\":${snapshot_array(rows.offsets)},\"clientRects\":${snapshot_array(rows.clients)},\"scrollRects\":${snapshot_array(rows.scrolls)}") }
+    boxes.push("}")
+    let sx = num(h.view.scroll.x.to_f64())
+    let sy = num(h.view.scroll.y.to_f64())
+    let w = num(h.view.tree.page.w.to_f64())
+    let height = num(h.view.tree.page.h.to_f64())
+    let doc = "{\"documentURL\":$url,\"baseURL\":$base_url,\"frameId\":$frame,\"title\":$heading,\"encodingName\":$encoding,\"contentLanguage\":-1,\"publicId\":-1,\"systemId\":-1,\"scrollOffsetX\":$sx,\"scrollOffsetY\":$sy,\"contentWidth\":$w,\"contentHeight\":$height,\"nodes\":$nodes,\"layout\":$boxes,\"textBoxes\":{\"layoutIndex\":[],\"bounds\":[],\"start\":[],\"length\":[]}}"
+    "{\"documents\":[$doc],\"strings\":${snapshot_array(table)}}"
+}

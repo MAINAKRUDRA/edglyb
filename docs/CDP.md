@@ -40,6 +40,10 @@ const pdf = await page.pdf({
 });
 ```
 
+## DOM snapshots
+
+`DOMSnapshot.captureSnapshot` returns the main document, layout bounds and requested computed styles in one response. Set `includePaintOrder` for paint order or `includeDOMRects` for offset, client and scroll rectangles. Child documents, shadow trees, pseudo-elements and text box fragments are not included.
+
 ## How it works
 
 ```

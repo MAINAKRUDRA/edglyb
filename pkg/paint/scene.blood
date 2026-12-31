@@ -482,3 +482,26 @@ priv fn valid_links(t: layout.Tree, d: dom.Document, st: css.Styles) -> bool {
     }
     true
 }
+
+/// Each box shares its item's paint rank. Siblings are already sorted by z-index
+/// and tree order, including the top layer. Only the item's root can start a context.
+pub fn snapshot_layers(tree: layout.Tree, doc: dom.Document, st: css.Styles) -> Vec<(u32,bool)> {
+    if tree.boxes.is_empty() { return [] }
+    let sc = build(tree,doc,st)
+    let ranks: Vec<u32> = Vec.filled(sc.items.len(),0)
+    let stack: Vec<u32> = [0]
+    let rank: u32 = 0
+    while (try stack.pop()).ok() is .Some(i) {
+        rank += 1
+        ranks[i] = rank
+        let count = sc.items[i].kids.len()
+        while count > 0 { count -= 1; stack.push(sc.items[i].kids[count]) }
+    }
+    let layers: Vec<(u32,bool)> = []
+    for b in 0..sc.layer.len() {
+        let i = sc.layer[b]
+        if i == NONE { layers.push((0,false)); continue }
+        layers.push((ranks[i],sc.items[i].context && sc.items[i].box == b))
+    }
+    layers
+}

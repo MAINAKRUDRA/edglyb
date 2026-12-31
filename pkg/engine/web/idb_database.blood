@@ -12,6 +12,7 @@ pub struct IDBRequest {
     priv name: str = ""
     priv version: u64 = 0
     priv deleting: bool = false
+    priv queued: bool = false
     priv notified: bool = false
     priv blocked: bool = false
 }
@@ -183,8 +184,10 @@ priv fn idb_wake_opens(mut rt: js.Runtime, db: u32) {
     let head = rt.host.slots.idb_database.at[db].opens[0]
     let i = unwrap(rt, head).ix
     let exclusive = rt.host.slots.idb_request.at[i].deleting || rt.host.slots.idb_request.at[i].version > rt.host.slots.idb_database.at[db].version
-    if exclusive && (!rt.host.slots.idb_database.at[db].connections.is_empty() || !rt.host.slots.idb_database.at[db].transactions.is_empty()) { return }
-    let _ = try rt.host.slots.idb_database.at[db].opens.remove(0)
+    if exclusive && rt.host.slots.idb_request.at[i].notified && (!rt.host.slots.idb_database.at[db].connections.is_empty() || !rt.host.slots.idb_database.at[db].transactions.is_empty()) { return }
+    // Keep the head in place until open_idb accepts it, ahead of later waiters.
+    if rt.host.slots.idb_request.at[i].queued { return }
+    rt.host.slots.idb_request.at[i].queued = true
     win_job(mut rt, 6, [head], 0)
 }
 
@@ -205,6 +208,8 @@ priv fn new_transaction(mut rt: js.Runtime, conn: u32, move names: Vec<str>, mod
 priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
     restore_databases(mut rt)
     let i = unwrap(rt, request).ix
+    if rt.host.slots.idb_request.at[i].done { return }
+    rt.host.slots.idb_request.at[i].queued = false
     let name = rt.host.slots.idb_request.at[i].name.clone()
     let version = rt.host.slots.idb_request.at[i].version
     let deleting = rt.host.slots.idb_request.at[i].deleting

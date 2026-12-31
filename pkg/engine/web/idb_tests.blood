@@ -218,3 +218,22 @@ test "IndexedDB open returns distinct connections, isolates close(), and blocks 
     rt.run_jobs()?
     assert win_eval(mut rt, "dlog.join(',') === 'vc:2->null,blocked,close,deleted'")? == js.TRUE
 }
+
+test "IndexedDB queued upgrade notifies the first connection and keeps its FIFO position" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    rt.host.doc.url = "https://idb.test/"
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var log=[], a=indexedDB.open('q',1), u=indexedDB.open('q',2), b=indexedDB.open('q');
+        a.onsuccess=()=>{log.push('a');a.result.onversionchange=()=>log.push('vc')};
+        u.onblocked=()=>log.push('blocked');
+        u.onsuccess=()=>log.push('u');
+        b.onsuccess=()=>log.push('b'+b.result.version);
+    """)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='a,vc,blocked'")? == js.TRUE
+    let _ = win_eval(mut rt, "a.result.close()")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log.join()==='a,vc,blocked,u,b2'")? == js.TRUE
+}

@@ -303,3 +303,56 @@ test "the end of the text closes an open attribute selector" {
         assert !ok
     }
 }
+
+test "id queries handle unique, duplicate, scoped, detached and quirks cases" {
+    let d = dom.Document.new()
+    let html = d.create_element("html")
+    let body = d.create_element("body")
+    let s1 = d.create_element("section")
+    let s2 = d.create_element("section")
+    let u1 = d.create_element("div")
+    let dup1 = d.create_element("div")
+    let dup2 = d.create_element("span")
+    d.append(d.root, html); d.append(html, body)
+    d.append(body, s1); d.append(body, s2)
+    d.append(s1, u1); d.append(s1, dup1); d.append(s2, dup2)
+    d.set_attr(s1, base.atom.ID, "sec1")
+    d.set_attr(u1, base.atom.ID, "uniq")
+    d.set_attr(u1, base.atom.CLASS, "cls")
+    d.set_attr(dup1, base.atom.ID, "dup")
+    d.set_attr(dup2, base.atom.ID, "dup")
+    d.set_attr(dup2, base.atom.CLASS, "special")
+
+    let sel_u = parse_selector("#uniq")?
+    assert query(d, d.root, sel_u, true) == [u1]
+    assert query(d, d.root, sel_u, false) == [u1]
+    assert query(d, s1, sel_u, true) == [u1]
+    assert query(d, s2, sel_u, true).is_empty()
+    assert query(d, u1, sel_u, true).is_empty()
+    assert query(d, s1, parse_selector("#sec1")?, true).is_empty()
+    assert query(d, s1, parse_selector(":scope > #uniq")?, true) == [u1]
+    assert query(d, d.root, parse_selector(":scope > #uniq")?, true).is_empty()
+    assert query(d, d.root, parse_selector(":scope #uniq")?, true) == [u1]
+    assert query(d, d.root, parse_selector("section#sec1 > div#uniq.cls")?, true) == [u1]
+    assert query(d, d.root, parse_selector("section#sec1 > span#uniq")?, true).is_empty()
+
+    let sel_dup = parse_selector("#dup")?
+    assert query(d, d.root, sel_dup, true) == [dup1]
+    assert query(d, d.root, sel_dup, false) == [dup1, dup2]
+    assert query(d, s1, sel_dup, true) == [dup1]
+    assert query(d, s2, sel_dup, true) == [dup2]
+    assert query(d, d.root, parse_selector("span#dup.special")?, true) == [dup2]
+
+    let det = d.create_element("div")
+    d.set_attr(det, base.atom.ID, "detached-only")
+    assert query(d, d.root, parse_selector("#detached-only")?, true).is_empty()
+    let child = d.create_element("i")
+    d.set_attr(child, base.atom.ID, "detached-only")
+    d.append(det, child)
+    assert query(d, det, parse_selector("*#detached-only")?, true) == [child]
+    assert query(d, det, parse_selector("*#detached-only")?, false) == [child]
+
+    d.quirks = .Yes
+    assert query(d, d.root, parse_selector("#UNIQ")?, true) == [u1]
+    assert query(d, d.root, parse_selector("#DUP")?, false) == [dup1, dup2]
+}

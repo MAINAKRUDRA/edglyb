@@ -18,7 +18,7 @@ pub struct IDBRequest {
 }
 
 pub struct IDBDatabase {
-    priv backing: u32 = NO_SLOT
+    priv backing: js.Value = js.NULL
     priv connections: Vec<js.Value> = []
     priv transactions: Vec<js.Value> = []
     priv opens: Vec<js.Value> = []
@@ -92,6 +92,7 @@ priv fn trace_stores(stores: Vec<IdbStore>, mut m: Trace) {
     for s in stores { for row in s.rows { m.value(row.key); m.value(row.value) } }
 }
 pub fn IDBDatabase.trace(db: IDBDatabase, mut m: Trace) {
+    m.value(db.backing)
     for v in db.connections { m.value(v) }
     for v in db.transactions { m.value(v) }
     for v in db.opens { m.value(v) }
@@ -176,7 +177,7 @@ priv fn store_names(db: IDBDatabase) -> Vec<str> {
 
 priv fn idb_backing(rt: js.Runtime, ix: u32) -> u32 {
     let b = rt.host.slots.idb_database.at[ix].backing
-    if b == NO_SLOT { ix } else { b }
+    if b.is_object() { unwrap(rt, b).ix } else { ix }
 }
 
 priv fn idb_wake_opens(mut rt: js.Runtime, db: u32) {
@@ -294,7 +295,8 @@ priv fn open_idb(mut rt: js.Runtime, request: js.Value) {
         idb_wake_opens(mut rt, db)
         return
     }
-    let conn_h = add_idb_database(mut rt, IDBDatabase { backing: db, name: name.clone() })
+    let backing = wrap_idb_database(mut rt, Handle { ix: db })
+    let conn_h = add_idb_database(mut rt, IDBDatabase { backing, name: name.clone() })
     let conn_v = wrap_idb_database(mut rt, conn_h)
     rt.host.slots.idb_database.at[db].connections.push(conn_v)
     rt.host.slots.idb_request.at[i].result = conn_v

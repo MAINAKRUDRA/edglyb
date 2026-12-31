@@ -230,6 +230,10 @@ priv fn element_input(mut c: Cdp, mut p: web.Page, a: NodeAt, action: str, v: st
         let target = web.node_target(p.runtimes[h.ix].host.doc, n)
         if !editable { let _ = web.fire_event(mut p.runtimes[h.ix], target, "change", true, false, false) }
         web.HTMLOrSVGOrMathMLElement_blur(mut p.runtimes[h.ix], n)
+    } else if tag == "input" && kind == "color" {
+        // No key types a color. The standard has its value set as it is.
+        c.touched = true
+        let _ = try web.HTMLInputElement_set_value(mut p.runtimes[h.ix], n, text)
     } else { c.touched = true; send_keys(mut p.runtimes[h.ix], text) }
     p.close_heap(h)
     "null"
@@ -255,7 +259,7 @@ priv fn option_click(mut p: web.Page, a: NodeAt) fails { DriverError } {
     if select.is_some() && tag_of(p.host.doc,select) == "optgroup" { select = p.host.doc.at(select).parent }
     if select.is_none() || tag_of(p.host.doc,select) != "select" { fail inactive() }
     let multi = attr_of(p.host.doc,select,"multiple").is_some()
-    let disabled = attr_of(p.host.doc,a.node,"disabled").is_some() || attr_of(p.host.doc,select,"disabled").is_some()
+    let disabled = web.option_disabled(p.host.doc,a.node) || attr_of(p.host.doc,select,"disabled").is_some()
     p.host.enter(p.top)
     let owner = NodeAt { doc: a.doc, node: select }
     control_scroll(mut p,owner)

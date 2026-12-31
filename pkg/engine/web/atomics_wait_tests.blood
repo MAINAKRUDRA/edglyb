@@ -43,3 +43,15 @@ test "Atomics.notify cancels pending finite timeout alarm immediately" {
     }
     assert pending == 0
 }
+
+test "Atomics.waitAsync expires on the virtual page clock" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>x", "https://a.test/virtual")
+    let _ = p.pause_time()
+    let _ = p.evaluate("var r='pending',v=new Int32Array(new SharedArrayBuffer(4));Atomics.waitAsync(v,0,0,1000).value.then(s=>r=s);1")?
+    assert p.step_time(999_000_000)
+    assert p.evaluate("r")? == "\"pending\""
+    assert p.step_time(1_000_000)
+    assert p.evaluate("r")? == "\"timed-out\""
+}

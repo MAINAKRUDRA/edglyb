@@ -120,7 +120,7 @@ priv fn queue_waiter(mut rt: Runtime, m: u32, buffer: Value, pos: u64, timeout: 
     let queue = rt.hidden(buffer, 3)
     if queue.is_undefined() { queue = rt.new_array([]); rt.set_hidden(buffer, 3, queue) }
     let promise = rt.new_promise()
-    let deadline = if timeout.is_nan() { js.num.INF } else { rt.host.io.now_ms() + timeout }
+    let deadline = if timeout.is_nan() { js.num.INF } else { rt.host.page_time_ms() + timeout }
     let cb_root: f64 = -1.0
     if deadline.is_finite() && rt.host.o.scripts {
         cb_root = schedule_waiter(mut rt, m, buffer, deadline, promise, timeout).to_f64()
@@ -135,7 +135,7 @@ priv fn queue_waiter(mut rt: Runtime, m: u32, buffer: Value, pos: u64, timeout: 
 priv fn timeout_waiter(mut rt: Runtime, m: u32, buffer: Value, deadline: f64, promise: Value) fails { Throw } {
     // Already settled by Atomics.notify or an earlier timeout pass.
     if rt.hidden(promise, 0).bits != 0 { return }
-    let now = rt.host.io.now_ms()
+    let now = rt.host.page_time_ms()
     if now < deadline {
         let next_root = schedule_waiter(mut rt, m, buffer, deadline, promise, deadline - now)
         let queue = rt.hidden(buffer, 3)
@@ -180,7 +180,7 @@ priv fn notify_waiters(mut rt: Runtime, buffer: Value, pos: u64, count: u64) -> 
     if queue.is_undefined() { return Value.int(0) }
     let pending = rt.new_array([])
     rt.set_hidden(buffer, 3, pending)
-    let now = rt.host.io.now_ms()
+    let now = rt.host.page_time_ms()
     let woken: u64 = 0
     let i: u32 = 0
     while i + 3 < rt.array_len(queue.ix()) {

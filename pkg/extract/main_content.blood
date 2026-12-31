@@ -9,14 +9,27 @@ priv fn main_path(d: dom.Document, st: Option<view css.Styles>, tags: [Tag], kno
         if !(d.nodes[i].kind is .Element) { continue }
         let at = base.NodeId { ix: i.to_u32() }
         if d.nodes[i].name != base.atom.MAIN && attr_or(d, at, base.atom.ROLE) != "main" { continue }
+        // Visibility can be restored by a descendant. Only protect an
+        // invisible main if the reader actually sees some of its text.
+        if shows(d, st, at, tag_of(tags, d.nodes[i]), tags, known) is .Invisible {
+            let r = Reader { at }
+            let found = false
+            while read_event(mut r, d, st, tags, known) is .Some(e) {
+                if d.nodes[e.n.ix].kind is .Text && !d.nodes[e.n.ix].text.trim_view().is_empty() { found = true; break }
+            }
+            if !found { continue }
+        }
         let way: Vec<u32> = []
         let shown = true
         while at.is_some() && !path.contains(at.ix) {
-            if hidden.contains(at.ix) || unseen(d, st, at, tags, known) { shown = false; break }
+            if hidden.contains(at.ix) || (d.nodes[at.ix].kind is .Element && noise(d, at, path, true)) || unseen(d, st, at, tags, known) { shown = false; break }
             way.push(at.ix)
             // As it is shown: a slotted element stands in its slot, a shadow tree in its host. What a template holds isn't.
             let up = css.assigned_slot(d, at)
-            if up.is_none() { up = d.nodes[at.ix].parent }
+            if up.is_none() {
+                up = d.nodes[at.ix].parent
+                if up.is_some() && d.nodes[up.ix].shadow.is_some() && d.nodes[up.ix].kind is .Element { shown = false; break }
+            }
             if up.is_none() && d.nodes[at.ix].flags & dom.F_SHADOW_ROOT != 0 { up = d.nodes[at.ix].host }
             at = up
         }
@@ -37,7 +50,7 @@ priv fn unseen(d: dom.Document, st: Option<view css.Styles>, n: base.NodeId, tag
 }
 
 /// Whether `n` is boilerplate. `keep` is the document's `main_path`.
-priv fn noise(d: dom.Document, n: base.NodeId, keep: Set<u32>) -> bool {
+priv fn noise(d: dom.Document, n: base.NodeId, keep: Set<u32>, landmarks_only: bool = false) -> bool {
     let a = d.nodes[n.ix].name
     if a == base.atom.BODY || a == base.atom.MAIN { return false }
     // A class or ID can be about the layout or the topic, so it says nothing against these.
@@ -46,16 +59,17 @@ priv fn noise(d: dom.Document, n: base.NodeId, keep: Set<u32>) -> bool {
     let role: view str = attr_or(d, n, base.atom.ROLE)
     if role == "navigation" || role == "complementary" || role == "contentinfo" || role == "banner" { return true }
     for key in [base.atom.ID, base.atom.CLASS] {
+        if landmarks_only || content { return false }
         let v = std.text.ascii_lower_str(base.own(attr_or(d, n, key)))
         if v.is_empty() { continue }
         for part in words(v) {
             // "has-sidebar" and "no-sidebar" say what stands beside an element, not what it is.
             if part.starts_with("has-") || part.starts_with("no-") { continue }
             for word in ["sidebar", "cookie", "breadcrumb", "newsletter", "share-buttons", "advert", "social-links", "related-posts", "navbar", "pagination", "paywall"] {
-                if part.contains(word) { return !content }
+                if part.contains(word) { return true }
             }
         }
-        if v == "ads" || v == "comments" || v == "menu" { return !content }
+        if v == "ads" || v == "comments" || v == "menu" { return true }
     }
     false
 }

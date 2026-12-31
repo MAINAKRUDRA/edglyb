@@ -290,3 +290,18 @@ test "dateModified time itemprop accepts token lists without becoming published"
     let later = std.json.Value.parse(metadata(page("<time itemprop='author dateModified' datetime=2026-02-03>3 February</time><time datetime=2026-02-04>4 February</time>")))?
     assert option(later, "modified") == "2026-02-03" && option(later, "published") == "2026-02-04"
 }
+
+test "hidden or excluded main cannot rescue a noisy wrapper in selective reading" {
+    let o = Options { main_only: true }
+    let noise = ""
+    for _ in 0..45 { noise.push("Noise ") }
+    for decoy in ["<main class=gone>Hidden</main>", "<nav><main>Nested</main></nav>", "<div role=navigation><div role=main>Nested</div></div>", "<my-box><template shadowrootmode=open>Empty</template><main>Unslotted</main></my-box>"] {
+        let d = page("<div class=cookie-banner>$decoy<p>$noise</p></div><main>Story</main>")
+        let s = styled(mut d, ".gone{visibility:hidden}")
+        assert text(d, .Some(s), o) == "Story"
+        assert markdown(d, .Some(s), o) == "Story\n"
+    }
+    let d = page("<div class=sidebar><main class=gone><p>Story</p></main></div><footer>Footer</footer>")
+    let s = styled(mut d, ".gone{visibility:hidden}p{visibility:visible}")
+    assert text(d, .Some(s), o) == "Story"
+}

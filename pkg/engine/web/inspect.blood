@@ -285,6 +285,8 @@ pub fn Page.close_heap(mut p: Page, h: Heap) {
 
 /// Where a script asked the document `doc` to go, and forget it. A `<meta>` refresh waits its time.
 pub fn Page.take_refresh(mut p: Page, doc: u32) -> Option<(f64, str, NavigationSource)> {
+    // Named GETs must be taken as requests, never as URL-only refreshes.
+    if frame_view(p.host, doc).refresh is .Some(q) && q.2.form.is_some() { return .None }
     let back = p.host.at
     p.host.enter(doc)
     let r = std.mem.take(mut p.host.view.refresh)

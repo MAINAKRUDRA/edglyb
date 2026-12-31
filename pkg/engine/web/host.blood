@@ -239,11 +239,6 @@ pub struct View {
     /// It hears `beforeunload` or `unload` now, and has heard that it goes: win_unload.blood.
     /// `javascript:` addresses it was sent to.
     script_urls: Vec<(str, NavigationSource)> = []
-    /// The form request associated with a navigation sent to this frame.
-    sent_url: str = ""
-    sent_secure: bool = false
-    sent_origin: str = ""
-    sent_policies: str = ""
     /// Identify this document when reporting a redirect from another frame.
     form_page: u64 = 0
     /// The frame has been laid out by its parent; until then its size is a guess.
@@ -648,14 +643,7 @@ pub fn Stages.add(mut s: Stages, name: str, us: u64) {
 /// A named frame queues only GET forms. NavigationSource carries the
 /// referrer and policy; avoid embedding a full network request in every View.
 priv struct SentForm {
-    url: str
     secure: bool
     origin: str
     policies: str
-}
-
-priv fn take_sent(mut v: View) -> Option<SentForm> {
-    if v.sent_url.is_empty() { return .None }
-    .Some(SentForm { url: std.mem.take(mut v.sent_url), secure: v.sent_secure,
-        origin: std.mem.take(mut v.sent_origin), policies: std.mem.take(mut v.sent_policies) })
 }

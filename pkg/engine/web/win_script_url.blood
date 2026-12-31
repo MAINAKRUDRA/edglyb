@@ -47,7 +47,6 @@ priv fn script_url(mut rt: js.Runtime, task: (str, NavigationSource)) fails { js
 /// Another window sent this one to `url`: `send_to`.
 priv fn sent_here(mut rt: js.Runtime, url: str, source: NavigationSource) {
     if rt.host.view.retired || is_unloading(rt.host, rt.host.at) { return }
-    let form = take_sent(mut rt.host.view)
     let from = source.doc
     let old = rt.host.doc.url.clone()
     let same = fragment_only(old, url)
@@ -55,20 +54,5 @@ priv fn sent_here(mut rt: js.Runtime, url: str, source: NavigationSource) {
     // A page doesn't hear where strangers send it.
     let known = same || from >= rt.host.documents() || frame_access(rt.host, from, rt.host.at)
     let go = !known || (navigate_turn(mut rt, NavAsk { kind, url: base.own(url), same, hash: same }) catch { js.Throw { v } => { report_event_error(mut rt, v); false } })
-    if go && !same {
-        leave_for(mut rt, base.own(url), .Auto, source)
-        if move form is .Some(sent) && sent.url == url {
-            let req = net.Request {
-                url: sent.url.clone(), dest: .Document, mode: .Navigate, stream: true,
-                referrer: source.url.clone(), referer_policy: source.policy.clone(),
-                chain: net.Chain { form_submission: true, secure_context: sent.secure },
-                form_origin: sent.origin.clone(), form_action: sent.policies.clone()
-            }
-            // Only a successful full-request handoff supersedes this refresh.
-            rt.host.view.refresh = .None
-            rt.host.html_api.nav_doc = rt.host.at
-            rt.host.html_api.nav_source = from
-            rt.host.html_api.navigation = .Some(move req)
-        }
-    }
+    if go && !same { leave_for(mut rt, base.own(url), .Auto, source) }
 }

@@ -285,19 +285,12 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
     }
     if frame != NO_SLOT {
         if req.method != "POST" && decides_itself(rt.host, frame) {
-            if is_unloading(rt.host, frame) { return }
-            let to = req.url.clone()
-            let policy = req.referer_policy.clone()
-            send_to(mut rt.host, frame, to, policy)
-            rt.host.parked[frame].view.sent_url = req.url.clone()
-            rt.host.parked[frame].view.sent_secure = req.chain.secure_context
-            rt.host.parked[frame].view.sent_origin = req.form_origin.clone()
-            rt.host.parked[frame].view.sent_policies = req.form_action.clone()
+            let sent = SentForm { secure: req.chain.secure_context, origin: req.form_origin.clone(), policies: req.form_action.clone() }
+            send_to(mut rt.host, frame, req.url, req.referer_policy, true, .Some(move sent))
         } else { form_to_frame(mut rt.host,frame,move req) }
         return
     }
     rt.host.html_api.nav_doc = rt.host.at
-    rt.host.html_api.nav_source = rt.host.at
     rt.host.html_api.navigation = .Some(move req)
     rt.host.view.arrival = .Auto
 }

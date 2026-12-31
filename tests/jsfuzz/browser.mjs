@@ -88,7 +88,7 @@ export async function check(src,only,ms=400){
   const deep=r.interpreter.includes('Maximum call stack')||r.interpreter.includes('RangeError');
   // A collection at every other exit is slow by itself, not a hang.
   if(r.stress==='timeout'&&(r.compiled===undefined||r.compiled===r.interpreter))return {kind:'slow',...r};
-  if([r.interpreter,r.compiled,r.stress].some(t=>t?.includes('Page memory limit')))return {kind:'memory',...r};
+  if([r.interpreter,r.compiled,r.stress].some(t=>t&&/Page memory limit|heap limit exceeded/.test(t)))return {kind:'memory',...r};
   const engine=bad(r.interpreter)||!host&&!deep&&plain(r.interpreter)!==plain(r.node);
   if(engine&&!bad(r.interpreter)&&(only==='engine'||[r.compiled,r.stress].every(t=>t===undefined||t===r.interpreter))){
     const again=confirm(src,984);

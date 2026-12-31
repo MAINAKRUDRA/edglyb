@@ -200,6 +200,14 @@ pub fn HTMLSelectElement_set_selected_index(mut d: dom.Document, this: base.Node
     let which = HTMLSelectElement_item(d, this, index.to_u32())
     select_only(mut d, this, which)
 }
+/// A multi-select can hold the requested value after its first selected option.
+pub fn select_has_value(d: dom.Document, owner: base.NodeId, value: str) -> bool {
+    for option in selected_items(d, owner) {
+        if HTMLOptionElement_value(d, option) == value { return true }
+    }
+    false
+}
+
 pub fn HTMLSelectElement_value(d: dom.Document, this: base.NodeId) -> str {
     let list = selected_items(d, this)
     if list.is_empty() { "" } else { HTMLOptionElement_value(d, list[0]) }

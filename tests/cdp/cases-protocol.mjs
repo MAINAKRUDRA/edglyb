@@ -39,6 +39,20 @@ t('unknown methods get the standard error', async ({ cdp, eq }) => { const p = a
 t('an unknown session gets an error', async ({ cdp, eq }) => { const e = await cdp.send('Page.enable', {}, 'ABCDEF').catch(e => e); eq([e.code, e.message], [-32001, 'Session with given id not found.']); });
 t('text that is not JSON', async ({ cdp, eq }) => { cdp.raw('{oops'); const m = await cdp.waitAny(m => m.error); eq(m.error.code, -32700); eq((await cdp.send('Browser.getVersion')).protocolVersion, '1.3'); });
 t('a command without an id', async ({ cdp, eq }) => { cdp.raw('{"method":"Browser.getVersion"}'); const m = await cdp.waitAny(m => m.error); eq(m.error.code, -32600); });
+t('pending evaluations can settle out of order while the page stays responsive', async ({ cdp, eq, ok }) => {
+  const { send } = await cdp.page();
+  const evaluate = expression => send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  const first = evaluate('new Promise(resolve => { window.finishFirst = resolve })');
+  const second = evaluate('new Promise((resolve, reject) => { window.failSecond = reject })');
+  for (let i = 0; i < 12; i++) eq((await evaluate(i + ' + 1')).result.value, i + 1);
+  await evaluate("failSecond(new Error('second'))");
+  ok((await second).exceptionDetails);
+  await evaluate('finishFirst(17)');
+  eq((await first).result.value, 17);
+  eq((await evaluate('Promise.resolve(22)')).result.value, 22);
+  eq((await evaluate('new Promise(resolve => setTimeout(() => resolve(31), 0))')).result.value, 31);
+});
+
 t('missing parameters are errors', async ({ cdp, ok }) => { const p = await cdp.page(); for (const [m, a] of [['Runtime.getProperties', {}], ['DOM.describeNode', {}], ['Fetch.continueRequest', { requestId: 'x' }], ['Runtime.callFunctionOn', { functionDeclaration: '()=>1' }]]) { const e = await p.send(m, a).catch(e => e); ok(e instanceof Error, m); } });
 t('sessions attach and detach', async ({ cdp, eq, ok }) => { const p = await cdp.page(); const b = (await cdp.send('Target.attachToTarget', { targetId: p.targetId, flatten: true })).sessionId; ok(b !== p.sessionId); eq((await cdp.send('Runtime.evaluate', { expression: '1+1' }, b)).result.value, 2); await cdp.send('Target.detachFromTarget', { sessionId: b }); const e = await cdp.send('Page.enable', {}, b).catch(e => e); eq(e.code, -32001); eq((await p.send('Runtime.evaluate', { expression: '3' })).result.value, 3); });
 t('file chooser observation and interception are independent per session', async ({ cdp, eq }) => {

@@ -132,7 +132,7 @@ pub fn call_events(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
             // CommandEvent.source
             247 => {
                 let this = web.bind.this_slot(mut rt, a, web.CLS_COMMAND_EVENT, web.CLS_COMMAND_EVENT)?
-                rt.ret = web.CommandEvent_source(rt, this)
+                rt.ret = web.CommandEvent_source(mut rt, this)
             }
             // CommandEvent.command
             249 => {

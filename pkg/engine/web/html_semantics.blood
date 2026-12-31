@@ -113,7 +113,7 @@ priv fn button_command(mut rt: js.Runtime, n: base.NodeId) {
     if target.is_none() { return }
     let command = HTMLButtonElement_command(rt.host.doc, n)
     if command.is_empty() || (command is "show-modal" | "request-close" | "close" && html_tag(rt.host.doc, target) != "dialog") { return }
-    let e = CommandEvent_new(mut rt, "command", CommandEventInit { base: EventInit { cancelable: true, composed: true }, source: n, command: command.clone() })
+    let e = CommandEvent_new(mut rt, "command", CommandEventInit { base: EventInit { cancelable: true, composed: false }, source: n, command: command.clone() })
     let r = node_target(rt.host.doc, target)
     if !dispatch_event(mut rt, r, e, true) { return }
     if html_tag(rt.host.doc, target) == "dialog" {

@@ -303,7 +303,19 @@ test "events: a command says which button sent it and what it asks for" {
     var g=document.querySelector('#g'), e=new CommandEvent('x');
     log.push(g.open,e.command==='',e.source);log.join(' ')
     """)?
-    assert actual == "\"d,--Zoom,true,true,true,false,true g,show-modal,true,true,true,false,true v,toggle-popover,true,true,true,false,true true true \""
+    assert actual == "\"d,--Zoom,true,true,false,false,true g,show-modal,true,true,false,false,true v,toggle-popover,true,true,false,false,true true true \""
+}
+
+test "events: UA commands are cancelable but not composed, author commands can opt in" {
+    let p = input_page("<button id=b commandfor=g command=show-modal></button><dialog id=g></dialog>")?
+    defer p.close()
+    let actual = p.evaluate("""
+    var g=document.querySelector('#g'), seen=[];
+    g.addEventListener('command',e=>{seen.push(e.cancelable,e.composed);e.preventDefault()});
+    document.querySelector('#b').click();
+    seen.push(g.open,new CommandEvent('command',{composed:true}).composed);seen.join()
+    """)?
+    assert actual == "\"true,false,false,true\""
 }
 
 test "events: the source of a command stays inside its shadow tree" {
@@ -313,16 +325,16 @@ test "events: the source of a command stays inside its shadow tree" {
     var h=document.querySelector('#h'), t=document.querySelector('#t'), sr=h.attachShadow({mode:'closed'}), log='';
     var b=document.createElement('button'), c=document.createElement('p');
     sr.append(b,c);b.commandForElement=t;b.command='--x';
-    var seen;t.addEventListener('command',e=>{seen=e;b.remove();log+=e.source===h?'H':'?'});b.click();
-    log+=seen.source===h?'H':'?';sr.append(b);
+    var seen;t.addEventListener('command',e=>{seen=e;b.remove();log+=e.source===b?'b':'?'});b.click();
+    log+=seen.source===b?'b':'?';sr.append(b);
     // Seen from inside, then from outside, each time it is sent.
     var ev=new CommandEvent('y',{source:b,composed:true});log+=ev.source===h?'H':'?';
-    c.addEventListener('y',e=>log+=e.source===b?'b':'?');h.addEventListener('y',()=>log+='?');
+    c.addEventListener('y',e=>log+=e.source===b?'b':'?');h.addEventListener('y',e=>log+=e.source===h?'H':'?');
     c.dispatchEvent(ev);c.dispatchEvent(ev);log+=ev.source===h;
     // A component's button may command the component.
     b.commandForElement=h;h.addEventListener('command',e=>log+=e.target===h&&e.source===h?'H':'?');b.click();log
     """)?
-    assert actual == "\"HHHbbtrueH\""
+    assert actual == "\"bbHbHbHtrueH\""
 }
 
 test "events: mixed-case prefixed handlers and case-sensitive listener types" {

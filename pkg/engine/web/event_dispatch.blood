@@ -44,8 +44,7 @@ priv fn event_retarget(d: dom.Document, a: Ref, b: Ref) -> Ref {
     target
 }
 
-/// `command`: a button may send one to its own shadow host, which then is both target and source.
-priv fn event_path(host: Host, start: Ref, related: Ref, composed: bool, load: bool, command: bool = false) -> Vec<EventStep> {
+priv fn event_path(host: Host, start: Ref, related: Ref, composed: bool, load: bool) -> Vec<EventStep> {
     let d: view dom.Document = host.doc
     let out: Vec<EventStep> = []
     let root = event_root(d, start.as_node())
@@ -54,7 +53,7 @@ priv fn event_path(host: Host, start: Ref, related: Ref, composed: bool, load: b
     let slot = false
     let target = start
     let other = event_retarget(d, related, start)
-    if other == start && start != related && !command { return out }
+    if other == start && start != related { return out }
     while !at.is_none() && out.len() <= d.nodes.len() + 1 {
         let n = at.as_node()
         let shadow = shadow_host(d, tree).is_some()
@@ -142,12 +141,8 @@ pub fn dispatch_event(mut rt: js.Runtime, target: Ref, h: Handle, trusted: bool)
     let i = h.ix
     let event = wrap_event(mut rt, h)
     let name = Event_type(rt, h)
-    let command = rt.host.slots.event.cls[i] == CLS_COMMAND_EVENT
-    // What is left after the last listener. Listeners may have moved the source by then.
-    let outside = rt.host.slots.event.at[i].related
-    let seen = if command { field_or(mut rt, h, "source", js.NULL) } else { outside }
-    let related = unwrap(rt, seen)
-    let path = event_path(rt.host, target, related, Event_composed(rt, h), name == "load", command)
+    let related = unwrap(rt, rt.host.slots.event.at[i].related)
+    let path = event_path(rt.host, target, related, Event_composed(rt, h), name == "load")
     if trusted && (target.cls == CLS_IDB_REQUEST || target.cls == CLS_IDB_TRANSACTION) {
         let r = idb_parent(rt,target)
         while r.cls != 0 {
@@ -182,7 +177,6 @@ pub fn dispatch_event(mut rt: js.Runtime, target: Ref, h: Handle, trusted: bool)
         rt.host.slots.event.at[i].target = js.NULL
         rt.host.slots.event.at[i].related = js.NULL
     }
-    if command { rt.host.slots.event.at[i].related = outside }
     let allowed = Event_return_value(rt, h)
     if input { event_entry(mut rt, h, name, target, began) }
     post_activate(mut rt, activation, allowed, trusted)

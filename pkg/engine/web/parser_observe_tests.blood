@@ -92,3 +92,24 @@ test "a custom element that takes the whole body into itself does not catch the 
     let code = "static observedAttributes=['k'];attributeChangedCallback(){log.push('took');this.append(document.body)}"
     assert element_log(code, "<x-a k=1><b></b></x-a><i></i>")? == "\"took\""
 }
+
+test "customized built-ins between custom elements from the parser keep their turn" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts:true, visuals:false })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><body><script>var log=[];customElements.define('x-a',class extends HTMLElement{constructor(){super();log.push('a')}});customElements.define('p-b',class extends HTMLButtonElement{constructor(){super();log.push('b')}},{extends:'button'})</script><x-a></x-a><button is=p-b></button><x-a></x-a>", "https://example.test/")
+    p.wait(.Load, 2000)?
+    assert p.evaluate("log.join(',')")? == "\"a,b,a\""
+}
+
+test "each attribute callback of an element from the parser ends with its microtasks" {
+    let code = "static observedAttributes=['a','b'];constructor(){super();log.push('new')}attributeChangedCallback(k){log.push(k+this.attributes.length);Promise.resolve().then(()=>log.push('job'+k))}connectedCallback(){log.push('in')}"
+    assert element_log(code, "<x-a a=1 b=2></x-a>")? == "\"new,a2,joba,b2,jobb,in\""
+}
+
+test "more custom elements than the parser makes in one turn are all made in order" {
+    let markup: str = ""
+    for _ in 0..150 { markup.push("<x-a></x-a>") }
+    let code = "connectedCallback(){log.push(document.getElementsByTagName('x-a').length)}"
+    let look = "<script>log=[log.length,log.every((n,i)=>n===i+1)]</script>"
+    assert element_log(code, "$markup$look")? == "\"150,true\""
+}

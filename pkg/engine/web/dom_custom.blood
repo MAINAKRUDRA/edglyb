@@ -283,6 +283,27 @@ pub fn custom_run(mut rt: js.Runtime, mark: u32) {
     rt.host.dom.custom.queue.truncate(mark.to_u64())
 }
 
+/// `ce_leave` for what the parser does: no script is around the callbacks, so each ends with a microtask checkpoint.
+priv fn custom_run_apart(mut rt: js.Runtime, mark: u32) {
+    rt.host.bindings.ce_depth -= 1
+    let back = page_world(mut rt)
+    defer { rt.realm = back }
+    let i = mark.to_u64()
+    while i < rt.host.dom.custom.queue.len() {
+        let n = rt.host.dom.custom.queue[i]
+        i += 1
+        // Each reaction has an entry of its own in the queue.
+        let list = rt.host.dom.custom.reactions.remove(n.ix) ?? []
+        if list.is_empty() { continue }
+        let r = list.remove(0) catch { NotFound {} => continue }
+        if !list.is_empty() { rt.host.dom.custom.reactions.insert(n.ix, move list) }
+        let _ = page_world(mut rt)
+        run_reaction(mut rt, n, r)
+        if !rt.terminated { settle(mut rt) }
+    }
+    rt.host.dom.custom.queue.truncate(mark.to_u64())
+}
+
 priv fn custom_native(mut rt: js.Runtime, id: u32, a: js.Args) {
     if id != JOB_BACKUP { return }
     let back = page_world(mut rt)

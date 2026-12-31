@@ -2,9 +2,10 @@ import {parse} from 'acorn';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {check} from './oracle.mjs';
 
-const ast = src => parse(src,{ecmaVersion:'latest',preserveParens:true});
+export const ast = src => parse(src,{ecmaVersion:'latest',preserveParens:true});
 function nodes(root, all=[]) {
   all.push(root);
   for(const field of Object.values(root)){
@@ -15,18 +16,29 @@ function nodes(root, all=[]) {
 }
 // Large statement chunks first, then singleton deletion, branch lifting,
 // subexpression replacement and constants. Always reparse after acceptance.
-function* edits(src){
+export function* edits(src){
   const tree=nodes(ast(src));
   const text=n=>src.slice(n.start,n.end);
   const replace=(n,t)=>src.slice(0,n.start)+t+src.slice(n.end);
   for(const n of tree){
-    if(n.type!=='BlockStatement')continue;
-    const a=n.body;
+    const a=['BlockStatement','Program','ClassBody'].includes(n.type)?n.body:n.type==='SwitchStatement'?n.cases:
+      n.type==='SwitchCase'?n.consequent:null;
+    if(!a||!a.length)continue;
     for(let width=a.length; width; width=Math.floor(width/2)){
       for(let i=0;i<a.length;i+=width)
         yield src.slice(0,a[i].start)+src.slice(a[Math.min(i+width,a.length)-1].end);
     }
-    if(a.length===1)yield replace(n,text(a[0]));
+    if(a.length===1&&n.type==='BlockStatement')yield replace(n,text(a[0]));
+  }
+  // Members of a list go with their comma.
+  for(const n of tree){
+    for(const list of [n.params,n.arguments,n.properties,n.elements]){
+      if(!Array.isArray(list)||list.some(x=>!x))continue;
+      for(let i=list.length-1;i>=0;i--)
+        yield i ? src.slice(0,list[i-1].end)+src.slice(list[i].end) : src.slice(0,list[0].start)+src.slice(list.length>1?list[1].start:list[0].end);
+    }
+    if(n.type==='FunctionDeclaration'&&(n.async||n.generator))yield replace(n,text(n).replace(/^async /,'').replace('*',''));
+    if(n.type==='AssignmentPattern')yield replace(n,text(n.left));
   }
   for(const n of tree){
     const choices=[];
@@ -35,7 +47,10 @@ function* edits(src){
         choices.push(n.kind+' '+n.declarations.filter(q=>q!==d).map(text).join(',')+';');
     }
     if(n.type==='IfStatement'||n.type==='ConditionalExpression') choices.push(text(n.consequent),n.alternate?text(n.alternate):';');
-    if(n.type==='TryStatement')choices.push(text(n.block));
+    if(n.type==='TryStatement'){
+      choices.push(text(n.block));
+      if(n.finalizer){choices.push(text(n.finalizer)); if(n.handler)choices.push('try '+text(n.block)+text(n.handler));}
+    }
     if(n.type==='LabeledStatement'||n.type.endsWith('Statement') && n.body?.type==='BlockStatement')
       choices.push(text(n.body));
     if(n.left && n.right)choices.push(text(n.left),text(n.right));
@@ -85,12 +100,13 @@ export function reduce(src, limit=2000) {
     throw Error('unstable reduction');
   return {src,tests,...result};
 }
-if(process.argv[2]==='reduce'){
+const main=process.argv[1]===fileURLToPath(import.meta.url);
+if(main&&process.argv[2]==='reduce'){
   const r=reduce(fs.readFileSync(process.argv[3],'utf8').trim());
   console.error({...r,src:undefined});
   console.log(r.src);
 }
-if(process.argv[2]==='triage'){
+if(main&&process.argv[2]==='triage'){
   const dir=process.argv[3], dest=path.join(dir,'reduced');
   fs.mkdirSync(dest,{recursive:true});
   const done=path.join(dest,'seeds.jsonl');

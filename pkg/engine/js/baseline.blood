@@ -339,6 +339,7 @@ priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, mi
     // Optional accelerators carry no JS semantics without the worker.
     if op == NATIVE_LOOP || op == NATIVE_ITER || op == NATIVE_MASK || op == LOOP_ENV { return 2 }
     if a >= f.regs { return 1 }
+    if op >= SH_NATIVE { return selfhost_lower(mut m,rt,f,d,miss) }
     if op == CLEAR && b <= 32 && b <= f.regs-a {
         m.imm(0,if c == 0 { UNDEFINED.bits } else { EMPTY.bits })
         for i in 0u32..b { m.slot(false,0,a+i) }

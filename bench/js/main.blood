@@ -18,7 +18,7 @@ priv fn sample(setup: str, src: str, name: str, mut rt: js.Runtime, realm: u64) 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.Unsafe } { provide { Enter, jsjit.Code, jsjit.Native, std.tasks.PoolTasks, std.sys.Host } {
         let args = std.os.args()
-        if args.len() > 0 && args[0] == "baseline" {
+        if args.len() > 0 && (args[0] == "baseline" || (args[0] == "realm" && std.sys.Env.var("BLOOD_JS_JIT") == .Some("baseline"))) {
             provide { Generated(true) } { bench()? }
         } else { provide { jsjit.RunGenerated.Off } { bench()? } }
     } }
@@ -29,6 +29,7 @@ priv fn bench() -> u8 needs { jsjit.RunGenerated, Enter, jsjit.Code, jsjit.Nativ
     if args.len() > 0 && (args[0] == "baseline" || args[0] == "transition") {
         if !(std.os.target() is .Linux) || !(std.os.uname_arch() is .Some(.X86_64)) { return 4 }
     }
+    if args.len() > 0 && args[0] == "realm" { return realms(if args.len() > 1 { std.num.parse_u64(args[1]) ?? 100 } else { 100 })? }
     if args.len() == 1 && args[0] == "transition" { return transition_cost()? }
     if args.len() < 2 { return 2 }
     let count = std.num.parse_u64(args[0]) ?? 1
@@ -47,6 +48,24 @@ priv fn bench() -> u8 needs { jsjit.RunGenerated, Enter, jsjit.Code, jsjit.Nativ
         let line = run_one(mut rt,setup,src,args[1],realm,mode)?
         std.sys.Stdio.write_out(line)?
     }
+    0
+}
+
+/// What an empty realm costs: the median and the fastest time in ns, and the heap it leaves in bytes.
+priv fn realms(count: u64) -> u8 needs { jsjit.RunGenerated, std.sys.Stdio } fails { std.sys.IoError } {
+    let times: Vec<u64> = []
+    let bytes = 0u64
+    for _ in 0..count {
+        let host = web.Host.offline()?
+        let start = std.perf.now_ns()
+        let rt = js.Runtime.with_host(move host)
+        times.push(std.perf.now_ns() - start)
+        rt.collect()
+        bytes = rt.live_bytes
+        rt.close()
+    }
+    times.sort()
+    std.sys.Stdio.write_out("${times[times.len() / 2]}\t${times[0]}\t$bytes\n")?
     0
 }
 

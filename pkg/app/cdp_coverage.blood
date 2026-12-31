@@ -75,6 +75,7 @@ priv fn sync_coverage(mut c: Cdp, mut p: web.Page, best_effort: bool = false) {
             let seen: u32 = 0
             for s in c.cover.scripts { if s.frame == f && s.loader == loader { seen = std.num.max(seen, s.unit + 1) } }
             for u in seen..p.runtimes[ix].units.len().to_u32() {
+                if p.runtimes[ix].selfhosted_unit(u) { continue }
                 c.cover.next += 1
                 let url = p.runtimes[ix].units[u].name.clone()
                 if url is "<eval>" | "eval" { url = "" }

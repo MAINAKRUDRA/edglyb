@@ -94,6 +94,12 @@ test rbp,rbp
 jz fail
 cmp DWORD PTR [r9+64],1
 jne normal
+# A built-in with text keeps its caller's frame, like the native it stands for.
+cmp DWORD PTR [r14+8],-1
+jne tail
+mov DWORD PTR [r9+64],0
+jmp normal
+tail:
 # Require a normal frame without handlers and no tail window already.
 push rbp
 mov rbp,[r9+24]

@@ -115,6 +115,7 @@ priv fn find_quick(mut rt: Runtime) needs { jsjit.RunGenerated } {
     if (try rt.get_own(rt.proto(P_SET).ix(), rt.key("size"))) is .Ok(.Some(sd)) {
         note_quick(mut rt, sd.get, Q_SET_SIZE)
     }
+    number_selfhosted(mut rt)
     let test_instance = rt.get(rt.proto(P_FUNCTION), js.sym.AT_HAS_INSTANCE) ?? UNDEFINED
     note_quick(mut rt, test_instance, Q_HAS_INSTANCE)
     let bytes = rt.get(rt.global(), rt.key("Uint8Array")) ?? UNDEFINED

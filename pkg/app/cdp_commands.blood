@@ -61,7 +61,7 @@ priv fn page_command(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method:
         "Animation" => match method {
             "Animation.enable" | "Animation.disable" => .Some("{}")
             "Animation.setPlaybackRate" => {
-                let rate = j_num(v, "playbackRate", 1.0)
+                let rate = j_num(v, "playbackRate", std.f64.NAN)
                 if !rate.is_finite() || rate < 0.0 { fail cdp_params("Invalid parameters: playbackRate") }
                 web.set_timeline_rate(mut p.host, rate)
                 .Some("{}")

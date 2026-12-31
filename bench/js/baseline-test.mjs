@@ -1,10 +1,16 @@
 // Integration tests for the privileged entry. Unlike engine unit tests,
 // these require Linux x64 and permission to publish executable code.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+// Code outlives runtimes, and runtimes hold more than one realm.
+// `cases` leaves these out; any other word picks cases by name.
+if (!process.argv[3]) for (const mode of ['lifetime', 'realms'])
+  console.log('ok', mode, execFileSync(process.argv[2], [mode], {encoding:'utf8'}).trim());
 
 const dir = mkdtempSync(join(tmpdir(), 'baseline-test-'));
 const cases = [
@@ -41,16 +47,140 @@ const cases = [
   ['leaf-to-caller', '(()=>{function f(i){return i?1:2}function g(i){return f(i)+1}return ()=>{let t=0;for(let i=0;i<500;i++)t+=g(i);return t}})()'],
   ['poll', '()=>{let x=0;for(let i=0;i<4096;i++)x+=i;return x}'],
 ];
-try {
-  for (const [name, expression] of cases) {
-    const file = join(dir, 'case.js');
+
+// Matrices: small functions made hot with one kind of operand and then given every other kind,
+// so that each guard, slow path and exit is taken. The result is a digest of all answers.
+const lib = `
+const show=v=>{const t=typeof v;return t==='number'?(Object.is(v,-0)?'-0':String(v)):t==='string'?'"'+v+'"':t==='bigint'?v+'n':t==='symbol'?'sym':t==='function'?'fn':v===null?'null':t==='object'?(Array.isArray(v)?'['+v.length+']':'{}'):String(v)};
+const digest=list=>{let h=0;const text=list.join('|');for(let i=0;i<text.length;i++)h=(h*31+text.charCodeAt(i))|0;return h+':'+list.length};
+const attempt=(f,...a)=>{try{return show(f(...a))}catch(e){return e instanceof Error?e.name:'threw '+show(e)}};
+const cut='xabx'.slice(1,3),obj={a:1},arr=[1,2,3],fn=function(){};
+const V=[0,-0,1,-1,2,7,31,32,255,65536,2147483647,-2147483648,2147483648,4294967295,4294967296,-4294967297,1.5,-0.5,0.5,2.5,-2.5,1e15,1e21,1e300,NaN,Infinity,-Infinity,true,false,null,undefined,'','a','ab',cut,'1','1.5','b'+cut,obj,{},arr,[],fn,Symbol.iterator,10n,0n,'a'.repeat(300)];
+`;
+const matrix = (body) => `(()=>{${lib}${body}})()`;
+const binary = ['+','-','*','/','%','&','|','^','<<','>>','>>>','==','!=','===','!==','<','<=','>','>=','in','instanceof','**'];
+cases.push(
+  ...binary.map((op) => ['operator ' + op, matrix(`
+    const make=()=>[(x,y)=>x ${op} y,(x,y)=>{if(x ${op} y)return 1;return 2},(x,y)=>{let n=0;while(n<2&&!(x ${op} y))n++;return n}
+      ${op === 'in' || op === 'instanceof' ? '' : `,x=>x ${op} 1,x=>x ${op} 0,x=>x ${op} -3,x=>x ${op} 1.5,x=>x ${op} 'ab',x=>x ${op} null,x=>x ${op} undefined,x=>x ${op} true,x=>x ${op} 2147483647,x=>(x ${op} null)?5:6`}];
+    return ()=>{const out=[];for(const [p,q] of [[3,4],[1.5,2.5],['a','ab'],[obj,arr]])for(const f of make()){for(let i=0;i<5;i++)attempt(f,p,q);for(const x of V)for(const y of f.length>1?V:[0])out.push(attempt(f,x,y))}return digest(out)}`)]),
+  ['unary', matrix(`
+    const make=()=>[x=>-x,x=>+x,x=>!x,x=>~x,x=>typeof x,x=>void x,x=>!!x,x=>x?1:2,x=>x||7,x=>x&&7,x=>x??7,x=>{x++;return x},x=>{x--;return x},x=>x++,x=>\`<\${x}>\`,x=>typeof x==='function',x=>{let n=0;for(;x;x=0)n++;return n},(x=3)=>x,x=>x?.a,x=>x===undefined,x=>x==null,x=>x!=null,x=>x!==null];
+    return ()=>{const out=[];for(const p of [3,1.5,'a',obj,true,null])for(const f of make()){for(let i=0;i<5;i++)attempt(f,p);for(const x of V)out.push(attempt(f,x))}return digest(out)}`)],
+  ['property reads', matrix(`
+    class A{constructor(){this.x=1}get g(){return this.x+1}m(){return this.x}static s=4}class B extends A{constructor(){super();this.y=2}}
+    const wide={};for(let i=0;i<40;i++)wide['k'+i]=i;const dict={x:9,z:1};delete dict.z;
+    const getter=Object.defineProperty({x:5},'g',{get:function(){return this.x*2},configurable:true});
+    const objs=()=>[new A,new B,{x:3},{y:1,x:4},{z:1,y:2,x:5},{w:1,z:1,y:2,x:6},{v:1,x:7},{u:1,x:8},wide,dict,getter,Object.create(getter),Object.create(null),[1,2],'text',5,true,fn,Object.freeze({x:11}),new Proxy({x:12},{get:(t,k)=>k==='x'?13:undefined}),null,undefined,new Uint8Array(3),new Map];
+    const make=()=>[o=>o.x,o=>o.y,o=>o.g,o=>o.k30,o=>o.k2,o=>o.missing,o=>o.length,o=>o.size,o=>o.m(),o=>o.toString.length,o=>o.x+o.x,o=>o.constructor===Object,o=>o.name];
+    return ()=>{const out=[];for(const first of [0,3,8,9,14])for(const f of make()){const list=objs();for(let i=0;i<5;i++)attempt(f,list[first]);for(let r=0;r<3;r++)for(const o of list)out.push(attempt(f,o))}return digest(out)}`)],
+  ['property writes', matrix(`
+    const make=()=>[(o,v)=>{o.x=v;return o.x},(o,v)=>{o.n1=v;o.n2=v;o.n3=v;return o.n2},(o,v)=>{for(let i=0;i<9;i++)o['p'+i]=v;return Object.keys(o).length},(o,v)=>{o.length=v;return o.length}];
+    const protos=()=>{const p={};return {p,o:Object.create(p)}};
+    return ()=>{const out=[];for(const f of make()){for(let r=0;r<6;r++){const q=protos();const list=[{},{x:1},{y:1},Object.freeze({x:1}),Object.preventExtensions({}),[1,2,3],{set x(v){this.z=v},get x(){return this.z}},q.o,Object.create({set n1(v){this.q=v}}),fn.bind(null),'text',5,null,function(){},new Proxy({},{})];for(const o of list)out.push(attempt(f,o,r));
+      Object.defineProperty(q.p,'n1',{set(v){out.push('set '+v)},configurable:true});out.push(attempt(f,Object.create(q.p),r));Object.defineProperty(q.p,'x',{value:3,writable:false});out.push(attempt(f,Object.create(q.p),r))}}return digest(out)}`)],
+  ['computed keys', matrix(`
+    const read=(o,k)=>o[k],write=(o,k,v)=>{o[k]=v;return o[k]},has=(o,k)=>k in o,del=(o,k)=>delete o[k],own=(o,k)=>o.hasOwnProperty(k),own2=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+    const s=Symbol('q'),keys=()=>['a','b','k'+cut,'length','0',0,1,5,-1,1.5,2147483647,s,'constructor','toString',cut,null,true,'ab'];
+    const objs=()=>[{a:1,b:2},{b:2,[s]:4},{0:7,1:8},[1,2,3],[1,,3],'text',new Uint8Array([4,5]),Object.freeze([1,2]),Object.seal([1,2]),Object.create({a:5,ab:6}),fn,new Map,(function(){return arguments})(4,5),new Proxy({a:1},{}),Object.assign(Object.create(null),{a:3})];
+    return ()=>{const out=[];for(let i=0;i<6;i++)for(const f of [read,has,own,own2])attempt(f,{a:1,b:2},'a');for(let r=0;r<3;r++)for(const f of [read,has,own,own2,write,del,read,has])for(const o of objs())for(const k of keys())out.push(attempt(f,o,k,r));return digest(out)}`)],
+  ['array ends', matrix(`
+    const push=(a,x)=>a.push(x),put=(a,i,x)=>{a[i]=x;return a.length},fill=n=>{const a=[];for(let i=0;i<n;i++)a[i]=i;return a},grow=n=>{const a=[];for(let i=0;i<n;i++)a.push(i*2);return a};
+    return ()=>{const out=[];for(let r=0;r<6;r++){for(const n of [0,1,5,33,200]){const a=fill(n),b=grow(n);out.push(a.length,b.length,a.join(),b.join())}for(const a of [[],[1],[1,,2],Object.freeze([1]),Object.preventExtensions([1]),Object.seal([1]),Object.defineProperty([1,2],'length',{writable:false}),Object.assign([1],{z:1})]){out.push(attempt(push,a,5),attempt(put,a,a.length,6),attempt(put,a,a.length+3,7),a.length,a.join())}}
+      return digest(out)}`)],
+  ['elements on prototypes', `(()=>{const put=(a,i,x)=>{a[i]=x;return a.length};return ()=>{let t='';for(let r=0;r<8;r++){t+=put([],0,1);if(r===4)Object.defineProperty(Array.prototype,0,{set(v){t+='s'+v},configurable:true});if(r===6)delete Array.prototype[0]}return t}})()`],
+  ['for in', matrix(`
+    const walk=o=>{let t='';for(const k in o)t+=k+':'+show(o[k])+',';return t},stop=o=>{for(const k in o)if(o[k]===2)return k;return 0},change=o=>{let t='';for(const k in o){t+=k;delete o.b;o.zz=1}return t};
+    const objs=()=>[{a:1,b:2,c:3},{},{b:2,a:1},Object.create({p:1}),Object.assign(Object.create({p:1}),{q:2}),[4,5],'ab',{3:1,a:2},null,undefined,5,Object.defineProperty({a:1},'h',{value:1}),{get a(){return 7},b:2},new Map,fn,Object.create(null),{s:1,[Symbol.iterator]:2}];
+    return ()=>{const out=[];for(let r=0;r<6;r++){for(const f of [walk,stop,change])for(const o of objs())out.push(attempt(f,o));if(r===3)Object.prototype.inherited=1;if(r===4)delete Object.prototype.inherited}return digest(out)}`)],
+  ['handlers', matrix(`
+    const bad=x=>{if(x%3===0)throw x;return x};
+    const a=x=>{try{return bad(x)}catch(e){return 'c'+e}finally{x++}},b=x=>{let t='';for(let i=0;i<4;i++){try{if(i===1)continue;if(i===3)break;t+=bad(x+i)}catch(e){t+='e'+e}finally{t+='f'}}return t},
+      c=x=>{try{try{bad(x)}finally{bad(x+1)}}catch(e){return e}return 'ok'},d=x=>{outer:for(let i=0;i<3;i++){const f=()=>i;for(let j=0;j<3;j++){try{if(j===x%3)continue outer;if(i===2)break outer}catch(e){}}if(f()>5)return 1}return 'done'},
+      e=x=>{let n=0;for(let i=0;i<5;i++)try{try{n+=bad(i)}catch(q){n+=10}}catch(q){n+=100}return n},g=x=>{try{return b(x)}finally{try{bad(x)}catch(e){x=e}}},h=x=>{for(const v of [1,2,3]){try{if(v===x%4)return v;bad(v)}catch(e){continue}}return 0};
+    return ()=>{const out=[];for(let i=0;i<30;i++)for(const f of [a,b,c,d,e,g,h])out.push(attempt(f,i));return digest(out)}`)],
+  ['switches', matrix(`
+    const few=x=>{switch(x){case 1:return 'one';case 'a':return 'a';case null:return 'null';case undefined:return 'undef';case true:return 'true'}return 'none'},
+      many=x=>{switch(x){case 0:return 0;case 1:return 1;case 2:return 2;case 3:return 3;case 4:return 4;case 5:return 5;case 7:return 7;case 31:return 31;case -1:return -1;case 2147483647:return 'max';case -2147483648:return 'min';case 'ab':return 'text';case 'a':return 'A';case '1':return 'one';case 'b':return 'B';case 'c':return 'C';case 1.5:return 'half';case NaN:return 'never';default:return 'other'}},
+      twice=x=>{switch(x){case 1:case 2:return 'low';case 1:return 'again';case 3:x=9;case 4:return x;case obj:return 'object';case 5:case 6:case 7:case 8:case 9:return 'high'}};
+    return ()=>{const out=[];for(let r=0;r<4;r++)for(const f of [few,many,twice])for(const x of V)out.push(attempt(f,x));return digest(out)}`)],
+  ['built-ins in place', matrix(`
+    const own=Object.prototype.hasOwnProperty,{floor,imul}=Math;
+    const make=()=>[(x,y)=>Math.imul(x,y),(x,y)=>imul(x,y),x=>Math.floor(x),x=>floor(x),x=>Math.ceil(x),x=>Math.abs(x),(x,y)=>Math.min(x,y),(x,y)=>Math.max(x,y),(x,y)=>Object.is(x,y),x=>Array.isArray(x),(x,y)=>own.call(x,y),(x,y)=>Math.floor(x*0.37)+y];
+    return ()=>{const out=[];for(const [p,q] of [[3,4],[1.5,2.5]])for(const f of make()){for(let i=0;i<5;i++)attempt(f,p,q);for(const x of V)for(const y of V)out.push(attempt(f,x,y))}
+      const keep=Math.floor;const f=x=>Math.floor(x);for(let i=0;i<5;i++)out.push(f(i+.5));Math.floor=x=>'mine'+x;for(let i=0;i<3;i++)out.push(f(i+.5));Math.floor=keep;out.push(f(9.5));return digest(out)}`)],
+  ['iteration ends', matrix(`
+    const sum=a=>{let t=0;for(const x of a)t+=x;return t},pair=a=>{const [p,q,r=9]=a;return show(p)+show(q)+show(r)},early=a=>{for(const x of a)if(x===2)return x;return 0};
+    return ()=>{const out=[];for(let r=0;r<6;r++)for(const f of [sum,pair,early])for(const a of [[],[1],[1,2,3],[1,,3],new Set([1,2]),'12',new Uint8Array([1,2]),[undefined,null],(function*(){yield 1;yield 2})(),5,null])out.push(attempt(f,a));
+      const grow=[1,2,3];let n=0;for(const x of grow){n+=x;if(grow.length<9)grow.push(x)}out.push(n);return digest(out)}`)],
+  ['closures and dead zones', matrix(`
+    const make=()=>{let a=1;const get=()=>a,set=v=>{a=v};{let deep=()=>()=>()=>a+late;out.length;return [get,set,deep,()=>{late=3}]}let late=0};const out=[];
+    const early=()=>{const f=()=>x;const r=attempt(f);let x=4;return r+f()},loop=()=>{const fs=[];for(let i=0;i<4;i++){fs.push(()=>i++);if(i===2)continue;fs[fs.length-1]()}return fs.map(f=>f()).join()},fixed=()=>{const c=1;return attempt(()=>{c=2})+c};
+    return ()=>{const out=[];for(let i=0;i<8;i++){const [g,s,d]=make();s(i);out.push(g(),attempt(d()()),early(),loop(),fixed())}return digest(out)}`)],
+  ['text', matrix(`
+    const join=(a,b,c)=>a+b+c,build=n=>{let s='';for(let i=0;i<n;i++)s+='x'+cut;return s},key=(o,s)=>o['a'+s],tag=(a,b)=>\`\${a}-\${b}!\`;
+    return ()=>{const out=[];const T=['','a',cut,'\u4e2d','x'.repeat(300),'\u{1F600}'];for(let r=0;r<4;r++){for(const a of T)for(const b of T)for(const c of T){const t=join(a,b,c);out.push(t.length,t===a+(b+c),t.charCodeAt(t.length-1),t.indexOf(c),tag(a,b))}const s=build(300);out.push(s.length,s.slice(-5),s===build(300),s<'xb',key({abx:3},'bx'))}return digest(out)}`)],
+  ['names of the top level', `(()=>{let g=0;const f=(n)=>{if(n<4)return 0;return Math.max(late,n)+(typeof missing==='undefined'?1:2)+parseInt('7')},w=v=>{if(v<4)return 0;late=v;return late};globalThis.late=1;
+    return ()=>{const out=[];for(let r=0;r<3;r++){for(let i=0;i<9;i++)out.push(f(i),w(i),f(i));globalThis['fresh'+(g++)]=1;out.push(f(9));const keep=globalThis.parseInt;globalThis.parseInt=()=>100;out.push(f(9));globalThis.parseInt=keep;delete globalThis.missing;out.push(f(9));globalThis.missing=1;out.push(f(9));delete globalThis.missing;globalThis.late=1}return out.join()}})()`],
+  ['instanceof', matrix(`
+    class A{}class B extends A{}class H{static [Symbol.hasInstance](x){return x===5}}function F(){}const is=(x,C)=>x instanceof C;
+    return ()=>{const out=[];const objs=()=>[new A,new B,[],{},fn,new Map,Object.create(null),Object.create(A.prototype),new F,5,null,'x',new Proxy([],{}),Object.assign(Object.create(B.prototype),{q:1}),new TypeError];
+      for(let r=0;r<4;r++)for(const C of [A,B,Array,Object,Map,H,F,Error,TypeError,Function,fn.bind(1),A.bind(1),null,{},()=>1]){for(let i=0;i<4;i++)attempt(is,[],Array);for(const o of objs())out.push(attempt(is,o,C),attempt(is,o,C));const o=new A;out.push(is(o,A));Object.setPrototypeOf(o,B.prototype);out.push(is(o,B));const d={a:1,b:2};delete d.a;out.push(is(d,Object),is(d,Object));Object.setPrototypeOf(d,null);out.push(is(d,Object));Object.setPrototypeOf(d,A.prototype);out.push(is(d,Object),is(d,A));
+        const mid=Object.create(A.prototype),low=Object.create(mid);out.push(is(low,A),is(low,A),is(low,A));Object.setPrototypeOf(mid,null);out.push(is(low,A));const old=F.prototype;out.push(is(new F,F));F.prototype={};out.push(is(Object.create(old),F),is(new F,F));F.prototype=old}
+      Object.defineProperty(Array,Symbol.hasInstance,{value:()=>true,configurable:true});out.push(is(5,Array),is({},Array));delete Array[Symbol.hasInstance];out.push(is({},Array));return digest(out)}`)],
+  ['maps and sets', matrix(`
+    const get=(m,k)=>m.get(k),has=(m,k)=>m.has(k),set=(m,k,v)=>m.set(k,v)===m,add=(s,k)=>s.add(k)===s,keys=()=>[...V,'k'+cut,'name','length',s1,NaN,-0,0];const s1=Symbol('s');
+    return ()=>{const out=[];for(let r=0;r<4;r++){const m=new Map,s=new Set,w=new WeakMap;for(let i=0;i<6;i++){m.set(i,i);attempt(get,m,i);attempt(has,m,i);attempt(set,m,i,i+1);attempt(add,s,i);attempt(has,s,i)}
+      for(const pass of [0,1,2])for(const k of keys()){out.push(attempt(get,m,k),attempt(has,m,k),attempt(has,s,k));if(pass===0||r%2)out.push(attempt(set,m,k,pass),attempt(add,s,k));if(pass===1){m.delete(k);s.delete(k)}out.push(attempt(get,m,k),attempt(has,s,k))}
+      for(let i=0;i<300;i++){m.set('n'+i,i);out.push(m.get('n'+(i>>1)),m.has('n'+(i+1)))}for(const bad of [s,w,{},null,5,arr])out.push(attempt(get,bad,1),attempt(set,bad,obj,1),attempt(has,bad,obj));m.clear();out.push(attempt(get,m,1),m.size,s.size)}return digest(out)}`)],
+  ['deep handlers', matrix(`
+    const bad=x=>{if(x%4===0)throw x;return x};
+    const three=x=>{let t='';try{t+='a';try{t+='b';try{t+=bad(x)}finally{t+='c'}t+=bad(x+1)}catch(e){t+='d'+e;bad(e+x)}finally{t+='e'}}catch(e){t+='f'+e}return t},
+      loop=x=>{let t='';for(let i=0;i<6;i++){try{try{if(i===4)break;try{t+=bad(i+x)}catch(e){if(e===x)continue;t+='x'}}finally{t+='y'}}catch(e){t+='z'}try{t+=three(i)}catch(e){t+='!'}}return t},
+      deep=(n,x)=>{try{try{return n?deep(n-1,x)+1:bad(x)}finally{if(n===2)x++}}catch(e){if(n===1)return 100+e;throw e}},leave=x=>{a:{try{b:{try{if(x&1)break b;if(x&2)break a;return 'r'}finally{x+=4}}x+=8}finally{x+=16}}return x},over=x=>{try{return bad(x)}finally{if(x===4)return 'o'}};
+    return ()=>{const out=[];for(let i=0;i<24;i++)for(const f of [three,loop,x=>deep(5,x),leave,over])out.push(attempt(f,i));return digest(out)}`)],
+  ['literals built up', matrix(`
+    const list=a=>[0,...a,1,...a,2],nested=(a,b)=>[a,[b,...[a,b]],...'xy'],first=([p,...q])=>show(p)+q.length,close=a=>{const [p]=a;return p};let closed=0;
+    const it=()=>({[Symbol.iterator](){let i=0;return {next:()=>({value:i++,done:i>3}),return(){closed++;return {}}}}});
+    return ()=>{const out=[];closed=0;for(let i=0;i<8;i++)out.push(list([1,2,i]).join(),nested(i,2).length,attempt(first,[1,2,3]),attempt(first,'abc'),attempt(first,[]),attempt(close,it()),attempt(close,[]),attempt(close,[7]),attempt(close,null),closed);return digest(out)}`)],
+  ['arguments and call', matrix(`
+    function all(){let t=arguments.length+';';for(let i=0;i<arguments.length+1;i++)t+=show(arguments[i])+',';return t+Object.keys(arguments)+[...arguments].length+Object.prototype.toString.call(arguments)}
+    function two(a,b){a=9;return show(arguments[0])+arguments.length+b}function poison(){return arguments.callee}function edit(a){arguments[0]=5;arguments[3]=1;arguments.length=2;return a+[].slice.call(arguments).join()}
+    function who(a,b){return show(this)+show(a)+show(b)}const via=(f,x,y)=>f.call(x,y),bare=f=>f.call(),one=(f,x)=>f.call(x),three=(f,x)=>f.call(x,1,2,3),own=(o,k)=>o.hasOwnProperty(k),holes=(n)=>{const a=Array(n);for(let i=n-1;i>=0;i--)a[i]=i;a[n]=n;return a.length+a.join()};
+    const stop=(n,f)=>n?stop(n-1,f)||f.call(n,n):0;
+    return ()=>{const out=[];for(let i=0;i<8;i++){out.push(all(),all(1),all(1,'b',null),all(...V),two(1),two(1,2,3),attempt(poison),edit(1,2,3,4,5),via(who,i,2),bare(who),one(who,obj),three(who,'q'),attempt(via,5,1),attempt(one,Math.max,1),attempt(one,fn.bind(1),2),attempt(own,obj,'a'),attempt(own,obj,'b'),attempt(own,arr,'length'),attempt(own,arr,1),attempt(own,{hasOwnProperty:()=>7},'x'),attempt(own,fn,'name'),attempt(own,'abc','length'),holes(3),holes(12),stop(4,who))}return digest(out)}`)],
+  ['calls', matrix(`
+    const depth=n=>n===0?0:1+depth(n-1),tail=(n,t)=>{if(n===0)return t;return tail(n-1,t+n)};function argc(){return arguments.length+':'+Array.from(arguments).join()}class P{constructor(x){this.x=x}}class Q extends P{constructor(x){super(x+1);this.y=x}}function C(x){this.x=x}
+    const o={f(a,b,c){return [a,b,c,this===o].join()},get g(){return this.f(1)}};const many=(a,b,c,d,e,f,g)=>[a,b,c,d,e,f,g].join();
+    return ()=>{const out=[];for(let i=0;i<8;i++){out.push(depth(40),tail(500,0),argc(),argc(1,undefined),new P(i).x,new Q(i).x,new C(i).x,o.f(i),o.f(1,2,3,4),o.g,many(1),many(1,2,3,4,5,6,7,8),attempt(P,1),attempt(()=>null.f()),attempt(()=>o.nope()),attempt(()=>new o.f),[3,1,2].sort((a,b)=>a-b).join())}return digest(out)}`)],
+);
+const only = process.argv[3] === 'cases' ? '' : process.argv[3];
+const run = promisify(execFile);
+const queue = cases.filter(([name]) => !only || name.includes(only));
+let failed = 0;
+async function worker(n) {
+  for (;;) {
+    const item = queue.shift();
+    if (!item) return;
+    const [name, expression] = item;
+    const file = join(dir, n + '.js');
+    // The reference runs in its own process: some cases change built-ins.
     const script = "'use strict';(" + expression + ')';
     writeFileSync(file, script);
-    const line = execFileSync(process.argv[2], ['baseline', file, '3', 'gc'], {encoding:'utf8'});
-    const fields = line.trim().split('\t');
-    assert.equal(fields[0], String(eval(script)()), name);
-    if (name === 'poll') assert.ok(+fields[11] > 0);
-    if (name === 'call') assert.ok(+fields[13] > 2000 && +fields[14] > 2000);
-    console.log('ok', name);
+    try {
+      const want = (await run(process.execPath, ['-e', 'const f=eval(require("fs").readFileSync(process.argv[1],"utf8"));f();console.log(String(f()))', file])).stdout.trim();
+      const { stdout } = await run(process.argv[2], ['baseline', file, expression.includes('const V=') ? '1' : '3', 'gc'], { maxBuffer: 1 << 26 });
+      const fields = stdout.trim().split('\t');
+      assert.equal(fields[0], want, name);
+      if (name === 'poll') assert.ok(+fields[11] > 0);
+      if (name === 'call') assert.ok(+fields[13] > 2000 && +fields[14] > 2000);
+      console.log('ok', name);
+    } catch (e) {
+      failed++;
+      console.log('FAILED', name, String(e.stderr || e.message).slice(0, 500));
+    }
   }
-} finally { rmSync(dir, {recursive:true}); }
+}
+try { await Promise.all(Array.from({ length: 8 }, (_, n) => worker(n))); }
+finally { rmSync(dir, { recursive: true }); }
+process.exit(failed ? 1 : 0);

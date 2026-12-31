@@ -4,11 +4,18 @@ priv shareable extern service Enter {
     @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64
 }
 
-priv layer Generated(on:bool,profile:bool):jsjit.RunGenerated needs { Enter, jsjit.Code } {
-    fn profiling() -> bool { profile }
+priv layer Generated(on:bool,profile:bool,knobs:jsjit.Tuning):jsjit.RunGenerated needs { Enter, jsjit.Code } {
+    let arena:std.sync.Mutex<jsjit.Arena> = std.sync.Mutex.new(jsjit.Arena.new())
+    let age:std.sync.Atomic<u64> = std.sync.Atomic.new(1u64)
     fn enabled() -> bool { on }
-    fn publish(bytes:[u8]) -> u64 { if on { jsjit.publish(bytes) } else { 0 } }
-    fn release(ptr:u64,size:u64) { let _ = jsjit.Code.release(ptr,size) }
+    fn profiling() -> bool { profile }
+    fn tuning() -> jsjit.Tuning { knobs }
+    fn generation() -> u64 { age.load(std.sync.Ordering.Relaxed) }
+    fn publish(bytes:[u8]) -> u64 { if on { arena.with { mut a => jsjit.Arena.publish(mut a,bytes) } } else { 0 } }
+    fn reset() {
+        arena.with { mut a => jsjit.Arena.reset(mut a) }
+        let _ = age.fetch_add(1u64,std.sync.Ordering.Relaxed)
+    }
     fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64 {
         if !on { return 0 }
         Enter.run(fp,mut regs,mut heap,fuel,mut control,mut frames,metadata,targets)

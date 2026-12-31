@@ -26,6 +26,11 @@ cmp r10d,0xfffb
 je flags_ok
 mov rsi,[rdi+16]
 flags_ok:
+# The caller continues natively only in the realm we are in: control word
+# 15 and everything its code embeds belong to that realm.
+mov r10d,[rax+36-56]
+cmp r10,[r9+120]
+jne fail
 mov r10d,[rax+8]
 cmp r10,[r9+48]
 jne fail

@@ -31,6 +31,7 @@ priv fn bench() -> u8 needs { jsjit.RunGenerated, Enter, jsjit.Code, jsjit.Nativ
         if !(std.os.target() is .Linux) || !(std.os.uname_arch() is .Some(.X86_64)) { return 4 }
     }
     if args.len() == 1 && args[0] == "transition" { return transition_cost()? }
+    if args.len() >= 2 && args[0] == "codegen" { return codegen(args)? }
     if args.len() == 1 && args[0] == "lifetime" { return lifetime(60)? }
     if args.len() == 1 && args[0] == "realms" { return realms()? }
     if args.len() < 2 { return 2 }

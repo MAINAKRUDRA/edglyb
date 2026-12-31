@@ -384,6 +384,21 @@ t('Enter with a separate char event inserts one newline', async ({ cdp, eq }) =>
   eq(await evaluate('box.value'), '\n\n');
 });
 
+t('Input.dispatchKeyEvent types its text when there is no key', async ({ cdp, eq }) => {
+  const { send } = await cdp.page();
+  const evaluate = async expression => (await send('Runtime.evaluate', { expression })).result.value;
+  for (const html of ['<input>', '<textarea></textarea>', '<div contenteditable></div>']) {
+    await evaluate(`document.body.innerHTML = '${html}'; var box = document.body.firstChild; box.focus();
+      var events = [];
+      for (const name of ['keydown', 'keypress', 'beforeinput', 'input'])
+        box.addEventListener(name, () => events.push(name)); 0`);
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', text: '外' });
+    eq(await evaluate('events.join()'), 'keydown,keypress,beforeinput,input');
+    await send('Input.dispatchKeyEvent', { type: 'char', text: 'a' });
+    eq(await evaluate('box.value ?? box.textContent'), '外a');
+  }
+});
+
 t('Security.enable explicitly reports that page security state is unsupported', async ({ cdp, eq }) => {
   const page = await cdp.page();
   const error = await page.send('Security.enable').catch(error => error);

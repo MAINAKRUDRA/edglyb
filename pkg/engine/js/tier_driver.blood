@@ -602,22 +602,33 @@ priv fn move_miss(mut c:[u64],from:u32,to:u32,cost:u64) -> u64 {
 @inline(always)
 priv fn settings(c:[u64]) -> (u64,bool) { (c[TW_POLICY],c[TW_STRESS] != 0) }
 
-/// Whether compiled code can call function `n` without leaving.
-priv fn tier_callable(rt:Runtime,n:u32) -> bool {
-    !rt.tier.is_empty() && n < rt.tier[ROW_CONTROL][TW_FUNCS] &&
-        rt.tier[ROW_CONTROL][rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_REALM_MODE]>>32 != 0
+/// A descriptor word of function `n`, 0 if it never compiled. The table grows
+/// when a function compiles, so it can be shorter than the number of any other:
+/// of a callback, or of the caller that waits below compiled code. A function
+/// that has just run compiled, or is about to, is in it.
+@inline
+@overflow(wrap)
+priv fn descriptor(c:[u64],n:u32,word:u64) -> u64 {
+    if n >= c[TW_FUNCS] { return 0 }
+    c[c[TW_FUNCS_AT]+n.to_u64()*TD_WORDS+word]
 }
 
-/// Function `n` has called a script function through the driver.
+/// Whether compiled code can call function `n` without leaving.
+priv fn tier_callable(rt:Runtime,n:u32) -> bool {
+    !rt.tier.is_empty() && descriptor(rt.tier[ROW_CONTROL],n,TD_REALM_MODE)>>32 != 0
+}
+
+/// Function `n`, which runs compiled, has called a script function through
+/// the driver.
 @overflow(wrap)
-priv fn note_calls(mut c:[u64],n:u32) { c[c[TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_FLAGS] |= TD_CALLS }
+priv fn note_calls(mut c:[u64],n:u32) {
+    if n < c[TW_FUNCS] { c[c[TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_FLAGS] |= TD_CALLS }
+}
 
 /// Whether function `n` calls script functions, and so needs spare frames.
 /// Most calls of many functions are of built-ins, which need none.
 @inline
-priv fn tier_calls(rt:Runtime,n:u32) -> bool {
-    rt.tier[ROW_CONTROL][rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS+TD_FLAGS] & TD_CALLS != 0
-}
+priv fn tier_calls(rt:Runtime,n:u32) -> bool { descriptor(rt.tier[ROW_CONTROL],n,TD_FLAGS) & TD_CALLS != 0 }
 
 /// Up to two handlers opened natively become the interpreter's, the outer
 /// first. The outer word is only used while the inner one is.

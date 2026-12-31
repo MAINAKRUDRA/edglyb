@@ -17,7 +17,7 @@ here=$2/tools/jsfuzz s=${3:-400000000}
 export BROWSER=$1 CHROME=${CHROME-/usr/bin/google-chrome}
 export WEIGHTS=${WEIGHTS-'{"lookup":40,"ropes":25,"sets":25,"instance":20,"convert":25,"cases":20,"forms":25,"handlers":18,"nested":15,"chain":15,"later":15,"getters":18,"adds":18,"callbacks":60,"sorts":30,"walks":12}'}
 plain=';exit=0;heat=1 exit=0'
-harsh='gc=61 heat=1 exit=0;arena=9 heat=1 window=4 exit=1000 trials=1000000;arena=3 heat=1;gc=97 arena=14 heat=1 window=4 exit=1000 trials=1000000;gc=61 window=12 exit=20 cooldown=40;arena=40 heat=1 exit=0;gc=31 arena=5;gc=61 exit=0'
+harsh='gc=61 heat=1 exit=0;arena=9 heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1;arena=14 heat=2 exit=0;gc=97 arena=14 heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1;gc=61 heat=2 window=1 exit=2000 trials=3 cooldown=40;arena=40 heat=1 exit=0;gc=31 arena=12 heat=1;gc=61 exit=0'
 SETTINGS=$plain nohup node "$here/browser.mjs" run "$s" 5000000 "$2/eval" "${EVAL_JOBS:-3}" >>"$2/eval.log" 2>&1 </dev/null &
 TIERS=$plain nohup node "$here/pages.mjs" "$s" 2000000 "$2/pages" 1 >>"$2/pages.log" 2>&1 </dev/null &
 # Deep recursion with a collection at every other exit takes too long to be of use.

@@ -24,7 +24,7 @@ const settings=process.env.SETTINGS?process.env.SETTINGS.split(';'):['','exit=0'
 let pinned;
 // With SETTINGS=seed there is one setting for one program, by its seed: the defaults, code given up at
 // nearly every exit and compiled again, code that is never given up, and in between.
-const plans=process.env.TIERS?process.env.TIERS.split(';'):['','heat=1 window=4 exit=1000 trials=1000000','heat=1 exit=0','heat=1 window=2 exit=100 trials=2 cooldown=20','exit=0','heat=2 window=8 exit=30 trials=5 cooldown=300'];
+const plans=process.env.TIERS?process.env.TIERS.split(';'):['','heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1','heat=1 exit=0','heat=1 window=2 exit=20000 trials=2 cooldown=20','exit=0','heat=2 window=8 exit=3000 trials=5 cooldown=300'];
 // The same for the binary built with stress.patch: collections at exits, a new arena after so many functions.
 const harsh=process.env.HARSH?process.env.HARSH.split(';'):['gc=61 heat=1 exit=0','arena=9 heat=1 window=4 exit=1000 trials=1000000','arena=3 heat=1','gc=97 arena=14 heat=1 window=4 exit=1000 trials=1000000','gc=61 window=12 exit=20 cooldown=40','arena=40 heat=1 exit=0','gc=31 arena=5'];
 const shm=fs.existsSync('/dev/shm')?'/dev/shm':os.tmpdir();

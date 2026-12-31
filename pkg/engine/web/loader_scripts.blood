@@ -78,11 +78,8 @@ pub struct Scripts {
     pub ignore_destructive_writes: bool = false
     pub current: base.NodeId = base.NO_NODE
     pub modules: Map<str, u32> = Map.new()
-    /// Addresses by (scope, name). The global scope is "". Entries are only appended.
-    pub imports: Map<str, str> = Map.new()
-    /// Alternating scope and name lengths, one sample per distinct pair. Keep the temporary set out of the
-    /// page's type graph: Blood 0.0.21 otherwise rejects unrelated borrows of Page.
-    pub import_samples: Vec<u32> = []
+    /// Flat (scope, name, address) triples to keep View within Blood's closure type limit.
+    pub imports: Vec<str> = []
     /// Which module asked for what, for the first 1024 of them. A later import map leaves that alone.
     /// Alternating referrers and names keep the Page type graph within the compiler limit.
     pub asked: Vec<str> = []

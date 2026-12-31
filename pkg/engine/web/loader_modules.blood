@@ -22,27 +22,16 @@ priv fn import_map(mut h: Host, text: str) {
         }
         for scope in spelled.keys_view() { import_entries(mut read, scope, values.get(spelled.get(scope) ?? 0), from) }
     }
-    let lengths: Set<(u64, u64)> = Set.new()
-    for i in 0..h.view.scripts.import_samples.len() / 2 {
-        lengths.insert(sample_lengths(h.view.scripts, i))
+    let existing: Set<(str, str)> = Set.new()
+    for i in 0..h.view.scripts.imports.len() / 3 {
+        existing.insert((h.view.scripts.imports[3*i].clone(), h.view.scripts.imports[3*i+1].clone()))
     }
     for entry in read.keys_view() {
-        let key = import_key(entry.0, entry.1)
-        if h.view.scripts.imports.contains(key) || settled(h.view.scripts.asked, entry) { continue }
-        if lengths.insert((entry.0.len(), entry.1.len())) {
-            h.view.scripts.import_samples.push(entry.0.len().to_u32())
-            h.view.scripts.import_samples.push(entry.1.len().to_u32())
-        }
-        h.view.scripts.imports.insert(move key, read.get(entry) ?? "")
+        if existing.contains(entry) || settled(h.view.scripts.asked, entry) { continue }
+        h.view.scripts.imports.push(entry.0.clone())
+        h.view.scripts.imports.push(entry.1.clone())
+        h.view.scripts.imports.push(read.get(entry) ?? "")
     }
-}
-
-/// Encode the tuple unambiguously, even when either string contains delimiters.
-/// Keeping the existing string map avoids expanding Page's compiler type graph.
-priv fn import_key(scope: str, name: str) -> str { "${scope.len()}:$scope$name" }
-
-priv fn sample_lengths(s: Scripts, i: u64) -> (u64, u64) {
-    (s.import_samples[2 * i].to_u64(), s.import_samples[2 * i + 1].to_u64())
 }
 
 /// Whether a map comes too late for an entry, because a module in its scope has already asked for its name.
@@ -92,15 +81,6 @@ priv fn specifier_url(name: str, from: str) -> Option<std.url.Url> {
     .Some(u)
 }
 
-/// The entry with a scope and a name of these lengths that is for this import. Each can be a folder of what is asked.
-priv fn entry_for(map: Map<str, str>, from: str, name: str, lengths: (u64, u64)) -> Option<str> {
-    let .Some(scope) = from.get_view(0, lengths.0) else { return .None }
-    let .Some(start) = name.get_view(0, lengths.1) else { return .None }
-    if start != name && !start.ends_with("/") || !scope.is_empty() && scope != from && !scope.ends_with("/") { return .None }
-    let entry = import_key(scope, start)
-    if map.contains(entry) { .Some(entry) } else { .None }
-}
-
 /// An import map is asked with addresses in full: `./a.js` finds what it says of `/js/a.js`. The closest scope goes
 /// first, then the longest name.
 priv fn mapped_url(mut s: Scripts, name: str, from: str) -> Option<str> {
@@ -108,13 +88,15 @@ priv fn mapped_url(mut s: Scripts, name: str, from: str) -> Option<str> {
     let key = if own is .Some(u) { u.text.clone() } else { base.own(name) }
     let url = if own is .None { "" } else { key.clone() }
     let best: Option<(u64, u64)> = .None
-    for i in 0..s.import_samples.len() / 2 {
-        let lengths = sample_lengths(s, i)
+    for i in 0..s.imports.len() / 3 {
+        let scope: view str = s.imports[3*i]
+        let start: view str = s.imports[3*i+1]
+        let lengths = (scope.len(), start.len())
         if best is .Some(b) && lengths < b { continue }
-        let .Some(entry) = entry_for(s.imports, from, key, lengths) else { continue }
+        if !scope.is_empty() && !map_covers(scope, from) || !map_covers(start, key) { continue }
         if lengths.1 != key.len() && own is .Some(u) && !url_special(u.scheme) { continue }
         best = .Some(lengths)
-        url = s.imports.get(entry) ?? ""
+        url = s.imports[3*i+2].clone()
         if lengths.1 != key.len() && !url.is_empty() {
             let .Ok(u) = try std.url.resolve(url, key[lengths.1..]) else { url = ""; continue }
             url = if u.text.starts_with(url) { u.text.clone() } else { "" }

@@ -71,7 +71,7 @@ const orders = {
 };
 const comparators = {
   plain: '(x, y) => x.k - y.k', greater: '(x, y) => x.k > y.k', constant: '() => 1', minus: '() => -1', nan: '() => NaN', text: '(x, y) => String(x.k - y.k)',
-  noise: '(() => { let z = 5; return () => (z = (z * 1103515245 + 12345) & 0x7fffffff) % 3 - 1; })()', coarse: '(x, y) => (x.k >> 4) - (y.k >> 4)', object: '(x, y) => ({ valueOf: () => y.k - x.k })',
+  keyed: '(x, y) => { const f = String.fromCharCode(107); return x[f] - y[f]; }', noise: '(() => { let z = 5; return () => (z = (z * 1103515245 + 12345) & 0x7fffffff) % 3 - 1; })()', coarse: '(x, y) => (x.k >> 4) - (y.k >> 4)', object: '(x, y) => ({ valueOf: () => y.k - x.k })',
 };
 for (const [o, order] of Object.entries(orders)) for (const [c, compare] of Object.entries(comparators)) for (const m of ['sort', 'toSorted']) {
   cases.push([`${m} ${o} ${c}`, `for (const len of [2, 3, 15, 16, 17, 63, 64, 65, 200, 700]) { const key = ${order}, a = Array.from({ length: len }, (_, i) => ({ k: key(i), i })); let h = 0, calls = 0; const cmp = ${compare};

@@ -32,6 +32,8 @@
 /// | `$type_error(text)` | throws one of the function's realm |
 /// | `$native()` | the result of the native, or nothing to go on here |
 /// | `$sort()` | the same for sorting: goes on only for ordinary arrays with a comparator worth it |
+/// | `$going(f)` | whether calls of `f` run compiled, or may soon |
+/// | `$finish(f, a, state)` | let the native end a sort of the private `a` |
 /// | `$list(n)` | a private array of `n` times undefined |
 /// | `$number(v)` | ToNumber |
 /// | `$store(o, a, n)` | give array `o` the first `n` elements of the private `a`, and holes for the rest |
@@ -55,6 +57,7 @@ priv const TIM_SORT: str = r#"
         let runs = 0, win = 7, shift = 0, rest = 0, low = 0;
         while (n >> shift >= 64) shift++;
         while (low < n) {
+            if (!$going(compare)) { leave(compare, a, n, runs, win, shift, rest, low, base, length, border); return; }
             rest += n;
             const least = rest >> shift;
             rest -= least << shift;
@@ -77,11 +80,19 @@ priv const TIM_SORT: str = r#"
             low += m;
         }
         while (runs > 1) {
+            if (!$going(compare)) { leave(compare, a, n, runs, win, shift, rest, low, base, length, border); return; }
             let i = runs - 2;
             if (i > 0 && length[i - 1] < length[i + 1]) i--;
             win = merge(compare, a, base, length, border, runs, i, win);
             runs--;
         }
+    }
+    // The comparator isn't compiled after all. The native goes on from here.
+    function leave(compare, a, n, runs, win, shift, rest, low, base, length, border) {
+        const state = $list(9);
+        state[0] = n; state[1] = runs; state[2] = win; state[3] = shift; state[4] = rest; state[5] = low;
+        state[6] = base; state[7] = length; state[8] = border;
+        $finish(compare, a, state);
     }
     function deep(start, len, next, n) {
         let l = 2 * start + len, r = l + len + next, depth = 0;
@@ -486,6 +497,8 @@ priv const SH_SORT: u32 = 158
 priv const SH_LIST: u32 = 159
 priv const SH_NUMBER: u32 = 160
 priv const SH_STORE: u32 = 161
+priv const SH_GOING: u32 = 162
+priv const SH_FINISH: u32 = 163
 
 /// Whether function `n` has its text here.
 @inline
@@ -572,26 +585,31 @@ priv fn selfhost_call(mut rt: Runtime, f: Value, at: u32, argc: u32, dst: u32) -
 }
 
 /// Whether calls of callback `f` run as compiled code, or may soon. If not, the loop would leave compiled
-/// code for each, and the native is faster. Compiled functions that gave up are tried again after a number
-/// of calls, which the ones the native makes now don't count, so `turns` does.
-priv fn selfhost_suits(mut rt: Runtime, f: Value, turns: u64) -> bool {
+/// code for each, and the native is faster.
+priv fn selfhost_suits(rt: Runtime, f: Value) -> bool {
     if rt.class_of(f) != CLASS_FUNCTION { return !rt.is_callable(f) }
     let n = rt.hidden(f, 0).ix().to_u64()
     let info = rt.funcs[n]
     if info.async_fn || info.generator || rt.units[info.unit].realm != rt.realm { return false }
-    if n >= rt.tier[3].len() || rt.tier[3][n] < 3 { return true }
+    if rt.tier.is_empty() || n >= rt.tier[3].len() || rt.tier[3][n] < 3 { return true }
+    // Tried, and given up for some time.
+    if rt.tier[3][n] > 3 { return false }
     // Three edges have been seen: published, or refused.
-    if rt.tier[3][n] == 3 { return n * 8 + 7 < rt.tier[1].len() && rt.tier[1][n * 8 + 2] >> 32 != 0 }
-    rt.tier[3][n] = std.num.max(4, rt.tier[3][n].saturating_sub(turns))
-    false
+    if n * 8 + 7 >= rt.tier[1].len() || rt.tier[1][n * 8 + 2] >> 32 == 0 { return false }
+    // Entries count the call and each return into it after an exit, so this is more than one exit a call.
+    let entries = rt.tier[0][45 + n * 4]
+    entries < 16 || rt.tier[0][46 + n * 4] * 2 <= entries
 }
+
+/// Shorter arrays don't make up for the ways in and out of the compiled sort.
+priv const SORT_COMPILED: u32 = 32
 
 /// Whether the text sorts `o`: an array of some length, but nothing that needs care, and no comparator the
 /// native has a shortcut for. `f` is a function.
 priv fn sorts_here(rt: Runtime, o: Value, f: Value) -> bool {
     if rt.class_of(o) != CLASS_ARRAY || rt.class_of(f) != CLASS_FUNCTION { return false }
     let n = rt.array_len(o.ix())
-    n > 1 && n <= 1_000_000 && rt.funcs[rt.hidden(f, 0).ix()].leaf == 0
+    n >= SORT_COMPILED && n <= 1_000_000 && rt.funcs[rt.hidden(f, 0).ix()].leaf == 0
 }
 
 /// `$native()`. Compiled code goes on by itself if the callback is compiled. The interpreter goes on only
@@ -601,8 +619,7 @@ priv fn selfhost_native(mut rt: Runtime, frame: Frame, sort: bool = false) -> Va
     if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !rt.tier.is_empty() &&
         (rt.tier[0][32] == 0 || rt.tier[0][28] == rt.realm.to_u64()) && (n >= rt.tier[3].len() || rt.tier[3][n] <= 3) {
         let this = rt.stack[frame.args - 1]
-        let turns = if rt.class_of(this) == CLASS_ARRAY { rt.array_len(this.ix()).to_u64() } else { 1 }
-        if selfhost_suits(mut rt, if frame.argc > 0 { rt.stack[frame.args] } else { UNDEFINED }, turns) && (!sort || (frame.argc > 0 && sorts_here(rt, this, rt.stack[frame.args]))) { return EMPTY }
+        if selfhost_suits(rt, if frame.argc > 0 { rt.stack[frame.args] } else { UNDEFINED }) && (!sort || (frame.argc > 0 && sorts_here(rt, this, rt.stack[frame.args]))) { return EMPTY }
     }
     if rt.depth >= rt.max_depth || (rt.recursion_guard && rt.depth >= rt.native_limit) {
         fail rt.range_error("Maximum call stack size exceeded")
@@ -665,6 +682,8 @@ priv fn selfhost_op(mut rt: Runtime, frame: Frame, op: u32, x: Value, b: u32, c:
             v
         }
         SH_NUMBER => Value.num(rt.to_number(o)?)
+        SH_GOING => Value.bool(selfhost_suits(rt, o))
+        SH_FINISH => { finish_sort(mut rt, o, rt.stack[base + c], x)?; x }
         SH_STORE => {
             let a = rt.stack[base + c]
             let n = rt.array_len(a.ix())
@@ -690,6 +709,29 @@ priv fn selfhost_op(mut rt: Runtime, frame: Frame, op: u32, x: Value, b: u32, c:
         }
         _ => { fail rt.syntax_error("Unknown instruction") }
     }
+}
+
+/// The end of a sort by the native, from the state that `leave` in `TIM_SORT` packs.
+priv fn finish_sort(mut rt: Runtime, f: Value, a: Value, state: Value) needs { jsjit.RunGenerated } fails { Throw } {
+    let s = rt.elems(state.ix())
+    let n = rt.list_get(s, 0).ix()
+    let t = Tim { f: sort_callback(rt, f), gallop: rt.list_get(s, 2).ix().to_u64() }
+    for i in 0u32..rt.list_get(s, 1).ix() {
+        let place = (rt.list_get(rt.elems(rt.list_get(s, 6).ix()), i).ix().to_u64(), rt.list_get(rt.elems(rt.list_get(s, 7).ix()), i).ix().to_u64()
+            rt.list_get(rt.elems(rt.list_get(s, 8).ix()), i).ix().to_u64())
+        t.runs.push(place)
+    }
+    let shift = rt.list_get(s, 3).ix().to_u64()
+    let rest = rt.list_get(s, 4).ix().to_u64()
+    let low = rt.list_get(s, 5).ix().to_u64()
+    // `a` holds them for the collector meanwhile: sorting only moves them about.
+    let items: Vec<Value> = Vec.with_capacity(n.to_u64())
+    for i in 0u32..n { items.push(rt.list_get(rt.elems(a.ix()), i)) }
+    rt.no_gc += 1
+    let done = provide { jsjit.RunGenerated.Off } { try tim_runs(mut rt, mut t, mut items, shift, rest, low) }
+    rt.no_gc -= 1
+    done?
+    for i in 0u32..n { rt.list_set(rt.elems(a.ix()), i, items[i]) }
 }
 
 // -- Compiling the names ---------------------------------------------------------------------------
@@ -735,10 +777,12 @@ priv fn selfhost_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
     for i in 0..args.len() { regs[i] = selfhost_register(mut b, u, args[i]) }
     if name is "$$map" | "$$set" { b.emit(SH_CLASS, dst, regs[0], (if name == "$$map" { CLASS_MAP } else { CLASS_SET }).to_u32()); return }
     if name == "$$create" { b.emit(SH_CREATE, regs[2], regs[0], regs[1]); return }
+    if name == "$$finish" { b.emit(SH_FINISH, regs[2], regs[0], regs[1]); return }
     if name == "$$store" { b.emit(SH_STORE, regs[2], regs[0], regs[1]); return }
     let op = match name {
         "$$sort" => SH_SORT
         "$$list" => SH_LIST
+        "$$going" => SH_GOING
         "$$number" => SH_NUMBER
         "$$native" => SH_NATIVE
         "$$object" => SH_OBJECT
@@ -779,6 +823,31 @@ priv fn selfhost_object(mut m: jsjit.X64, b: u32, miss: u32) {
     bounded(mut m, miss)
 }
 
+/// Leave unless the callback in a register is compiled and mostly stays so.
+priv fn selfhost_published(mut m: jsjit.X64, callback: u32, miss: u32) {
+    selfhost_object(mut m, callback, miss)
+    m.emit([0x80, 0x7c, 0xc2, 4, CLASS_FUNCTION])
+    m.jump(5, miss)
+    heap_add(mut m, 2, miss)
+    m.emit([0x8b, 0x34, 0xc2]) // mov esi,[rdx+rax*8]
+    m.emit([0x4c, 0x8d, 0x14, 0xf5, 7, 0, 0, 0]) // lea r10,[rsi*8+7]
+    m.emit([0x4c, 0x3b, 0x54, 0x24, 40]) // cmp r10,[rsp+40]
+    m.jump(3, miss)
+    m.emit([0x49, 0x89, 0xf3]) // mov r11,rsi
+    m.emit([0x48, 0xc1, 0xe6, 6]) // shl rsi,6
+    m.emit([0x48, 0x03, 0x74, 0x24, 32]) // add rsi,[rsp+32]
+    m.emit([0x83, 0x7e, 20, 0]) // cmp dword [rsi+20],0
+    m.jump(4, miss)
+    // More than one exit for each call: see `selfhost_suits`. Its counters exist if it is published.
+    m.emit([0x49, 0xc1, 0xe3, 2]) // shl r11,2
+    m.emit([0x4b, 0x8b, 0xb4, 0xd9]) // mov rsi,[r9+r11*8+360]
+    m.word(360)
+    m.emit([0x4f, 0x8b, 0x94, 0xd9]) // mov r10,[r9+r11*8+368]
+    m.word(368)
+    m.emit([0x4d, 0x01, 0xd2, 0x49, 0x39, 0xf2]) // add r10,r10; cmp r10,rsi
+    m.jump(7, miss)
+}
+
 /// The usual case of each instruction, guarded; the rest leaves for `selfhost_op`. The answer is the
 /// kind of exit, as for the instructions of scripts. RAX, RSI, R10 and R11 are free.
 priv fn selfhost_lower(mut m: jsjit.X64, rt: Runtime, f: Func, d: BaselineOp, miss: u32) -> u8 {
@@ -789,19 +858,13 @@ priv fn selfhost_lower(mut m: jsjit.X64, rt: Runtime, f: Func, d: BaselineOp, mi
             // The callback is the first parameter, copied to register 5 on entry. Its descriptor has a mode if it is
             // compiled: see the call stub.
             if f.prefix == 0 { return 1 }
-            selfhost_object(mut m, 5, miss)
-            m.emit([0x80, 0x7c, 0xc2, 4, CLASS_FUNCTION])
-            m.jump(5, miss)
-            heap_add(mut m, 2, miss)
-            m.emit([0x8b, 0x34, 0xc2]) // mov esi,[rdx+rax*8]
-            m.emit([0x4c, 0x8d, 0x14, 0xf5, 7, 0, 0, 0]) // lea r10,[rsi*8+7]
-            m.emit([0x4c, 0x3b, 0x54, 0x24, 40]) // cmp r10,[rsp+40]
-            m.jump(3, miss)
-            m.emit([0x48, 0xc1, 0xe6, 6]) // shl rsi,6
-            m.emit([0x48, 0x03, 0x74, 0x24, 32]) // add rsi,[rsp+32]
-            m.emit([0x83, 0x7e, 20, 0]) // cmp dword [rsi+20],0
-            m.jump(4, miss)
+            selfhost_published(mut m, 5, miss)
             m.imm(0, EMPTY.bits)
+            m.slot(false, 0, a)
+        }
+        SH_GOING => {
+            selfhost_published(mut m, d.b, miss)
+            m.imm(0, TRUE.bits)
             m.slot(false, 0, a)
         }
         SH_OBJECT => {

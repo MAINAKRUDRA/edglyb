@@ -180,8 +180,9 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   } else if(cmd==='run'){
     fs.mkdirSync(out,{recursive:true});
     fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,TIERED,MODE,weights:process.env.WEIGHTS}));
+    let crashes=0;
     const start=j=>fork(fileURLToPath(import.meta.url),['worker',j,count,out,jobs],{env:{...process.env,START:first}})
-      .on('exit',(code,signal)=>{if(code===75)start(j);else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
+      .on('exit',(code,signal)=>{if(code===75||signal&&crashes++<20){if(signal)console.error('worker',j,signal,'restarted');start(j);}else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
     for(let j=0;j<+jobs;j++)start(j);
   } else if(cmd==='stats'){
     const total={done:0,runs:{},results:{},kinds:{}};

@@ -45,7 +45,11 @@ priv fn wire_full(graph: WireGraph) -> bool {
 /// Count `bytes` of data that are about to be copied into the graph.
 priv fn wire_add(mut rt: js.Runtime, mut graph: WireGraph, bytes: u64) fails { js.Throw } {
     graph.bytes += bytes
-    if wire_full(graph) { fail clone_error(mut rt) }
+    // The node was already inserted. Legacy graphs check the node limit
+    // before insertion, so the final node may still contribute bytes.
+    if graph.room == 0 {
+        if graph.bytes > 16777216 { fail clone_error(mut rt) }
+    } else if wire_full(graph) { fail clone_error(mut rt) }
     rt.room(bytes)?
 }
 
@@ -214,6 +218,7 @@ priv fn wire_decode(mut rt: js.Runtime, mut graph: WireGraph) -> js.Value fails 
 priv fn wire_decode_ports(mut rt: js.Runtime, mut graph: WireGraph, ports: Vec<js.Value>) -> js.Value fails { js.Throw } {
     let values: Vec<js.Value> = []
     for node in mut graph.nodes {
+        rt.tick()?
         let v = match node.kind {
             0 => node.scalar
             1 => rt.str_utf16(node.text)
@@ -278,6 +283,7 @@ priv fn wire_decode_ports(mut rt: js.Runtime, mut graph: WireGraph, ports: Vec<j
         values.push(v)
     }
     for i in 0..graph.nodes.len() {
+        rt.tick()?
         let n: view WireNode = graph.nodes[i]
         if n.kind == js.CLASS_HOST && n.tag == CLS_DOM_QUAD {
             let h = unwrap(rt,values[i]).ix
@@ -294,6 +300,7 @@ priv fn wire_decode_ports(mut rt: js.Runtime, mut graph: WireGraph, ports: Vec<j
         }
     }
     for i in 0..graph.nodes.len() {
+        rt.tick()?
         if graph.nodes[i].kind == js.CLASS_HOST && media_class(graph.nodes[i].tag.to_u16()) {
             let id = graph.nodes[i].length
             let v = unpack_media(mut rt,mut graph.media[id],values)
@@ -301,14 +308,18 @@ priv fn wire_decode_ports(mut rt: js.Runtime, mut graph: WireGraph, ports: Vec<j
         }
     }
     for i in 0..graph.nodes.len() {
+        rt.tick()?
         for pair in graph.nodes[i].pairs {
+            rt.tick()?
             js.clone_insert(mut rt, values[i], values[pair.0], values[pair.1])?
         }
         for edge in graph.nodes[i].edges {
+            rt.tick()?
             let k = rt.key(edge.0)
             rt.create(values[i], k, values[edge.1])?
         }
     }
+    rt.poll(true)?
     if values.is_empty() { js.UNDEFINED } else { values[0] }
 }
 namespace js

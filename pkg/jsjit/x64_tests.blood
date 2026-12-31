@@ -73,3 +73,17 @@ test "SysV immediate, register slots, SSE2 and rel32 condition table" {
     assert m.bytes.len() == expected.len()
     for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
 }
+
+/// clang: leaq 1f(%rip),%rax; leaq 1f(%rip),%r10; retq; 1:
+test "addresses of labels" {
+    let m = X64.new()
+    let data = m.label()
+    m.lea_label(RAX,data)
+    m.lea_label(R10,data)
+    m.ret()
+    m.bind(data)
+    assert m.resolve()
+    let expected:[u8;15] = [0x48,0x8d,0x05,8,0,0,0,0x4c,0x8d,0x15,1,0,0,0,0xc3]
+    assert m.bytes.len() == expected.len()
+    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+}

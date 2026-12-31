@@ -18,18 +18,23 @@ import {ast, edits} from './reduce.mjs';
 const BROWSER=process.env.BROWSER, STRESS=process.env.STRESS;
 // Another binary or mode in place of the tier, as for defects.patch.
 const TIERED=process.env.TIERED||BROWSER, MODE=process.env.MODE||'baseline';
+// BLOOD_JS_TIER for one program, by its seed: the defaults, code given up at
+// nearly every exit and compiled again, code that is never given up, and in between.
+const plans=process.env.TIERS?process.env.TIERS.split(';'):['','heat=1 window=4 exit=1000 trials=1000000','heat=1 exit=0','heat=1 window=2 exit=100 trials=2 cooldown=20','exit=0','heat=2 window=8 exit=30 trials=5 cooldown=300'];
+// The same for the binary built with stress.patch: collections at exits, a new arena after so many functions.
+const harsh=process.env.HARSH?process.env.HARSH.split(';'):['gc=61 heat=1 exit=0','arena=9 heat=1 window=4 exit=1000 trials=1000000','arena=3 heat=1','gc=97 arena=14 heat=1 window=4 exit=1000 trials=1000000','gc=61 window=12 exit=20 cooldown=40','arena=40 heat=1 exit=0','gc=31 arena=5'];
 const shm=fs.existsSync('/dev/shm')?'/dev/shm':os.tmpdir();
 const dir=fs.mkdtempSync(path.join(shm,'jsfuzz-')), file=path.join(dir,'case.js');
 process.on('exit',()=>fs.rmSync(dir,{recursive:true,force:true}));
 
-function blood(bin,mode){
-  const first=attempt(bin,mode);
+function blood(bin,mode,tier=''){
+  const first=attempt(bin,mode,tier);
   // A stalled host looks like a hang. Only a second one counts.
-  return first==='timeout'&&mode!=='stress'?attempt(bin,mode):first;
+  return first==='timeout'&&!tier.includes('gc=')?attempt(bin,mode,tier):first;
 }
-function attempt(bin,mode){
+function attempt(bin,mode,tier){
   const r=spawnSync(bin,['eval','--html','','--script','@'+file],{encoding:'utf8',timeout:20000,killSignal:'SIGKILL',
-    maxBuffer:1<<26,env:{PATH:process.env.PATH,HOME:dir,TZ:'UTC',BLOOD_JS_JIT:mode}});
+    maxBuffer:1<<26,env:{PATH:process.env.PATH,HOME:dir,TZ:'UTC',BLOOD_JS_JIT:mode,BLOOD_JS_TIER:tier}});
   if(r.error&&r.error.code!=='ETIMEDOUT')throw r.error;
   if(r.status===0)return r.stdout;
   const text=r.stderr.replace(/^blood-browser: page 1: /,'').trim();
@@ -37,10 +42,21 @@ function attempt(bin,mode){
   if(text.startsWith('script_error:'))return 'throw:'+text.slice(14);
   return 'crash:'+(r.signal||r.status)+':'+text.slice(0,300);
 }
+// Enough of a page for programs marked //realms: a frame is another context,
+// and giving it a document replaces that context.
+function frames(){
+  const context=code=>{const c=vm.createContext({length:0});if(code)try{vm.runInContext(code,c,{timeout:1000});}catch{}return vm.runInContext('globalThis',c);};
+  class Frame{
+    constructor(){this.contentWindow=context();this.isConnected=false;}
+    remove(){this.isConnected=false;}
+    set srcdoc(html){const code=/^<script>([^]*)<\/script>$/.exec(html)[1];setTimeout(()=>{this.contentWindow=context(code);this.onload?.();},0);}
+  }
+  return {document:{createElement:()=>new Frame,body:{append(f){f.isConnected=true;}}}};
+}
 async function node(src,ms){
   const show=v=>v===undefined?'null':typeof v==='string'?v:JSON.stringify(v)??'null';
   try{
-    let v=vm.runInNewContext(src,{length:0,setTimeout},{timeout:ms});
+    let v=vm.runInNewContext(src,{length:0,setTimeout,...(src.startsWith('//realms')?frames():{})},{timeout:ms});
     if(typeof v?.then==='function'){
       let timer;
       v=await Promise.race([v,new Promise((_,no)=>{timer=setTimeout(()=>no(Error('never settles')),500);})]).finally(()=>clearTimeout(timer));
@@ -52,6 +68,29 @@ async function node(src,ms){
   }
 }
 process.on('unhandledRejection',()=>{});
+// Programs that need a page are compared with Chrome, one browser per worker.
+let chrome;
+async function page(src){
+  if(!process.env.CHROME||src.includes('ShadowRealm'))return undefined;
+  const {createRequire}=await import('node:module');
+  const {chromium}=createRequire(new URL('../cdp/package.json',import.meta.url))('playwright-core');
+  let context;
+  for(let i=0;i<3&&!context;i++){
+    try{
+      chrome??=await chromium.launch({executablePath:process.env.CHROME,headless:true,args:['--disable-gpu']});
+      context=await chrome.newContext();
+    }catch{await chrome?.close().catch(()=>{});chrome=undefined;}
+  }
+  if(!context)return undefined;
+  try{
+    const p=await context.newPage(),cdp=await context.newCDPSession(p);
+    const r=await Promise.race([cdp.send('Runtime.evaluate',{expression:src,awaitPromise:true,returnByValue:true}),new Promise(f=>setTimeout(f,4000))]);
+    if(!r)return 'timeout';
+    if(r.exceptionDetails)return 'throw:'+(r.exceptionDetails.exception?.className??String(r.exceptionDetails.exception?.value));
+    return typeof r.result.value==='string'?r.result.value:JSON.stringify(r.result.value)??'null';
+  }catch(e){return 'timeout';}
+  finally{await context.close().catch(()=>{});}
+}
 // Drop the notes: engine specific text, only for the Blood modes.
 function plain(text){
   if(text.startsWith('throw:'))return text.split(/[:\n]/).slice(0,2).join(':').trim().replace(/^throw:Uncaught /,'throw:');
@@ -71,35 +110,42 @@ function confirm(src,stack){
 }
 const bad=t=>t.startsWith('crash:');
 /// only: 'engine' | 'compiler' | 'stress' limits the runs, for reducing.
-export async function check(src,only,ms=400){
+export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
+  const plan=plans[seed%plans.length],rough=harsh[(seed>>>3)%harsh.length];
   // Programs using the page have no reference but the interpreter.
   const host=src.startsWith('//host only');
-  const r=host?{}:{node:await node(src,ms)};
+  const r={node:host?only&&only!=='engine'?undefined:await page(src):await node(src,ms)};
+  if(r.node===undefined)delete r.node;
   if(r.node==='timeout'||r.node==='throw:SyntaxError')return {kind:'invalid',...r};
   fs.writeFileSync(file,src);
   r.interpreter=blood(BROWSER,'0');
   if(r.interpreter==='timeout'){
     if(only)return {kind:'slow',...r};
-    r.compiled=blood(TIERED,MODE);
+    r.compiled=blood(TIERED,MODE,plan);
     return {kind:'slow',...r};
   }
-  if(only!=='engine'&&only!=='stress')r.compiled=blood(TIERED,MODE);
-  if(STRESS&&only!=='engine'&&only!=='compiler')r.stress=blood(STRESS,'stress');
+  if(only!=='engine'&&only!=='stress')r.compiled=blood(TIERED,MODE,plan);
+  if(STRESS&&only!=='engine'&&only!=='compiler')r.stress=blood(STRESS,'baseline',rough);
   // How deep a stack goes is the engine's own business; the two Blood
   // modes must still agree about it exactly.
   const deep=r.interpreter.includes('Maximum call stack')||r.interpreter.includes('RangeError');
   // A collection at every other exit is slow by itself, not a hang.
   if(r.stress==='timeout'&&(r.compiled===undefined||r.compiled===r.interpreter))return {kind:'slow',...r};
   if([r.interpreter,r.compiled,r.stress].some(t=>t&&/Page memory limit|heap limit exceeded/.test(t)))return {kind:'memory',...r};
-  const engine=bad(r.interpreter)||!host&&!deep&&plain(r.interpreter)!==plain(r.node);
-  if(engine&&!bad(r.interpreter)&&(only==='engine'||[r.compiled,r.stress].every(t=>t===undefined||t===r.interpreter))){
+  let engine=bad(r.interpreter)||r.node!==undefined&&!deep&&plain(r.interpreter)!==plain(r.node);
+  if(engine&&src.startsWith('//realms')&&!bad(r.interpreter)&&process.env.CHROME){
+    // The stand-in for frames is not a browser. Chrome decides.
+    r.node=await page(src);
+    if(plain(r.node)===plain(r.interpreter))engine=false;
+  }
+  if(engine&&!host&&!src.startsWith('//realms')&&!bad(r.interpreter)&&(only==='engine'||[r.compiled,r.stress].every(t=>t===undefined||t===r.interpreter))){
     const again=confirm(src,984);
     if(again===plain(r.interpreter))return {kind:'ok',...r};
     if(confirm(src,492)!==again)return {kind:'depth',...r};
   }
   const kind=r.compiled!==undefined&&r.compiled!==r.interpreter?'compiler':
     r.stress!==undefined&&r.stress!==r.interpreter?'stress':engine?'engine':'ok';
-  return {kind,engine,...r};
+  return {kind,engine,...r,plan,...(STRESS?{rough}:{})};
 }
 const make=seed=>{
   // One in six from the old generator, whose single loops stress guards.
@@ -115,30 +161,31 @@ function signature(r){
   const notes=r.kind!=='engine'&&other!==undefined&&plain(other)===plain(r.interpreter);
   return [r.kind,form(r.interpreter),form(other),notes].join('|');
 }
-export async function reduce(src,limit=2500){
-  let result=await check(src);
+export async function reduce(src,limit=2500,seed=0){
+  let result=await check(src,undefined,400,seed);
   if(!['engine','compiler','stress'].includes(result.kind))return {src,tests:1,...result,unstable:true};
   const only=result.kind,sig=signature(result),tried=new Set([src]);
   let tests=0;
   async function accept(t){
     t=t.trim();
-    if(src.startsWith('//host only')&&!t.startsWith('//host only'))return false;
+    for(const mark of ['//host only','//realms'])if(src.startsWith(mark)&&!t.startsWith(mark))return false;
     if(t.length>=src.length||tried.has(t))return false;
     tried.add(t);
     try{ast(t);}catch{return false;}
     tests++;
-    const r=await check(t,only,60);
+    const r=await check(t,only,60,seed);
     if(r.kind!==only||signature(r)!==sig)return false;
     result=r;src=t;return true;
   }
-  for(let changed=true;changed&&tests<limit;){
+  const until=Date.now()+1000*(process.env.SECONDS||1e6);
+  for(let changed=true;changed&&tests<limit&&Date.now()<until;){
     changed=false;
     // Resume near an accepted edit; whole passes repeat until nothing helps.
     for(let from=0;from>=0;){
       let k=0,hit=-1;
       for(const edit of edits(src)){
         if(k++<from)continue;
-        if(tests>=limit)break;
+        if(tests>=limit||Date.now()>until)break;
         if(await accept(edit)){hit=Math.max(0,k-1);break;}
       }
       from=hit;
@@ -146,7 +193,7 @@ export async function reduce(src,limit=2500){
     }
   }
   await accept(src.split('\n').map(s=>s.trim()).filter(Boolean).join('\n'));
-  const again=await check(src);
+  const again=await check(src,undefined,400,seed);
   return {src,tests,...again,unstable:signature(again)!==sig};
 }
 
@@ -154,7 +201,7 @@ const [cmd,first='0',count='1',out='jsfuzz-browser',jobs=String(os.availablePara
 if(process.argv[1]===fileURLToPath(import.meta.url)){
   if(cmd==='show')console.log(make(+first).src);
   else if(cmd==='check'){const r=await check(fs.readFileSync(first,'utf8'),undefined,3000);for(const [k,v] of Object.entries(r))console.log(k.padEnd(12),v);}
-  else if(cmd==='reduce'){const r=await reduce(fs.readFileSync(first,'utf8'));console.error({...r,src:undefined});console.log(r.src);}
+  else if(cmd==='reduce'){const r=await reduce(fs.readFileSync(first,'utf8'),+(process.env.LIMIT||2500),+(process.env.SEED||0));console.error({...r,src:undefined});console.log(r.src);}
   else if(cmd==='worker'){
     const id=+first,stride=+jobs,mine=path.join(out,'worker-'+id),state=mine+'/stats.json';
     fs.mkdirSync(mine,{recursive:true});
@@ -165,18 +212,25 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     let turns=0;
     for(let i=stats.next;i<+count&&!fs.existsSync(stop);i+=stride){
       const p=make(+process.env.START+i);
-      let r=await check(p.src);
+      let r=await check(p.src,undefined,400,p.seed);
+      // Loads and timers can race. Only what repeats is a finding; the rest is kept apart.
+      if(['compiler','stress','engine'].includes(r.kind)){
+        const twice=await check(p.src,undefined,400,p.seed);
+        if(twice.kind!==r.kind){fs.appendFileSync(mine+'/flaky.jsonl',JSON.stringify({...p,first:r,twice})+'\n');r={...twice,kind:'flaky'};}
+      }
+      if(r.interpreter?.startsWith('throw:'))for(const k of p.kinds)(stats.ended??={})[k]=(stats.ended[k]||0)+1;
       stats.done++;stats.next=i+stride;
       for(const k of p.kinds)stats.kinds[k]=(stats.kinds[k]||0)+1;
-      for(const k of ['node','interpreter','compiled','stress'])if(r[k]!==undefined)stats.runs[k]=(stats.runs[k]||0)+1;
+      for(const k of ['node','interpreter','compiled','stress'])if(r[k]!==undefined)stats.runs[k==='node'&&p.kinds.includes('host')?'chrome':k]=(stats.runs[k==='node'&&p.kinds.includes('host')?'chrome':k]||0)+1;
       stats.results[r.kind]=(stats.results[r.kind]||0)+1;
       if(r.kind==='slow'&&(r.compiled==='timeout'||r.stress==='timeout'))r.kind='ok';
-      if(!['ok','invalid','depth'].includes(r.kind))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
+      if(!['ok','invalid','depth','flaky'].includes(r.kind))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
       if(stats.done%50===0)save();
       // V8 gives contexts back late. Start afresh before that adds up.
-      if(++turns===1000){save();process.exit(75);}
+      if(++turns===1000){save();await chrome?.close();process.exit(75);}
     }
     save();
+    await chrome?.close();
   } else if(cmd==='run'){
     fs.mkdirSync(out,{recursive:true});
     fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,TIERED,MODE,weights:process.env.WEIGHTS}));
@@ -185,13 +239,13 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       .on('exit',(code,signal)=>{if(code===75||signal&&crashes++<20){if(signal)console.error('worker',j,signal,'restarted');start(j);}else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
     for(let j=0;j<+jobs;j++)start(j);
   } else if(cmd==='stats'){
-    const total={done:0,runs:{},results:{},kinds:{}};
+    const total={done:0,runs:{},results:{},kinds:{},ended:{}};
     for(const name of fs.readdirSync(first)){
       const f=path.join(first,name,'stats.json');
       if(!fs.existsSync(f))continue;
       const s=JSON.parse(fs.readFileSync(f));
       total.done+=s.done;
-      for(const k of ['runs','results','kinds'])for(const [x,n] of Object.entries(s[k]))total[k][x]=(total[k][x]||0)+n;
+      for(const k of ['runs','results','kinds','ended'])for(const [x,n] of Object.entries(s[k]||{}))total[k][x]=(total[k][x]||0)+n;
     }
     console.log(total);
   } else if(cmd==='triage'){
@@ -207,7 +261,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       if(n%of!==mine||seen.has(p.seed)||want&&p.kind!==want||['slow','memory','depth'].includes(p.kind))continue;
       const sig=signature(p);
       if((per[sig]=(per[sig]||0)+1)>max)continue;
-      const r=await reduce(p.src,+(process.env.LIMIT||2500));
+      const r=await reduce(p.src,+(process.env.LIMIT||2500),p.seed);
       if(['depth','ok','memory','slow'].includes(r.kind)){fs.appendFileSync(done,JSON.stringify({seed:p.seed,id:r.kind})+'\n');console.log('seed',p.seed,'now',r.kind);continue;}
       const id=createHash('sha256').update(r.kind+r.src).digest('hex').slice(0,12);
       const known=fs.existsSync(path.join(dest,id+'.js'));
@@ -220,4 +274,5 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       fs.appendFileSync(done,JSON.stringify({seed:p.seed,id})+'\n');
     }
   }
+  await chrome?.close();
 }

@@ -15,7 +15,20 @@ const rare = ['5n','-1n','Symbol.iterator','OV','OS','[]','{}','[7]','(() => 1)'
 export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion:6, args:9, unwind:10,
   shapes:10, accessors:7, numeric:8, arrays:8, resumable:7, dynamic:4, depth:2, long:2, natives:6, loops:7, strings:4,
   builtin:7, wide:3, globals:4, primitives:3, web:4, turns:6,
-  early:4, nested:6, chain:4 };
+  early:4, nested:6, chain:4,
+  later:9, realms:9, arena:7, frames:5 };
+
+// What every realm of a `realms` program has a copy of, under its own tag.
+// Each answer depends on the realm the function belongs to.
+export const library = (tag, extra) => `var tag = ${tag}; function lit(i) { return { v: i, t: tag }; } function arr(i) { return [i, i + 1, tag]; }
+function chk(o) { return (Object.getPrototypeOf(o) === Object.prototype ? 1 : 0) + (o instanceof Array ? 2 : 0) + (o instanceof Object ? 4 : 0) + (Object.getPrototypeOf(o) === Array.prototype ? 8 : 0); }
+function me() { return this === globalThis ? tag : typeof this; } function K(a) { this.a = a; this.r = tag; } K.prototype.get = function() { return this.a + tag; };
+var D = class extends K { constructor(a) { super(a); this.d = [a]; } get() { return super.get() + this.d.length; } };
+function each(f, n) { let t = 0; for (let i = 0; i < n; i++) t = (t * 3 + (f(i) | 0)) | 0; return t; }
+function bounce(f, g, n) { const o = { n }; return n > 0 ? ((f(g, f, n - 1) | 0) + tag + chk(o)) | 0 : tag; }
+function boom(i) { if (i % 7 === 3) null.x; if (i % 11 === 5) throw [i]; return i; } function safe(f, i) { try { return f(i); } catch (e) { return e instanceof TypeError ? "T" : e instanceof Array ? "A" : e && e.name || "?"; } }
+function glob() { tag = (tag * 3 + 1) | 0; return tag; } function clos(i) { const a = () => [i++, tag]; return a; } function iter(a) { let t = 0; for (const x of a) t = (t + x) | 0; return t; }
+function rest(...r) { return chk(r) + r.length; } function args() { return chk(arguments) + arguments.length; } ${extra}`;
 
 export function program(seed, weights = {}) {
   let state = seed >>> 0;
@@ -499,6 +512,79 @@ for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof Rang
         cx.events = [...(cx.events || []), `${g}(${level()}, ${lit()});`, `${g}(${level()}, ${lit()});`, `delete ${level()}.${q};`, `delete ${level()}.${q};`, `Object.setPrototypeOf(${last}, { ${q}: ${lit()} });`, `${level()}.${q} = ${lit()};`];
         break;
       }
+      case 'later': {
+        // Compiled in one turn, called again in others with collections and changes in between.
+        const host = chance(1, 2); if (host) cx.web = true;
+        const calls = [() => { func(); func(); }, () => methodOn(object()), () => instance(klass(klass())), () => scene('closures'), () => scene('chain'), () => scene('shapes'), () => scene('globals'), () => scene('early')];
+        pick(calls)(); if (chance(1, 2)) pick(calls)();
+        const i = fresh('i'), t = fresh('turn'), c = inner(cx, { fuel: 150, loop: i }); c.reads.push(i, 'u');
+        const guard = x => `try { ${x} } catch (e) { note(e); }`;
+        const one = () => guard(`mix(${invoke(c, 1)});`), burst = () => `for (let ${i} = 0; ${i} < ${pick([1, 2, 4, 30])}; ${i}++) ${guard(`mix(${invoke(c, 2)});`)}`;
+        const ways = [`await sleep();`, `await null; ${burst().replace(/^/, '')}`, `await new Promise(r => setTimeout(() => { const ${i} = 1; ${one()} r(); }));`,
+          `await Promise.all([1, 2].map(async (u) => { const ${i} = 2; ${one()} await null; ${one()} }));`, `await Promise.resolve().then(() => { const ${i} = 3; ${one()} }).finally(() => { const ${i} = 3; ${one()} });`,
+          ...(host ? [`await new Promise(r => { const b = document.createElement("b"); b.addEventListener("click", (e) => { const ${i} = 1; ${one()} r(); }); b.click(); });`,
+            `await new Promise(r => requestAnimationFrame(() => { const ${i} = 5; ${one()} r(); }));`, `await new Promise(r => { const m = new MessageChannel(); m.port1.onmessage = (e) => { const ${i} = e.data; ${one()} m.port1.close(); r(); }; m.port2.postMessage(4); });`,
+            `await new Promise(r => { const b = document.createElement("b"); new MutationObserver((l, o) => { const ${i} = l.length; ${one()} o.disconnect(); r(); }).observe(b, { attributes: true }); b.id = "q"; });`,
+            `dispatchEvent(new CustomEvent("zz")); await sleep();`] : [])];
+        const steps = Array.from({ length: 4 + int(6) }, () => `{ const u = ${int(9)}; ${burst()}\n${chance(1, 2) ? `junk(${pick([500, 9000, 60000, 120000])});` : ''} ${pick(ways)}\n${chance(2, 3) ? guard(event(c)) : ''} ${chance(1, 4) ? guard(event(c)) : ''} ${burst()} }`);
+        cx.helpers = true;
+        cx.turn = `${host && chance(1, 2) ? `addEventListener("zz", () => { const ${i} = 7, u = 1; ${one()} });\n` : ''}${steps.join('\n')}`;
+        break;
+      }
+      case 'realms': {
+        cx.helpers = true; cx.realms = true;
+        const n = 1 + int(3), w = ['globalThis'], extra = () => { const c = inner(root, { reads: ['a', 'b', 'tag'], writes: ['a'], objs: [], arrs: [], ctors: [], funs: [], fuel: 20 }); return `function calc(a, b) { ${pick(['', '"use strict"; '])}const o = { a, b }, l = [a, b]; for (let k = 0; k < 3; k++) { o.a = ${E(c, 2)}; l[k] = o.a; } return o.a + l.length + chk(l); }`; };
+        const libs = Array.from({ length: n + 1 }, (_, k) => library(1000 * k + 7, extra()));
+        say(`(0, eval)(${JSON.stringify(libs[0])});`);
+        for (let k = 1; k <= n; k++) {
+          const v = fresh('w'); w.push(v);
+          say(`let ${v}f = document.createElement("iframe"); document.body.append(${v}f); let ${v} = ${v}f.contentWindow; ${v}.eval(${JSON.stringify(libs[k])}); let ${v}h = { ...hold(${v}) };`);
+        }
+        const shadow = chance(1, 6) ? fresh('sr') : null;
+        if (shadow) cx.web = true;
+        if (shadow) say(`const ${shadow} = new ShadowRealm(); ${shadow}.evaluate(${JSON.stringify(libs[1])}); const ${shadow}e = ${shadow}.evaluate("(f, n) => each(f, n)"), ${shadow}c = ${shadow}.evaluate("(a, b) => chk({ a }) + chk([b]) + (a | 0)"), ${shadow}g = ${shadow}.evaluate("glob");`);
+        const i = fresh('i'), at = () => pick(w), h = () => { const x = at(); return x === 'globalThis' || chance(1, 2) ? x : x + 'h'; };
+        const E1 = () => pick([i, i, `${i} & 3`, String(int(9)), '1.5', '"s"']);
+        const call = () => pick([`${h()}.lit(${E1()}).t`, `${h()}.chk(${h()}.lit(${i}))`, `${h()}.chk(${h()}.arr(${i}))`, `${h()}.arr(${E1()}).length`, `${at()}.me()`, `(0, ${h()}.me)()`, `new (${h()}.K)(${E1()}).get()`, `new (${h()}.D)(${E1()}).get()`,
+          `${h()}.K.prototype.get.call(new (${h()}.K)(${i}))`, `${h()}.each(${h()}.${pick(['glob', 'me', 'rest', 'args', 'calc', 'clos', 'boom'])}, ${1 + int(9)})`, `${h()}.each(q => ${h()}.calc(q, ${i}), 6)`, `${h()}.bounce(${h()}.bounce, ${h()}.bounce, ${1 + int(7)})`,
+          `${h()}.safe(${h()}.boom, ${i})`, `${h()}.safe(q => ${h()}.boom(q), ${i})`, `${h()}.boom(${i})`, `${h()}.glob()`, `${h()}.clos(${i})()[1]`, `${h()}.chk(${h()}.clos(${i})())`, `${h()}.iter(${h()}.arr(${i}))`, `${h()}.rest(1, ${i})`, `${h()}.args(1, 2, 3)`, `${h()}.calc(${E1()}, ${E1()})`,
+          `${h()}.calc.call(${h()}, ${i}, 2)`, `[1, 2, 3].map(${h()}.calc)[2]`, `${h()}.chk([1].map(${h()}.lit)[0])`, ...(shadow ? [`${shadow}e(q => ${h()}.boom(q & 1), 4)`, `${shadow}c(${i}, 2)`, `${shadow}g()`] : [])]);
+        const loop = () => `for (let ${i} = 0; ${i} < ${pick([3, 12, 40, 150])}; ${i}++) { try { ${Array.from({ length: 1 + int(3) }, () => `mix(${call()});`).join(' ')} } catch (e) { mix(e instanceof TypeError); mix(e instanceof Array); mix(e && e.length); note(e); } }`;
+        const change = () => { const v = pick(w.slice(1)); return pick([`${v}f.remove(); ${v} = ${v}h;`, `${v}.tag = ${int(99)};`, `Object.defineProperty(${v}, "tag", { configurable: true, get() { return 5; }, set(x) { mix(x); } });`, `${v}.K.prototype.get = function() { return this.r; };`,
+          `${v}.Array.prototype[Symbol.iterator] = function*() { yield 40; };`, `${v}.Object.prototype.zz = 1;`, `${v}.lit = ${h()}.lit;`, `${v}.eval(${JSON.stringify(library(int(500), extra()))});`, `${v}h = { ...hold(${v}) };`,
+          `${v}f.remove(); ${v}f = document.createElement("iframe"); document.body.append(${v}f); ${v} = ${v}f.contentWindow; ${v}.eval(${JSON.stringify(library(int(500), extra()))});`,
+          `await loaded(${v}f, ${JSON.stringify(library(int(500), extra()))}); ${v} = ${v}f.contentWindow;`, `await loaded(${v}f, ${JSON.stringify(library(int(500), extra()))}); ${v} = ${v}f.contentWindow;`]); };
+        cx.turn = Array.from({ length: 3 + int(5) }, () => `${loop()}\n${chance(1, 2) ? `junk(${pick([500, 60000])});` : ''} ${pick(['', 'await sleep();', 'await null;', 'await sleep();'])} ${chance(3, 4) ? `try { ${change()} } catch (e) { note(e); }` : ''}`).join('\n');
+        break;
+      }
+      case 'arena': {
+        // Many distinct functions run at the bottom of suspended compiled callers.
+        const F = fresh('F'), mk = fresh('mk'), d = fresh('dp'), n = pick([12, 30, 80, 200]), depth = 1 + int(12), c = inner(cx, { fuel: 10 });
+        cx.helpers = true;
+        const text = pick(['let a = { v: x, w: K }, b = [x, K, 3]; for (let j = 0; j < 3; j++) { a.v = a.v + b[1] - j; b[0] = b[0] + a.w; } if (K % 5 === 1 && f) a.v += f(x) | 0; return (a.v + b[0] + a.w) | 0;',
+          'let t = K; try { for (let j = 0; j < 4; j++) { t = (t * 3 + x) | 0; if (j === 2 && K % 3 === 0) throw t; } } catch (e) { t = e ^ 1; } finally { t++; } return f && K % 7 === 2 ? t + (f(x) | 0) : t;',
+          'const c = () => x++ + K; c(); return (c() + (f && K % 4 === 3 ? f(1) | 0 : 0)) | 0;']);
+        say(`const ${mk} = (k) => new Function("x", "f", ${JSON.stringify(text)}.replaceAll("K", k));\nconst ${F} = Array.from({ length: ${n} }, (_, k) => ${mk}(k));`);
+        const all = `for (let j = 0; j < ${F}.length; j++) t = (t + ${F}[j](i + j, ${pick(['null', `q => ${F}[(q >>> 0) % ${n}](q)`, `${F}[1]`])})) | 0;`;
+        const hop = pick([`${d}(n - 1, i)`, `[n - 1].map(q => ${d}(q, i))[0]`, `(() => { try { return ${d}(n - 1, i); } finally { s ^= n; } })()`, `new (function() { this.r = ${d}(n - 1, i); }).r`.replace('new (function() { this.r', 'new (function Q() { this.r').replace('}).r', '})().r'), `[...(function*() { yield ${d}(n - 1, i); })()][0]`, `JSON.parse("[1]", (k, v) => k === "0" ? ${d}(n - 1, i) : v)[0]`, `"a".replace("a", () => ${d}(n - 1, i)) | 0`]);
+        say(`function ${d}(n, i) { ${pick(['', '"use strict"; '])}if (n === 0) { let t = 0; ${all} ${chance(1, 5) ? 'if (i === 6) throw new Error("bottom");' : ''} return t; } const own = [n, { n }], x = i * 0.5; let r = 0; for (let k = 0; k < ${pick([1, 1, 2])} && (k === 0 || n < 3); k++) r = (r + ${hop}) | 0; return (r + own[0] + own[1].n + x) | 0; }`);
+        cx.funs.push({ name: d, n: 0, cost: 300, on: (pk, a, k) => `${d}(${int(3)}, ${k.loop || 2})` });
+        say(`for (let i = 0; i < ${pick([3, 6, 14])}; i++) { try { mix(${d}(${depth}, i)); } catch (e) { note(e); } ${chance(1, 2) ? `${F}[i] = ${mk}(${n} + i);` : ''} }`);
+        break;
+      }
+      case 'frames': {
+        // Documents replaced while their timers are pending. What those do is
+        // not compared; what the parent gets from the new one is.
+        cx.web = true; cx.helpers = true; func();
+        const v = fresh('w'), i = fresh('i'), c = inner(cx, { fuel: 60, loop: i }); c.reads.push(i);
+        const doc = k => `var tag = ${k}, scratch = 0; let secret = ${k + 1}; function work(n) { const o = { v: 0 }; for (let i = 0; i < n; i++) { o.v = (o.v * 3 + i + secret) | 0; } scratch = o.v; return o.v; } class Q { constructor(a) { this.a = a; } m() { return this.a + secret; } } function make(a) { return new Q(a).m(); }
+work(${pick([4, 40, 400])}); ${pick(['', `setTimeout(() => work(200), 0); setTimeout(() => work(50), 1);`, `setInterval(() => work(90), 1);`, `(async () => { for (;;) { work(20); await new Promise(r => setTimeout(r)); } })();`, `parent.poke = () => work(30);`, `addEventListener("unload", () => work(60)); addEventListener("pagehide", () => make(3));`])}`;
+        say(`const ${v}f = document.createElement("iframe"); document.body.append(${v}f); let ${v}, ${v}old = [];`);
+        cx.turn = Array.from({ length: 2 + int(5) }, (_, k) => `await loaded(${v}f, ${JSON.stringify(doc(int(90)))}); ${v} = ${v}f.contentWindow;
+for (let ${i} = 0; ${i} < ${pick([3, 9, 60])}; ${i}++) { try { mix(${v}.work(${i} & 7)); mix(${v}.make(${i})); mix(${v}.tag); mix(${invoke(c, 1)}); ${chance(1, 2) ? `for (const q of ${v}old) mix(q(${i} & 3));` : ''} } catch (e) { note(e); } }
+${pick([`${v}old.push(${v}.work);`, `${v}old.push(${v}.make, ${v}.work);`, 'await sleep(2);', 'await sleep();', 'junk(60000);', `try { mix(typeof poke === "function" ? poke() : 0); } catch (e) { note(e); }`, `${v}.location.reload(); await sleep(3);`])}`).join('\n') + `\n${chance(1, 2) ? `${v}f.remove(); await sleep(2); for (const q of ${v}old) try { mix(q(3)); } catch (e) { note(e); }` : ''}`;
+        break;
+      }
       case 'loops': variable(pick(edge)); func(); break;
       case 'builtin': {
         const f = fresh('bu'), c = inner(cx, { fuel: 20, funs: [], ctors: [], loop: null }), v = params(c, 2, true).names, e = fresh('e');
@@ -538,9 +624,9 @@ Number.prototype.pm = String.prototype.pm = Boolean.prototype.pm = Object.protot
         cx.web = true;
         const w = fresh('w'), f = fresh('fr'), c = inner(cx, { fuel: 20, funs: [], ctors: [] }), v = params(c, 1, true).names[0], b = E(inner(c, { reads: ['a'], writes: [], objs: [], arrs: [], ctors: [], funs: [] }), 2);
         say(`const ${w}f = document.createElement("iframe"); document.body.append(${w}f); const ${w} = ${w}f.contentWindow;`);
-        say(`${w}.eval(${JSON.stringify(`function far(a) { return ${b}; } function self() { return this === window; } class Far { constructor(a) { this.x = a; this.y = 1; } m(a) { if (a === 9) throw new TypeError("far"); return a + this.x; } } function each(f, n) { let t = 0; for (let i = 0; i < n; i++) t += f(i) | 0; return t; }`)});`);
+        say(`${w}.eval(${JSON.stringify(`function far(a) { return ${b}; } function me() { return this === window; } var Far = class { constructor(a) { this.x = a; this.y = 1; } m(a) { if (a === 9) throw new TypeError("far"); return a + this.x; } }; function each(f, n) { let t = 0; for (let i = 0; i < n; i++) t += f(i) | 0; return t; }`)});`);
         say(`const ${w}F = ${w}.eval("Far"), ${w}o = new ${w}F(3); let ${w}n = document.createElement("p"); document.body.append(${w}n);`);
-        say(`function ${f}(${v}) { ${pick([`return ${w}.far(${v});`, `return ${w}o.m(${v});`, `return new ${w}F(${v}).m(1);`, `return ${w}.each((q) => ${E(inner(c, { reads: ['q'] }), 1)}, 5);`, `return ${w}.self.call(undefined) + ${w}.self();`, `return [] instanceof ${w}.Array;`,
+        say(`function ${f}(${v}) { ${pick([`return ${w}.far(${v});`, `return ${w}o.m(${v});`, `return new ${w}F(${v}).m(1);`, `return ${w}.each((q) => ${E(inner(c, { reads: ['q'] }), 1)}, 5);`, `return ${w}.me.call(undefined) + ${w}.me();`, `return [] instanceof ${w}.Array;`,
           `${w}n.id = "k" + (${v} & 3); return ${w}n.id.length;`, `${w}n.textContent = ${v}; return ${w}n.firstChild ? ${w}n.firstChild.data : 0;`, `let t = 0; ${w}n.onclick = (e) => { t = ${E(c, 1)}; }; ${w}n.click(); return t;`, `return document.all ? 1 : typeof document.all;`, `return (document.all == null) + (document.all === undefined);`,
           `${w}n.ex = ${v}; return ${w}n.ex;`, `return document.getElementsByTagName("p").length + ${w}n.children.length;`, `try { return ${w}o.m(9); } catch (e) { mix(e instanceof TypeError); mix(e instanceof ${w}.TypeError); note(e); return ${v}; }`, `let t = 0; document.querySelectorAll("p").forEach((q, k) => { t += k + ${v}; }); return t;`])} }`);
         cx.funs.push({ name: f, n: 1, cost: 50, plain: true });
@@ -561,6 +647,8 @@ Number.prototype.pm = String.prototype.pm = Boolean.prototype.pm = Object.protot
   if (chance(1, 3)) array();
   const kinds = [kindOf()];
   while (kinds.length < 3 && chance(3, 5)) kinds.push(kindOf());
+  // At most one of the kinds that provide the asynchronous part.
+  { let one = 0; for (let k = kinds.length - 1; k >= 0; k--) if (['later', 'realms', 'frames', 'turns'].includes(kinds[k]) && one++) kinds.splice(k, 1); }
   if (kinds.includes('long')) kinds.length = 1;
   const parts = [];
   for (const k of kinds) { scene(k); top.push(hot(k)); }
@@ -602,12 +690,16 @@ function show(v) { if (typeof v === "undefined") return "undefined"; return type
   const finish = `[s, [${ends.join(', ')}].map(f => { try { return f(); } catch (e) { return "!" + (e && e.name); } }), M]`;
   if (cx.web) kinds.push('host');
   let src;
-  const start = cx.early ? `${prelude}\nvar Early = 0;` : prelude;
+  const start = prelude + (cx.early ? '\nvar Early = 0;' : '') + (cx.helpers ? `
+const sleep = (n = 0) => new Promise(r => setTimeout(r, n));
+function junk(n) { let k = null; for (let i = 0; i < n; i++) k = { a: [i, {}], k: i & 7 ? k : null }; return k ? 1 : 0; }
+const hold = w => ({ lit: w.lit, arr: w.arr, chk: w.chk, me: w.me, K: w.K, D: w.D, each: w.each, bounce: w.bounce, boom: w.boom, safe: w.safe, glob: w.glob, clos: w.clos, iter: w.iter, rest: w.rest, args: w.args, calc: w.calc });
+const loaded = (f, code) => new Promise(r => { f.onload = () => { f.onload = null; r(); }; f.srcdoc = "<script>" + code + "<\\/script>"; if (!f.isConnected) document.body.append(f); });` : '');
   const later = cx.later;
   if (cx.turn) src = `${start}\nconst tick = () => new Promise(r => setTimeout(r, 0));\n(async function() {\n${code}\n${cx.turn}\nreturn ${finish};\n})()`;
   else if (later) src = `${start}\n(async function() {\n${code}\nfor (let t = 0; t < 6; t++) { try { mix(await ${later[0]}(t)); } catch (e) { note(e); } }\n${later.length > 1 ? `mix((await Promise.allSettled([1, 2, 3].map(${later[1]}))).map(r => r.status).join());` : ''}\nreturn ${finish};\n})()`;
   else if (!cx.script && chance(1, 2)) src = `${start}\n(function() {\n${code}\nreturn ${finish};\n})()`;
   else src = `${start}\n${code}\n${finish}`;
-  if (cx.web) src = '//host only\n' + src;
+  if (cx.web) src = '//host only\n' + src; else if (cx.realms) src = '//realms\n' + src;
   return { seed, kinds: clean ? [...kinds, 'clean'] : kinds, src };
 }

@@ -1,7 +1,7 @@
 namespace js
 
 priv fn install_proxy(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: proxy_dispatch })
+    let m = rt.add_mod(NativeMod { f: proxy_dispatch, direct: 11 })
     let ctor = rt.new_ctor(m, 0, "Proxy", 2, UNDEFINED)
     rt.unlazy(ctor.ix())
     rt.define_global("Proxy", ctor)
@@ -27,13 +27,15 @@ priv fn install_proxy(mut rt: Runtime) {
 }
 
 priv fn proxy_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { proxy_native(mut rt, id, base, argc) }
+}
+
+priv fn proxy_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let v = reflect_call(mut rt, id, Args { base, argc }) catch {
         Throw { v } => { return rt.threw(v) }
     }
     rt.ret = v
     true
-    }
 }
 
 priv fn reflect_call(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {

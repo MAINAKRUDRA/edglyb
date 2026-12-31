@@ -76,7 +76,7 @@ priv fn init_intrinsics(mut rt: Runtime) needs { jsjit.RunGenerated } {
     rt.realms.push(Realm { lexical })
     let global = rt.new_object_with(obj, CLASS_GLOBAL, 0)
     rt.set_intrinsic(P_GLOBAL, global)
-    let m = rt.add_mod(NativeMod { f: core_dispatch })
+    let m = rt.add_mod(NativeMod { f: core_dispatch, direct: 13 })
     let fp = rt.new_native(m, 0, "", 0)
     rt.change_proto(fp.ix(), obj.ix())
     rt.set_intrinsic(P_FUNCTION, fp)
@@ -95,7 +95,7 @@ priv fn init_intrinsics(mut rt: Runtime) needs { jsjit.RunGenerated } {
     rt.define_flags(global, js.sym.NAN, NAN, 0)
     rt.define_flags(global, js.sym.INFINITY, Value.double(js.num.INF), 0)
     install_core(mut rt, m)
-    rt.class_mod = rt.add_mod(NativeMod { f: class_dispatch })
+    rt.class_mod = rt.add_mod(NativeMod { f: class_dispatch, direct: 3 })
     install_fundamentals(mut rt)
     install_jsnum(mut rt)
     install_intl(mut rt)
@@ -133,12 +133,14 @@ priv fn init_atoms(mut rt: Runtime) {
 }
 
 priv fn core_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { core_native(mut rt, id, base, argc) }
+}
+
+priv fn core_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let v = core_call(mut rt, id, a) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
-    }
 }
 
 priv const ERROR_NAMES: [str; 9] = ["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError", "SuppressedError"]

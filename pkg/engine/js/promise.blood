@@ -286,15 +286,17 @@ priv fn promise_call(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.R
 }
 
 priv fn promise_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { promise_native(mut rt, id, base, argc) }
+}
+
+priv fn promise_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let result = promise_call(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = result
     true
-    }
 }
 
 priv fn install_promise(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: promise_dispatch })
+    let m = rt.add_mod(NativeMod { f: promise_dispatch, direct: 12 })
     rt.promise_mod = m
     let p = rt.proto(P_PROMISE)
     let ctor = rt.new_ctor(m, 0, "Promise", 1, p)

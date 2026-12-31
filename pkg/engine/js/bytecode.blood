@@ -4,7 +4,12 @@
 namespace js
 
 priv const MOV: u32 = 0
-priv const LOAD: u32 = 1
+priv const LOAD: u32 = 127
+/// Forward-only jump on false. The spare upper byte of the wide prefix
+/// encodes the comparison, leaving room for suspension and class opcodes.
+/// Same patch slot as a regular JF; no backward edge can skip polling.
+/// It comes before BIN, so that the interpreter finds every operator on two operands with one comparison.
+priv const JFCMP: u32 = 1
 priv const BIN: u32 = 2
 priv const UN: u32 = 24
 priv const JMP: u32 = 25
@@ -1955,10 +1960,6 @@ priv fn binary_left(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) -> u32 {
     dst
 }
 
-/// Forward-only jump on false. The spare upper byte of the wide prefix
-/// encodes the comparison, leaving room for suspension and class opcodes.
-/// Same patch slot as a regular JF; no backward edge can skip polling.
-priv const JFCMP: u32 = 127
 priv const STEP_LOCAL: u32 = 118
 
 /// Jumps to be patched for when the condition is `when`; control falls through otherwise. No value is

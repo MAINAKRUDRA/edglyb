@@ -3,7 +3,7 @@ namespace js
 priv const RAW_JSON: u32 = 90
 
 priv fn install_json(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: json_dispatch })
+    let m = rt.add_mod(NativeMod { f: json_dispatch, direct: 6 })
     let obj = rt.new_object()
     rt.set_tag(obj, "JSON")
     rt.install(obj, m, [
@@ -14,11 +14,13 @@ priv fn install_json(mut rt: Runtime) {
 }
 
 priv fn json_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { json_native(mut rt, id, base, argc) }
+}
+
+priv fn json_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let result = json_call(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = result
     true
-    }
 }
 
 priv fn json_call(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {

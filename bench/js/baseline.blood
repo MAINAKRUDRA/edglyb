@@ -32,7 +32,7 @@ priv fn transition_cost() -> u8 needs { jsjit.RunGenerated, Enter, jsjit.Code, s
     let fuel = 1u64
     let frames:Vec<js.Frame> = []
     let start = std.perf.now_ns()
-    for _ in 0..10000000 { fuel = Enter.run(ptr,mut regs,mut heap,fuel,mut count,mut frames,[],[]) }
+    for _ in 0..10000000 { fuel = Enter.run(ptr,mut regs,mut heap,fuel,mut count,mut frames) }
     let ns = std.perf.now_ns()-start
     std.sys.Stdio.write_out("$ns ns for 10000000 transitions\n")?
     if fuel == 1 { 0 } else { 5 }
@@ -69,6 +69,33 @@ priv fn run_batch(mut rt:js.Runtime,f:js.Value,n:u64,stress:bool)
         let answer = rt.to_text(result)?
         std.sys.Stdio.write_out("$answer\t${interp/n}\t${native/n}\t${rt.tier[0][js.TW_COMPILE_NS]}\t${rt.tier[0][js.TW_OPS]}\t${rt.tier[0][js.TW_BYTES]}\t$attempts\t${rt.tier[0][js.TW_EXITS]}\t${rt.tier[0][js.TW_EXITS+1]}\t${rt.tier[0][js.TW_EXITS+2]}\t${rt.tier[0][js.TW_EXITS+3]}\t${rt.tier[0][js.TW_EXITS+4]}\t0\t${rt.tier[0][js.TW_CALLS]}\t${rt.tier[0][js.TW_RETURNS]}\n")?
     }
+
+/// `n` calls in one mode after a warm-up, for counting instructions around
+/// a process: two runs that differ in `n` leave only the calls.
+priv fn repeat_calls(src:str,n:u64,native:bool) -> u8 needs { jsjit.RunGenerated, std.sys.Stdio } fails { std.sys.IoError } {
+    let host = web.Host.offline()?
+    let rt = js.Runtime.with_host(move host)
+    defer rt.close()
+    rt.set_deadline(std.perf.now_ns()+60000000000)
+    try {
+        let f = rt.eval_script(src,"calls")?
+        let _ = rt.push(f)
+        for _ in 0..6 { let _ = if native { rt.call_open(f,js.UNDEFINED,[])? } else { plain(mut rt,f)? } }
+        js.flush_tier(mut rt)
+        rt.host.jit_stats = []
+        let start = std.perf.now_ns()
+        for _ in 0..n { let _ = if native { rt.call_open(f,js.UNDEFINED,[])? } else { plain(mut rt,f)? } }
+        let ns = std.perf.now_ns()-start
+        js.flush_tier(mut rt)
+        let out = "$ns"
+        for i in 9..22 { out = "$out ${jsjit.stat_get(rt.host.jit_stats,i)}" }
+        std.sys.Stdio.write_out("$out\n")?
+        0
+    } catch {
+        js.Throw { v } => { std.sys.Stdio.eprintln(rt.format_uncaught(v)); 6 }
+        _ => ?
+    }
+}
 
 /// What the compiler emits for every function a script has run:
 /// `jsbench codegen file.js [setup.js] [hex]`. Prints functions, bytecodes,

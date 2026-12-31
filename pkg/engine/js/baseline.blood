@@ -2235,9 +2235,8 @@ priv fn Lower.turn(mut c:Lower, length:u32) {
 /// What an entry or a turn of a loop adds to the attempts word: 1, so that
 /// the word counts blocks, or with this set about as many bytecodes as the
 /// code it begins has. The second is what a rule needs that weighs exits
-/// against bytecodes, as `Tuning.exit_cost` does. Which of the two it is
-/// has to be agreed with tier_driver.blood.
-priv const BLOCK_LENGTHS:bool = false
+/// against bytecodes, as judge_trial in tier_driver.blood does.
+priv const BLOCK_LENGTHS:bool = true
 
 /// Count an entry or a turn of a loop for the retirement rule.
 priv fn Lower.count(mut c:Lower, length:u32) {

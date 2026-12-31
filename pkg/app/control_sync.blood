@@ -88,6 +88,7 @@ priv fn sync_decision(mut c: Cdp, mut p: web.Page, f: [u8]) -> bool {
     true
 }
 
+/// The body of `RunGenerated.sync_network` in a page.
 priv fn sync_network(mut h: web.Host, raw: u64, until: u64) {
     if !h.io.tap.notes.any({ n => n is .Start { id, .. } && id.raw == raw }) { return }
     let .Some(c) = sync_controller(h, raw) else { return }

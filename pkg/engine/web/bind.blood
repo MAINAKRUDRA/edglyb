@@ -10,11 +10,11 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
     rt.host.bindings.ctor = Vec.filled(IFACES.len(), js.UNDEFINED)
     if rt.host.bindings.modules.is_empty() {
         for i in 0u32..MODULES {
-            let m = rt.add_mod(module_fn(i))
+            let m = rt.add_mod(.Bindings(i))
             rt.host.bindings.modules.push(m)
         }
     }
-    rt.exotic_mod = js.ExoticMod { f: web.bind.exotic }
+    rt.exotic_mod = .Web
     let mask = if worker { IN_WORKER } else { IN_WINDOW }
     let g = rt.global()
     let m = rt.host.bindings.modules[0]

@@ -290,7 +290,7 @@ priv fn page_options_of(c: CdpPageConfig) -> web.PageOptions {
 }
 
 /// Run a page for the front process at descriptor 0 until it goes away.
-pub fn cdp_page_main(move seed: web.WindowSeed) -> u8 needs { std.sys.Host, std.tasks.Tasks, Sys, jsjit.Native } {
+pub fn cdp_page_main(move seed: web.WindowSeed) -> u8 needs { jsjit.RunGenerated, std.sys.Host, std.tasks.Tasks, Sys, jsjit.Native } {
     let code = page_with_seed(mut seed)
     seed.close()
     code
@@ -315,7 +315,7 @@ priv fn relayed(p: web.Page) -> bool { p.host.tools.out is .Some(s) && s.tx.used
 
 /// Give the page one turn, waiting until `by` for something to do. This thread waits for the client's
 /// commands and the network at once, so neither costs a second thread's wake-up.
-priv fn take_turn(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut page: web.Page, by: u64) needs { Replies } {
+priv fn take_turn(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut page: web.Page, by: u64) needs { jsjit.RunGenerated, Replies } {
     while !relayed(page) {
         let wake = page.pump_ready(by)
         if relayed(page) { return }
@@ -328,7 +328,7 @@ priv fn take_turn(mut line: Line, rest: std.sync.Channel<Vec<u8>>, mut page: web
     let _ = page.pump(by)
 }
 
-priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfig, out: std.sync.Sink<Vec<u8>>, sinks: std.sync.Channel<std.sync.Sink<net.Event>>, rest: std.sync.Channel<Vec<u8>>, mut line: Line, mut window: web.WindowSeed, move jit: Option<jsjit.Port>) -> (u64, bool) needs { std.tasks.Tasks, Replies } {
+priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfig, out: std.sync.Sink<Vec<u8>>, sinks: std.sync.Channel<std.sync.Sink<net.Event>>, rest: std.sync.Channel<Vec<u8>>, mut line: Line, mut window: web.WindowSeed, move jit: Option<jsjit.Port>) -> (u64, bool) needs { jsjit.RunGenerated, std.tasks.Tasks, Replies } {
     if j_str(open,"op") == "install" {
         if move jit is .Some(port) { port.close() }
         let handle = move io
@@ -347,7 +347,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     page.lend_sheet(mut window)
     set_identity(mut page, config)
     page.host.tools.connect(out.share(), .Some(web.Relay.new(sinks.sink(), move events)))
-    page.sync_hook = .Some(web.SyncHook { run: sync_network })
+    page.sync_hook = true
     page.host.platform.pause_workers = true
     page.host.platform.model_context = config.model_context
     load_grants(mut page, open)
@@ -620,7 +620,7 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
     any
 }
 
-priv fn wire_frame(mut c: Cdp, mut p: web.Page, f: [u8]) needs { std.tasks.Tasks } {
+priv fn wire_frame(mut c: Cdp, mut p: web.Page, f: [u8]) needs { jsjit.RunGenerated, std.tasks.Tasks } {
     if f.len() < 5 { return }
     let session = f[1].to_u32() | (f[2].to_u32() << 8) | (f[3].to_u32() << 16) | (f[4].to_u32() << 24)
     let v = std.json.decode_value_bytes(f[5..], 512) catch { std.json.Bad { .. } => { c.damaged = true; return } }

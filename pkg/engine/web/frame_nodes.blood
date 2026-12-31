@@ -73,7 +73,7 @@ priv fn insert_peer(mut rt:js.Runtime, parent:base.NodeId, source:u32, n:base.No
     // Only the sending realm needs a forwarding path, and only for
     // WebIDL modules. Leave normal native calls and other realms alone.
     if !invalid && !aliases.is_empty() {
-        for m in rt.host.bindings.modules { rt.mods[m] = js.NativeMod { f:moved_dispatch } }
+        for m in rt.host.bindings.modules { rt.mods[m] = js.NativeMod.Moved }
     }
     peer_leave(mut rt,back)
     let count = aliases.len()
@@ -101,7 +101,7 @@ priv fn insert_peer(mut rt:js.Runtime, parent:base.NodeId, source:u32, n:base.No
 /// Keep the original object's prototype, identity and expandos. Its IDL
 /// operations now run in the receiving frame using that realm's bindings.
 /// The proxy table is page-wide, but each rooted value is heap-local.
-priv fn moved_dispatch(mut rt:js.Runtime,id:u32,base:u32,argc:u32) -> bool {
+pub fn moved_dispatch(mut rt:js.Runtime,id:u32,base:u32,argc:u32) -> bool needs { jsjit.RunGenerated } {
     let a = js.Args { base,argc }
     let module = rt.hidden(rt.callee(a),0).ix() & 4095
     let area:u32 = 0
@@ -115,8 +115,7 @@ priv fn moved_dispatch(mut rt:js.Runtime,id:u32,base:u32,argc:u32) -> bool {
         rt.ret = value
         return true
     }
-    let dispatch = module_fn(area).f
-    dispatch(mut rt,id,base,argc)
+    invoke_binding(area, mut rt,id,base,argc)
 }
 
 priv fn moved_call(mut rt:js.Runtime, target:PeerRef, area:u32, id:u32, a:js.Args) -> js.Value fails { js.Throw } {

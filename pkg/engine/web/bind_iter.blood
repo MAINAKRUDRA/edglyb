@@ -19,8 +19,7 @@ priv fn pair(mut rt: js.Runtime, row: u32, owner: js.Value, pos: u32) -> bool fa
     let _ = rt.push(js.UNDEFINED)
     let _ = rt.push(owner)
     let at = rt.push(js.Value.raw(pos.to_u64()))
-    let call = web.module_fn(id >> 16).f
-    if !call(mut rt, id & 65535, at, 1) { fail js.Throw { v: rt.exc } }
+    if !web.invoke_binding(id >> 16, mut rt, id & 65535, at, 1) { fail js.Throw { v: rt.exc } }
     rt.ret != js.EMPTY
 }
 

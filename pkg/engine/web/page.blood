@@ -2,7 +2,7 @@
 namespace web
 
 /// `top` is the document of the window a client acts on: 0 but for popups in this process.
-pub linear struct Page { priv saved: Vec<Frozen> = Vec.new_linear<Frozen>(), priv frozen: Vec<Frozen> = Vec.new_linear<Frozen>(), pub sync_hook: Option<SyncHook> = .None, pub top: u32 = 0, pub host: Host, pub runtimes: Vec<js.Runtime>, priv seed: WindowSeed = WindowSeed.empty(), priv active: Vec<js.Runtime> = Vec.new_linear<js.Runtime>(), priv hops: u32 = 0, pub action_deadline: u64 = std.u64.MAX }
+pub linear struct Page { priv saved: Vec<Frozen> = Vec.new_linear<Frozen>(), priv frozen: Vec<Frozen> = Vec.new_linear<Frozen>(), pub sync_hook: bool = false, pub top: u32 = 0, pub host: Host, pub runtimes: Vec<js.Runtime>, priv seed: WindowSeed = WindowSeed.empty(), priv active: Vec<js.Runtime> = Vec.new_linear<js.Runtime>(), priv hops: u32 = 0, pub action_deadline: u64 = std.u64.MAX }
 
 /// What to wait for after `goto`.
 pub enum Wait {

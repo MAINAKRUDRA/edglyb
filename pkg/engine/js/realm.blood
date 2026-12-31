@@ -29,7 +29,7 @@ priv fn uninitialized(move host: web.Host) -> Runtime {
         index_protos: false, scratch: [], no_gc: 0, gc_due: false, debt: 0, gc_at: 4194304, gc_min: 4194304
         live_bytes: 0, heap_limit: 268435456, out_of_memory: false, gc_count: 0, gc_ns: 0
         marks: [], weak: [], kept: Set.new(), live_chars: [], live_wide: [], roots: [], serial: (std.perf.now_ns() / 1024).to_u32() | 1, free_roots: []
-        jobs: [], next_job: 0, unhandled: [], exotic_mod: ExoticMod { f: no_exotic }
+        jobs: [], next_job: 0, unhandled: [], exotic_mod: .None
         symbol_registry: [], random: 0
     }
 }
@@ -76,7 +76,7 @@ priv fn init_intrinsics(mut rt: Runtime) {
     rt.realms.push(Realm { lexical })
     let global = rt.new_object_with(obj, CLASS_GLOBAL, 0)
     rt.set_intrinsic(P_GLOBAL, global)
-    let m = rt.add_mod(NativeMod { f: core_dispatch })
+    let m = rt.add_mod(NativeMod.Core)
     let fp = rt.new_native(m, 0, "", 0)
     rt.change_proto(fp.ix(), obj.ix())
     rt.set_intrinsic(P_FUNCTION, fp)
@@ -95,7 +95,7 @@ priv fn init_intrinsics(mut rt: Runtime) {
     rt.define_flags(global, js.sym.NAN, NAN, 0)
     rt.define_flags(global, js.sym.INFINITY, Value.double(js.num.INF), 0)
     install_core(mut rt, m)
-    rt.class_mod = rt.add_mod(NativeMod { f: class_dispatch })
+    rt.class_mod = rt.add_mod(NativeMod.Class)
     install_fundamentals(mut rt)
     install_jsnum(mut rt)
     install_intl(mut rt)

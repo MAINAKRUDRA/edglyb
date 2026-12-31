@@ -359,7 +359,7 @@ priv fn reader_label_shown(styles: Option<view css.Styles>, n: base.NodeId) -> b
     if n.ix.to_u64() >= st.of_node.len() || st.of_node[n.ix] == css.NO_STYLE { return false }
     let c: view css.ComputedStyle = st.pool[st.of_node[n.ix]]
     if c.position is .Absolute | .Fixed || c.opacity == 0.0 { return false }
-    if c.clip_path is "inset(50%)" | "inset(100%)" | "circle(0px)" { return false }
+    if c.clip_path is "inset(50%)" | "inset(100%)" | "inset(50% 0px)" | "inset(0px 50%)" | "circle(0px)" { return false }
     if c.position is .Relative {
         for side in 0..4 {
             if c.inset[side] is .Len(l) && l is .Px(x) && x.abs() >= 999.0 { return false }

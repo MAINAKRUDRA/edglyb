@@ -6,7 +6,7 @@ priv const F_FUNCTION_CALL: u32 = 126
 priv const F_FUNCTION_APPLY: u32 = 127
 
 priv fn install_fundamentals(mut rt: Runtime) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(NativeMod { f: builtin_dispatch })
+    let m = rt.add_mod(NativeMod { f: builtin_dispatch, direct: 2 })
     let obj = rt.proto(P_OBJECT)
     let ctor = rt.new_ctor(m, 0, "Object", 1, obj)
     rt.define_global("Object", ctor)
@@ -67,11 +67,13 @@ priv fn install_fundamentals(mut rt: Runtime) needs { jsjit.RunGenerated } {
 }
 
 priv fn builtin_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { builtin_native(mut rt, id, base, argc) }
+}
+
+priv fn builtin_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let result = builtin(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = result
     true
-    }
 }
 
 priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {

@@ -607,22 +607,20 @@ priv fn selfhost_call(mut rt: Runtime, f: Value, at: u32, argc: u32, dst: u32) -
 }
 
 /// Whether function `n` was compiled and given up, for some time.
-priv fn given_up(rt: Runtime, n: u64) -> bool needs { jsjit.RunGenerated } {
-    if rt.tier.is_empty() || n >= rt.tier[ROW_HEAT].len() { return false }
-    let left = rt.tier[ROW_HEAT][n]
-    left != HEAT_DONE && left > jsjit.RunGenerated.tuning().heat
+priv fn given_up(rt: Runtime, n: u32) -> bool needs { jsjit.RunGenerated } {
+    let left = rt.funcs[n].heat
+    left < HEAT_NEVER && left.to_u64() > jsjit.RunGenerated.tuning().heat
 }
 
 /// Whether calls of callback `f` run as compiled code, or may soon. If not, the loop would leave compiled
 /// code for each, and the native is faster.
 priv fn selfhost_suits(rt: Runtime, f: Value) -> bool needs { jsjit.RunGenerated } {
     if rt.class_of(f) != CLASS_FUNCTION { return !rt.is_callable(f) }
-    let n = rt.hidden(f, 0).ix().to_u64()
+    let n = rt.hidden(f, 0).ix()
     let info = rt.funcs[n]
     if info.async_fn || info.generator || rt.units[info.unit].realm != rt.realm || given_up(rt, n) { return false }
-    if rt.tier.is_empty() || n >= rt.tier[ROW_HEAT].len() || rt.tier[ROW_HEAT][n] != HEAT_DONE { return true }
-    // Its turn has come: compiled, or refused.
-    n * TD_WORDS + TD_REALM_MODE < rt.tier[ROW_FUNCS].len() && rt.tier[ROW_FUNCS][n * TD_WORDS + TD_REALM_MODE] >> 32 != 0
+    // DONE: its turn has come, and it was compiled or refused.
+    info.heat != HEAT_DONE || tier_callable(rt, n)
 }
 
 /// Shorter arrays don't make up for the ways in and out of the compiled sort.
@@ -654,7 +652,7 @@ priv fn selfhost_native(mut rt: Runtime, frame: Frame, sort: bool = false) -> Va
     // undefined receiver in a register and leaves the window's place for it as it was: the frame has both.
     rt.stack[frame.args - 2] = rt.stack[frame.base + 3]
     rt.stack[frame.args - 1] = rt.stack[frame.base + 2]
-    if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !given_up(rt, n) {
+    if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !given_up(rt, n.to_u32()) {
         let callback = if frame.argc > 0 { rt.stack[frame.args] } else { UNDEFINED }
         if selfhost_suits(rt, callback) && (!sort || sorts_here(rt, rt.stack[frame.args - 1], callback)) { return EMPTY }
     }

@@ -265,6 +265,7 @@ pub struct View {
     pub parser: Vec<html.Parser> = []
     /// Nodes below this index have been looked at for things to load.
     pub seen: u32 = 0
+    priv handled_referrers: Set<u32> = Set.new()
     /// Bytes of a document that isn't parsed as it comes: images, text, JSON.
     pub body: std.bytes.Bytes
     pub shape: Shape = .Html

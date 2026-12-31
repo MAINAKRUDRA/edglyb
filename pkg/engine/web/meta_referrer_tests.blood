@@ -14,7 +14,7 @@ priv fn meta_img_rule(head: str) -> str fails { std.sys.IoError } {
 test "meta referrer: valid values and legacy aliases set the policy for subresources" {
     assert meta_img_rule("<meta name=referrer content=no-referrer>")? == "no-referrer"
     assert meta_img_rule("<meta name=referrer content=never>")? == "no-referrer"
-    assert meta_img_rule("<meta name=referrer content=default>")? == ""
+    assert meta_img_rule("<meta name=referrer content=unsafe-url><meta name=referrer content=DeFaUlT>")? == "strict-origin-when-cross-origin"
     assert meta_img_rule("<meta name=referrer content=always>")? == "unsafe-url"
     assert meta_img_rule("<meta name=referrer content=origin-when-crossorigin>")? == "origin-when-cross-origin"
     assert meta_img_rule("<meta name=referrer content=strict-origin>")? == "strict-origin"
@@ -47,4 +47,66 @@ test "meta referrer: fetch uses the document policy" {
     p.host.io.tap.mode = .Hold
     let _ = p.evaluate("fetch('https://api.test/data'); 1")?
     assert p.host.io.tap.held.len() == 1 && p.host.io.tap.held[0].1.referer_policy == "origin"
+}
+
+test "meta referrer: whitespace is not part of a recognized token" {
+    assert meta_img_rule("<meta name=referrer content=no-referrer><meta name=referrer content=' unsafe-url '>")? == "no-referrer"
+    assert meta_img_rule("<meta name=referrer content=origin><meta name=referrer content=' no-referrer '>")? == "origin"
+}
+
+test "meta referrer: shadow and foreign mutations cannot relax the page policy" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    defer p.close()
+    let _ = p.set_content("<meta name=referrer content=no-referrer><div></div>", "https://events.test/")
+    let _ = p.evaluate("""
+        var root=document.querySelector('div').attachShadow({mode:'open'});
+        var m=document.createElement('meta'); m.name='referrer'; root.append(m); m.content='unsafe-url';
+        var f=document.createElementNS('http://www.w3.org/2000/svg','meta');
+        document.body.append(f); f.setAttribute('content','unsafe-url'); f.setAttribute('name','referrer'); 1
+        """)?
+    assert p.host.view.referer_policy == "no-referrer"
+}
+
+test "meta referrer: resuming parsing keeps the last mutation until a new document" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true })
+    defer p.close()
+    let _ = p.set_content("""
+        <script>
+        function add(){var m=document.createElement('meta'); m.name='referrer'; m.content='unsafe-url'; document.head.append(m); return m}
+        var a=add(); var b=add(); a.content='no-referrer'; b.setAttribute('src','ignored');
+        </script><p>after</p>
+        """, "https://events.test/")
+    p.wait(.Load, 2000)?
+    assert p.host.view.referer_policy == "no-referrer"
+    let _ = p.set_content("<p>fresh</p>", "https://events.test/next")
+    assert p.host.view.referer_policy == ""
+}
+
+test "meta referrer: speculative requests follow source order without changing the live policy" {
+    let h = Host.offline()?
+    defer h.close()
+    h.o.visuals = true
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.set_content("""
+        <meta name=referrer content=origin><script src=block.js></script>
+        <img src=before><meta name=referrer content=never><img src=after>
+        <img src=override referrerpolicy=same-origin>
+        """, "https://events.test/")
+    assert h.view.referer_policy == "origin"
+    assert h.io.tap.held.len() == 4
+    assert h.io.tap.held[1].1.referer_policy == "origin"
+    assert h.io.tap.held[2].1.referer_policy == "no-referrer"
+    assert h.io.tap.held[3].1.referer_policy == "same-origin"
+}
+
+test "meta referrer: iframe navigation takes the parent policy unless overridden" {
+    let h = Host.offline()?
+    defer h.close()
+    h.o.scripts = true
+    h.io.tap.mode = .Hold
+    h.set_content("<meta name=referrer content=no-referrer><iframe src='/a'></iframe><iframe src='/b' referrerpolicy=origin></iframe>", "https://events.test/")
+    assert h.io.tap.held.len() == 2
+    assert h.io.tap.held[0].1.referer_policy == "no-referrer"
+    assert h.io.tap.held[1].1.referer_policy == "origin"
 }

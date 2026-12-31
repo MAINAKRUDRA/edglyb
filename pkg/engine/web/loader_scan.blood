@@ -15,6 +15,7 @@ priv fn scan(mut h: Host, done: bool) {
             if h.view.malformed && h.doc.is_element(node, base.atom.STYLE) {
                 if h.o.styles && connected(h.doc, node) { add_style(mut h, node, true) }
             } else { discover(mut h, node) }
+            if h.doc.at(node).name == base.atom.META && !h.view.handled_referrers.remove(i) { meta_referrer(mut h, node, true) }
         }
         i += 1
     }
@@ -49,6 +50,7 @@ pub fn Host.inserted(mut h: Host, top: base.NodeId) {
                 if !h.view.csp.is_empty() && h.doc.has_attr(at, base.atom.STYLE) { csp_style_attribute(mut h, at) }
                 image_connected(mut h, at, top)
             } else { discover(mut h, at) }
+            if h.doc.at(at).name == base.atom.META { meta_referrer(mut h, at) }
             if h.doc.is_element(at, base.atom.DETAILS) && h.view.scripts.template_details.remove(at.ix) {
                 note_unfolded(mut h, at)
             }
@@ -244,7 +246,6 @@ priv fn discover(mut h: Host, n: base.NodeId) {
     } else if tag == base.atom.META && h.doc.root_of(n) == h.doc.root {
         h.view.phone_dirty = true
         if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "content-security-policy") { csp_meta(mut h, n) }
-        if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.NAME), "referrer") { meta_referrer(mut h, n) }
         if connected(h.doc, n) && std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.HTTP_EQUIV), "refresh") && h.view.declared is .None && h.view.refresh is .None {
             if parse_refresh(attr_or_empty(h.doc, n, base.atom.CONTENT)) is .Some(r) {
                 declare_refresh(mut h, r)
@@ -253,21 +254,29 @@ priv fn discover(mut h: Host, n: base.NodeId) {
     }
 }
 
-/// `<meta name=referrer>` sets the document's referrer policy. Legacy
-/// spellings count, and removing the element leaves the last policy in place.
-priv fn meta_referrer(mut h: Host, n: base.NodeId) {
-    if !h.doc.has_attr(n, base.atom.NAME) || !h.doc.has_attr(n, base.atom.CONTENT) { return }
-    if !std.text.eq_ignore_ascii_case(attr_or_empty(h.doc, n, base.atom.NAME), "referrer") { return }
-    let text = attr_or_empty(h.doc, n, base.atom.CONTENT)
-    if text.is_empty() { return }
-    let policy = lower(text)
-    if policy is "never" { h.view.referer_policy = "no-referrer"; return }
-    if policy is "default" { h.view.referer_policy = ""; return }
-    if policy is "always" { h.view.referer_policy = "unsafe-url"; return }
-    if policy is "origin-when-crossorigin" { h.view.referer_policy = "origin-when-cross-origin"; return }
-    if policy is "no-referrer" | "no-referrer-when-downgrade" | "same-origin" | "origin" | "strict-origin" | "origin-when-cross-origin" | "strict-origin-when-cross-origin" | "unsafe-url" {
+/// Script-created nodes can still be ahead of the parser's scan cursor.
+/// Do not replay their insertion in allocation order after a later mutation.
+priv fn meta_referrer(mut h: Host, n: base.NodeId, scanning: bool = false) {
+    if meta_policy(h.doc, n) is .Some(policy) {
         h.view.referer_policy = move policy
+        if !scanning && n.ix >= h.view.seen && !h.view.parser.is_empty() {
+            let _ = h.view.handled_referrers.insert(n.ix)
+        }
     }
+}
+
+/// HTML matches the whole lowercased content attribute, not a header list.
+/// Legacy "default" explicitly resets even a more permissive previous policy.
+priv fn meta_policy(d: dom.Document, n: base.NodeId) -> Option<str> {
+    if !(d.at(n).ns is .Html) || d.root_of(n) != d.root { return .None }
+    if !std.text.eq_ignore_ascii_case(attr_or_empty(d, n, base.atom.NAME), "referrer") { return .None }
+    let policy = lower(attr_or_empty(d, n, base.atom.CONTENT))
+    if policy is "never" { return .Some("no-referrer") }
+    if policy is "default" { return .Some("strict-origin-when-cross-origin") }
+    if policy is "always" { return .Some("unsafe-url") }
+    if policy is "origin-when-crossorigin" { return .Some("origin-when-cross-origin") }
+    if net.valid_referrer_policy(policy) { return .Some(move policy) }
+    .None
 }
 
 pub struct Refresh { pub seconds: f64, pub url: str }

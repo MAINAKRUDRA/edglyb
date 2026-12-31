@@ -69,3 +69,9 @@ test "HTML: a select with many options shows none once its length is 0" {
         s.querySelector('selectedcontent').textContent
         """, "")?
 }
+
+test "HTML: observers see no change for equal output markup and track partial option removal" {
+    verify_records("<output><b>0</b></output>", "e.value='0'", "")?
+    verify_page("<form><output><b>0</b></output></form>", "const o=doc.querySelector('output'); o.value='0'; const before=o.innerHTML; o.innerHTML='<i>0</i>'; o.form.reset(); J(before,o.innerHTML)", "<b>0</b>,<i>0</i>")?
+    verify_page("<select><option>A</option><option>B</option><option>C</option><option>D</option></select>", "const s=doc.body.firstChild,r=doc.createRange(); r.selectNode(s.lastChild); s.length=2; J(r.startOffset,r.endOffset)", "2,2")?
+}

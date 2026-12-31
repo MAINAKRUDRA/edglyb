@@ -227,7 +227,21 @@ pub fn HTMLSelectElement_set_length(mut rt: js.Runtime, this: base.NodeId, value
             insert_node(mut rt, this, n, base.NO_NODE)
         }
     } else {
-        for i in value.to_u64()..list.len() { remove_node(mut rt, list[i]) }
+        // Consecutive siblings slide into the same range offset. Recompute
+        // across gaps and optgroups, or when custom callbacks could intervene.
+        let next = base.NO_NODE
+        let offset = NO_SLOT
+        for i in value.to_u64()..list.len() {
+            let n = list[i]
+            if rt.host.dom.live_ranges > 0 && !rt.host.dom.custom.active() {
+                if n != next { offset = rt.host.doc.index_of(n) }
+                next = rt.host.doc.at(n).next
+                take_out(mut rt, n, true, offset)
+            } else {
+                next = base.NO_NODE
+                remove_node(mut rt, n)
+            }
+        }
     }
     rt.host.doc.has_selected_content = shown
     sync_choice(mut rt.host.doc, this, true)

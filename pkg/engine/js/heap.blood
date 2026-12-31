@@ -79,15 +79,15 @@ pub fn Runtime.val(rt: Runtime, at: u32) -> Value { Value { bits: rt.heap[at] } 
 @inline(always)
 pub fn Runtime.set_val(mut rt: Runtime, at: u32, v: Value) { rt.heap[at] = v.bits }
 
+@inline(always)
 @overflow(wrap)
 priv fn cell_words(h: u64) -> u32 {
-    match (h >> 32).to_u8() {
-        KIND_FREE => h.to_u32()
-        KIND_LIST => (h.to_u32() + 2) & 0xFFFF_FFFE
-        KIND_RAW => (h.to_u32() + 2) & 0xFFFF_FFFE
-        KIND_BIGINT => (h.to_u32() + 2) & 0xFFFF_FFFE
-        _ => (h >> 48).to_u32()
-    }
+    // Fixed-size cells (including all object classes) encode their
+    // extent directly. Only free runs and variable payloads store zero.
+    let words = (h >> 48).to_u32()
+    if words != 0 { return words }
+    if (h >> 32).to_u8() == KIND_FREE { return h.to_u32() }
+    (h.to_u32() + 2) & 0xFFFF_FFFE
 }
 
 /// Room for `words` words, an even number of at least 2. The caller fills all of them before
@@ -402,6 +402,8 @@ priv fn mark_shape(mut rt: Runtime, shape: u32) {
     }
 }
 
+/// mark_roots has already traced every shape and property table.
+/// Only the per-instance links and slots remain here.
 priv fn drain_marks(mut rt: Runtime) {
     while rt.marks.len() > 0 {
         let n = rt.marks.len() - 1
@@ -431,29 +433,32 @@ priv fn drain_marks(mut rt: Runtime) {
             KIND_FREE => {}
             CLASS_WEAK_REF => {
                 // The target in slot 0 isn't marked; `clear_weak` looks at it later.
-                mark_shape(mut rt, h.to_u32())
                 let w = rt.heap[at + 1]
-                rt.mark_cell(w.to_u32())
-                rt.mark_cell((w >> 32).to_u32())
+                if w != 0 {
+                    rt.mark_cell(w.to_u32())
+                    rt.mark_cell((w >> 32).to_u32())
+                }
                 mark_words(mut rt, at + 3, at + (h >> 48).to_u32())
                 rt.weak.push(at)
             }
             CLASS_WEAK_MAP => {
                 // Slot 0 is the table, a list of key, value pairs. See `mark_ephemerons`.
-                mark_shape(mut rt, h.to_u32())
                 let w = rt.heap[at + 1]
-                rt.mark_cell(w.to_u32())
-                rt.mark_cell((w >> 32).to_u32())
+                if w != 0 {
+                    rt.mark_cell(w.to_u32())
+                    rt.mark_cell((w >> 32).to_u32())
+                }
                 mark_words(mut rt, at + 3, at + (h >> 48).to_u32())
                 rt.weak.push(at)
             }
             _ => {
                 let kind = (h >> 32).to_u8()
                 if kind == CLASS_HOST || kind == CLASS_HOST_EXOTIC || kind == CLASS_HOST_ALL || kind == CLASS_GLOBAL { web.trace_binding(mut rt, at) }
-                mark_shape(mut rt, h.to_u32())
                 let w = rt.heap[at + 1]
-                rt.mark_cell(w.to_u32())
-                rt.mark_cell((w >> 32).to_u32())
+                if w != 0 {
+                    rt.mark_cell(w.to_u32())
+                    rt.mark_cell((w >> 32).to_u32())
+                }
                 mark_words(mut rt, at + 2, at + (h >> 48).to_u32())
             }
         }

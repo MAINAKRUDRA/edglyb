@@ -18,6 +18,28 @@ test "repeated fields query each scope with their own first or all setting" {
     assert select(d, spec) == r#"{"rows":[{"first":"one","each":["one","two"],"bad":null},{"first":null,"each":[],"bad":null},{"first":"three","each":["three"],"bad":null}]}"#
 }
 
+test "nested fields still match outside selector cache limits" {
+    let d = page("<section><b>A</b></section><section><b>B</b></section>")
+    let prefix = r#"{"rows":{"selector":"section","all":true,"fields":{"#
+    let ending = "}}}"
+    let fields = ""
+    // Valid and invalid selectors on either side of the byte limit.
+    for n in [256u64,257] {
+        let pad = " ".repeat(n - 1)
+        fields.push("\"s$n\":\"b$pad\",\"bad$n\":{\"selector\":\"[$pad\",\"all\":true},")
+    }
+    let spec = "$prefix$fields\"last\":\"b\"$ending"
+    assert select(d, spec) == r#"{"rows":[{"s256":"A","bad256":null,"s257":"A","bad257":null,"last":"A"},{"s256":"B","bad256":null,"s257":"B","bad257":null,"last":"B"}]}"#
+    let many = ""
+    let missing = ""
+    for i in 0..16 {
+        many.push("\"k$i\":\".x$i\",")
+        missing.push("\"k$i\":null,")
+    }
+    let full = "$prefix$many\"last\":\"b\",\"bad\":{\"selector\":\"[\",\"all\":true}$ending"
+    assert select(d, full) == "{\"rows\":[{$missing\"last\":\"A\",\"bad\":null},{$missing\"last\":\"B\",\"bad\":null}]}"
+}
+
 test "text fields keep their own visibility and styles across nested rows" {
     let d = page(r#"<article><b class=up>one</b><i>2</i></article>
         <article class=sr-only><b>skip</b><i>3</i></article>

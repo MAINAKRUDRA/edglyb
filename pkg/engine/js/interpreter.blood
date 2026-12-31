@@ -1074,7 +1074,7 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                         }
                     }
                     if op != NEW && (if f == rt.proto(F_FUNCTION_APPLY) || f == rt.proto(F_FUNCTION_CALL) { forward_call(mut rt, f, base + b, c, dst)? }
-                        else { q != 0 && selfhost_call(mut rt, f, base + b, c, dst)? }) {
+                        else { !std.mem.same_type<T,u32>() && q != 0 && selfhost_call(mut rt, f, base + b, c, dst)? }) {
                         fi += 1
                         frame = rt.frames[fi]
                         base = frame.base

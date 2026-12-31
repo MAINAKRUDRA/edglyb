@@ -330,6 +330,7 @@ priv fn selfhost(mut rt: Runtime, f: Value, this: Value) -> bool needs { jsjit.R
 }
 
 /// A call of native `f` with its window at `at`: true when a frame for its text has been pushed.
+@inline(never)
 priv fn selfhost_call(mut rt: Runtime, f: Value, at: u32, argc: u32, dst: u32) -> bool needs { jsjit.RunGenerated } fails { Throw } {
     if !selfhost(mut rt, f, rt.stack[at + 1])? { return false }
     push_frame(mut rt, at, argc, UNDEFINED, dst)?

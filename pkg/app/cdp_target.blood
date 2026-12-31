@@ -217,6 +217,20 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
             share_cookies(mut f, ctx)
         }
         "database" => share_database(mut f, ctx, t, v)
+        "broadcast" => {
+            let origin = j_str(v,"origin")
+            if origin.is_empty() || origin == "null" { return }
+            let msg = broadcast_frame(origin,j_str(v,"name"),j_str(v,"body"))
+            let id = f.contexts[ctx].id.clone()
+            let sender = host_of(f,t)
+            for i in 0..f.targets.len() {
+                if i != sender && broadcast_room(mut f.targets[i],id,msg) { to_page(mut f,i,FRAME_CTL,0,msg) }
+            }
+        }
+        "broadcast_taken" => {
+            let at = host_of(f,t)
+            f.targets[at].broadcast_due = f.targets[at].broadcast_due.saturating_sub(j_num(v,"size",0.0).to_u64())
+        }
         "storage_change" => {
             let origin = j_str(v,"origin")
             if origin.is_empty() || origin == "null" { return }

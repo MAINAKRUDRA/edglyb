@@ -230,7 +230,10 @@ pub struct View {
     /// `javascript:` addresses it was sent to.
     script_urls: Vec<(str, NavigationSource)> = []
     /// The form request associated with a navigation sent to this frame.
-    sent_form: Option<SentForm> = .None
+    sent_url: str = ""
+    sent_secure: bool = false
+    sent_origin: str = ""
+    sent_policies: str = ""
     /// Identify this document when reporting a redirect from another frame.
     form_page: u64 = 0
     /// The frame has been laid out by its parent; until then its size is a guess.
@@ -450,6 +453,8 @@ pub linear struct Host {
     pub events: Events = Events {}
     pub html_api: HtmlState = HtmlState {}
     pub io: net.Handle
+    pub jit_stats: Vec<u64> = []
+    pub jit: Option<jsjit.Port> = .None
     pub gl_pool: Option<webgl.Pool> = .None
     pub view: View
     pub o: PageOptions
@@ -475,7 +480,7 @@ pub linear struct Host {
     /// The context whose document hears `unload` now: nothing sends it elsewhere meanwhile.
     unloading: u32 = NO_SLOT
     /// Documents that went while a script ran, and whether another took their place: win_unload.blood.
-    leaving: Vec<(u32, bool)> = []
+    leaving: Vec<u64> = []
     telling: bool = false
     objected: bool = false
     /// Heaps of such documents, made new and waiting for a document.
@@ -502,7 +507,7 @@ pub linear struct Host {
     pub bound: Vec<BoundEvent>
     /// Things a person debugging the page would want to know: failed loads, script errors.
     pub notes: Vec<str>
-    priv rejection_counts: Map<str, (u64, u64)> = Map.new()
+    priv rejection_counts: Map<str, u64> = Map.new()
     pub task: Task = .None
     pub result: str = ""
     /// The promise `Page.evaluate` waits for, and the heap it's in.
@@ -635,4 +640,10 @@ priv struct SentForm {
     secure: bool
     origin: str
     policies: str
+}
+
+priv fn take_sent(mut v: View) -> Option<SentForm> {
+    if v.sent_url.is_empty() { return .None }
+    .Some(SentForm { url: std.mem.take(mut v.sent_url), secure: v.sent_secure,
+        origin: std.mem.take(mut v.sent_origin), policies: std.mem.take(mut v.sent_policies) })
 }

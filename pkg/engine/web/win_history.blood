@@ -139,7 +139,7 @@ priv fn navigate_location(mut rt: js.Runtime, s: str, replace: bool) fails { js.
 priv fn leave_for(mut rt: js.Runtime, move url: str, how: Arrival, source: NavigationSource) {
     // A real navigation takes the place of `javascript:` ones that haven't run.
     rt.host.view.script_urls.clear()
-    rt.host.view.sent_form = .None
+    let _ = take_sent(mut rt.host.view)
     rt.host.view.refresh = .Some((0.0, move url, source.clone()))
     rt.host.view.arrival = how
     rt.host.view.initiator = source.doc

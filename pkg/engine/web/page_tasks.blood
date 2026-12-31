@@ -22,6 +22,8 @@ pub enum Task {
     Drawings(Vec<base.NodeId>)
     /// The parser made slots: their first nodes are a change.
     Slots
+    /// The page has loaded: a field with `autofocus` needn't wait for the next frame.
+    Autofocus
     Print
     /// Another entry of the same document's history.
     Traverse { url: str, state: Option<WireGraph> }
@@ -35,7 +37,7 @@ pub enum Task {
 @derive(Copy, Eq, Show)
 pub enum Callback {
     Microtask, Timer, Animation, Idle
-    Abort, Rejection, Handled, Transfer, Details, ScriptFailure
+    Abort, Rejection, Handled, Transfer, Details, ScriptFailure, ImportAgain
     Timed
     WebData, Service
     Platform, DatabaseCommit
@@ -160,6 +162,7 @@ pub fn reset_page(mut p: Page) {
     p.host.bindings = Bindings {}
     p.host.dom = DomState {}
     p.host.reset()
+    renew_jit(mut p.host)
 }
 
 /// Lend the page's state to heap `ix`, which keeps what belongs to itself.

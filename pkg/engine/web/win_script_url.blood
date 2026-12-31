@@ -46,7 +46,7 @@ priv fn script_url(mut rt: js.Runtime, task: (str, NavigationSource)) fails { js
 /// Another window sent this one to `url`: `send_to`.
 priv fn sent_here(mut rt: js.Runtime, url: str, source: NavigationSource) {
     if rt.host.view.retired || is_unloading(rt.host, rt.host.at) { return }
-    let form = std.mem.take(mut rt.host.view.sent_form)
+    let form = take_sent(mut rt.host.view)
     let from = source.doc
     let old = rt.host.doc.url.clone()
     let same = fragment_only(old, url)

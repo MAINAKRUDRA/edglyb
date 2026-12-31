@@ -49,7 +49,7 @@ priv fn creator_document(h: Host, doc: u32, stop_at_opaque: bool) -> u32 {
         let up = if v.creator != NO_SLOT { v.creator } else { v.parent }
         if up == NO_SLOT || (stop_at_opaque && v.opaque_origin) { break }
         let url: view str = frame_tree(h, at).url
-        if !(url is "about:blank" | "about:srcdoc" | "") && !url.starts_with("about:blank#") && !url.starts_with("about:srcdoc#") { break }
+        if !(v.blank && initial_blank_url(url)) && !(url is "about:blank" | "about:srcdoc" | "") && !url.starts_with("about:blank#") && !url.starts_with("about:srcdoc#") { break }
         at = up
     }
     at
@@ -138,6 +138,12 @@ pub fn Window_frame_element(mut rt: js.Runtime) -> js.Value fails { js.Throw } {
     peer_import(mut rt, ref)?
 }
 
+/// A query keeps an initial blank URL blank, but a fragment navigates.
+priv fn initial_blank_url(url: str) -> bool {
+    if url.contains("#") { return false }
+    return std.text.eq_ignore_ascii_case(url[..url.find("?") ?? url.len()], "about:blank")
+}
+
 priv fn complete_blank(mut v: View) {
     v.phase = .Complete
     v.scripts.dom_ready = true
@@ -155,7 +161,7 @@ priv fn load_blank_frames(mut rt: js.Runtime, first: u32) {
         let owner = v.owner
         if !rt.host.doc.is_element(owner, base.atom.IFRAME) || !connected(rt.host.doc, owner) { continue }
         let src: view str = attr_or_empty(rt.host.doc, owner, base.atom.SRC).trim_view()
-        if !src.is_empty() && src != "about:blank" { continue }
+        if !src.is_empty() && !initial_blank_url(src) { continue }
         complete_blank(mut rt.host.parked[id].view)
         rt.host.view.layout_dirty = true
         let _ = fire_event(mut rt, node_target(rt.host.doc, owner), "load", false, false, false)

@@ -283,3 +283,17 @@ test "HTML: a blank iframe load can remove its owner or navigate it before appen
     p.wait(.Function("events.length===4"), 1000)?
     assert p.evaluate("events[3]")? == "\"about:srcdoc\""
 }
+
+test "HTML: initial blank iframe matches case and query but not a fragment" {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        ['ABOUT:blank','about:BLANK','about:blank?q','about:blank#x'].map(src=>{
+            let f=document.createElement('iframe'), seen='later';
+            f.src=src;
+            f.onload=()=>seen=f.contentDocument.URL;
+            document.body.append(f);
+            return seen;
+        }).join()
+        """)? == "\"about:blank,about:BLANK,about:blank?q,later\""
+}

@@ -29,7 +29,7 @@ priv fn render_tries(b: Batch, move job: Job, strict: bool) -> Output needs { st
     loop {
         let deadline = std.perf.now_ns() + job.timeout_ms * 1_000_000
         let out = if strict { render(job) } else { render_cli(job) }
-        if strict && std.perf.now_ns() >= deadline { out = Output.failed(.Timeout, "page deadline exceeded") }
+        if strict && std.perf.now_ns() >= deadline { out.refuse(.Timeout, "page deadline exceeded") }
         if tries >= b.retries || !may_pass(job, out.fail, out.status) { return move out }
         // A rendered error page can set cookies. Keep the last jar if this try has no snapshot.
         if out.session_jar.is_some() { job.session_jar = move out.session_jar }

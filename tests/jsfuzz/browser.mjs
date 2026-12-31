@@ -135,7 +135,7 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
   let engine=bad(r.interpreter)||r.node!==undefined&&!deep&&plain(r.interpreter)!==plain(r.node);
   if(engine&&src.startsWith('//realms')&&!bad(r.interpreter)&&process.env.CHROME){
     // The stand-in for frames is not a browser. Chrome decides.
-    r.node=await page(src);
+    r.node=await page(src)??r.node;
     if(plain(r.node)===plain(r.interpreter))engine=false;
   }
   if(engine&&!host&&!src.startsWith('//realms')&&!bad(r.interpreter)&&(only==='engine'||[r.compiled,r.stress].every(t=>t===undefined||t===r.interpreter))){
@@ -235,7 +235,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     fs.mkdirSync(out,{recursive:true});
     fs.writeFileSync(out+'/config.json',JSON.stringify({first,count,jobs,BROWSER,STRESS,TIERED,MODE,weights:process.env.WEIGHTS}));
     let crashes=0;
-    const start=j=>fork(fileURLToPath(import.meta.url),['worker',j,count,out,jobs],{env:{...process.env,START:first}})
+    const start=j=>fork(fileURLToPath(import.meta.url),['worker',j,count,out,jobs],{execArgv:['--experimental-shadow-realm','--no-warnings'],env:{...process.env,START:first}})
       .on('exit',(code,signal)=>{if(code===75||signal&&crashes++<20){if(signal)console.error('worker',j,signal,'restarted');start(j);}else if(code!==0){console.error('worker failed',j,code,signal);process.exitCode=1;}});
     for(let j=0;j<+jobs;j++)start(j);
   } else if(cmd==='stats'){

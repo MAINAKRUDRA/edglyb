@@ -16,7 +16,7 @@ export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion
   shapes:10, accessors:7, numeric:8, arrays:8, resumable:7, dynamic:4, depth:2, long:2, natives:6, loops:7, strings:4,
   builtin:7, wide:3, globals:4, primitives:3, web:4, turns:6,
   early:4, nested:6, chain:4,
-  later:9, realms:9, arena:7, frames:5 };
+  later:9, realms:9, arena:7, frames:5, shadow:7 };
 
 // What every realm of a `realms` program has a copy of, under its own tag.
 // Each answer depends on the realm the function belongs to.
@@ -541,7 +541,6 @@ for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof Rang
           say(`let ${v}f = document.createElement("iframe"); document.body.append(${v}f); let ${v} = ${v}f.contentWindow; ${v}.eval(${JSON.stringify(libs[k])}); let ${v}h = { ...hold(${v}) };`);
         }
         const shadow = chance(1, 6) ? fresh('sr') : null;
-        if (shadow) cx.web = true;
         if (shadow) say(`const ${shadow} = new ShadowRealm(); ${shadow}.evaluate(${JSON.stringify(libs[1])}); const ${shadow}e = ${shadow}.evaluate("(f, n) => each(f, n)"), ${shadow}c = ${shadow}.evaluate("(a, b) => chk({ a }) + chk([b]) + (a | 0)"), ${shadow}g = ${shadow}.evaluate("glob");`);
         const i = fresh('i'), at = () => pick(w), h = () => { const x = at(); return x === 'globalThis' || chance(1, 2) ? x : x + 'h'; };
         const E1 = () => pick([i, i, `${i} & 3`, String(int(9)), '1.5', '"s"']);
@@ -570,6 +569,26 @@ for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof Rang
         say(`function ${d}(n, i) { ${pick(['', '"use strict"; '])}if (n === 0) { let t = 0; ${all} ${chance(1, 5) ? 'if (i === 6) throw new Error("bottom");' : ''} return t; } const own = [n, { n }], x = i * 0.5; let r = 0; for (let k = 0; k < ${pick([1, 1, 2])} && (k === 0 || n < 3); k++) r = (r + ${hop}) | 0; return (r + own[0] + own[1].n + x) | 0; }`);
         cx.funs.push({ name: d, n: 0, cost: 300, on: (pk, a, k) => `${d}(${int(3)}, ${k.loop || 2})` });
         say(`for (let i = 0; i < ${pick([3, 6, 14])}; i++) { try { mix(${d}(${depth}, i)); } catch (e) { note(e); } ${chance(1, 2) ? `${F}[i] = ${mk}(${n} + i);` : ''} }`);
+        break;
+      }
+      case 'shadow': {
+        // Several realms inside one runtime, which is where code is shared between them.
+        cx.realms = true; cx.helpers = true;
+        const n = 1 + int(3), z = [], extra = k => { const c = inner(root, { reads: ['a', 'b', 'tag'], writes: ['a'], fuel: 20 }); return `function calc(a, b) { const o = { a, b }, l = [a, b]; for (let k = 0; k < 3; k++) { o.a = ${E(c, 2)}; l[k] = o.a; } return (o.a | 0) + l.length + chk(l) + chk(o); }
+function up(f, n) { const o = { n }; let t = chk(o); for (let i = 0; i < n; i++) { const l = [i, tag]; t = (t * 3 + (f(i) | 0) + chk(l) + l[1]) | 0; } return t; }
+function down(f, n) { const l = [n]; if (n <= 0) return tag; return ((f(n - 1) | 0) + chk(l) + tag + l[0]) | 0; } function err(f, i) { try { return f(i); } catch (e) { return e instanceof TypeError ? tag : -1; } }`; };
+        say(`(0, eval)(${JSON.stringify(library(7, extra()))});`);
+        const names = ['up', 'down', 'calc', 'glob', 'boom', 'err'];
+        for (let k = 0; k < n; k++) {
+          const v = fresh('z'); z.push(v);
+          say(`const ${v} = new ShadowRealm(); ${v}.evaluate(${JSON.stringify(library(1000 * (k + 1) + 7, extra()))}); ${chance(1, 2) ? `${v}.evaluate("let hidden = ${int(50)}; 0");` : ''} const ${v}h = { ${names.map(q => `${q}: ${v}.evaluate("${q}")`).join(', ')}, box: ${v}.evaluate("(a, b) => chk({ a }) + chk([b]) * 16 + (new K(3).get() | 0)"), twice: ${v}.evaluate("(f) => (i) => f(f(i) | 0)") };`);
+        }
+        const sides = ['globalThis', ...z.map(v => v + 'h')], i = fresh('i'), any = () => pick(sides), far = () => pick(z) + 'h';
+        const call = () => pick([`${any()}.up(${any()}.glob, ${2 + int(6)})`, `${any()}.up(q => ${any()}.calc(q, ${i}), ${2 + int(5)})`, `${any()}.up((q) => ${any()}.up(${any()}.boom, 2), 3)`, `${any()}.down((q) => ${any()}.down((p) => ${any()}.down(${any()}.glob, p), q), ${3 + int(4)})`,
+          `${any()}.err(${any()}.boom, ${i})`, `${any()}.err((q) => ${any()}.boom(q), ${i})`, `${any()}.calc(${i}, 2)`, `${far()}.box(${i}, 1)`, `${far()}.twice(${any()}.glob)(${i})`, `${any()}.glob()`, `${any()}.boom(${i})`, `[3, 1, 2].map(${any()}.${pick(['glob', 'boom'])})[1]`, `${pick(z)}.evaluate("glob() + ${int(9)}")`, `chk([1]) + chk({ ${i} })`]);
+        const loop = () => `for (let ${i} = 0; ${i} < ${pick([4, 15, 60, 200])}; ${i}++) { try { ${Array.from({ length: 1 + int(3) }, () => `mix(${call()});`).join(' ')} } catch (e) { mix(e instanceof TypeError ? 1 : 2); note(e); } }`;
+        const change = () => pick([`${pick(z)}.evaluate("tag = ${int(90)}; 0");`, `${pick(z)}.evaluate("K.prototype.get = function() { return 1; }; 0");`, `${pick(z)}.evaluate("Array.prototype[Symbol.iterator] = function*() { yield 4; }; 0");`, `${pick(z)}.evaluate("Object.defineProperty(globalThis, 'tag', { get() { return 3; }, set(v) {}, configurable: true }); 0");`, `Object.prototype.zz = 1;`, `${pick(z)}.evaluate(${JSON.stringify(extra() + ';0')});`, `tag = ${int(50)};`]);
+        cx.turn = Array.from({ length: 2 + int(5) }, () => `${loop()}\n${pick(['', 'await sleep();', 'junk(60000);', 'await null;'])} ${chance(2, 3) ? `try { ${change()} } catch (e) { note(e); }` : ''}`).join('\n');
         break;
       }
       case 'frames': {
@@ -648,7 +667,7 @@ Number.prototype.pm = String.prototype.pm = Boolean.prototype.pm = Object.protot
   const kinds = [kindOf()];
   while (kinds.length < 3 && chance(3, 5)) kinds.push(kindOf());
   // At most one of the kinds that provide the asynchronous part.
-  { let one = 0; for (let k = kinds.length - 1; k >= 0; k--) if (['later', 'realms', 'frames', 'turns'].includes(kinds[k]) && one++) kinds.splice(k, 1); }
+  { let one = 0; for (let k = kinds.length - 1; k >= 0; k--) if (['later', 'realms', 'frames', 'turns', 'shadow'].includes(kinds[k]) && one++) kinds.splice(k, 1); }
   if (kinds.includes('long')) kinds.length = 1;
   const parts = [];
   for (const k of kinds) { scene(k); top.push(hot(k)); }

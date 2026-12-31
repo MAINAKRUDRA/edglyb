@@ -148,10 +148,10 @@ priv const ROUTINES:u32 = 27
 
 /// Whether the driver hands over the text of strings: `rt.latin` and
 /// `rt.wide` as the last two slices of `RunGenerated.enter`, which puts
-/// their addresses and lengths at rsp+64 ... rsp+88. Off until it does.
+/// their addresses and lengths at rsp+32 ... rsp+56. Off until it does.
 priv const TEXT_AT_HAND:bool = false
 /// Above a routine's return address, or above that of a routine it calls.
-priv const TEXT_ARGS:u32 = 72
+priv const TEXT_ARGS:u32 = 40
 
 /// A register or a constant.
 @derive(Copy)
@@ -236,11 +236,11 @@ struct Lower {
     leaving:u32 = 0
 }
 
-/// Compiled code saves about 14 to 20 cycles on each bytecode. A call of a
-/// built-in costs about 120 more than in the interpreter when the driver
-/// makes it, and 220 to 300 when the single-step loop does.
-priv const COST_CALL:u32 = 9
-priv const COST_STEP:u32 = 16
+/// In bytecodes that have to run compiled to make up for one exit: tier_step
+/// runs the operation and goes back in (`Tuning.exit_cost`), or the
+/// interpreter goes on from there, at three times that.
+priv const COST_CALL:u32 = 3
+priv const COST_STEP:u32 = 8
 priv const LOOP_TURNS:u64 = 7
 
 /// A loop that has ended: where it began, and over its turns the bytecodes
@@ -536,7 +536,7 @@ priv fn Lower.get(mut c:Lower, rt:Runtime, site:Site, dst:u32, recv:u32) {
     let entries = site_entries(rt,site,true,c.guess[recv])
     let getter = site_getter(rt,site)
     let script = rt.class_of(getter) == CLASS_FUNCTION && dst < 256 && c.next != NIL
-    if entries.is_empty() && rt.class_of(getter) == CLASS_NATIVE { c.leaving += COST_STEP }
+    if entries.is_empty() && rt.class_of(getter) == CLASS_NATIVE { c.leaving += COST_CALL }
     if !length && entries.is_empty() && !script {
         // Nothing known: ask the table right away.
         let miss = c.out()
@@ -617,7 +617,7 @@ priv fn Lower.element(mut c:Lower, rt:Runtime, dst:u32, recv:u32, key:u32, read:
     let hint = Value { bits:c.guess[key] }
     let holder = c.guess[recv]
     // Text and the bytes of typed arrays are out of reach.
-    if hint.is_int() && ((holder>>48 == TAG_STRING && !TEXT_AT_HAND) || of_class(rt,holder,CLASS_TYPED_ARRAY)) { c.leaving += COST_STEP }
+    if hint.is_int() && ((holder>>48 == TAG_STRING && !TEXT_AT_HAND) || of_class(rt,holder,CLASS_TYPED_ARRAY)) { c.leaving += COST_CALL }
     // Text that was just made has to be interned to be a key.
     if hint.is_string() && hint.ix() < rt.heap.len() && rt.heap[hint.ix()] & HF_ATOM == 0 { c.leaving += COST_STEP }
     if hint.is_string() || hint.is_symbol() {
@@ -2262,12 +2262,6 @@ priv fn of_class(rt:Runtime, bits:u64, class:u8) -> bool {
     v.is_object() && v.ix() < rt.heap.len() && rt.kind_of(v.ix()) == class
 }
 
-/// The built-ins that `resume_builtin` in tier_driver.blood calls itself.
-priv fn answered_at_exit(q:u8) -> bool {
-    (q >= Q_LOWER && q <= Q_STARTS) || q == Q_SLICE || (q >= Q_SET_ADD && q <= Q_MAP_HAS) || q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY ||
-        q == Q_RX_TEST || q == Q_RX_EXEC || q == Q_JOIN || q == Q_REPLACE
-}
-
 priv fn native_quick(rt:Runtime, bits:u64) -> u8 {
     let v = Value { bits }
     if v.is_object() && v.ix() < rt.heap.len() && rt.kind_of(v.ix()) == CLASS_NATIVE { quick_number(rt,v) } else { 0 }
@@ -2370,7 +2364,7 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
     }
     // Built-ins with a text of their own turn into functions after a few calls.
     if d.op != NEW && of_class(rt,first,CLASS_NATIVE) && native_quick(rt,first) < Q_SELFHOSTED {
-        c.leaving += if answered_at_exit(native_quick(rt,first)) { COST_CALL } else { COST_STEP }
+        c.leaving += COST_CALL
     }
     if this == NIL { c.constant(RSI,UNDEFINED.bits) } else { c.m.slot(true,RSI,this) }
     c.transfer(mode,window,d.a,argc,parameter)
@@ -2506,9 +2500,8 @@ priv fn Lower.turn(mut c:Lower, length:u32) {
 /// What an entry or a turn of a loop adds to the attempts word: 1, so that
 /// the word counts blocks, or with this set about as many bytecodes as the
 /// code it begins has. The second is what a rule needs that weighs exits
-/// against bytecodes, as `Tuning.exit_cost` does. Which of the two it is
-/// has to be agreed with tier_driver.blood.
-priv const BLOCK_LENGTHS:bool = false
+/// against bytecodes, as judge_trial in tier_driver.blood does.
+priv const BLOCK_LENGTHS:bool = true
 
 /// Count an entry or a turn of a loop for the retirement rule.
 priv fn Lower.count(mut c:Lower, length:u32) {

@@ -17,6 +17,8 @@ pub struct Func {
     pub first_site: u32 = 0
     pub scalar: u32 = 0
     pub self_name: u32 = 0
+    /// Calls and backedges left until it is compiled (tier_driver.blood); 0 before the first.
+    pub heat: u32 = 0
     /// Of a field initializer: its value takes the field's name, being a function without one.
     pub names_value: bool = false
     /// Names the function sets on `this`: how many properties its instances will have room for.
@@ -464,6 +466,32 @@ pub fn Runtime.apply_here(mut rt: Runtime, f: Value, this: Value, args: [Value],
     apply(mut rt, f, this, args, target)?
 }
 
+/// A stored function pointer cannot carry the permission to run generated code, so what a native calls through
+/// one is interpreted. These modules call script, callbacks above all, and are called by name to pass it on.
+@inline(never)
+priv fn call_direct(mut rt: Runtime, module: u8, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
+    match module {
+        1 => array_native(mut rt, id, base, argc)
+        2 => builtin_native(mut rt, id, base, argc)
+        3 => class_native(mut rt, id, base, argc)
+        4 => generator_native(mut rt, id, base, argc)
+        5 => iterator_native(mut rt, id, base, argc)
+        6 => json_native(mut rt, id, base, argc)
+        7 => lib_array_native(mut rt, id, base, argc)
+        8 => lib_async_native(mut rt, id, base, argc)
+        9 => collection_native(mut rt, id, base, argc)
+        10 => helper_native(mut rt, id, base, argc)
+        11 => proxy_native(mut rt, id, base, argc)
+        12 => promise_native(mut rt, id, base, argc)
+        13 => core_native(mut rt, id, base, argc)
+        14 => rx_native(mut rt, id, base, argc)
+        15 => string_native(mut rt, id, base, argc)
+        16 => typed_native(mut rt, id, base, argc)
+        17 => legacy_native(mut rt, id, base, argc)
+        _ => false
+    }
+}
+
 /// CALL already placed the receiver and arguments, but still needs to
 /// enter a native frame. apply() has already entered one (window=false).
 /// Keep the same GC/realm and result protocol for both entry paths.
@@ -494,9 +522,11 @@ priv fn native_window(mut rt: Runtime, f: Value, base: u32, argc: u32, target: V
     rt.realm = (raw >> 40).to_u32()
     defer { rt.realm = previous }
     let dispatch = rt.mods[raw & 4095].f
+    let module = if jsjit.RunGenerated.enabled() { rt.mods[raw & 4095].direct } else { 0u8 }
     let protect = raw & (2u64 << 36) == 0
     if protect { rt.no_gc += 1 }
-    let ok = dispatch(mut rt, (raw >> 12).to_u32() & 65535, base, argc)
+    let id = (raw >> 12).to_u32() & 65535
+    let ok = if module == 0 { dispatch(mut rt, id, base, argc) } else { call_direct(mut rt, module, id, base, argc) }
     if protect { rt.no_gc -= 1 }
     if rt.worlds && (raw & 4095).to_u32() >= rt.core_mods {
         // Page state may hold a value another world stored there.

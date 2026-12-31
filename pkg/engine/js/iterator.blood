@@ -112,7 +112,7 @@ pub fn Runtime.iter_result(mut rt: Runtime, v: Value, done: bool) -> Value {
 }
 
 priv fn install_iterators(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: iterator_dispatch })
+    let m = rt.add_mod(NativeMod { f: iterator_dispatch, direct: 5 })
     let iterator = rt.proto(P_ITERATOR)
     rt.install(iterator, m, [Def { name: "@@iterator", id: 0 }])
     let array = rt.proto(P_ARRAY)
@@ -157,12 +157,14 @@ priv fn walks_string(mut rt: Runtime, x: Value, method: Value) -> bool needs { j
 }
 
 priv fn iterator_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { iterator_native(mut rt, id, base, argc) }
+}
+
+priv fn iterator_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let this = rt.this(Args { base, argc })
     let result = iterator_call(mut rt, id, this) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = result
     true
-    }
 }
 
 priv fn iterator_call(mut rt: Runtime, id: u32, this: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {

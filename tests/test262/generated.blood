@@ -1,23 +1,21 @@
 namespace jsprobe
 
 priv shareable extern service Enter {
-    @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64
+    @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame]) -> u64
 }
 
-priv layer Generated(on:bool,knobs:jsjit.Tuning):jsjit.RunGenerated needs { Enter, jsjit.Code } {
-    let arena:std.sync.Mutex<jsjit.Arena> = std.sync.Mutex.new(jsjit.Arena.new())
-    let age:std.sync.Atomic<u64> = std.sync.Atomic.new(1u64)
-    fn enabled() -> bool { on }
-    fn profiling() -> bool { false }
-    fn tuning() -> jsjit.Tuning { knobs }
-    fn generation() -> u64 { age.load(std.sync.Ordering.Relaxed) }
-    fn publish(bytes:[u8]) -> u64 { if on { arena.with { mut a => jsjit.Arena.publish(mut a,bytes) } } else { 0 } }
+priv layer Generated(move o:jsjit.CodeOwner):jsjit.RunGenerated needs { Enter, jsjit.Code } {
+    defer jsjit.CodeOwner.end(move o)
+    fn enabled() -> bool { true }
+    fn profiling() -> bool { o.profile }
+    fn tuning() -> jsjit.Tuning { o.tuning }
+    fn generation() -> u64 { o.age.load(std.sync.Ordering.Relaxed) }
+    fn publish(bytes:[u8]) -> u64 { o.arena.with { mut a => jsjit.Arena.publish(mut a,bytes) } }
     fn reset() {
-        arena.with { mut a => jsjit.Arena.reset(mut a) }
-        let _ = age.fetch_add(1u64,std.sync.Ordering.Relaxed)
+        o.arena.with { mut a => jsjit.Arena.reset(mut a) }
+        let _ = o.age.fetch_add(1u64,std.sync.Ordering.Relaxed)
     }
-    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64 {
-        if !on { return 0 }
-        Enter.run(fp,mut regs,mut heap,fuel,mut control,mut frames,metadata,targets)
+    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame]) -> u64 {
+        Enter.run(fp,mut regs,mut heap,fuel,mut control,mut frames)
     }
 }

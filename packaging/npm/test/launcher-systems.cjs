@@ -35,8 +35,8 @@ function check(platform, arch, want, file = launcher) {
 }
 for (const args of cases) check(...args);
 
-// A direct invocation can find the package even when its executable is missing or lost its mode.
-if (process.platform !== 'win32' && typeof process.execve === 'function') {
+// Test installed platform packages in a disposable module tree.
+if (process.platform !== 'win32') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blood-browser-launcher-'));
   try {
     const file = path.join(dir, 'launcher.cjs');
@@ -44,9 +44,23 @@ if (process.platform !== 'win32' && typeof process.execve === 'function') {
     fs.mkdirSync(path.join(pkg, 'bin'), { recursive: true });
     fs.copyFileSync(launcher, file);
     for (const dest of [dir, pkg]) fs.writeFileSync(path.join(dest, 'package.json'), '{"version":"1.0.0"}');
-    check('darwin', 'arm64', /^blood-browser: .* is missing\. Reinstall /, file);
-    fs.writeFileSync(path.join(pkg, 'bin', 'blood-browser'), '', { mode: 0o644 });
-    check('darwin', 'arm64', /^blood-browser: .* is not executable\./, file);
+    // A direct invocation can find the package even when its executable is missing or lost its mode.
+    if (typeof process.execve === 'function') {
+      check('darwin', 'arm64', /^blood-browser: .* is missing\. Reinstall /, file);
+      fs.writeFileSync(path.join(pkg, 'bin', 'blood-browser'), '', { mode: 0o644 });
+      check('darwin', 'arm64', /^blood-browser: .* is not executable\./, file);
+    }
+    // A broken manifest is not the same as an omitted optional dependency.
+    const manifest = path.join(pkg, 'package.json');
+    const invalid = /^blood-browser: the package @context-dot-dev\/blood-browser-darwin-arm64 has an invalid or unreadable package\.json\. Reinstall /;
+    for (const contents of ['null', '{', '{}', '{"version":null}', '{"version":""}']) {
+      fs.writeFileSync(manifest, contents);
+      check('darwin', 'arm64', invalid, file);
+    }
+    fs.writeFileSync(manifest, '{"version":"2.0.0"}');
+    check('darwin', 'arm64', /^blood-browser: .* is version 2\.0\.0, not 1\.0\.0\. Reinstall /, file);
+    fs.rmSync(pkg, { recursive: true, force: true });
+    check('darwin', 'arm64', /^blood-browser: the package .* is missing\./, file);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

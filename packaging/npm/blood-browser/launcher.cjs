@@ -76,15 +76,23 @@ function program() {
   const reason = unsupported();
   if (reason) fail(reason);
   const pkg = SCOPE + '-' + process.platform + '-' + process.arch;
+  const invalid = () => fail('the package ' + pkg + ' has an invalid or unreadable package.json. Reinstall ' + SCOPE + '.');
   let manifest;
   try {
     manifest = require.resolve(pkg + '/package.json');
-  } catch {
+  } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') invalid();
     fail('the package ' + pkg + ' is missing. npm installs it with this one unless optional dependencies are off: ' +
       'reinstall without --no-optional or --omit=optional (npm install ' + SCOPE + ').');
   }
   const own = require('./package.json').version;
-  const theirs = JSON.parse(fs.readFileSync(manifest, 'utf8')).version;
+  let theirs;
+  try {
+    theirs = JSON.parse(fs.readFileSync(manifest, 'utf8'))?.version;
+  } catch {
+    invalid();
+  }
+  if (typeof theirs !== 'string' || !theirs) invalid();
   if (own !== theirs) fail(pkg + ' is version ' + theirs + ', not ' + own + '. Reinstall ' + SCOPE + '.');
   return path.join(path.dirname(manifest), 'bin', process.platform === 'win32' ? NAME + '.exe' : NAME);
 }

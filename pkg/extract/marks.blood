@@ -18,9 +18,8 @@ priv fn cell_mark(doc: dom.Document, styles: Option<view css.Styles>, tags: [Tag
         if !(n.kind is .Element) { at = doc.next_in(at, cell); continue }
         // The title of a drawing is never displayed, but it is what screen readers say.
         let title = n.ns is .Svg && doc.atoms.text(n.name) == "title"
+        if !title && hidden_label(doc, styles, at) { at = doc.next_skipping(at, cell); continue }
         if styles is .Some(st) && !title && at.ix.to_u64() < st.of_node.len() && st.of_node[at.ix] != css.NO_STYLE {
-            let c: view css.ComputedStyle = st.pool[st.of_node[at.ix]]
-            if c.display is .None { at = doc.next_skipping(at, cell); continue }
             if has_glyph(st, at) { drawn = true }
         }
         let calls = "${attr_or(doc, at, base.atom.CLASS)} ${attr_or(doc, at, base.atom.ID)}"
@@ -56,14 +55,31 @@ priv fn cell_mark(doc: dom.Document, styles: Option<view css.Styles>, tags: [Tag
     "•"
 }
 
+priv fn hidden_label(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId) -> bool {
+    if doc.has_attr(n, base.atom.HIDDEN) { return true }
+    if styles is .Some(st) && n.ix.to_u64() < st.of_node.len() && st.of_node[n.ix] != css.NO_STYLE {
+        let c: view css.ComputedStyle = st.pool[st.of_node[n.ix]]
+        return c.display is .None || c.content_visibility_hidden
+    }
+    false
+}
+
 /// The text of `n` when it is there for screen readers only, as with `sr-only`, or "".
 priv fn unseen_text(doc: dom.Document, styles: Option<view css.Styles>, tags: [Tag], known: [ClassFlag], n: base.NodeId) -> str {
     let flags = flags_of(doc, n, known)
-    if flags & CF_ICON != 0 || doc.has_attr(n, base.atom.HIDDEN) { return "" }
+    if flags & CF_ICON != 0 { return "" }
     // Without styles only the class tells it from text that nobody gets.
     if styles.is_none() && flags & CF_HIDDEN == 0 { return "" }
     if !(shows(doc, styles, n, tag_of(tags, doc.nodes[n.ix]), tags, known) is .No) { return "" }
-    collapse(doc.text_content(n))
+    let text = ""
+    let at = doc.next_in(n, n)
+    while at.is_some() {
+        let child: view dom.Node = doc.nodes[at.ix]
+        if child.kind is .Element && hidden_label(doc, styles, at) { at = doc.next_skipping(at, n); continue }
+        if child.kind is .Text | .CData { text.push(child.text) }
+        at = doc.next_in(at, n)
+    }
+    collapse(text)
 }
 
 priv fn attr_text(doc: dom.Document, n: base.NodeId, name: str) -> str {
@@ -108,7 +124,7 @@ priv fn letter_runs(s: str) -> Vec<str> {
 priv fn label_mark(said: str) -> Option<str> {
     let found = ""
     // Letters that aren't English belong to words that aren't on the list.
-    for b in std.bytes.of_str(said) { if b >= 128 { return .None } }
+    for b in std.bytes.of_str(said) { if b >= 128 || b >= '0' && b <= '9' { return .None } }
     for word in letter_runs(said) {
         if word is "mark" | "icon" | "sign" | "symbol" | "circle" | "heavy" | "green" | "red" | "white" | "black" { continue }
         let m = mark_word(word)

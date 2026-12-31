@@ -51,3 +51,13 @@ test "classes that lay out a check mark don't turn it into a cross" {
         assert marked("<svg class='$name'>$CURVES</svg>") == want
     }
 }
+
+test "fallback labels retain numbers and skip hidden subtrees" {
+    let icon = "<svg aria-hidden=true>$CURVES</svg>"
+    assert marked("$icon<span class=sr-only>Available 24/7</span>") == "Available 24/7"
+    assert marked("$icon<div style='content-visibility:hidden'>Not included</div>") == "•"
+    for attrs in ["hidden", "style='display:none'", "style='content-visibility:hidden;display:block'"] {
+        assert marked("$icon<span class=sr-only>Yes<span $attrs> Preview only</span></span>") == "✓"
+    }
+    assert marked("$icon<span class=sr-only>Yes<span> Preview only</span></span>") == "Yes Preview only"
+}

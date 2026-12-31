@@ -146,3 +146,31 @@ test "form-action: report-only POST keeps the submitted entries and reports once
     assert p.host.view.csp_told.len() == 1 && p.host.view.csp_told[0].report
     assert p.evaluate("count===1 && log[0]==='1'")? == "true"
 }
+
+test "form-action: DevTools takes concurrent named GETs independently, last per frame wins" {
+    for mode in ["both", "blocked", "replace"] {
+        let p = form_action_page("form-action 'self'", "<iframe name=left srcdoc='<p>one</p>'></iframe><iframe name=right srcdoc='<p>two</p>'></iframe><form id=a action='/first' target=left></form><form id=b action='/second' target=right></form>")?
+        defer p.close()
+        let out = std.sync.Channel.unbounded<Vec<u8>>()
+        p.host.tools.connect(out.sink(), .None)
+        out.release()
+        p.host.io.tap.mode = .Hold
+        let change = if mode == "replace" { "b.target='left'" } else if mode == "blocked" { "b.action='https://other.test/out'" } else { "" }
+        // A policy added between submissions belongs only to the second request.
+        let _ = p.evaluate("a.submit(); let m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content='form-action https://events.test/second';document.head.append(m); $change; b.submit(); 1")?
+        for _i in 0..6 { let _ = p.pump(now() + 5_000_000) }
+        for doc in [1u32, 2u32] {
+            let nav = p.take_navigation(doc)
+            if doc == 2 && mode != "both" { assert nav.is_none(); continue }
+            let .Some(r) = nav else { assert false; return }
+            let first = doc == 1 && mode != "replace"
+            assert r.url.starts_with(if first { "https://events.test/first" } else { "https://events.test/second" })
+            assert r.form_origin == "https://events.test" && r.referrer == "https://events.test/dir/page"
+            let policies = std.json.decode<Vec<net.FormActionPolicy>>(r.form_action)?
+            assert policies.len() == (if first { 1 } else { 2 })
+            for policy in policies { assert policy.doc == 0 && policy.page != 0 && policy.page == p.host.view.form_page }
+            assert p.take_navigation(doc).is_none() && p.take_refresh(doc).is_none()
+        }
+        assert p.host.io.tap.held.is_empty()
+    }
+}

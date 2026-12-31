@@ -1,0 +1,56 @@
+/// A CryptoKey in a stored row. Only what the key itself holds is written,
+/// never the `algorithm` and `usages` objects that a page can reach. Reading
+/// goes through the checks of `importKey`, which makes those two anew, so a
+/// text that nobody has checked gives no key that an import wouldn't.
+///
+///     name, hash   the algorithm and, for HMAC and RSA, its hash
+///     curve        of ECDSA and ECDH
+///     usages       as `CryptoKey.usages` names them
+///     extractable  true, or absent
+///     form         raw: `b` is the secret; spki, pkcs8: `b` is DER
+///
+/// The secret of a key that isn't extractable is in the text all the same: no
+/// page reads it back, but the file holds it.
+namespace web
+
+priv fn key_cell(rt: js.Runtime, ix: u32, mut c: RowCell) fails { NotFound } {
+    let k: view CryptoKey = rt.host.slots.crypto_key.at[ix]
+    c.name = k.name.clone()
+    c.hash = k.hash.clone()
+    c.usages = k.usages.clone()
+    if k.extractable { c.extractable = .Some(true) }
+    if !asymmetric(k.name) {
+        c.form = "raw"
+        c.b = std.enc.base64_str(k.bytes, .Standard)
+        return
+    }
+    c.form = if k.material.is_private() { "pkcs8" } else { "spki" }
+    if k.material.curve.starts_with("P-") { c.curve = k.material.curve.clone() }
+    let der = webcrypto.encode_der(k.material)
+    // `parse_der` reads no more than this.
+    if der.len() > 8192 { fail NotFound {} }
+    c.b = std.enc.base64_str(der, .Standard)
+}
+
+priv fn live_key(mut rt: js.Runtime, mut c: RowCell) -> js.Value fails { NotFound, js.Throw } {
+    let bytes = row_data(c.b)?
+    let usages: Vec<KeyUsage> = []
+    for u in c.usages { usages.push(KeyUsage.parse(u) ?? fail NotFound {}) }
+    let extractable = c.extractable == .Some(true)
+    if !asymmetric(c.name) {
+        // `raw_key` asks the algorithm for the hash of an HMAC key and of no
+        // other: as its own property here, so nothing of the page answers.
+        if c.form != "raw" || (c.name == "HMAC") == c.hash.is_empty() { fail NotFound {} }
+        let alg = rt.new_object()
+        win_text(mut rt, alg, "hash", c.hash)
+        return raw_key(mut rt, alg, std.mem.take(mut c.name), move bytes, extractable, usages) ?? fail NotFound {}
+    }
+    let private = c.form == "pkcs8"
+    let rsa = c.name.starts_with("RSA")
+    let curve = if rsa { "RSA" } else if c.name.starts_with("EC") { c.curve.clone() } else { c.name.clone() }
+    if (!private && c.form != "spki") || (c.name.starts_with("EC") && !curve.starts_with("P-")) ||
+        (if rsa { crypto_hash_length(c.hash) == 0 } else { !c.hash.is_empty() }) { fail NotFound {} }
+    check_key_usages(mut rt, c.name, private, usages) catch { js.Throw { .. } => fail NotFound {} }
+    let material = webcrypto.parse_der_before(curve, bytes, private, crypto_cutoff(rt), { tag => recent_rsa(rt, tag) }) ?? fail NotFound {}
+    make_asymmetric(mut rt, c.name, c.hash, move material, extractable, usages) ?? fail NotFound {}
+}

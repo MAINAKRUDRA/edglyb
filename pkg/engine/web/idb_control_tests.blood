@@ -15,14 +15,14 @@ test "committed database survives another heap, with cycles, typed data, indexes
             os.put(row)
         }; q.onsuccess=()=>q.result.close()"#)?
     rt.run_jobs()?
-    assert rt.host.tools.databases.len() == 1 && !rt.host.tools.databases[0].body.is_empty()
+    assert rt.host.tools.databases.len() == 1 && rt.host.tools.databases[0].stores[0].rows.len() == 1
     let fresh = js.Runtime.new()?
     defer fresh.close()
     install_bindings(mut fresh, false)
     fresh.host.tools.on = true
     fresh.host.tools.databases = rt.host.tools.databases.clone()
     fresh.host.doc.url = "https://other.example/x"
-    restore_databases(mut fresh)
+    bring_database(mut fresh, "db")
     assert fresh.host.platform.realm.databases.len() == 0
     fresh.host.doc.url = "https://a.example/two"
     let _ = win_eval(mut fresh, r#"var req=indexedDB.open('db'), row, key;
@@ -98,7 +98,7 @@ test "committed database keeps a 2.5 MiB Blob and unrelated string" {
     rt.host.doc.url = "https://a.example/one"
     let _ = win_eval(mut rt, r#"var q=indexedDB.open('large');q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>{let t=q.result.transaction('s','readwrite');t.objectStore('s').put('kept','text');t.objectStore('s').put(new Blob([new Uint8Array(2621440)],{type:'application/test'}),'blob');t.oncomplete=()=>q.result.close()}"#)?
     rt.run_jobs()?
-    assert !rt.host.tools.databases[0].body.is_empty()
+    assert rt.host.tools.databases[0].bytes > 2621440
     let fresh = js.Runtime.new()?
     defer fresh.close()
     install_bindings(mut fresh, false)
@@ -120,9 +120,8 @@ test "readwrite transactions without successful writes do not publish a database
         q.onupgradeneeded=()=>q.result.createObjectStore('s').add('seed',1)"#)?
     rt.run_jobs()?
     assert rt.host.tools.databases.len() == 1
-    rt.host.tools.databases[0].dirty = false
     let revision = rt.host.tools.database_revision
-    let body = rt.host.tools.databases[0].body.clone()
+    let bytes = rt.host.tools.databases[0].bytes
     let _ = win_eval(mut rt, r#"
         const empty=q.result.transaction('s','readwrite');
         empty.oncomplete=()=>completed+='e';
@@ -136,15 +135,13 @@ test "readwrite transactions without successful writes do not publish a database
     rt.run_jobs()?
     assert win_eval(mut rt, "completed==='erf'")? == js.TRUE
     assert rt.host.tools.database_revision == revision
-    assert !rt.host.tools.databases[0].dirty
-    assert rt.host.tools.databases[0].body == body
+    assert rt.host.tools.databases[0].bytes == bytes
     let _ = win_eval(mut rt, r#"const write=q.result.transaction('s','readwrite');
         write.objectStore('s').put('new',2);write.oncomplete=()=>completed+='w'"#)?
     rt.run_jobs()?
     assert win_eval(mut rt, "completed==='erfw'")? == js.TRUE
     assert rt.host.tools.database_revision == revision + 1
-    assert rt.host.tools.databases[0].dirty
-    assert rt.host.tools.databases[0].body != body
+    assert rt.host.tools.databases[0].bytes > bytes
 }
 
 test "a stale heap cannot replace a newer image by completing a readwrite read" {
@@ -169,15 +166,13 @@ test "a stale heap cannot replace a newer image by completing a readwrite read" 
     // The controller delivers the new committed image, while the open
     // connection still belongs to the older heap-local registry.
     stale.host.tools.databases = writer.host.tools.databases.clone()
-    stale.host.tools.databases[0].dirty = false
-    let latest = stale.host.tools.databases[0].body.clone()
+    let latest = stale.host.tools.databases[0].rev
     let _ = win_eval(mut stale, r#"var completed=false;
         const t=q.result.transaction('s','readwrite');
         t.objectStore('s').count();t.oncomplete=()=>completed=true"#)?
     stale.run_jobs()?
     assert win_eval(mut stale, "completed")? == js.TRUE
-    assert !stale.host.tools.databases[0].dirty
-    assert stale.host.tools.databases[0].body == latest
+    assert stale.host.tools.databases[0].rev == latest
     let fresh = js.Runtime.new()?
     defer fresh.close()
     install_bindings(mut fresh, false)
@@ -199,7 +194,6 @@ test "an upgrade without record writes still publishes its schema" {
     let _ = win_eval(mut rt, "var q=indexedDB.open('empty',2);q.onupgradeneeded=()=>q.result.createObjectStore('s')")?
     rt.run_jobs()?
     assert rt.host.tools.databases.len() == 1
-    assert rt.host.tools.databases[0].dirty
     let fresh = js.Runtime.new()?
     defer fresh.close()
     install_bindings(mut fresh, false)
@@ -209,4 +203,201 @@ test "an upgrade without record writes still publishes its schema" {
     let _ = win_eval(mut fresh, "var q=indexedDB.open('empty')")?
     fresh.run_jobs()?
     assert win_eval(mut fresh, "q.result.version===2 && q.result.objectStoreNames.contains('s')")? == js.TRUE
+}
+
+/// A page of a controller at `url`, with nobody at the other end.
+priv fn idb_page(url: str) -> js.Runtime fails { js.Throw, std.sys.IoError } {
+    let rt = js.Runtime.new()?
+    install_bindings(mut rt, false)
+    rt.host.tools.on = true
+    rt.host.doc.url = base.own(url)
+    rt
+}
+
+test "IndexedDB writers in two heaps keep each other's rows, also through open connections" {
+    let a = idb_page("https://a.example/one")?
+    defer a.close()
+    let _ = win_eval(mut a, "var q=indexedDB.open('db');q.onupgradeneeded=()=>q.result.createObjectStore('s').add('first',1)")?
+    a.run_jobs()?
+    let b = idb_page("https://a.example/two")?
+    defer b.close()
+    b.host.tools.databases = a.host.tools.databases.clone()
+    let _ = win_eval(mut b, "var q=indexedDB.open('db')")?
+    b.run_jobs()?
+    // Both write before either has heard of the other.
+    let _ = win_eval(mut a, "q.result.transaction('s','readwrite').objectStore('s').put('a',2)")?
+    a.run_jobs()?
+    let _ = win_eval(mut b, "{const s=q.result.transaction('s','readwrite').objectStore('s');s.put('b',3);s.delete(1)}")?
+    b.run_jobs()?
+    let row = b.host.tools.databases[0].clone()
+    let k = std.enc.base64_str(idb_bytes(mut b, js.Value.int(3))?, .Standard)
+    let gone = std.enc.base64_str(idb_bytes(mut b, js.Value.int(1))?, .Standard)
+    let edit = DatabaseChange { origin: "https://a.example", name: "db", version: 1, made: row.made,
+        stores: [StoreChange { name: "s", del: [gone], put: [RowChange { v: text_of(row, k), k: k.clone() }] }] }
+    take_change(mut a.host.tools, DatabaseNote { op: "database", sent: a.host.tools.database_sent, change: edit })
+    let _ = win_eval(mut a, "var all;q.result.transaction('s').objectStore('s').getAll().onsuccess=e=>all=e.target.result")?
+    a.run_jobs()?
+    assert win_eval(mut a, "all.join()==='a,b'")? == js.TRUE
+}
+
+test "an aborted IndexedDB transaction restores rows, the generator and a cleared store" {
+    let rt = idb_page("https://a.example/")?
+    defer rt.close()
+    let _ = win_eval(mut rt, r#"var q=indexedDB.open('db');q.onupgradeneeded=()=>{const s=q.result.createObjectStore('s',{autoIncrement:true});for(const v of 'abcd')s.add(v)}"#)?
+    rt.run_jobs()?
+    let revision = rt.host.tools.database_revision
+    let _ = win_eval(mut rt, r#"var t=q.result.transaction('s','readwrite'),s=t.objectStore('s');
+        s.put('x',2);s.delete(3);s.add('e');s.clear();s.put('y',1);s.put('z',9).onsuccess=()=>t.abort()"#)?
+    rt.run_jobs()?
+    assert rt.host.tools.database_revision == revision
+    let _ = win_eval(mut rt, "var all,k;{const s=q.result.transaction('s','readwrite').objectStore('s');s.getAll().onsuccess=e=>all=e.target.result;s.add('f').onsuccess=e=>k=e.target.result}")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "all.join('')==='abcd'&&k===5")? == js.TRUE
+}
+
+test "an IndexedDB transaction over the quota aborts and leaves nothing behind" {
+    let rt = idb_page("https://a.example/")?
+    defer rt.close()
+    rt.host.tools.database_marks.insert(("https://a.example", ""), 4000)
+    let _ = win_eval(mut rt, "var log='',q=indexedDB.open('db');q.onupgradeneeded=()=>q.result.createObjectStore('s').add('kept',1)")?
+    rt.run_jobs()?
+    let _ = win_eval(mut rt, r#"var t=q.result.transaction('s','readwrite');t.objectStore('s').put('x'.repeat(5000),2);
+        t.oncomplete=()=>log+='complete';t.onabort=()=>log+=t.error.name;
+        var u=q.result.transaction('s','readwrite');u.objectStore('s').delete(1);u.oncomplete=()=>{log+=' deleted';
+            q.result.transaction('s').objectStore('s').count().onsuccess=e=>log+=' '+e.target.result}"#)?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log==='QuotaExceededError deleted 0'")? == js.TRUE
+    assert !rt.host.tools.databases[0].stores[0].rows.any({ r => !r.gone })
+}
+
+test "an IndexedDB database that another page deleted or upgraded closes here and opens anew" {
+    let rt = idb_page("https://a.example/")?
+    defer rt.close()
+    let _ = win_eval(mut rt, "var q=indexedDB.open('db');q.onupgradeneeded=()=>q.result.createObjectStore('s').add('old',1)")?
+    rt.run_jobs()?
+    let upgrade = DatabaseChange { origin: "https://a.example", name: "db", version: 2, made: 7, base: rt.host.tools.databases[0].made, whole: true, stores: [StoreChange { name: "t", schema: std.json.encode(StoreSchema { auto: false }) }] }
+    take_change(mut rt.host.tools, DatabaseNote { op: "database", sent: 1, change: upgrade })
+    let _ = win_eval(mut rt, "var log='';try{q.result.transaction('s')}catch(e){log+=e.name}var r=indexedDB.open('db');r.onsuccess=()=>log+=' '+r.result.version+[...r.result.objectStoreNames]")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log==='InvalidStateError 2t'")? == js.TRUE
+    // The old connection is no way back to the old one, nor out of the new one.
+    let _ = win_eval(mut rt, "try{q.result.transaction('s')}catch{}")?
+    assert rt.host.platform.realm.databases.contains("db")
+    take_change(mut rt.host.tools, DatabaseNote { op: "database", sent: 1, change: DatabaseChange { origin: "https://a.example", name: "db", version: 0 } })
+    let _ = win_eval(mut rt, "indexedDB.databases().then(l=>log=l.length);var n=indexedDB.open('db');n.onupgradeneeded=e=>log+=':'+e.oldVersion")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log==='0:0'")? == js.TRUE
+}
+
+test "an IndexedDB transaction on a database that was deleted and made again aborts" {
+    let rt = idb_page("https://a.example/")?
+    defer rt.close()
+    let _ = win_eval(mut rt, "var q=indexedDB.open('db');q.onupgradeneeded=()=>q.result.createObjectStore('s').add('old',1)")?
+    rt.run_jobs()?
+    let again = image_change(rt.host.tools.databases[0])
+    again.made = 7
+    let _ = win_eval(mut rt, "var log='',t=q.result.transaction('s','readwrite');t.objectStore('s').clear();t.oncomplete=()=>log='complete';t.onabort=()=>log=t.error.name")?
+    take_change(mut rt.host.tools, DatabaseNote { op: "database", sent: 1, change: DatabaseChange { origin: "https://a.example", name: "db", version: 0 } })
+    take_change(mut rt.host.tools, DatabaseNote { op: "database", sent: 1, change: again })
+    rt.run_jobs()?
+    assert win_eval(mut rt, "log==='InvalidStateError'")? == js.TRUE
+    assert rt.host.tools.databases[0].made == 7 && rt.host.tools.databases[0].stores[0].rows.len() == 1
+    let _ = win_eval(mut rt, "log='';try{q.result.transaction('s')}catch(e){log=e.name}")?
+    assert win_eval(mut rt, "log==='InvalidStateError'")? == js.TRUE
+    // News for an origin that nobody here has used doesn't pass for its databases.
+    rt.host.take_database_frame(std.bytes.of_str("{\"op\":\"database_seen\",\"sent\":256,\"origin\":\"https://b.example\",\"room\":9}"))
+    assert !rt.host.tools.database_marks.contains(("https://b.example", ""))
+}
+
+priv fn text_of(v: DatabaseImage, k: str) -> str {
+    let (i, there) = image_row(v.stores[0].rows, k)
+    if there { v.stores[0].rows[i].v.clone() } else { "" }
+}
+
+/// Everything in a copy, in an order of its own.
+priv fn image_text(images: Vec<DatabaseImage>) -> str {
+    let out: Vec<str> = []
+    for v in images {
+        let size = v.name.len() + 256
+        for s in v.stores {
+            size += s.name.len() + 256
+            out.push("${v.name} ${v.version} ${s.name} next ${s.next}")
+            for row in s.rows { if !row.gone { size += row_cost(row.k, row.v); out.push("${v.name} ${s.name} ${row.k} ${row.v}") } }
+        }
+        assert size == v.bytes
+    }
+    out.sort()
+    std.text.join(out, "\n")
+}
+
+/// Any changes of three pages, in flight for any time: when all have arrived, each copy is the front's.
+test "IndexedDB copies of several pages end as the front's, whatever crosses on the way" {
+    let random: u64 = 88172645463325252
+    for _round in 0..400 {
+        let front: Vec<DatabaseImage> = []
+        let pages: Vec<Vec<DatabaseImage>> = [[], [], []]
+        let erased: Vec<Map<str, u64>> = [Map.new(), Map.new(), Map.new()]
+        let sent: Vec<u64> = [0, 0, 0]
+        let got: Vec<u64> = [0, 0, 0]
+        let up: Vec<Vec<DatabaseNote>> = [[], [], []]
+        let down: Vec<Vec<DatabaseNote>> = [[], [], []]
+        for step in 0..160 {
+            random ^= random << 13; random ^= random >> 7; random ^= random << 17
+            let p = random % 3
+            let act = random / 3 % 8
+            if step < 90 && act < 4 {
+                let name = if random / 64 % 4 == 0 { "b" } else { "a" }
+                let here = find_image(pages[p], "o", name)
+                let kind = random / 256 % 24
+                let change = DatabaseChange { origin: "o", name: name.clone(), version: 1, made: if here is .Some(i) { pages[p][i].made } else { 0 } }
+                if here.is_none() || kind == 0 { change.whole = true; change.version = 1 + random / 8192 % 3; change.base = change.made; change.made = step + 1 }
+                else if kind == 1 { change.version = 0 }
+                if change.version != 0 {
+                    for s in ["s", "t"] {
+                        if random / 16384 % 5 == 0 && s == "t" { continue }
+                        let store = StoreChange { name: s.clone(), next: 1 + random / 512 % 9, clear: !change.whole && kind == 2 }
+                        if !change.whole && !store.clear { store.del.push("k${random / 1024 % 5}") }
+                        store.put.push(RowChange { k: "k${random / 4096 % 5}", v: "$p.$step" })
+                        if store.del.contains(store.put[0].k) { store.del.clear() }
+                        change.stores.push(move store)
+                    }
+                }
+                sent[p] += 1
+                if change.version == 0 { erased[p].insert("o\n$name", sent[p]) }
+                up[p].push(DatabaseNote { op: "database", sent: sent[p], change: change.clone() })
+                let _ = apply_change(mut pages[p], move change, sent[p], sent[p])
+            } else if act < 6 || step >= 90 && step % 2 == 0 {
+                if up[p].is_empty() { continue }
+                let note = up[p].remove(0)?
+                got[p] = note.sent
+                if got[p] % 4 == 0 { down[p].push(DatabaseNote { op: "database_seen", sent: got[p], change: DatabaseChange { origin: "o", name: "", version: 0 } }) }
+                if !apply_change(mut front, note.change.clone(), 0) { continue }
+                for q in 0u64..3 { if q != p { down[q].push(DatabaseNote { op: "database", sent: got[q], change: note.change.clone() }) } }
+            } else {
+                if down[p].is_empty() { continue }
+                let note = down[p].remove(0)?
+                if note.op == "database_seen" { forget_marks(mut pages[p], note.sent); continue }
+                if (erased[p].lookup("o\n${note.change.name}") ?? 0) > note.sent { continue }
+                let _ = apply_change(mut pages[p], move note.change, 1000 + step, 0, note.sent)
+            }
+        }
+        for p in 0u64..3 {
+            while !up[p].is_empty() {
+                let note = up[p].remove(0)?
+                got[p] = note.sent
+                if !apply_change(mut front, note.change.clone(), 0) { continue }
+                for q in 0u64..3 { if q != p { down[q].push(DatabaseNote { op: "database", sent: got[q], change: note.change.clone() }) } }
+            }
+        }
+        let want = image_text(front)
+        for p in 0u64..3 {
+            while !down[p].is_empty() {
+                let note = down[p].remove(0)?
+                if note.op == "database_seen" { forget_marks(mut pages[p], note.sent); continue }
+                if (erased[p].lookup("o\n${note.change.name}") ?? 0) > note.sent { continue }
+                let _ = apply_change(mut pages[p], move note.change, 2000, 0, note.sent)
+            }
+            assert image_text(pages[p]) == want
+        }
+    }
 }

@@ -79,11 +79,17 @@ priv fn driver_profile(mut f:Front, mut d:Driver) needs { std.sys.Host, std.os.L
     d.profile_lock = std.os.into_raw(move lock)
     d.profile = std.path.join(dir,"blood-storage.json")
     let at = find_context(f,d.contexts[0]) ?? return
+    idb_open(mut f.contexts[at], dir)
     profile_load(mut f.contexts[at],d.profile)
 }
 
-priv fn leave_profile(f:Front, d:Driver) needs { std.sys.Host, std.os.Libc } {
+priv fn leave_profile(mut f:Front, d:Driver) needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
     if d.profile_lock < 0 { return }
-    if find_context(f,d.contexts[0]) is .Some(at) { profile_save(f,d.profile,at) }
+    if find_context(f,d.contexts[0]) is .Some(at) {
+        finish_databases(mut f,at)
+        // Its pages end after the lock is free.
+        f.contexts[at].idb_dir = ""
+        profile_save(f,d.profile,at)
+    }
     std.os.close_quiet(std.os.from_raw(d.profile_lock))
 }

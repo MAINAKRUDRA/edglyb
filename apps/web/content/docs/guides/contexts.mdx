@@ -65,7 +65,8 @@ The second tab and the restored context should both print
 Restore the file before opening a page. For local storage, the scheme,
 host and port must match. A restart of this example picks a different
 port. The snapshot doesn't reopen tabs, restore JavaScript variables
-or save session storage. Don't assume it contains IndexedDB.
+or save session storage. It doesn't contain IndexedDB: to keep that
+between runs, start a shared browser with `--user-data-dir`.
 
 A real snapshot can contain sign-in cookies. Keep it out of version
 control, restrict access and delete it when done.

@@ -9,7 +9,7 @@ await chromium.connectOverCDP('http://127.0.0.1:9222')
 await chromium.launch({ executablePath: '/path/to/blood-browser' })
 ```
 
-It connects by the bare `ws://` address, by HTTP discovery, by the full browser address, and by launch over a port or a pipe (`node tests/cdp/connect.mjs PATH` checks each). It listens on 127.0.0.1 unless `--host` says otherwise, and then it wants `--token` or `BLOOD_BROWSER_TOKEN`. It refuses browsers (`Origin`) and rebound host names. With `--remote-debugging-pipe` it opens no port, except when `--remote-debugging-port` is given too. Chrome's flags are accepted; the ones that mean something here are `--remote-debugging-port`, `--remote-debugging-pipe`, `--window-size`, `--user-agent`, `--lang`, `--proxy-server`, `--proxy-bypass-list`, `--ignore-certificate-errors`, `--user-data-dir` (`DevToolsActivePort`, and the default context's persistent cookies and `localStorage`), `--no-startup-window` and `--disable-frame-rate-limit`.
+It connects by the bare `ws://` address, by HTTP discovery, by the full browser address, and by launch over a port or a pipe (`node tests/cdp/connect.mjs PATH` checks each). It listens on 127.0.0.1 unless `--host` says otherwise, and then it wants `--token` or `BLOOD_BROWSER_TOKEN`. It refuses browsers (`Origin`) and rebound host names. With `--remote-debugging-pipe` it opens no port, except when `--remote-debugging-port` is given too. Chrome's flags are accepted; the ones that mean something here are `--remote-debugging-port`, `--remote-debugging-pipe`, `--window-size`, `--user-agent`, `--lang`, `--proxy-server`, `--proxy-bypass-list`, `--ignore-certificate-errors`, `--user-data-dir` (`DevToolsActivePort`, and the default context's persistent cookies, `localStorage` and [IndexedDB](#indexeddb-in-a-profile)), `--no-startup-window` and `--disable-frame-rate-limit`.
 
 Pages get 60 frames a second, as on a screen. Tests that wait for frames, like Playwright before each click, can start the browser with `--disable-frame-rate-limit`: `requestAnimationFrame` callbacks, animations and observers then run up to 1000 times a second, each still in a whole frame with its own time stamp. Animations take as long as before. A page that animates all the time uses more CPU.
 
@@ -46,11 +46,25 @@ const pdf = await page.pdf({
 client ── WebSocket or pipe ── front process ── socket pair ── page process (one live group)
 ```
 
-- **The front process** (`pkg/app/cdp_front.blood`, `cdp_target.blood`) answers `Browser`, `Target` and everything about cookies, and passes other messages on as they came. It holds each context's cookies and `localStorage` and gives changes to its other pages.
+- **The front process** (`pkg/app/cdp_front.blood`, `cdp_target.blood`) answers `Browser`, `Target` and everything about cookies, and passes other messages on as they came. It holds each context's cookies, `localStorage` and IndexedDB and gives changes to its other pages.
 - **A page process** (`cdp_page.blood`) runs one browsing context group at a time. Commands arrive on the same channel as network events, so scripts, network and commands take turns on one thread. After each, `settle` tells clients what changed: requests, frames, contexts, console calls, then load states.
 - **Traffic** is seen through `net.Tap`: a copy of every request and answer, in order, and the chance to hold a request or its response (`Fetch`). A script or layout that waits more than half a second while requests are held gets them let go, so interception can't deadlock a page.
 - **Engine hooks** are in `pkg/engine/web/inspect.blood` (heaps, console, exceptions, bindings, dialogs) and `user_input.blood` (single steps of mouse, keys and touch).
 - A page that traps or hangs takes nothing else with it. Its sessions get `Inspector.targetCrashed`, then detach. Closing the last target detaches the process immediately. An unresponsive process is killed, not reused.
+
+## IndexedDB in a profile
+
+`serve --cdp --shared --user-data-dir=DIR` keeps the IndexedDB of the default context in `DIR/blood-idb`, one append-only log per database. A WebDriver session with `--user-data-dir` does the same.
+
+- **When.** The changes of a transaction leave the page before its `complete` event. The front process appends them to the log when it reads them, and syncs changed logs to the disk within about a second and at exit. After a crash or `kill -9` of the browser, the last transactions may be missing if the front process hadn't read them yet, usually within a millisecond. After a power cut, about the last second may be. A half-written record is cut off at the next start; older records stay.
+- **What.** Object stores, key paths, generators, indexes, versions, and every value that structured clone lets a page store, including `Blob`, `File` and non-extractable `CryptoKey`. Such a key still can't be exported by a page after a restart.
+- **What not.** Private contexts and opaque origins stay in memory. A `File` that stands for a file on this computer is saved with its contents.
+- **Limits.** 128 MB per origin and 512 MB for all origins that pages of a context are using, measured as saved text, 128 databases per origin, 64 MB per row. A transaction over a limit aborts with `QuotaExceededError`, or `DataCloneError` for a single value.
+- **Several tabs.** Tabs that write different keys of a store keep each other's rows. There are no locks between tabs: of two writes to one key the later wins, a generator can hand out the same number twice, a unique index is checked against the rows the tab has so far, and an upgrade replaces what another tab wrote while it ran. If tabs fill an origin together far past its limit, the change that goes over is undone after its `complete`.
+- **Damage.** A log with a bad record keeps its good records and leaves the original beside them as `.damaged`. A log that can't be read is left alone, and changes to that database stay in memory.
+- **Secrets.** The logs are readable only by the user who runs the browser, but they aren't encrypted. They contain what pages saved, keys included, so treat the directory like a password.
+
+Run `node tests/cdp/idb-profile.mjs PATH` to stop and restart a real browser in each of these ways, and with `-- --process-per-page` for one process per page.
 
 ## CDP page memory
 

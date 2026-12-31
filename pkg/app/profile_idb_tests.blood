@@ -1,0 +1,317 @@
+namespace app
+
+priv const TEST_ORIGIN: str = "https://a.example"
+
+priv fn log_note(name: str, k: str, v: str, nth: u64 = 0) -> web.DatabaseNote {
+    let store = web.StoreChange { name: "s", put: [web.RowChange { k: base.own(k), v: base.own(v) }] }
+    let change = web.DatabaseChange { origin: TEST_ORIGIN, name: base.own(name), version: 1, whole: nth == 0, stores: [move store] }
+    web.DatabaseNote { op: "database", sent: nth + 1, change }
+}
+
+priv fn log_context(dir: str) -> Context { Context { id: "test", storage: Map.new(), idb_dir: base.own(dir) } }
+
+priv fn log_test_frame(mut log: std.bytes.Bytes, note: web.DatabaseNote) {
+    let body = std.json.encode(note)
+    let head = idb_header(body, log.is_empty())
+    log.push_bytes(head)
+    log.push_str(body)
+}
+
+priv fn log_target(fd: i32) -> Target {
+    Target { id: "one", tab: "tab", ctx: "test", fd, rx: std.bytes.Bytes.new(), tx: std.bytes.Bytes.new() }
+}
+
+test "profile idb whole, edits, row deletion, database deletion and origin clear survive restart" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-idb")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let f = Front {
+            cfg: CdpConfig { page: CdpPageConfig {} }, poller: std.sys.Poll.open()?, port: 0, browser_id: "", by_sid: Map.new(), env: []
+            contexts: [log_context(tmp.path())], targets: [log_target(-1)], scratch: std.bytes.Bytes.new()
+        }
+        defer { std.sys.Poll.close(mut f.poller) ?? () }
+        let root = tmp.join("blood-idb")?
+        idb_load(mut f.contexts[0], TEST_ORIGIN)
+        assert !std.sys.Fs.exists(root)?
+        let name = "../database/☀"
+        let note = log_note(name, "b", "two", 1)
+        note.change.stores[0].del.push("a")
+        for item in [log_note(name, "a", "one"), note, log_note("", "a", "three")] {
+            page_control(mut f, 0, std.json.encode(item))
+        }
+        assert f.contexts[0].idb_pending.len() == 2
+        idb_sync(mut f.contexts[0], true)
+        assert f.contexts[0].idb_due == 0
+        f.contexts[0] = log_context(tmp.path())
+        idb_load(mut f.contexts[0], TEST_ORIGIN)
+        assert f.contexts[0].databases.len() == 2
+        let i = web.find_image(f.contexts[0].databases, TEST_ORIGIN, name) ?? 2
+        assert i < 2
+        assert f.contexts[0].databases[i].stores[0].rows.len() == 1
+        assert f.contexts[0].databases[i].stores[0].rows.any({ r => r.k == "b" && r.v == "two" })
+        let del = web.DatabaseNote { op: "database", change: web.DatabaseChange { origin: TEST_ORIGIN, name: name.clone(), version: 0 } }
+        page_control(mut f, 0, std.json.encode(del))
+        idb_sync(mut f.contexts[0], true)
+        f.contexts[0] = log_context(tmp.path())
+        idb_load(mut f.contexts[0], TEST_ORIGIN)
+        assert f.contexts[0].databases.len() == 1 && f.contexts[0].databases[0].name == ""
+        page_control(mut f, 0, std.json.encode(log_note(name, "c", "new")))
+        assert f.contexts[0].databases.len() == 2
+        clear_databases(mut f, 0, TEST_ORIGIN)
+        idb_sync(mut f.contexts[0], true)
+        let after = log_context(tmp.path())
+        idb_load(mut after, TEST_ORIGIN)
+        assert after.databases.is_empty()
+        assert std.sys.Fs.list(std.path.join(root, idb_hash(TEST_ORIGIN)))?.is_empty()
+    }
+}
+
+test "profile idb torn records at every offset and flipped bytes keep only same-origin rows" {
+    for bad in ["", "null", "://", "https://a.example/", "https://a.example/page"] { assert !idb_origin(bad) }
+    let log = std.bytes.Bytes.new()
+    log_test_frame(mut log, log_note("db", "k", "first"))
+    let good = log.len()
+    log_test_frame(mut log, log_note("db", "k", "last", 1))
+    let leaf = idb_leaf("db")
+    for n in good..log.len() {
+        let replay = idb_replay(log.view_range(0, n), TEST_ORIGIN, leaf)
+        assert replay.good == good && !replay.damaged
+        assert replay.images[0].stores[0].rows.any({ r => r.k == "k" && r.v == "first" })
+    }
+    let bytes = std.bytes.Bytes.into_vec(move log)
+    for i in 0..bytes.len() {
+        bytes[i] = bytes[i] ^ 1
+        assert idb_replay(bytes, "https://b.example", leaf).images.is_empty()
+        let replay = idb_replay(bytes, TEST_ORIGIN, leaf)
+        if i < good { assert replay.images.is_empty() }
+        else { assert replay.images[0].stores[0].rows.any({ r => r.k == "k" && r.v == "first" }) }
+        bytes[i] = bytes[i] ^ 1
+    }
+    assert idb_replay(bytes, TEST_ORIGIN, idb_leaf("other")).images.is_empty()
+    for other in [false, true] {
+        let mixed = std.bytes.Bytes.new()
+        log_test_frame(mut mixed, log_note("db", "k", "first"))
+        let note = log_note("db", "k", "wrong", 1)
+        if other { note.change.origin = "https://b.example" } else { note.change.name = "other" }
+        log_test_frame(mut mixed, note)
+        let replay = idb_replay(mixed, TEST_ORIGIN, leaf)
+        assert replay.damaged && replay.good == good
+    }
+}
+
+test "profile idb cuts a torn tail and preserves a damaged original beside its good prefix" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-idb")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = idb_directory(tmp.path(), TEST_ORIGIN, true)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let file = std.path.join(tmp.path(), "blood-idb/${idb_hash(TEST_ORIGIN)}/${idb_leaf("db")}")
+        let log = std.bytes.Bytes.new()
+        log_test_frame(mut log, log_note("db", "k", "first"))
+        let good = log.len()
+        log_test_frame(mut log, log_note("db", "k", "last", 1))
+        std.os.replace_file(file, log.view_range(0, log.len() - 1), .Synced)?
+        let ctx = log_context(tmp.path())
+        idb_load(mut ctx, TEST_ORIGIN)
+        assert ctx.databases.len() == 1 && std.sys.Fs.stat(file)?.len == good
+        assert !std.sys.Fs.exists("$file.damaged")?
+        log.put_u32_le(good + 4, 0)
+        std.os.replace_file(file, log, .Synced)?
+        ctx = log_context(tmp.path())
+        idb_load(mut ctx, TEST_ORIGIN)
+        assert ctx.databases[0].stores[0].rows.any({ r => r.k == "k" && r.v == "first" })
+        assert std.sys.Fs.stat(file)?.len == good
+        let saved = std.sys.Fs.read("$file.damaged")?
+        assert saved[..].eq(log.view_of())
+        let staged = tmp.join(".blood-idb-0123456789abcdef0123456789abcdef")?
+        std.os.replace_file(staged, "crash", .Synced)?
+        std.os.replace_file(tmp.join("backup.blood-idb-notes")?, "mine", .Synced)?
+        idb_open(mut ctx, tmp.path())
+        assert !std.sys.Fs.exists(staged)?
+        assert std.sys.Fs.exists(tmp.join("backup.blood-idb-notes")?)?
+        idb_wipe(mut ctx, TEST_ORIGIN)
+        assert !std.sys.Fs.exists(file)? && !std.sys.Fs.exists("$file.damaged")?
+    }
+}
+
+test "profile idb rejects symlinks and wrong modes, then retries from the live image" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-idb")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let root = tmp.join("blood-idb")?
+        let sub = std.path.join(root, idb_hash(TEST_ORIGIN))
+        let file = std.path.join(sub, idb_leaf("db"))
+        let outside = tmp.join("elsewhere")?
+        std.sys.Fs.create_dir_mode(outside, 448)?
+        let ctx = log_context(tmp.path())
+        let note = log_note("db", "k", "v")
+        assert web.apply_change(mut ctx.databases, note.change.clone(), 0)
+        for path in [root.clone(), sub.clone()] {
+            std.sys.Fs.symlink(outside, path)?
+            idb_save(mut ctx, TEST_ORIGIN, "db", std.json.encode(note), true)
+            idb_sync(mut ctx, true)
+            assert ctx.idb_pending[0].rewrite && std.sys.Fs.list(outside)?.is_empty()
+            std.sys.Fs.remove(path)?
+            std.sys.Fs.create_dir_mode(path, 320)?
+            idb_sync(mut ctx, true)
+            assert ctx.idb_pending[0].rewrite
+            std.sys.Fs.remove(path)?
+            std.sys.Fs.create_dir_mode(path, 448)?
+        }
+        let target = tmp.join("victim")?
+        std.os.replace_file(target, "safe", .Synced)?
+        std.sys.Fs.symlink(target, file)?
+        idb_sync(mut ctx, true)
+        assert ctx.idb_pending[0].rewrite && std.sys.Fs.read_text(target)? == "safe"
+        std.sys.Fs.remove(file)?
+        let wrong = std.os.open(file, std.os.O_CREAT | std.os.O_EXCL | std.os.O_WRONLY, 256)?
+        std.os.close_quiet(move wrong)
+        idb_sync(mut ctx, true)
+        assert ctx.idb_pending[0].rewrite && std.sys.Fs.stat(file)?.len == 0
+        std.sys.Fs.remove(file)?
+        idb_sync(mut ctx, true)
+        assert ctx.idb_pending.is_empty() && std.sys.Fs.stat(file)?.mode & 4095 == 384
+        let fresh = log_context(tmp.path())
+        idb_load(mut fresh, TEST_ORIGIN)
+        assert fresh.databases[0].stores[0].rows.any({ r => r.k == "k" && r.v == "v" })
+    }
+}
+
+test "profile idb compaction leaves one whole record with the latest rows" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-idb")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let ctx = log_context(tmp.path())
+        for note in [log_note("db", "k", "x".repeat(IDB_SLACK + 4096)), log_note("db", "k", "small", 1)] {
+            assert web.apply_change(mut ctx.databases, note.change.clone(), 0)
+            idb_save(mut ctx, TEST_ORIGIN, "db", std.json.encode(note), note.change.whole)
+        }
+        let file = std.path.join(tmp.path(), "blood-idb/${idb_hash(TEST_ORIGIN)}/${idb_leaf("db")}")
+        assert std.sys.Fs.stat(file)?.len > IDB_SLACK
+        idb_sync(mut ctx, true)
+        assert std.sys.Fs.stat(file)?.len < 1024
+        let after = log_context(tmp.path())
+        idb_load(mut after, TEST_ORIGIN)
+        assert after.databases[0].stores[0].rows.any({ r => r.k == "k" && r.v == "small" })
+    }
+}
+
+test "profile idb only subscribed processes get changes numbered for the receiver" {
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } {
+        let (ours, theirs) = std.os.unix_pair()?
+        defer std.os.close_quiet(move ours)
+        defer std.os.close_quiet(move theirs)
+        let a = ours.borrow().raw_fd()
+        let b = theirs.borrow().raw_fd()
+        let f = Front {
+            cfg: CdpConfig { page: CdpPageConfig {} }, poller: std.sys.Poll.open()?, port: 0, browser_id: "", by_sid: Map.new(), env: []
+            contexts: [log_context("")], targets: [log_target(a), log_target(b), log_target(-1), log_target(b), log_target(b)]
+            scratch: std.bytes.Bytes.zeroed(262_144)
+        }
+        defer { std.sys.Poll.close(mut f.poller) ?? () }
+        f.targets[2].host = .Some(0)
+        f.targets[2].win = 7
+        f.targets[0].live = false
+        f.targets[3].ctx = "private"
+        let _ = f.targets[3].idb_origins.insert(TEST_ORIGIN.clone())
+        for t in 0..2 {
+            open_databases(mut f, 0, t, TEST_ORIGIN)
+            let reply = take_frame(mut f.targets[t].tx) ?? fail NotFound {}
+            assert std.bytes.starts_with(reply.body, "{\"op\":\"databases\"")
+        }
+        let tail = "  ${std.json.encode(log_note("db", "a", "one").change)} }"
+        let whole = "${idb_prefix(1)}$tail"
+        push_frame(mut f.targets[0].rx, FRAME_CTL, 0, whole)
+        assert page_input(mut f, 0, false)
+        let clean = take_frame(mut f.targets[1].tx) ?? fail NotFound {}
+        assert clean.body[..].eq("${idb_prefix(0)}$tail")
+        assert f.targets[0].tx.is_empty() && f.targets[3].tx.is_empty() && f.targets[4].tx.is_empty()
+        page_control(mut f, 0, std.json.encode(log_note("db", "b", "two", 1)))
+        page_control(mut f, 1, std.json.encode(log_note("db", "c", "three", 1)))
+        let sent = take_frame(mut f.targets[0].tx) ?? fail NotFound {}
+        let received = std.json.decode_bytes<web.DatabaseNote>(sent.body)?
+        assert received.sent == 2 && !received.change.whole && received.change.stores[0].put.len() == 1
+        let before = take_frame(mut f.targets[1].tx) ?? fail NotFound {}
+        assert std.json.decode_bytes<web.DatabaseNote>(before.body)?.sent == 0
+        assert f.targets[1].tx.is_empty() && f.contexts[0].databases[0].stores[0].rows.len() == 3
+        assert f.contexts[0].idb_pending.is_empty() && f.contexts[0].idb_due == 0
+        let used = web.images_size(f.contexts[0].databases, TEST_ORIGIN)
+        f.contexts[0].databases.push(web.DatabaseImage { origin: "https://b.example", name: "db", version: 1, bytes: web.CONTEXT_MAX - used })
+        assert idb_room(f.contexts[0].databases, TEST_ORIGIN) == used
+        let late = log_note("db", "d", "over", 255)
+        page_control(mut f, 0, "${idb_prefix(256)}${std.json.encode(late.change)}}")
+        let seen = take_frame(mut f.targets[0].tx) ?? fail NotFound {}
+        assert std.bytes.starts_with(seen.body, "{\"op\":\"database_seen\",\"sent\":256,\"origin\":\"$TEST_ORIGIN\",\"room\":")
+        let other = take_frame(mut f.targets[1].tx) ?? fail NotFound {}
+        assert std.json.decode_bytes<web.DatabaseNote>(other.body)?.sent == 2
+        assert f.contexts[0].databases[0].stores[0].rows.len() == 4
+        f.contexts[0].databases[0].bytes = 3 * web.ORIGIN_MAX
+        let fewer = log_note("db", "a", "one", 1).change
+        fewer.stores[0].put.clear()
+        fewer.stores[0].del.push("a")
+        assert idb_fits(f.contexts[0].databases, fewer)
+        // A refused change: every page gets what there is, under a new identity.
+        page_control(mut f, 0, std.json.encode(log_note("db", "new", "over", 256)))
+        for t in 0..2 {
+            let state = take_frame(mut f.targets[t].tx) ?? fail NotFound {}
+            let note = std.json.decode_bytes<web.DatabaseNote>(state.body)?
+            assert note.sent == (if t == 0 { 257u64 } else { 2 }) && note.change.whole && note.change.made != 0 && note.change.stores[0].put.len() == 4
+        }
+        page_control(mut f, 0, std.json.encode(log_note("db", "a", "late", 257)))
+        assert f.targets[1].tx.is_empty() && f.contexts[0].databases[0].stores[0].rows.any({ r => r.k == "a" && r.v == "one" })
+        forget_databases(mut f, 0)
+        forget_databases(mut f, 1)
+        assert f.targets[0].idb_sent == 0 && f.contexts[0].databases.len() == 2
+    }
+}
+
+test "profile idb evicts only idle saved origins and loads existing rows even at the context limit" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-idb")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let ctx = log_context(tmp.path())
+        idb_load(mut ctx, TEST_ORIGIN)
+        let note = log_note("db", "k", "existing")
+        assert web.apply_change(mut ctx.databases, note.change.clone(), 0)
+        idb_save(mut ctx, TEST_ORIGIN, "db", std.json.encode(note), true)
+        idb_evict(mut ctx, [])
+        assert ctx.databases.len() == 1
+        idb_sync(mut ctx, true)
+        let target = log_target(1)
+        let _ = target.idb_origins.insert(TEST_ORIGIN.clone())
+        idb_evict(mut ctx, [target])
+        assert ctx.databases.len() == 1
+        idb_evict(mut ctx, [])
+        assert ctx.databases.is_empty() && ctx.idb_loaded.is_empty()
+        ctx.databases.push(web.DatabaseImage { origin: "https://b.example", name: "other", version: 1, bytes: web.CONTEXT_MAX })
+        idb_load(mut ctx, TEST_ORIGIN)
+        assert ctx.databases.len() == 2
+        assert ctx.databases[1].stores[0].rows.any({ r => r.k == "k" && r.v == "existing" })
+    }
+}
+
+test "profile idb never overwrites a log it could not read" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-idb")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = idb_directory(tmp.path(), TEST_ORIGIN, true)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let file = std.path.join(tmp.path(), "blood-idb/${idb_hash(TEST_ORIGIN)}/${idb_leaf("db")}")
+        let copy = tmp.join("copy")?
+        std.os.replace_file(copy, "old data", .Synced)?
+        std.sys.Fs.symlink(copy, file)?
+        let ctx = log_context(tmp.path())
+        idb_load(mut ctx, TEST_ORIGIN)
+        assert ctx.idb_blocked.len() == 1
+        std.sys.Fs.remove(file)?
+        std.sys.Fs.rename(copy, file)?
+        let note = log_note("db", "k", "session only")
+        assert web.apply_change(mut ctx.databases, note.change.clone(), 0)
+        idb_save(mut ctx, TEST_ORIGIN, "db", std.json.encode(note), true)
+        assert ctx.idb_pending.is_empty()
+        idb_sync(mut ctx, true)
+        idb_evict(mut ctx, [])
+        assert ctx.databases[0].stores[0].rows.any({ r => r.k == "k" && r.v == "session only" })
+        assert std.sys.Fs.read_text(file)? == "old data"
+    }
+}

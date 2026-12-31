@@ -30,6 +30,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Added
 
+- `serve --cdp --shared --user-data-dir` keeps IndexedDB between runs, with keys, blobs,
+  indexes and versions, so sites that store their session there stay signed in.
 - `--disable-frame-rate-limit` for the DevTools server: pages run up to 1000 frames a
   second instead of 60, so tests that wait for frames wait less.
 - `--urls-file` for page commands reads URLs from a text file, one per line, or
@@ -41,6 +43,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- IndexedDB databases over 4 MB or 50,000 values now reach other tabs of the same
+  context, and tabs that write to one database no longer undo each other's rows.
 - PowerShell tab completion lists the commands again. It reads the sections of the new
   command-line help.
 - `Page.addScriptToEvaluateOnNewDocument` with `runImmediately` and a `worldName`

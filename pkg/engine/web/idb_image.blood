@@ -1,0 +1,266 @@
+/// Committed databases outside a JS heap. The page process, the front
+/// process and the profile on disk keep the same form and apply the same
+/// changes to it: rows are opaque texts of `idb_codec.blood`, by key.
+namespace web
+
+/// One record. `k` is the Base64 of its sortable key, `v` the text of key and value.
+@derive(std.Json)
+pub struct RowChange { pub k: str, pub v: str }
+
+/// What a transaction did to one store: `clear` first, then `del`, then `put`.
+@derive(std.Json)
+pub struct StoreChange {
+    pub name: str
+    /// Key path, generator and indexes, as `idb_control.blood` writes them.
+    pub schema: str = ""
+    pub next: u64 = 1
+    pub clear: bool = false
+    pub del: Vec<str> = []
+    pub put: Vec<RowChange> = []
+}
+
+/// A committed transaction. `whole` replaces the schema and every row, as a
+/// creation or an upgrade does; otherwise stores are edited by name. Version 0
+/// deletes. Every whole change has its own `made`, and `base` is the one it
+/// upgrades, or 0 for a new database. An edit is for the database `made` only.
+@derive(std.Json)
+pub struct DatabaseChange {
+    pub origin: str
+    pub name: str
+    pub version: u64
+    pub made: u64 = 0
+    pub base: u64 = 0
+    pub whole: bool = false
+    pub stores: Vec<StoreChange> = []
+}
+
+/// A change on its way between a page and the front process, and a record on
+/// disk. A page numbers its changes with `sent`. To a page it is the last of
+/// its own that the front had when this one came: see `apply_change`.
+@derive(std.Json)
+pub struct DatabaseNote {
+    pub op: str
+    pub sent: u64 = 0
+    pub change: DatabaseChange
+}
+
+/// `rev` and `mine` are local to the process: the change that made it, for
+/// heaps that follow, and the number under which this page sent it, or 0.
+/// A row that this page deleted stays as `gone` until the front knows.
+pub struct RowImage { pub k: str, pub v: str = "", pub rev: u64, pub mine: u64 = 0, pub gone: bool = false }
+
+/// Lists only, no maps: this is part of `Host`, and Blood 0.0.21 refuses
+/// correct borrows of a `Runtime` with more kinds of types in it.
+pub struct StoreImage {
+    pub name: str
+    pub schema: str = ""
+    pub next: u64 = 1
+    /// By `k`, ascending.
+    pub rows: Vec<RowImage> = []
+    /// The last change of rows, the last that took some away, and this page's last `clear()`.
+    pub rev: u64 = 0
+    pub erased: u64 = 0
+    pub cleared: u64 = 0
+}
+
+pub struct DatabaseImage {
+    pub origin: str
+    pub name: str
+    pub version: u64
+    pub made: u64 = 0
+    /// The change that brought it here when there was none. Deleted and made again is another database.
+    pub born: u64 = 0
+    pub rev: u64 = 0
+    /// The number under which this page created it, or 0.
+    pub mine: u64 = 0
+    pub stores: Vec<StoreImage> = []
+    pub bytes: u64 = 0
+}
+
+/// Of one origin, and of one browser context.
+pub const ORIGIN_MAX: u64 = 134_217_728
+pub const CONTEXT_MAX: u64 = 536_870_912
+pub const DATABASES_MAX: u64 = 128
+
+pub fn find_image(images: Vec<DatabaseImage>, origin: str, name: str) -> Option<u64> {
+    images.find_index({ v => v.origin == origin && v.name == name })
+}
+
+/// Encoded bytes of an origin's databases, or of all with "".
+pub fn images_size(images: Vec<DatabaseImage>, origin: str) -> u64 {
+    let n: u64 = 0
+    for v in images { if origin.is_empty() || v.origin == origin { n += v.bytes } }
+    n
+}
+
+pub fn count_images(images: Vec<DatabaseImage>, origin: str) -> u64 {
+    let n: u64 = 0
+    for v in images { if v.origin == origin { n += 1 } }
+    n
+}
+
+priv fn row_cost(k: str, v: str) -> u64 { k.len() + v.len() + 64 }
+
+/// Where the row is, or would go.
+priv fn image_row(rows: Vec<RowImage>, k: str) -> (u64, bool) {
+    let lo: u64 = 0
+    let hi = rows.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        match rows[mid].k.cmp(k) { .Equal => return (mid, true), .Less => { lo = mid + 1 }, .Greater => { hi = mid } }
+    }
+    (lo, false)
+}
+
+/// Add rows that aren't there yet, in one pass for any number of them. Returns their size.
+priv fn merge_rows(mut rows: Vec<RowImage>, move fresh: Vec<RowImage>) -> u64 {
+    if fresh.is_empty() { return 0 }
+    fresh.sort_by { a, b => a.k.cmp(b.k) }
+    let bytes: u64 = 0
+    if fresh.len() < 16 {
+        for new in move fresh {
+            let (at, there) = image_row(rows, new.k)
+            if there { continue }
+            if !new.gone { bytes += row_cost(new.k, new.v) }
+            let _ = try rows.insert(at, move new)
+        }
+        return bytes
+    }
+    let old = std.mem.take(mut rows)
+    rows.reserve(old.len() + fresh.len())
+    let i: u64 = 0
+    for new in move fresh {
+        while i < old.len() && old[i].k < new.k { rows.push(std.mem.replace(mut old[i], RowImage { k: "", rev: 0 })); i += 1 }
+        // Only a file that nobody wrote names a key twice.
+        if !rows.is_empty() && rows[rows.len() - 1].k == new.k { continue }
+        if !new.gone { bytes += row_cost(new.k, new.v) }
+        rows.push(move new)
+    }
+    while i < old.len() { rows.push(std.mem.replace(mut old[i], RowImage { k: "", rev: 0 })); i += 1 }
+    bytes
+}
+
+/// Returns the new size of the database, given the old one.
+priv fn apply_store(mut into: StoreImage, s: StoreChange, rev: u64, mine: u64, seen: u64, size: u64) -> u64 {
+    let bytes = size
+    into.next = std.num.max(into.next, s.next)
+    into.rev = rev
+    if into.cleared > seen { return bytes }
+    if s.clear {
+        for row in into.rows { if row.mine <= seen && !row.gone { bytes -= row_cost(row.k, row.v) } }
+        into.rows.retain { row => row.mine > seen }
+        into.erased = rev
+        if mine != 0 { into.cleared = mine }
+    }
+    let fresh: Vec<RowImage> = []
+    let erased = false
+    for k in s.del {
+        let (i, there) = image_row(into.rows, k)
+        if there && into.rows[i].mine > seen { continue }
+        let new = RowImage { k: k.clone(), rev, mine, gone: true }
+        if !there { if mine != 0 { fresh.push(move new) }; continue }
+        if !into.rows[i].gone { bytes -= row_cost(k, into.rows[i].v) }
+        into.erased = rev
+        if mine == 0 && s.del.len() < 16 { let _ = try into.rows.remove(i); continue }
+        into.rows[i] = move new
+        erased = true
+    }
+    for row in s.put {
+        let (i, there) = image_row(into.rows, row.k)
+        if there && into.rows[i].mine > seen { continue }
+        let new = RowImage { k: row.k.clone(), v: row.v.clone(), rev, mine }
+        if !there { fresh.push(move new); continue }
+        if !into.rows[i].gone { bytes -= row_cost(row.k, into.rows[i].v) }
+        bytes += row_cost(row.k, row.v)
+        into.rows[i] = move new
+    }
+    if erased && mine == 0 { into.rows.retain { row => !row.gone || row.mine != 0 } }
+    bytes + merge_rows(mut into.rows, move fresh)
+}
+
+/// Whether the change is for a database that isn't there any more.
+pub fn stale_change(images: Vec<DatabaseImage>, change: DatabaseChange) -> bool {
+    let need = if change.whole { change.base } else { change.made }
+    if change.version == 0 || change.whole && need == 0 { return false }
+    if find_image(images, change.origin, change.name) is .Some(i) { images[i].made != need } else { true }
+}
+
+/// Apply a committed change. Rows that it doesn't name stay, so writers with
+/// different keys never undo each other.
+///
+/// The front process puts the changes of all pages in one order. A page can't
+/// wait for its place in it: it applies its own at once, as number `mine`. A
+/// change of another page then comes with the number of ours that the front
+/// had `seen` before it, and what we did later stays. So every copy ends as
+/// the front's does. The front and the disk have neither number.
+///
+/// False when it is for a database that isn't there any more.
+pub fn apply_change(mut images: Vec<DatabaseImage>, move change: DatabaseChange, rev: u64, mine: u64 = 0, seen: u64 = std.u64.MAX) -> bool {
+    let at = find_image(images, change.origin, change.name)
+    // The front will replace theirs with the one we created.
+    if at is .Some(i) && images[i].mine > seen { return true }
+    if change.version == 0 {
+        if at is .Some(i) { let _ = try images.remove(i) }
+        return true
+    }
+    // An upgrade that the front took is right for a page, whatever it did itself.
+    if (seen == std.u64.MAX || !change.whole) && stale_change(images, change) { return false }
+    if change.whole {
+        let made = DatabaseImage { origin: change.origin.clone(), name: change.name.clone(), version: change.version, made: change.made, born: rev, rev, bytes: change.name.len() + 256 }
+        made.mine = if change.base == 0 { mine } else if at is .Some(i) { images[i].mine } else { 0 }
+        if at is .Some(i) { made.born = images[i].born }
+        for s in change.stores {
+            made.bytes += s.name.len() + s.schema.len() + 256
+            made.stores.push(StoreImage { name: s.name.clone(), schema: s.schema.clone(), erased: rev })
+        }
+        if at is .Some(i) { images[i] = move made } else { images.push(move made) }
+    }
+    let i = find_image(images, change.origin, change.name) ?? return false
+    let bytes = images[i].bytes
+    for s in change.stores {
+        let j = images[i].stores.find_index({ v => v.name == s.name }) ?? continue
+        bytes = apply_store(mut images[i].stores[j], s, rev, mine, seen, bytes)
+    }
+    images[i].bytes = bytes
+    images[i].rev = rev
+    true
+}
+
+/// The front has everything up to number `seen`: the marks have done their work.
+pub fn forget_marks(mut images: Vec<DatabaseImage>, seen: u64) {
+    for v in mut images { for s in mut v.stores { s.rows.retain { row => !row.gone || row.mine > seen } } }
+}
+
+priv fn saved_cost(rows: Vec<RowImage>, k: str) -> u64 {
+    let (i, there) = image_row(rows, k)
+    if there && !rows[i].gone { row_cost(k, rows[i].v) } else { 0 }
+}
+
+/// How many bytes the change adds, and how many it frees.
+pub fn change_cost(images: Vec<DatabaseImage>, change: DatabaseChange) -> (u64, u64) {
+    let at = find_image(images, change.origin, change.name)
+    let more = if change.whole { change.name.len() + 256 } else { 0 }
+    let less = if change.whole && at is .Some(i) { images[i].bytes } else { 0 }
+    for s in change.stores {
+        for row in s.put { more += row_cost(row.k, row.v) }
+        if change.whole { more += s.name.len() + s.schema.len() + 256; continue }
+        let .Some(i) = at else { continue }
+        let .Some(j) = images[i].stores.find_index({ v => v.name == s.name }) else { continue }
+        let old: view StoreImage = images[i].stores[j]
+        if s.clear { for row in old.rows { if !row.gone { less += row_cost(row.k, row.v) } }; continue }
+        for k in s.del { less += saved_cost(old.rows, k) }
+        for row in s.put { less += saved_cost(old.rows, row.k) }
+    }
+    (more, less)
+}
+
+/// Everything there is of a database, as a change that makes it.
+pub fn image_change(v: DatabaseImage) -> DatabaseChange {
+    let out = DatabaseChange { origin: v.origin.clone(), name: v.name.clone(), version: v.version, made: v.made, whole: true }
+    for s in v.stores {
+        let store = StoreChange { name: s.name.clone(), schema: s.schema.clone(), next: s.next }
+        for row in s.rows { if !row.gone { store.put.push(RowChange { k: row.k.clone(), v: row.v.clone() }) } }
+        out.stores.push(move store)
+    }
+    out
+}

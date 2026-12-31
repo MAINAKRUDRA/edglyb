@@ -64,23 +64,68 @@ priv fn execute_idb(mut rt:js.Runtime, t:u32, req:js.Value, move action:IdbWork)
     if s >= rt.host.slots.idb_database.at[db].stores.len() { fail win_error(mut rt,"InvalidStateError","Deleted store") }
     // A readwrite abort restores only the stores it touched. In particular
     // it cannot rewind a concurrent transaction on a disjoint scope.
-    if !(action is .Read { .. }) && rt.host.slots.idb_transaction.at[t].mode == "readwrite" && !rt.host.slots.idb_transaction.at[t].undo.contains(s) {
-        let copy = rt.host.slots.idb_database.at[db].stores[s].clone()
-        rt.host.slots.idb_transaction.at[t].undo.insert(s,move copy)
+    if !(action is .Read { .. }) && rt.host.slots.idb_transaction.at[t].mode == "readwrite" && undo_of(rt,t,s).is_none() {
+        rt.host.slots.idb_transaction.at[t].undo.push(IdbStore { name: rt.host.slots.idb_database.at[db].stores[s].name.clone(), next: rt.host.slots.idb_database.at[db].stores[s].next })
     }
     let write = !(action is .Read { .. })
     let result = match move action {
-        .Put { data,key,add } => apply_put(mut rt,db,s,data,key,add)?
+        .Put { data,key,add } => apply_put(mut rt,t,db,s,data,key,add)?
         .Read { range,kind,count,direction } => {
             let source = rt.host.slots.idb_request.at[i].source
             apply_read(mut rt,db,s,req,source,range,kind,count,direction)?
         }
         .Erase(range) => {
-            rt.host.slots.idb_database.at[db].stores[s].rows.retain { row => !idb_contains(range,row.bytes) }
+            let gone: Vec<IdbRow> = []
+            for row in rt.host.slots.idb_database.at[db].stores[s].rows { if idb_contains(range,row.bytes) { gone.push(row.clone()) } }
+            for row in gone { note_row(mut rt,t,s,row.bytes,.Some(row.clone())) }
+            if !gone.is_empty() { rt.host.slots.idb_database.at[db].stores[s].rows.retain { row => !idb_contains(range,row.bytes) } }
             js.UNDEFINED
         }
-        .Clear => { rt.host.slots.idb_database.at[db].stores[s].rows.clear(); js.UNDEFINED }
+        .Clear => {
+            let rows = std.mem.take(mut rt.host.slots.idb_database.at[db].stores[s].rows)
+            if undo_of(rt,t,s) is .Some(u) {
+                for row in rows { note_row(mut rt,t,s,row.bytes,.Some(row.clone())) }
+                rt.host.slots.idb_transaction.at[t].undo[u].deleted = true
+            }
+            js.UNDEFINED
+        }
     }
     if write { rt.host.slots.idb_transaction.at[t].changed = true }
     result
+}
+
+/// Keep what a row was before this transaction first touched it. An upgrade goes back as a whole.
+priv fn note_row(mut rt:js.Runtime, t:u32, s:u32, bytes:Vec<u8>, old:Option<IdbRow>) {
+    let .Some(u) = undo_of(rt,t,s) else { return }
+    let (at,there) = row_place(rt.host.slots.idb_transaction.at[t].undo[u].rows,bytes)
+    if there { return }
+    let row = if old is .Some(row) { row.clone() } else { IdbRow { key:js.EMPTY, bytes:bytes.clone(), value:js.EMPTY } }
+    let _ = try rt.host.slots.idb_transaction.at[t].undo[u].rows.insert(at,move row)
+}
+priv fn undo_of(rt:js.Runtime, t:u32, s:u32) -> Option<u64> {
+    let db = rt.host.slots.idb_transaction.at[t].db
+    rt.host.slots.idb_transaction.at[t].undo.find_index({ u => u.name == rt.host.slots.idb_database.at[db].stores[s].name })
+}
+
+/// Where the row with this key is, or would go.
+priv fn row_place(rows:Vec<IdbRow>, bytes:[u8]) -> (u64,bool) {
+    let lo: u64 = 0
+    let hi = rows.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let c = key_order(rows[mid].bytes,bytes)
+        if c == 0 { return (mid,true) }
+        if c < 0 { lo = mid + 1 } else { hi = mid }
+    }
+    (lo,false)
+}
+priv fn set_row(mut store:IdbStore, move row:IdbRow) {
+    let (at,there) = row_place(store.rows,row.bytes)
+    if there { store.rows[at] = move row } else { let _ = try store.rows.insert(at,move row) }
+}
+priv fn undo_store(mut store:IdbStore, undo:IdbStore) {
+    store.next = undo.next
+    store.rows.retain { row => !row_place(undo.rows,row.bytes).1 }
+    for row in undo.rows { if row.key != js.EMPTY { store.rows.push(row.clone()) } }
+    store.rows.sort_by { a, b => std.slice.cmp(a.bytes, b.bytes) }
 }

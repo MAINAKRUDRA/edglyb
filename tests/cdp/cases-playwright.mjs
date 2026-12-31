@@ -42,6 +42,29 @@ t('setContent and content', async ({ page, eq, ok }) => { await page.setContent(
 t('setContent loads subresources', async ({ page, base, eq }) => { await page.goto(base + '/'); await page.setContent(`<link rel=stylesheet href="${base}/style.css"><p id=p>x</p>`); eq(await page.$eval('#p', e => getComputedStyle(e).fontSize), '20px'); });
 t('addScriptTag and addStyleTag', async ({ page, base, eq }) => { await page.goto(base + '/'); await page.addScriptTag({ url: '/script.js' }); eq(await page.evaluate(() => fromScript), 7); await page.addStyleTag({ content: 'h1{color:rgb(4,5,6)}' }); eq(await page.$eval('h1', e => getComputedStyle(e).color), 'rgb(4, 5, 6)'); });
 t('a click that calls location.assign waits for the page it opens', async ({ page, base, eq }) => { await page.goto(base + '/'); await page.evaluate(() => { const b = document.createElement('button'); b.id = 'go'; b.textContent = 'Go'; b.onclick = () => location.assign('/slow?ms=300'); document.body.append(b); }); await page.click('#go'); eq(page.url(), base + '/slow?ms=300'); eq(await page.title(), 'Slow'); });
+t('a script click announces the child frame it navigates', async ({ page, context, base, eq }) => {
+  await page.goto(base + '/');
+  await page.setContent('<iframe src="/"></iframe>');
+  const child = page.frames()[1];
+  await child.evaluate(() => {
+    const b = document.createElement('button');
+    b.id = 'go';
+    b.textContent = 'Go';
+    b.onclick = () => location.assign('/slow?ms=300');
+    document.body.prepend(b);
+  });
+  const session = await context.newCDPSession(page);
+  await session.send('Page.enable');
+  const { frameTree } = await session.send('Page.getFrameTree');
+  const events = [];
+  session.on('Page.frameRequestedNavigation', e => events.push([e.frameId, e.reason, e.url, e.disposition]));
+  // Playwright's click barrier only waits for main-frame navigations.
+  await Promise.all([child.waitForURL(base + '/slow?ms=300'), child.click('#go')]);
+  eq(events, [[frameTree.childFrames[0].frame.id, 'scriptInitiated', base + '/slow?ms=300', 'currentTab']]);
+  eq(await child.title(), 'Slow');
+  await session.detach();
+  eq(page.url(), base + '/');
+});
 
 // Evaluation
 t('evaluate returns structured values', async ({ page, eq, ok }) => { eq(await page.evaluate(() => ({ a: [1, { b: 'c' }], d: null })), { a: [1, { b: 'c' }], d: null }); eq(await page.evaluate(() => undefined), undefined); ok((await page.evaluate(() => new Date(5))).getTime() === 5); });

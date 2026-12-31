@@ -31,6 +31,10 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         let loader = c.fresh_id()
         cancel_frame_request(mut c, mut p, frame)
         c.frames[frame].refused = ""
+        if cmd == 0 && c.requested != "" && (force_load || !same_but_fragment(c.frames[frame].url, target)) {
+            let reason = c.requested.clone()
+            c.emit_in(frame, .Page, "Page.frameRequestedNavigation", "{\"frameId\":\"$fid\",\"reason\":\"$reason\",\"url\":${q(target)},\"disposition\":\"currentTab\"}")
+        }
         c.started(frame, target, loader)
         if !p.frame_may_go(c.frames[frame].doc, target) {
             c.refused_frame(frame, target, loader)

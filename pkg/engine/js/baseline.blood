@@ -2674,7 +2674,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.m.alu_mem(jsjit.CMP,false,jsjit.at(RDX,rt.proto(P_OBJECT).ix()*8+8),0)
             c.m.jump(NOT_EQUAL,miss)
             c.m.slot(true,RAX,b)
-            c.m.imm32(RSI,LOOK_KEYS)
+            c.m.imm32(RSI,LOOK_KEYS | rt.realm)
             c.call(READ_NAMED)
             c.m.jump(BELOW,miss)
             c.m.load(false,RAX,low(b))
@@ -2916,6 +2916,8 @@ priv fn Lower.foresee(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) {
 
 pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0) -> Baseline {
     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.end > 0x10_0000 || f.regs >= 0x100_0000 { return Baseline {} }
+    // Cell indexes share a word with the kind of a lookup.
+    if rt.heap_limit > 0x7fff_ffff { return Baseline {} }
     let words = (f.end-f.start).to_u64()
     let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile }
     c.m.reserve_plan(words)

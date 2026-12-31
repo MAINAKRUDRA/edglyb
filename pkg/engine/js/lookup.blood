@@ -34,7 +34,8 @@ priv const LOOK_DELETE: u32 = 0x3000_0000
 priv const LOOK_OWN: u32 = 0x4000_0000
 /// `in`
 priv const LOOK_IN: u32 = 0x5000_0000
-/// `for (k in o)` can go by the shape alone.
+/// `for (k in o)` can go by the shape alone. The key is the realm, whose
+/// Object.prototype has nothing to add.
 priv const LOOK_KEYS: u32 = 0x6000_0000
 /// The key at a position of that walk, or 0 at the end.
 priv const LOOK_STEP: u32 = 0x7000_0000
@@ -151,7 +152,7 @@ priv fn learn(mut rt: Runtime, fi: u64) {
             let shape = enumeration_shape(rt, o)
             if shape == 0 { return }
             if rt.shapes[shape].proto != 0 { let p = rt.shapes[shape].proto; rt.heap[p] |= HF_WATCHED }
-            look_put(mut rt, shape, LOOK_KEYS, LOOK_FIXED | 1, 0)
+            look_put(mut rt, shape, LOOK_KEYS | rt.realm, LOOK_FIXED | 1, 0)
         }
         ENUM_NEXT => {
             let state = rt.stack[base + c]

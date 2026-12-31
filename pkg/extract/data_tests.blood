@@ -305,3 +305,10 @@ test "hidden or excluded main cannot rescue a noisy wrapper in selective reading
     let s = styled(mut d, ".gone{visibility:hidden}p{visibility:visible}")
     assert text(d, .Some(s), o) == "Story"
 }
+
+test "explicit ad and related article cards are not the story in main" {
+    let o = Options { main_only: true }
+    let d = page("<main><h1>River</h1><p>Walk</p><article class=related-posts>OTHER</article><article class=advert>BUY</article></main>")
+    assert text(d, .None, o) == "River\n\nWalk"
+    assert markdown(d, .None, o) == "# River\n\nWalk\n"
+}

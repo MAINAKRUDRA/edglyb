@@ -54,14 +54,28 @@ priv fn noise(d: dom.Document, n: base.NodeId, keep: Set<u32>, landmarks_only: b
     let a = d.nodes[n.ix].name
     if a == base.atom.BODY || a == base.atom.MAIN { return false }
     // A class or ID can be about the layout or the topic, so it says nothing against these.
-    let content = a == base.atom.ARTICLE || keep.contains(n.ix)
+    let content = a == base.atom.ARTICLE
     if a == base.atom.NAV || a == base.atom.ASIDE || a == base.atom.FOOTER { return true }
     let role: view str = attr_or(d, n, base.atom.ROLE)
     if role == "navigation" || role == "complementary" || role == "contentinfo" || role == "banner" { return true }
     for key in [base.atom.ID, base.atom.CLASS] {
-        if landmarks_only || content { return false }
+        if landmarks_only || keep.contains(n.ix) { return false }
         let v = std.text.ascii_lower_str(base.own(attr_or(d, n, key)))
         if v.is_empty() { continue }
+        if content {
+            // A topic like category-cookies is not a reason to drop a story.
+            // Still prune explicit ad and recommendation cards inside a main.
+            for token in words(v) {
+                if token is "advert" | "ads" | "related-posts" {
+                    let parent = d.nodes[n.ix].parent
+                    while parent.is_some() {
+                        if d.nodes[parent.ix].name == base.atom.MAIN || attr_or(d, parent, base.atom.ROLE) == "main" { return true }
+                        parent = d.nodes[parent.ix].parent
+                    }
+                }
+            }
+            continue
+        }
         for part in words(v) {
             // "has-sidebar" and "no-sidebar" say what stands beside an element, not what it is.
             if part.starts_with("has-") || part.starts_with("no-") { continue }

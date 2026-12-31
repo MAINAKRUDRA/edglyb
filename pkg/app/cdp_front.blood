@@ -50,6 +50,8 @@ priv struct Context {
     names: Map<str, str> = Map.new()
     grants: str = "[]"
     databases: Vec<web.DatabaseImage> = []
+    services: Vec<web.ServiceImage> = []
+    caches: Vec<web.CacheImage> = []
     /// Authoritative `localStorage` contents by origin, updated by page mutations.
     storage: Map<str, Map<str,str>>
 }

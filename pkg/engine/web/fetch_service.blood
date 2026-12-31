@@ -3,6 +3,18 @@
 namespace web
 
 priv const API_SERVICE: u32 = 0x535756
+@derive(std.Json)
+pub struct ServiceImage {
+    pub origin: str
+    pub scope: str
+    pub url: str = ""
+    pub module: bool = false
+    pub source: str = ""
+    pub csp: Vec<str> = []
+    pub csp_report: Vec<str> = []
+    pub removed: bool = false
+}
+
 priv struct Registration {
     url: str
     scope: str
@@ -12,6 +24,8 @@ priv struct Registration {
     promises: Vec<js.Root> = []
     /// The policies its script came with.
     csp: Vec<CspPolicy> = []
+    csp_raw: Vec<str> = []
+    csp_report_raw: Vec<str> = []
     worker: u32 = NO_SLOT
     doc: u32 = NO_SLOT
     phase: str = "checking"
@@ -21,6 +35,7 @@ priv struct Registration {
     claimed: bool = false
     removed: bool = false
     skip: bool = false
+    dirty: bool = false
 }
 pub struct ServiceState {
     priv caches: Vec<ObjectCache> = []
@@ -50,7 +65,7 @@ pub struct ServiceWorkerRegistration { pub reg:u32 = NO_SLOT }
 pub struct Client { pub doc:u32 = NO_SLOT, pub reg:u32 = NO_SLOT, pub number:u64 = 0 }
 
 priv fn service_reset(mut state: ServiceState) {
-    state.caches.retain { c => c.live }
+    state.caches.retain { c => c.live || c.dirty }
     state.control.clear()
     state.handles.clear()
     state.work.clear()
@@ -315,10 +330,14 @@ priv fn service_script(mut rt: js.Runtime, reg:u32, move ev:net.Event) {
                 return
             }
             rt.host.services.registrations[reg].valid = true
+            let csp_raw = header_values(head, "content-security-policy")
+            let csp_report_raw = header_values(head, "content-security-policy-report-only")
             let policies: Vec<CspPolicy> = []
-            csp_parse(header_values(head, "content-security-policy"), false, mut policies)
-            csp_parse(header_values(head, "content-security-policy-report-only"), true, mut policies)
+            csp_parse(csp_raw, false, mut policies)
+            csp_parse(csp_report_raw, true, mut policies)
             rt.host.services.registrations[reg].csp = move policies
+            rt.host.services.registrations[reg].csp_raw = move csp_raw
+            rt.host.services.registrations[reg].csp_report_raw = move csp_report_raw
         }
         .Data {bytes,..} | .Done {bytes,..} => {
             if rt.host.services.registrations[reg].incoming.len()+bytes.len()>8388608 { rt.host.services.registrations[reg].valid=false }
@@ -367,6 +386,7 @@ pub fn ServiceWorkerRegistration_unregister(mut rt:js.Runtime, this:Handle) -> j
     // Remove the scope immediately. An active worker still serves the
     // documents it controls, but cannot claim or control a new document.
     rt.host.services.registrations[reg].removed = true
+    rt.host.services.registrations[reg].dirty = true
     if !(rt.host.services.registrations[reg].phase is "activated" | "checking") {
         rt.host.services.registrations[reg].phase = "redundant"
         rt.host.services.registrations[reg].source = ""
@@ -512,6 +532,7 @@ priv fn lifetime_end(mut rt:js.Runtime, h:Handle, failed:bool) {
             }
         }
         rt.host.services.registrations[reg].phase = "activated"
+        rt.host.services.registrations[reg].dirty = true
         service_clients(mut rt.host,reg)
     }
 }
@@ -558,4 +579,100 @@ priv fn service_run(mut rt:js.Runtime, id:u32) fails { js.Throw } {
         8 => service_reject(mut rt,reg,"Worker evaluation failed")
         _ => {}
     }
+}
+
+/// Snapshot any activated or unregistered service workers that changed since the last publish.
+pub fn Host.take_service_images(mut h: Host) -> Vec<ServiceImage> {
+    let out: Vec<ServiceImage> = []
+    for r in mut h.services.registrations {
+        if !r.dirty { continue }
+        r.dirty = false
+        if r.removed {
+            out.push(ServiceImage { origin: r.origin.clone(), scope: r.scope.clone(), removed: true })
+        } else if r.phase == "activated" {
+            out.push(ServiceImage {
+                origin: r.origin.clone(),
+                scope: r.scope.clone(),
+                url: r.url.clone(),
+                module: r.module,
+                source: r.source.clone(),
+                csp: r.csp_raw.clone(),
+                csp_report: r.csp_report_raw.clone(),
+                removed: false
+            })
+        }
+    }
+    out
+}
+
+/// Merge one service worker registration snapshot into a browser context's list.
+pub fn replace_service_image(mut list: Vec<ServiceImage>, move item: ServiceImage) -> bool {
+    let found = list.find_index({ x => x.origin == item.origin && x.scope == item.scope })
+    if item.removed {
+        if found is .Some(i) {
+            let _ = try list.remove(i)
+            return true
+        }
+        return false
+    }
+    if found is .Some(i) {
+        if list[i].url == item.url && list[i].module == item.module && list[i].source == item.source
+            && list[i].csp == item.csp && list[i].csp_report == item.csp_report { return false }
+        list[i] = move item
+        return true
+    }
+    list.push(move item)
+    true
+}
+
+/// Apply a service worker registration snapshot received from another tab in the same context.
+pub fn Host.apply_service_image(mut h: Host, move item: ServiceImage) {
+    if item.removed {
+        for i in 0..h.services.registrations.len() {
+            if h.services.registrations[i].origin != item.origin || h.services.registrations[i].scope != item.scope { continue }
+            h.services.registrations[i].removed = true
+            let reg = i.to_u32()
+            let in_use = false
+            for controlled in h.services.control.values_view() {
+                if controlled == reg { in_use = true; break }
+            }
+            if !in_use {
+                h.services.registrations[i].phase = "redundant"
+                h.services.registrations[i].source = ""
+                let ix = h.services.registrations[i].worker
+                retire_worker(mut h, ix)
+            }
+        }
+        return
+    }
+    for i in 0..h.services.registrations.len() {
+        let r: view Registration = h.services.registrations[i]
+        if !r.removed && r.origin == item.origin && r.scope == item.scope && r.phase == "activated"
+            && r.url == item.url && r.module == item.module && r.source == item.source {
+            return
+        }
+    }
+    for i in 0..h.services.registrations.len() {
+        if !h.services.registrations[i].removed && h.services.registrations[i].origin == item.origin && h.services.registrations[i].scope == item.scope {
+            h.services.registrations[i].phase = "redundant"
+            h.services.registrations[i].source = ""
+        }
+    }
+    if h.services.registrations.len() >= 128 { return }
+    let policies: Vec<CspPolicy> = []
+    csp_parse(item.csp, false, mut policies)
+    csp_parse(item.csp_report, true, mut policies)
+    h.services.registrations.push(Registration {
+        url: move item.url,
+        scope: move item.scope,
+        origin: move item.origin,
+        owner: NO_SLOT,
+        module: item.module,
+        csp: move policies,
+        csp_raw: move item.csp,
+        csp_report_raw: move item.csp_report,
+        phase: "activated",
+        source: move item.source,
+        valid: true
+    })
 }

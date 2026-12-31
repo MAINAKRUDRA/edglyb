@@ -286,3 +286,86 @@ test "a service worker whose script throws is not registered" {
     assert worker_wait(mut p,"log!==''")
     assert p.evaluate("log")? == "\"TypeError\""
 }
+
+test "service worker registration and CacheStorage replicate to a second tab in the same context" {
+    let p1 = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
+    let _ = p1.set_content("<p>first","https://a.test/")
+    let _ = p1.evaluate("""
+        var ready = false;
+        (async () => {
+            const c = await caches.open('v1');
+            await c.put('/x', new Response('from-cache', { headers: { 'x-tag': 'ok' } }));
+            await navigator.serviceWorker.register('/sw.js');
+            await navigator.serviceWorker.ready;
+            ready = true;
+        })();
+        void 0;
+        """)?
+    serve_script(mut p1,"self.onfetch = e => { if (e.request.url.endsWith('/hello')) e.respondWith(new Response('from the worker')); };")
+    assert worker_wait(mut p1,"ready === true")
+
+    let ctx_services: Vec<ServiceImage> = []
+    for img in p1.host.take_service_images() {
+        let encoded = std.json.encode<ServiceImage>(img)
+        let decoded = std.json.decode<ServiceImage>(encoded)?
+        assert replace_service_image(mut ctx_services, move decoded)
+    }
+    let ctx_caches: Vec<CacheImage> = []
+    for img in p1.host.take_cache_images() {
+        let encoded = std.json.encode<CacheImage>(img)
+        let decoded = std.json.decode<CacheImage>(encoded)?
+        assert replace_cache_image(mut ctx_caches, move decoded)
+    }
+    assert ctx_services.len() == 1 && ctx_caches.len() == 1
+    // Second take with no further mutations is empty.
+    assert p1.host.take_service_images().is_empty() && p1.host.take_cache_images().is_empty()
+    p1.close()
+
+    // A brand-new tab opened after the first tab closed inherits the context's worker and caches.
+    let p2 = Page.open(net.Handle.offline()?,PageOptions {scripts:true,visuals:false})
+    defer p2.close()
+    for img in ctx_caches { p2.host.apply_cache_image(img.clone()) }
+    for img in ctx_services { p2.host.apply_service_image(img.clone()) }
+    let _ = p2.set_content("<p>second","https://a.test/")
+    let _ = p2.evaluate("""
+        var out = '';
+        (async () => {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            const keys = await caches.keys();
+            const cached = await caches.match('/x');
+            const hello = await (await fetch('/hello')).text();
+            out = JSON.stringify({
+                controlled: !!navigator.serviceWorker.controller,
+                registrations: regs.length,
+                caches: keys,
+                cached: cached ? await cached.text() : '',
+                tag: cached ? cached.headers.get('x-tag') : '',
+                hello: hello
+            });
+        })();
+        void 0;
+        """)?
+    assert worker_wait(mut p2,"out !== ''")
+    assert p2.evaluate("JSON.parse(out).controlled")? == "true"
+    assert p2.evaluate("JSON.parse(out).registrations")? == "1"
+    assert p2.evaluate("JSON.parse(out).caches.join(',')")? == "\"v1\""
+    assert p2.evaluate("JSON.parse(out).cached")? == "\"from-cache\""
+    assert p2.evaluate("JSON.parse(out).tag")? == "\"ok\""
+    assert p2.evaluate("JSON.parse(out).hello")? == "\"from the worker\""
+
+    // Unregistering and deleting the cache removes them from the shared context list.
+    let _ = p2.evaluate("""
+        var cleaned = false;
+        (async () => {
+            const r = await navigator.serviceWorker.getRegistration();
+            await r.unregister();
+            await caches.delete('v1');
+            cleaned = true;
+        })();
+        void 0;
+        """)?
+    assert worker_wait(mut p2,"cleaned === true")
+    for img in p2.host.take_service_images() { assert replace_service_image(mut ctx_services, img.clone()) }
+    for img in p2.host.take_cache_images() { assert replace_cache_image(mut ctx_caches, img.clone()) }
+    assert ctx_services.is_empty() && ctx_caches.is_empty()
+}

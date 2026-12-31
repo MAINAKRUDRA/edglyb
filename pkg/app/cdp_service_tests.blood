@@ -1,0 +1,52 @@
+namespace app
+
+test "service worker and CacheStorage snapshots round-trip and merge in context order" {
+    let services: Vec<web.ServiceImage> = []
+    let sw = web.ServiceImage {
+        origin: "https://a.test",
+        scope: "https://a.test/",
+        url: "https://a.test/sw.js",
+        module: true,
+        source: "onfetch = e => {};",
+        csp: ["default-src 'self'"],
+        csp_report: [],
+        removed: false
+    }
+    let frame = service_frame(sw)
+    let parsed = std.json.Value.parse(frame) ?? .Null
+    assert j_str(parsed, "op") == "service"
+    let sw2 = std.json.decode<web.ServiceImage>(j_at(parsed, "item").encode())?
+    assert web.replace_service_image(mut services, sw2.clone())
+    // Duplicate snapshot is a no-op.
+    assert !web.replace_service_image(mut services, move sw2)
+    assert services.len() == 1 && services[0].url == "https://a.test/sw.js" && services[0].module
+    assert web.replace_service_image(mut services, web.ServiceImage { origin: "https://a.test", scope: "https://a.test/", removed: true })
+    assert services.is_empty()
+    assert !web.replace_service_image(mut services, web.ServiceImage { origin: "https://a.test", scope: "https://a.test/", removed: true })
+
+    let caches: Vec<web.CacheImage> = []
+    let entry = web.CacheEntryImage {
+        url: "https://a.test/x",
+        request: [web.CacheHeaderImage { name: "accept", value: "*/*" }],
+        vary: ["accept"],
+        status: 200,
+        text: "OK",
+        response_url: "https://a.test/x",
+        redirected: false,
+        kind: "basic",
+        fields: [web.CacheHeaderImage { name: "x-tag", value: "ok" }],
+        present: true,
+        body: std.enc.base64_str(b"from-cache", .Standard)
+    }
+    let cache = web.CacheImage { origin: "https://a.test", name: [118u16, 49u16], live: true, entries: [move entry] }
+    let cframe = cache_frame(cache)
+    let cparsed = std.json.Value.parse(cframe) ?? .Null
+    assert j_str(cparsed, "op") == "cache"
+    let decoded = std.json.decode<web.CacheImage>(j_at(cparsed, "item").encode())?
+    assert web.replace_cache_image(mut caches, move decoded)
+    assert caches.len() == 1 && caches[0].name == [118u16, 49u16] && caches[0].entries.len() == 1
+    assert std.enc.base64_decode_vec(caches[0].entries[0].body, .Standard)? == std.bytes.of_str("from-cache")
+    assert web.replace_cache_image(mut caches, web.CacheImage { origin: "https://a.test", name: [118u16, 49u16], live: false })
+    assert caches.is_empty()
+    assert !web.replace_cache_image(mut caches, web.CacheImage { origin: "https://a.test", name: [118u16, 49u16], live: false })
+}

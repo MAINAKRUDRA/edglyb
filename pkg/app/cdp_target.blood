@@ -97,6 +97,7 @@ priv fn start_target(mut f:Front, ctx:str, url:str, opener:str, addon:AddonStart
     }
     if !f.addons.is_empty() { addon_config(mut f,t) }
     send_databases(mut f, c, t)
+    send_services(mut f, c, t)
     announce(mut f, t)
     if f.cfg.auto_inspect && inspected == "" && addon.id == "" && !sole {
         let _ = open_inspector(mut f,t.to_u32())
@@ -238,6 +239,8 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
             share_cookies(mut f, ctx)
         }
         "database" => share_database(mut f, ctx, t, v)
+        "service" => share_service(mut f, ctx, t, v)
+        "cache" => share_cache(mut f, ctx, t, v)
         "broadcast" => {
             let origin = j_str(v,"origin")
             if origin.is_empty() || origin == "null" { return }

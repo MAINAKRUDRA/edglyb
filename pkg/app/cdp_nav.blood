@@ -155,6 +155,7 @@ priv fn replace_document(mut c: Cdp, mut p: web.Page, url: str, loader: str) {
         runtime_events(mut c, mut p)
         publish_storage(mut c, mut p)
         publish_databases(mut c, mut p)
+        publish_services(mut c, mut p)
     }
     retire_network(mut c,p,loader)
     put_workers_to_sleep(mut c, mut p)

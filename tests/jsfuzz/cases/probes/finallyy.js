@@ -1,0 +1,1 @@
+let o=[];function f(i){for(let k=0;k<3;k++){try{try{try{try{if(i%5==k)throw i;if(i%7==k)return k;if(i%3==k)continue;if(i%11==k)break;}finally{o.push("a")}}catch(e){o.push("c"+e);if(i%2)throw e+1}finally{o.push("d")}}finally{if(i%13==0)continue;if(i%17==0)break;o.push("e")}}catch(e){o.push("x"+e)}} return "end"} for(let i=0;i<200;i++)o.push(f(i)); [1,[o.join("")],[]]

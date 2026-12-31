@@ -1,0 +1,1 @@
+var M=[];function f(i){if(i==25)return x; {let y=1;} try{ if(i>20) x1; let x1=i; return x1 }catch(e){M.push(e.stack);return -1}} for(let i=0;i<40;i++)try{f(i)}catch(e){M.push(e.stack)} let x=3; const c=1; for(let i=0;i<30;i++)try{ if(i>15)c=2 }catch(e){M.push(e.stack)} [1,[1],M]

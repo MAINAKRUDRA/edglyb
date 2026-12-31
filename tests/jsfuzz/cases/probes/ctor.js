@@ -1,0 +1,1 @@
+let o=[];function C(a){this.a=a} function g(i){return new C(i)} let P0=C.prototype;for(let i=0;i<120;i++){if(i==30)C.prototype={z:9};if(i==60)C.prototype=7;if(i==90)Object.defineProperty(P0,"a",{set(v){o.push("S"+v)},configurable:true}),C.prototype=P0;let c=g(i);o.push(c.a+":"+c.z+(c instanceof Object)+(Object.getPrototypeOf(c)===P0))} [1,[o.join()],[]]

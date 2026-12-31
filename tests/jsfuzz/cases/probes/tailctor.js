@@ -1,0 +1,1 @@
+let o=[];function g(i){return i%3==0?{q:i}:i} function C(i){"use strict";this.i=i;return g(i)} function mk(i){return new C(i)} class D extends C{constructor(i){super(i);this.d=1}} for(let i=0;i<60;i++){let c=mk(i);o.push(c.q+":"+c.i+(c instanceof C));let d=new D(i);o.push(d.q+":"+d.i+d.d+(d instanceof D))} [1,[o.join()],[]]

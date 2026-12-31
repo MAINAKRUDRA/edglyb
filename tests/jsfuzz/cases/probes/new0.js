@@ -1,0 +1,1 @@
+var M=[];function f(x){return new x} for(let v of [0,null,undefined,"s",{},()=>1,Math.max,{m(){}}.m,async function(){},function*(){},Symbol,Symbol(),1n,new Proxy(()=>1,{})])for(let i=0;i<20;i++){try{f(v)}catch(e){if(i==0||i==19)M.push(e.name+e.message+e.stack)}} [1,[1],M]

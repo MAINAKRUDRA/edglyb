@@ -1,0 +1,1 @@
+let o=[];function f(a){let t=0;for(const [k,v=3] of a)t+=k*v;return t} for(let i=0;i<30;i++)o.push(f([[1,2],[3],[4,undefined]])); function g(a){let r=[];for(const x of a){r.push(x);if(x==2)a.push(9);if(r.length>8)break}return r.join()} for(let i=0;i<30;i++)o.push(g([1,2,,4])); [1,[o.join("|")],[]]

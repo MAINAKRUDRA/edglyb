@@ -1,0 +1,1 @@
+let o=[];function mk(i){let a=[i,i+1,{q:i}],f=()=>a[2].q+i;return {a,f,s:"k"+i}} let live=[];for(let i=0;i<200000;i++){let m=mk(i);live[i%5000]=m;if(i%50000==0)o.push(live.length)} let t=0;for(let m of live)t=(t+m.f()*3+m.a[1]+m.s.length)|0;o.push(t);[1,[o.join()],[]]

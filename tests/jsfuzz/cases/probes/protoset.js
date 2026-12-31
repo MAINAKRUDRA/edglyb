@@ -1,0 +1,1 @@
+let o=[],log=0;function mk(i){let p={};p.a=i;p.b=i+1;return p} for(let i=0;i<200;i++){if(i==50)Object.defineProperty(Object.prototype,"b",{configurable:true,set(v){log+=v}});if(i==100)delete Object.prototype.b;if(i==150)Object.defineProperty(Object.prototype,"a",{configurable:true,value:1,writable:false});let p=mk(i);o.push(Object.keys(p).join("")+p.a+p.b)} [1,[o.join(),log],[]]

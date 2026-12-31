@@ -1,0 +1,1 @@
+let o=[];function f(x){switch(x){case 0:return "z";case -0:return "nz";case NaN:return "nan";case "1":return "s1";case 1:return "n1";case null:return "nu";case undefined:return "u";case 1.5:return "d";case true:return "t";default:return "def"}} for(let i=0;i<30;i++)for(let v of [0,-0,NaN,"1",1,null,undefined,1.5,true,1n,{}, "x"+i])o.push(f(v)); [1,[o.join()],[]]

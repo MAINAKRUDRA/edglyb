@@ -1,0 +1,1 @@
+"use strict";let o=[];function f(a,b=a+1,...c){return [a,b,c.length,arguments.length].join("/")} function g(...x){return f(...x)} function h(a){return f(a,undefined,1,2)} function k(){return f()} for(let i=0;i<60;i++)o.push(g(),g(i),g(i,2,3),h(i),k()); [1,[o.join()],[]]

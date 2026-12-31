@@ -1,0 +1,1 @@
+let o=[];function f(a,b){return [a+b,a-b,a*b,a%b,a<<b,a>>b,a>>>b,-a,~a,a/b].map(x=>Object.is(x,-0)?"-0":String(x)).join()} const V=[0,-0,1,-1,5,-5,2147483647,-2147483648,4294967296,0.5,NaN,Infinity,31,32]; for(let k=0;k<6;k++)for(let a of V)for(let b of V)o.push(f(a,b)); let h=0;for(let x of o.join("|"))h=(h*31+x.charCodeAt(0))|0; [1,[h],[]]

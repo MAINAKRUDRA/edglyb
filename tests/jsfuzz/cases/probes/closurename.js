@@ -1,0 +1,1 @@
+let o=[];function f(i){const a=()=>i;let b=function(){};const c=class{};let {d=()=>1}={};return [a.name,b.name,c.name,d.name,a.length,Object.keys(b).length,a()].join()} for(let i=0;i<60;i++)o.push(f(i)); [1,[o.join()],[]]

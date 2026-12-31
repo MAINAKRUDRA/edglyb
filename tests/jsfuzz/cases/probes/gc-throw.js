@@ -1,0 +1,1 @@
+let o=[];function thrower(i){let x={i};if(i%3==0)throw x;return x} let keep=[];for(let i=0;i<2500;i++){try{keep[i&1023]=thrower(i)}catch(e){keep[i&1023]={i:e.i,c:1}}finally{o[0]=(o[0]|0)+keep[i&1023].i|0}} let t=0;for(let k of keep)t=(t*7+k.i+(k.c||0))|0;[1,[o[0],t],[]]

@@ -1,0 +1,1 @@
+let o=[];function f(i){var a=1;function inc(){a=a+1|0;return a} for(let k=0;k<5;k++)inc();if(i%20==19)eval("a='s';var b=7");return a+(typeof b)+inc()} for(let i=0;i<100;i++)o.push(f(i));function g(i){with({z:i,get w(){return inc2()}}){return z+w}} let n=0;function inc2(){return ++n} for(let i=0;i<60;i++)o.push(g(i));[1,[o.join()],[]]

@@ -1,0 +1,1 @@
+let o=[];function m(a,b){return a*b} function d(a){let k=5;for(let i=0;i<a;i++)k--;return -k} function n(a){return a%2} for(let i=-20;i<20;i++){for(let v of [m(i,0),m(0,i),d(5),n(-i*2),-(i-i),Math.round(-0.2),0*-1,i>>31&0])o.push(Object.is(v,-0)?"-0":v)} [1,[o.join()],[]]

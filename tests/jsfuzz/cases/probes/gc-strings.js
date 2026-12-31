@@ -1,0 +1,1 @@
+let o=[];function st(i){let s="";for(let k=0;k<6;k++)s=s+i+"-";return s} let m=[];for(let i=0;i<80000;i++){m[i&2047]=[st(i),[i,,i]]} let h=0;for(let x of m)h=(h*31+x[0].length+x[0].charCodeAt(2)+x[1].length+(x[1][1]===undefined))|0;[1,[h],[]]

@@ -1,0 +1,1 @@
+var M=[];function f(o){return o.a.b} function g(o){o.a.b=1} function h(o,k){return o[k][k]} "use strict"; for(let v of [{a:null},{a:undefined},{},{a:1},{a:Symbol()},null])for(let i=0;i<20;i++){for(let q of [f,g,()=>h(v,"a"),()=>v.a.b.c])try{q(v)}catch(e){if(i==0||i==19)M.push(e.stack)}} [1,[1],M]

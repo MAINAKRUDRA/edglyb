@@ -1,0 +1,1 @@
+"use strict";var M=[];function a(n){if(n==40)throw new Error("t");return n} function b(n){return a(n)} function c(n){return b(n)} for(let i=0;i<60;i++)try{c(i)}catch(e){M.push(e.stack)} function r(n){return n?r(n-1):7} let t=0;for(let i=0;i<20;i++)t+=r(50); try{r(1e6)}catch(e){M.push(e.name)} [1,[t],M]

@@ -1,0 +1,1 @@
+var M=[];function f(o,x){return o.m(x)} function g(h){return h(1)} class K{} for(let v of [0,null,undefined,"s",{},K,Symbol(),1n])for(let i=0;i<20;i++){try{f({m:v},1)}catch(e){if(i==0||i==19)M.push(e.stack)} try{g(v)}catch(e){if(i==0||i==19)M.push(e.stack)} try{f(v,1)}catch(e){if(i==0||i==19)M.push(e.stack)}} [1,[1],M]

@@ -1,0 +1,1 @@
+let o=[];function L(a){return a.length} let a=[1,2,3];for(let i=0;i<30;i++)o.push(L(a)); a.length=4294967295; for(let i=0;i<30;i++)o.push(L(a)+i); a=[];a[3000000000]=1; for(let i=0;i<3;i++)o.push(L(a)); [1,[o.join()],[]]

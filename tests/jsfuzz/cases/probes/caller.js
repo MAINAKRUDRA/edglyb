@@ -1,0 +1,1 @@
+var M=[];function f(){return f.caller&&f.caller.name} function g(){return f()} let o=[];for(let i=0;i<30;i++)o.push(g()); function h(a){a=5;return arguments[0]+arguments.length+(arguments.callee===h)} for(let i=0;i<30;i++)o.push(h(i)); [1,[o.join()],M]

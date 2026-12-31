@@ -1,0 +1,1 @@
+function N(v,n){this.v=v;this.n=n} let o=[];for(let r=0;r<4;r++){let h=null;for(let i=0;i<3000;i++){h=new N(i,h);if(i%100==99)h={v:h.v,n:h.n.n}} let c=0,s=0;for(let p=h;p;p=p.n){c++;s=(s+p.v)|0} o.push(c,s)} [1,[o.join()],[]]

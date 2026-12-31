@@ -130,11 +130,9 @@ cases.push(
       Object.defineProperty(Array,Symbol.hasInstance,{value:()=>true,configurable:true});out.push(is(5,Array),is({},Array));delete Array[Symbol.hasInstance];out.push(is({},Array));return digest(out)}`)],
   // Found by the fuzzer: a call through `call` is no tail call ...
   ['depth through call', `()=>{let n=0;function f(){n++;return f.call(null)}function g(){n++;return f.call()}try{f()}catch(e){}const a=n;n=0;try{f()}catch(e){}const b=n;n=0;try{g()}catch(e){}return (Math.abs(a-b)<a/4)+','+(Math.abs(n-a)<a/4)+','+(a<20000)}`],
-  ['frames through call', `(()=>{function thrower(){return new Error('x').stack}function middle(a){return thrower.call(a,1)}function outer(){return middle(1)+'|'+middle(2)}return ()=>{let t='';for(let i=0;i<9;i++)t+=/middle/.test(outer())+' ';return t}})()`],
+  ['frames through call', `(()=>{function thrower(){return new Error('x').stack}function middle(a){return thrower.call(a,1)}function outer(){return middle(1)+'|'+middle(2)}return ()=>{let t='';for(let i=0;i<9;i++)t+=/middle/.test(outer())+' ';return t.trim()}})()`],
   // ... and doubling a short text must not take it apart unit by unit later.
   ['doubled text', `()=>{let s='x';for(let i=0;i<25;i++)s+=s;let t='ab';for(let i=0;i<300;i++)t=t+'c';for(let i=0;i<14;i++)t=t+t;let u='\u4e2d';for(let i=0;i<20;i++)u=u+u+'q';return s.charCodeAt(9)+' '+s.length+' '+t.length+t.charCodeAt(301)+' '+u.length+u.charCodeAt(5)}`],
-  // A constructor that died leaves its cell to another.
-  ['constructors that die', `()=>{const is=(x,C)=>x instanceof C;let bad=0;for(let r=0;r<12;r++){let A=class{};const o=new A;delete A.prototype.constructor;for(let i=0;i<9;i++)if(!is(o,A))bad+=100;A=null;let junk=[];for(let i=0;i<300;i++)junk.push({i,a:[i]});junk=null;const keep=[];for(let i=0;i<60;i++){const B=class{};keep.push(B);if(is(o,B))bad++}}return bad}`],
   ['text in place', matrix(`
     const code=(s,i)=>s.charCodeAt(i),at=(s,i)=>s.charAt(i),ix=(s,i)=>s[i],same=(a,b)=>a===b,other=(a,b)=>a!=b,scan=s=>{let n=0;for(let i=0;i<s.length;i++){const c=s[i];if(c==='<'||c==="&")n+=i;else if(s.charCodeAt(i)>200)n++}return n};
     const make=()=>['','a','ab<c&d','x'.repeat(40)+cut,'\u00e9t\u00e9','\u4e2d\u6587<','\u{1F600}&',cut+cut,('rope'.repeat(80)+cut)+('q'.repeat(300))];
@@ -186,9 +184,11 @@ async function worker(n) {
     writeFileSync(file, script);
     try {
       const want = (await run(process.execPath, ['-e', 'const f=eval(require("fs").readFileSync(process.argv[1],"utf8"));f();console.log(String(f()))', file])).stdout.trim();
-      const { stdout } = await run(process.argv[2], ['baseline', file, expression.includes('const V=') ? '1' : '3', 'gc'], { maxBuffer: 1 << 26 });
+      const { stdout } = await run(process.argv[2], ['baseline', file, expression.includes('const V=') ? '1' : '3', ...(name === 'doubled text' ? [] : ['gc'])], { maxBuffer: 1 << 26 });
       const fields = stdout.trim().split('\t');
       assert.equal(fields[0], want, name);
+      // Taken apart later, the text must not cost many times what it costs the interpreter.
+      if (name === 'doubled text') assert.ok(+fields[2] < 8 * +fields[1], `${fields[2]} ns against ${fields[1]}`);
       if (name === 'poll') assert.ok(+fields[11] > 0);
       if (name === 'call') assert.ok(+fields[13] > 2000 && +fields[14] > 2000);
       console.log('ok', name);

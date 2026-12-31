@@ -406,3 +406,22 @@ priv fn learn_instance(mut rt: Runtime, o: Value, f: Value) {
 }
 
 priv fn quick_number_of(rt: Runtime, f: Value) -> u8 { if rt.class_of(f) == CLASS_NATIVE { quick_number(rt, f) } else { 0 } }
+
+test "facts about a constructor go when it does" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    init_tier(mut rt)
+    make_lookup(mut rt)
+    let o = rt.eval_script("globalThis.A = class {}; globalThis.o = new A; delete A.prototype.constructor; o", "facts")?
+    let f = rt.eval_script("A", "facts")?
+    learn_instance(mut rt, o, f)
+    let shape = rt.shape_of(o.ix()) | LOOK_INSTANCE
+    assert look_known(rt, shape, f.ix())
+    rt.collect()
+    assert look_known(rt, shape, f.ix())
+    let _ = rt.eval_script("A = null", "facts")?
+    rt.collect()
+    assert !look_known(rt, shape, f.ix())
+    }
+}

@@ -8,10 +8,12 @@ pub struct MotionEvent { pub doc: u32, pub at: f64, pub anim: u32, pub name: str
 pub struct StylesBefore { priv of_node: Vec<u32>, priv bases: Map<(u32, css.Pseudo), u32>, priv pseudos: Map<(u32, css.Pseudo), u32>, priv styled: bool, priv epoch: u64 = 0 }
 
 pub fn styles_before(mut h: Host) -> StylesBefore {
-    let watch = h.view.styled && (h.view.styles.motion & 1 != 0 || !h.cssom.anims.is_empty())
+    let watch = h.view.styled && (h.view.styles.motion != 0 || !h.cssom.anims.is_empty())
     h.view.css.keep_old = h.view.styled
     if !h.view.styled { return StylesBefore { of_node: [], bases: Map.new(), pseudos: Map.new(), styled: false } }
-    let _ = watch
+    if h.view.layout_dirty && !watch {
+        return StylesBefore { of_node: [], bases: Map.new(), pseudos: Map.new(), styled: true, epoch: h.view.styles.epoch }
+    }
     StylesBefore { of_node: h.view.styles.of_node.clone(), bases: h.view.styles.bases.clone(), pseudos: h.view.styles.pseudos.clone(), styled: true, epoch: h.view.styles.epoch }
 }
 
@@ -425,15 +427,16 @@ priv fn notice_phases(mut h: Host) {
         if !css_anim && c.phase is .After && play_state(h, a) is .Finished { h.cssom.anims[a].loose = true }
     }
 }
-/// Send what waits, by time and then composite order.
-priv fn send_motion_events(mut rt: js.Runtime) {
-    let doc = rt.host.at
-    let list = std.mem.take(mut rt.host.cssom.motion_events)
-    let mine: Vec<MotionEvent> = []
-    for e in move list { if e.doc == doc { mine.push(move e) } else { rt.host.cssom.motion_events.push(move e) } }
+/// Send what waits, by time, cancels first, then composite order.
+priv fn send_motion_events(mut rt: js.Runtime, move mine: Vec<MotionEvent>) {
     if mine.is_empty() { return }
     let place = places(rt.host, mine.len())
-    mine.sort_by { x, y => if x.at < y.at { Ordering.Less } else if x.at > y.at { Ordering.Greater } else { anim_before(rt.host, x.anim, y.anim, place) } }
+    mine.sort_by { x, y =>
+        // A cancel comes before the start of what took its place at that time.
+        let p = x.name == "transitioncancel" || x.name == "animationcancel"
+        let q = y.name == "transitioncancel" || y.name == "animationcancel"
+        if x.at < y.at { Ordering.Less } else if x.at > y.at { Ordering.Greater } else if p != q { if p { Ordering.Less } else { Ordering.Greater } } else { anim_before(rt.host, x.anim, y.anim, place) }
+    }
     for m in mine {
         let target = base.NO_NODE
         let what = ""

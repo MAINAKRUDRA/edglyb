@@ -79,11 +79,13 @@ priv fn event_path(host: Host, start: Ref, related: Ref, composed: bool, load: b
             target = event_retarget(d, start, at)
             other = event_retarget(d, related, at)
             tree = event_root(d, at.as_node())
+            // The path ends before a host that now stands for both the target and the related target. What is in a slot
+            // is still a target of its own there, so its path goes on.
+            if at == target && at == other { break }
         } else if n == d.root && !load {
             at = WINDOW
             tree = base.NO_NODE
         } else { break }
-        if at == other { break }
     }
     out
 }
@@ -226,7 +228,6 @@ priv fn invoke_step(mut rt: js.Runtime, h: Handle, event: js.Value, name: str, p
         if !hears(rt, rt.host.slots.event.at[i].only, cb) { continue }
         if once { forget_listener(mut rt.host.events, k, j) }
         let old = rt.host.events.current
-        if !step.shadow { rt.host.events.current = event }
         let listener = if cb.is_empty() {
             let back = page_world(mut rt)
             let compiled = event_handler_get(mut rt, step.invocation, handler_property(delivered))
@@ -234,10 +235,23 @@ priv fn invoke_step(mut rt: js.Runtime, h: Handle, event: js.Value, name: str, p
             compiled
         } else { cb }
         if !listener.is_nullish() {
+            // `window.event` is that of the window the listener comes from.
+            // Follow local binds, but a script proxy belongs to its own window.
+            let source = listener
+            while rt.class_of(source) == js.CLASS_BOUND { source = rt.hidden(source, 0) }
+            let far = rt.class_of(source) == js.CLASS_PROXY && is_far(rt, source)
+            let outer: Option<(u32, js.Value)> = .None
+            if !step.shadow { if far { outer = peer_event(mut rt, source, event) } else { rt.host.events.current = event } }
             listener_call(mut rt, listener, current, h, event, handler) catch {
                 js.Throw { v } => {
                     if rt.host.slots.event.at[i].trusted { idb_listener_exception(mut rt, step.target) }
                     report_event_error(mut rt, v)
+                }
+            }
+            if outer is .Some((doc, was)) {
+                if (try peer_enter(mut rt, doc)).ok() is .Some(back) {
+                    rt.host.events.current = was
+                    peer_leave(mut rt, back)
                 }
             }
             // The browser called, not a script: promises go on before the next listener hears of it.

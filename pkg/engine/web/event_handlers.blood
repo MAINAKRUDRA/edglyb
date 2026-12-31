@@ -15,6 +15,8 @@ priv fn handler_target(d: dom.Document, r: Ref, name: str) -> Ref {
         if d.at(r.as_node()).owner != d.root { return NO_REF }
         return WINDOW
     }
+    // The event goes to the document.
+    if r.cls == CLS_HTML_BODY_ELEMENT && name == "selectionchange" && d.at(r.as_node()).owner == d.root { return node_target(d, d.root) }
     r
 }
 
@@ -43,6 +45,7 @@ pub fn event_attribute_changed(mut rt: js.Runtime, n: base.NodeId, a: base.Atom)
 }
 
 priv fn handler_source(h: Host, r: Ref, name: str, a: base.Atom) -> base.NodeId {
+    if name == "selectionchange" && r == node_target(h.doc, h.doc.root) { return h.doc.find(h.doc.root, base.atom.BODY) }
     if r != WINDOW || !window_handler(name) { return r.as_node() }
     if h.events.forwarded.lookup(a.ix) is .Some(n) { return n }
     let body = h.doc.find(h.doc.root, base.atom.BODY)
@@ -105,8 +108,9 @@ priv fn compile_handler(mut rt: js.Runtime, r: Ref, name: str) -> js.Value fails
             } else { base.NO_NODE }
         }
     }
-    let prefix = if r == WINDOW { "" } else if mut_form.is_some() { "with(d) with(f) with(this) " } else { "with(d) with(this) " }
-    let header = "(function(d,f){$prefix{ return "
+    let prefix = if r == WINDOW { "" } else if mut_form.is_some() { "with(this[0]) with(this[1]) with(this[2]) " } else { "with(this[0]) with(this[2]) " }
+    // No names of its own, which would hide the page's globals from the handler, and none that the page could hide.
+    let header = "(function(){$prefix{ return "
     let body = "function on$name($params) {\n$code\n}"
     let source = "$header$body }})"
     let tree = js.parse.parse(source, .Script, js.parse.Options {}) catch {
@@ -123,7 +127,8 @@ priv fn compile_handler(mut rt: js.Runtime, r: Ref, name: str) -> js.Value fails
     let root = rt.host.doc.root
     let doc = wrap_node(mut rt, root)
     let form = wrap_node(mut rt, mut_form)
-    rt.call(factory, receiver, [doc, form])?
+    let scopes = rt.new_array([doc, form, receiver])
+    rt.call(factory, scopes, [])?
 }
 
 pub fn event_handler_get(mut rt: js.Runtime, target: Ref, event: str) -> js.Value {
@@ -193,6 +198,7 @@ priv fn report_at(mut rt: js.Runtime, seen: js.Value, source: u32, move loc: Opt
         // Where a script doesn't parse isn't in the error itself.
         rt.host.note(if rt.thrown == v && text.starts_with("SyntaxError") { "$text at $filename:$line:$col" } else { text })
         tools_exception(mut rt, v, false)
+        raise_worker_error(mut rt.host, init.message, filename, line, col)
     }
 }
 

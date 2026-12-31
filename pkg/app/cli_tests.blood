@@ -29,6 +29,35 @@ test "cookie files" {
     assert r.job.cookies.len() == 3 && r.job.cookies[1].value == "x=y; Domain=example.com; Path=/; Secure; HttpOnly"
 }
 
+test "cookie files accept a Windows UTF-8 BOM" {
+    let r = ApiRequest { job: Job {} }
+    cookies_from(mut r, "\u{feff}a=b\r\n")?
+    cookies_from(mut r, "\u{feff}# Netscape HTTP Cookie File\r\n#HttpOnly_example.com\tTRUE\t/\tTRUE\t0\tx\ty\r\n")?
+    cookies_from(mut r, "\u{feff}#HttpOnly_example.test\tFALSE\t/\tFALSE\t0\tk\tv\r\n")?
+    cookies_from(mut r, "\u{feff}{\"c\":\"d\"}\r\n")?
+    cookies_from(mut r, "\u{feff}[{\"name\":\"e\",\"value\":\"f\"}]\r\n")?
+    assert r.job.cookies.len() == 5
+    assert r.job.cookies[0].value == "a=b; Path=/"
+    assert r.job.cookies[1].value == "x=y; Domain=example.com; Path=/; Secure; HttpOnly"
+    assert r.job.cookies[2].name == "http://example.test/" && r.job.cookies[2].value == "k=v; Path=/; HttpOnly"
+    assert r.job.cookies[3].value == "c=d; Path=/"
+    assert r.job.cookies[4].value == "e=f; Path=/"
+}
+
+test "cookie jar accepts a Windows UTF-8 BOM" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-jar")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let jar = tmp.join("jar.json")?
+        std.sys.Fs.write(jar, b"\xef\xbb\xbf[]\r\n")?
+        let b = parse_batch(.Text, ["text", "example.test", "--cookie-jar", jar.clone()])?
+        assert b.job.session_jar is .Some(list) && list.is_empty()
+        std.sys.Fs.write(jar, b"\xef\xbb\xbf{bad}")?
+        let bad_jar: Option<Batch> = try parse_batch(.Text, ["text", "example.test", "--cookie-jar", jar])
+        assert bad_jar.is_none()
+    }
+}
+
 test "only results that come from the layout warn about a page that was cut short" {
     let cut = Output { notes: ["page did not settle", web.CUT_NOTE.clone()] }
     let whole = Output { notes: ["page did not settle"] }

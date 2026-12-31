@@ -247,7 +247,7 @@ node joint-history.mjs ../../out/blood-browser
 node history-cache.mjs ../../out/blood-browser
 node run.mjs --browser ../../out/blood-browser --lib intercept  # response pauses, downloads, HAR, history
 node connect.mjs ../../out/blood-browser             # every way to connect
-node editing.mjs ../../out/blood-browser             # 59 editing cases recorded from Chrome
+node editing.mjs ../../out/blood-browser             # 84 editing cases recorded from Chrome
 node axtree.mjs ../../out/blood-browser              # accessibility trees recorded from Chrome
 node run.mjs --browser ../../out/blood-browser       # then ours; --how launch lets the library start it
 node record.mjs --target http://127.0.0.1:9222 --out trace.jsonl   # see what a library sends

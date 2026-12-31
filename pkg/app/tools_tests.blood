@@ -219,6 +219,55 @@ test "check succeeds when a canceled click removes the checkbox's frame" {
     assert p.evaluate("document.querySelector('iframe') === null")? == "true"
 }
 
+test "select reports the value left by the page after the change event" {
+    for t in [
+        ("", "B", false),
+        ("onchange='this.selectedIndex=0'", "A", true),
+        ("onchange='this.options[1].remove()'", "A", true),
+        ("onchange='this.options[0].value=this.value;this.selectedIndex=0'", "B", false),
+        ("multiple", "AB", false),
+        ("multiple onchange='this.options[1].selected=false'", "A", true),
+        ("onchange='this.remove()'", "", false)
+    ] {
+        let c = runtime_test_cdp()
+        let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: true })
+        defer p.close()
+        p.host.tools.on = true
+        let _ = p.set_content("<select ${t.0}><option selected>A<option>B</select>", "about:blank")
+        let message = std.json.Value.parse(r#"{"seq":1,"name":"select","args":{"selector":"select","value":"B"}}"#)?
+        tool_enter(mut c, mut p, message)
+        provide { std.tasks.PoolTasks } { tool_turn(mut c, mut p) }
+        let replied = false
+        loop {
+            let frame = take_frame(mut c.tx) ?? break
+            if frame.kind != FRAME_CTL { continue }
+            let reply = std.json.decode_value_bytes(frame.body, 32)?
+            if j_str(reply, "op") != "tool" { continue }
+            assert j_bool(reply, "failed", !t.2) == t.2
+            if t.2 { assert j_str(reply, "text").contains("not selected") }
+            replied = true
+        }
+        assert replied
+        assert p.evaluate("Array.from(document.querySelectorAll('option')).filter(o=>o.selected).map(o=>o.value).join('')")? == q(t.1)
+    }
+}
+
+test "select skips verification after navigation replaces the document" {
+    let c = runtime_test_cdp()
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: true })
+    defer p.close()
+    let _ = p.set_content("<select onchange='this.selectedIndex=0'><option>A<option>B</select>", "about:blank")
+    let message = std.json.Value.parse(r#"{"seq":1,"name":"select","args":{"selector":"select","value":"B"}}"#)?
+    tool_enter(mut c, mut p, message)
+    provide { std.tasks.PoolTasks } {
+        assert tool_step(mut c, mut p)?.is_none()
+        // A new loader can reuse both the document slot and the node index.
+        c.frames[0].loader = "next"
+        let result = tool_step(mut c, mut p)? ?? fail invalid_arg("Expected a select reply")
+        assert !result.failed
+    }
+}
+
 test "MCP forms and select treat options inside a disabled optgroup as disabled" {
     let c = Cdp {
         id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()

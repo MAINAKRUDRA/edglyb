@@ -151,7 +151,7 @@ priv fn page_domain(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method: 
                 for i in 0..c.frames.len() {
                     if !c.frames[i].live || !c.reaches(c.home_of(i.to_u32())) { continue }
                     let s = c.frames[i].seen
-                    for step in [(s.commit, "commit"), (s.dom, "DOMContentLoaded"), (s.load, "load"), (s.idle, "networkAlmostIdle"), (s.idle, "networkIdle")] {
+                    for step in [(s.commit, "commit"), (s.dom, "DOMContentLoaded"), (s.load, "load"), (s.almost, "networkAlmostIdle"), (s.idle, "networkIdle")] {
                         if step.0 { c.emit_to(session, "Page.lifecycleEvent", "{\"frameId\":\"${c.frames[i].id}\",\"loaderId\":\"${c.frames[i].loader}\",\"name\":\"${step.1}\",\"timestamp\":${num(mono())}}") }
                     }
                 }

@@ -498,6 +498,8 @@ pub fn user_text(mut rt: js.Runtime, text: str) {
     let n = edit_place(rt)
     if n.is_none() || !edit_notify(mut rt, n, "insertText", .Some(base.own(text)), true) { return }
     if !connected(rt.host.doc, n) || !text_input(mut rt, n, text) { return }
+    // In a control a line feed alone is Enter, as it is in Chrome.
+    if text == "\n" && is_field(rt.host.doc, n) { let _ = edit_apply(mut rt, n, "insertLineBreak", .None); return }
     let _ = edit_apply(mut rt, n, "insertText", .Some(base.own(text)))
 }
 

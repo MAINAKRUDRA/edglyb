@@ -153,13 +153,16 @@ priv fn number(m: cli.Matches, key: str, fallback: u64, lo: u64, hi: u64) -> u64
     want_u64(key, .Str(value(m, key, "$fallback")), true, lo, hi)?
 }
 
+/// JSON, Netscape, or name=value cookies. Tolerates what Windows editors and shells add: a byte order mark and CRLF.
 priv fn cookies_from(mut r: ApiRequest, text: str) fails { ApiError } {
-    if text.trim().starts_with("{") || text.trim().starts_with("[") {
-        let v = std.json.decode_value_bytes(text, 16) ?? fail bad("invalid JSON in cookie file")
+    let start: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    let body = text[start..]
+    if body.trim().starts_with("{") || body.trim().starts_with("[") {
+        let v = std.json.decode_value_bytes(body, 16) ?? fail bad("invalid JSON in cookie file")
         set_field(mut r, "cookies", v, false)?
         return
     }
-    for line in text.lines() {
+    for line in body.lines() {
         let http = line.starts_with("#HttpOnly_")
         if line.trim() == "" || (line.starts_with("#") && !http) { continue }
         if !line.contains("\t") { r.job.cookies.push(cookie_text(line)?); continue }
@@ -356,7 +359,8 @@ priv fn parse_batch(what: What, args: Vec<str>) -> Batch needs { std.sys.Fs, std
         b.job.session_jar = .Some([])
         if std.sys.Fs.exists(jar)? {
             let bytes = std.sys.Fs.read(jar)?
-            b.job.session_jar = .Some(std.json.decode_bytes<Vec<net.Cookie>>(bytes) ?? fail bad("invalid cookie jar"))
+            let start: u64 = if bytes.len() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf { 3 } else { 0 }
+            b.job.session_jar = .Some(std.json.decode_bytes<Vec<net.Cookie>>(bytes[start..]) ?? fail bad("invalid cookie jar"))
         }
     }
     b.jar = move jar

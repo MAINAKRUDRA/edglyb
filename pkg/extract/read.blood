@@ -133,7 +133,7 @@ priv fn text_mode(st: Option<view css.Styles>, n: base.NodeId, fallback: (css.Wh
         let ix = styles.of_node[n.ix]
         if ix != css.NO_STYLE {
             let t: view css.TextStyle = styles.texts[styles.pool[ix].text]
-            return (t.white_space, t.transform, if t.transform is .Capitalize { unorm.case_language(t.lang) } else { 0 })
+            return (t.white_space, t.transform, if t.transform is .None { 0 } else { unorm.case_language(t.lang) })
         }
     }
     fallback
@@ -153,8 +153,8 @@ priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.Nod
             // A standalone text sibling has no parent event to set its inherited style.
             if n == top && x.parent.is_some() { mode = text_mode(st, x.parent, mode) }
             match mode.1 {
-                .Uppercase => plain_run(mut p, std.text.upper(x.text), mode.0)
-                .Lowercase => plain_run(mut p, std.text.lower(x.text), mode.0)
+                .Uppercase => plain_run(mut p, unorm.upper_in(x.text, mode.2), mode.0)
+                .Lowercase => plain_run(mut p, unorm.lower_in(x.text, mode.2), mode.0)
                 .Capitalize => plain_run(mut p, layout.capitalize(x.text, mode.2, plain_in_word(p)), mode.0)
                 _ => plain_run(mut p, x.text, mode.0)
             }

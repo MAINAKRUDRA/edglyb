@@ -19,6 +19,36 @@ test "WebDriver timeouts are transactional, null script and capabilities" {
     assert wd_key(0xe007, 0).key == "Enter"
 }
 
+test "WebDriver chromeOptions args preserve values containing equals" {
+    let d = Driver { id: "s", contexts: ["c"], config: CdpPageConfig {} }
+    let caps = std.json.Value.parse(r#"{
+        "goog:chromeOptions": {
+            "args": [
+                "--window-size=1024,768",
+                "--user-agent=MyBot/1.0 (k=v; a=b=c)",
+                "--lang=en-US;q=0.9",
+                "--proxy-server=http=127.0.0.1:8080;https=127.0.0.1:8443",
+                "--proxy-bypass-list=<-loopback>;a=b",
+                "--host-resolver-rules=MAP *.test 127.0.0.1, EXCLUDE a=b",
+                "--user-data-dir=/tmp/profile=1"
+            ]
+        }
+    }"#)?
+    assert wd_caps(mut d, caps)?
+    assert d.config.width == 1024 && d.config.height == 768
+    assert d.config.user_agent == "MyBot/1.0 (k=v; a=b=c)"
+    assert d.config.language == "en-US;q=0.9"
+    assert d.config.proxy == "http=127.0.0.1:8080;https=127.0.0.1:8443"
+    assert d.config.no_proxy == "<-loopback>;a=b"
+    assert d.config.host_rules == "MAP *.test 127.0.0.1, EXCLUDE a=b"
+    assert d.profile == "/tmp/profile=1"
+    let io = net.Config {}
+    set_proxies(mut io, d.config.proxy)?
+    assert proxy_name(io, false) == "http://127.0.0.1" && proxy_name(io, true) == "http://127.0.0.1"
+    let bad_size = std.json.Value.parse(r#"{"goog:chromeOptions":{"args":["--window-size=800,600=extra"]}}"#)?
+    assert (try wd_caps(mut d, bad_size)).is_err()
+}
+
 test "WebDriver rejects invalid actions before any tick is dispatched" {
     let source = std.json.Value.parse(r#"{"type":"pointer","id":"mouse"}"#)?
     let valid = std.json.Value.parse(r#"[{"type":"pointerMove","x":1,"y":1},{"type":"pointerDown","button":0}]"#)?

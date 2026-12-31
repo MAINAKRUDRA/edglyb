@@ -154,3 +154,13 @@ test "node getter cache retains branding, identity and live mutations" {
     assert v == js.TRUE
     assert (try rt.eval_script("let fake=Object.create(Node.prototype);first(fake)", "brand.js")).is_err()
 }
+
+test "IDL: a replacement setter on a lazy global sees the receiver" {
+    verify_page("", """
+        let calls = 0, child = Object.create(window)
+        function set(v) { if (this === child) calls += v }
+        Object.defineProperty(window, 'Response', {set})
+        child.Response = 1
+        J(calls, Object.hasOwn(child, 'Response'), Object.getOwnPropertyDescriptor(window, 'Response').set === set)
+        """, "1,false,true")?
+}

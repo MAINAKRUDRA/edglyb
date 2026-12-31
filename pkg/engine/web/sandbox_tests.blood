@@ -201,7 +201,7 @@ test "restricted noopener popups stay sandboxed and named auxiliaries remember t
     let owned = open_top(mut p.host, true, "owned", size)
     assert find_window(p.host, "owned") == owned
     send_to(mut p.host, owned, "https://events.test/next")
-    assert frame_view(p.host, owned).refresh == .Some((0.0, "https://events.test/next"))
+    assert frame_view(p.host, owned).refresh is .Some(r) && r.0 == 0.0 && r.1 == "https://events.test/next" && r.2.doc == a
     assert may_navigate_target(mut p.host, a, owned)
     p.host.enter(owned)
     p.fresh_document("https://events.test/replaced")

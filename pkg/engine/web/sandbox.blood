@@ -68,10 +68,36 @@ pub struct PopupSandbox {
     no_modals: bool = false
 }
 
+priv fn PopupSandbox.bits(f: PopupSandbox) -> u32 {
+    let bits = 0u32
+    if f.boxed { bits |= 1 }
+    if f.scripts { bits |= 2 }
+    if f.no_top { bits |= 4 }
+    if f.no_top_active { bits |= 8 }
+    if f.opaque { bits |= 16 }
+    if f.no_popups { bits |= 32 }
+    if f.no_forms { bits |= 64 }
+    if f.no_modals { bits |= 128 }
+    bits
+}
+
+priv fn inherited_popup(bits: u32) -> PopupSandbox {
+    PopupSandbox {
+        boxed: bits & 1 != 0
+        scripts: bits & 2 != 0
+        no_top: bits & 4 != 0
+        no_top_active: bits & 8 != 0
+        opaque: bits & 16 != 0
+        no_popups: bits & 32 != 0
+        no_forms: bits & 64 != 0
+        no_modals: bits & 128 != 0
+    }
+}
+
 /// The opening document provides these flags, not a later response's CSP.
 priv fn popup_sandbox(mut v: View, flags: PopupSandbox) {
     if !flags.boxed { return }
-    v.popup_sandbox = flags
+    v.popup_sandbox = flags.bits()
     v.boxed = true
     v.sandbox_scripts = flags.scripts
     v.no_top = flags.no_top

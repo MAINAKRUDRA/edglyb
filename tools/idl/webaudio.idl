@@ -27,5 +27,26 @@ interface OfflineAudioContext {
   readonly attribute float sampleRate;
   AudioBuffer createBuffer(long numberOfChannels, long length, float sampleRate);
   AudioBufferSourceNode createBufferSource();
+  OscillatorNode createOscillator();
+  GainNode createGain();
   Promise<AudioBuffer> startRendering();
+};
+
+[Exposed=Window]
+interface AudioParam {
+  attribute float value;
+};
+
+[Exposed=Window]
+interface GainNode {
+  readonly attribute AudioParam gain;
+  AudioDestinationNode connect(AudioDestinationNode destination);
+};
+
+[Exposed=Window]
+interface OscillatorNode {
+  readonly attribute AudioParam frequency;
+  any connect(any destination);
+  undefined start(optional double when = 0);
+  undefined stop(optional double when = 0);
 };

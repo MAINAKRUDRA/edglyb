@@ -49,3 +49,42 @@ test "detached channels silence the entire source and closed contexts never acqu
         """)?
     for source in rt.host.slots.audio_buffer_source_node.at { assert source.acquired.is_empty() }
 }
+
+test "offline sine through a gain retains its graph and honors start and stop" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    let _ = win_eval(mut rt, """
+        var ctx = new OfflineAudioContext(2,8,8000), result;
+        (function(){
+            const osc = ctx.createOscillator(), gain = ctx.createGain();
+            osc.frequency.value = 2000;
+            gain.gain.value = 0.25;
+            osc.connect(gain).connect(ctx.destination);
+            osc.connect(gain);
+            osc.start(2/8000);
+            osc.stop(6/8000);
+        })()
+    """)?
+    rt.collect()
+    let _ = win_eval(mut rt, "ctx.startRendering().then(b=>result=b)")?
+    rt.run_jobs()?
+    assert win_eval(mut rt, """
+        [0,1].every(ch=>result.getChannelData(ch).every((x,i)=>
+          Math.abs(x-[0,0,0,0.25,0,-0.25,0,0][i])<0.00001))
+    """)? == js.TRUE
+}
+
+test "offline oscillators reject cross-context connections and repeated start" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    assert win_eval(mut rt, """
+        var a=new OfflineAudioContext(1,8,8000), b=new OfflineAudioContext(1,8,8000);
+        var o=a.createOscillator(), errors=[];
+        try { o.connect(b.createGain()) } catch(e) { errors.push(e.name) }
+        o.start();
+        try { o.start() } catch(e) { errors.push(e.name) }
+        errors.join() === 'InvalidAccessError,InvalidStateError'
+    """)? == js.TRUE
+}

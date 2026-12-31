@@ -9,7 +9,9 @@ await chromium.connectOverCDP('http://127.0.0.1:9222')
 await chromium.launch({ executablePath: '/path/to/blood-browser' })
 ```
 
-It connects by the bare `ws://` address, by HTTP discovery, by the full browser address, and by launch over a port or a pipe (`node tests/cdp/connect.mjs PATH` checks each). It listens on 127.0.0.1 unless `--host` says otherwise, and then it wants `--token` or `BLOOD_BROWSER_TOKEN`. It refuses browsers (`Origin`) and rebound host names. With `--remote-debugging-pipe` it opens no port, except when `--remote-debugging-port` is given too. Chrome's flags are accepted; the ones that mean something here are `--remote-debugging-port`, `--remote-debugging-pipe`, `--window-size`, `--user-agent`, `--lang`, `--proxy-server`, `--proxy-bypass-list`, `--ignore-certificate-errors`, `--user-data-dir` (`DevToolsActivePort`, and the default context's persistent cookies and `localStorage`) and `--no-startup-window`.
+It connects by the bare `ws://` address, by HTTP discovery, by the full browser address, and by launch over a port or a pipe (`node tests/cdp/connect.mjs PATH` checks each). It listens on 127.0.0.1 unless `--host` says otherwise, and then it wants `--token` or `BLOOD_BROWSER_TOKEN`. It refuses browsers (`Origin`) and rebound host names. With `--remote-debugging-pipe` it opens no port, except when `--remote-debugging-port` is given too. Chrome's flags are accepted; the ones that mean something here are `--remote-debugging-port`, `--remote-debugging-pipe`, `--window-size`, `--user-agent`, `--lang`, `--proxy-server`, `--proxy-bypass-list`, `--ignore-certificate-errors`, `--user-data-dir` (`DevToolsActivePort`, and the default context's persistent cookies and `localStorage`), `--no-startup-window` and `--disable-frame-rate-limit`.
+
+Pages get 60 frames a second, as on a screen. Tests that wait for frames, like Playwright before each click, can start the browser with `--disable-frame-rate-limit`: `requestAnimationFrame` callbacks, animations and observers then run up to 1000 times a second, each still in a whole frame with its own time stamp. Animations take as long as before. A page that animates all the time uses more CPU.
 
 ## PDF headers and footers
 
@@ -192,6 +194,19 @@ Rules that keep it whole: a command's function answers `Some(json)`, or `None` w
 - **Refused with an error**: vision deficiencies, automatic dark mode, sensors, idle state, page scales other than 1, pausing in the debugger.
 - **Missing**: targets for cross-site frames (they stay in the page's target), prerendering, DevTools windows, installed web apps, WebMCP, WebRTC, WebTransport.
 - `Browser.getVersion` says `Chrome/151` because both libraries read a version there. The `User-Agent` stays the engine's own.
+
+## Restrict network origins
+
+Pass `--allow-origin=https://shop.example` at launch or with `serve --cdp`.
+Repeat the flag for each HTTP, HTTPS, WS or WSS origin the pages may contact
+(up to 128). The scheme, host and port must match, including on redirects.
+For example, a page that opens a WebSocket also needs
+`--allow-origin=wss://shop.example`. Omit the flag to leave origins unrestricted.
+
+The same [origin rules as MCP](MCP.md#trust-boundaries-and-limits) apply.
+The list applies to page traffic. It leaves access to private networks,
+local files and the DevTools listener unchanged. To block specific methods
+or resource types on an allowed origin, add [request rules](#blocking-requests-at-startup).
 
 ## Blocking requests at startup
 

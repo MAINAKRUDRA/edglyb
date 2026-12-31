@@ -396,6 +396,9 @@ t('Input.dispatchKeyEvent types its text when there is no key', async ({ cdp, eq
     eq(await evaluate('events.join()'), 'keydown,keypress,beforeinput,input');
     await send('Input.dispatchKeyEvent', { type: 'char', text: 'a' });
     eq(await evaluate('box.value ?? box.textContent'), '外a');
+    await send('Input.dispatchKeyEvent', { type: 'char', text: 'Tab' });
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', text: 'End' });
+    eq(await evaluate('box.value ?? box.textContent'), '外aTabEnd');
   }
 });
 

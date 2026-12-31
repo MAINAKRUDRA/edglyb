@@ -439,8 +439,9 @@ pub fn user_char(mut rt: js.Runtime, k: Key) {
     if !(s.ctrl || s.meta || s.alt) && !key_notify(mut rt, n, "keypress", s) { return }
     // A line feed isn't what the key sends, and types nothing.
     if k.text == "\n" { return }
-    // The text is typed, also when the key has another name or, as from a CDP client, none.
-    if s.key.len() != 1 && !(s.key is "Enter") && k.text.len() > 0 && s.character >= ' ' { s.key = k.text.clone() }
+    // Keyless CDP text can itself spell a command such as "Tab" or "End".
+    if s.key.is_empty() && s.character >= ' ' { s.insert_text = k.text.clone() }
+    else if s.key.len() > 1 && !(s.key is "Enter") && k.text.len() > 0 && s.character >= ' ' { s.key = k.text.clone() }
     let to = key_node(rt.host)
     key_default(mut rt, to, s)
 }

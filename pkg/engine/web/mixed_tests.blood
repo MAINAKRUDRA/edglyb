@@ -144,3 +144,24 @@ test "mixed content: plain and responsive uses have independent slots in either 
     assert addresses_asked("$a$b", "https://a.test/")? == ["https://cdn.test/a", "http://cdn.test/a"]
     assert addresses_asked("$b$a", "https://a.test/")? == ["http://cdn.test/a", "https://cdn.test/a"]
 }
+
+test "mixed content: upgraded slots retain the selected URL but not its network origin" {
+    let h = Host.offline()?
+    defer h.close()
+    h.set_content("<p>x", "https://a.test/")
+    h.io.tap.mode = .Hold
+    let url = "http://a.test/high.png"
+    let high = h.want_image(url)
+    assert h.images[high].url == url && h.images[high].upgraded == "https://a.test/high.png"
+    assert h.io.tap.held[0].1.url == h.images[high].upgraded
+    h.view.ready_images.insert(high)
+    let img = h.doc.create_element("img")
+    h.doc.set_attr(img,base.atom.SRCSET,"https://a.test/low.png 1x, http://a.test/high.png 2x")
+    assert !image_available(h,img,url)
+    assert source_of(h,img) is .Some(s) && s.0 == "https://a.test/low.png"
+    // A different document using the same store can request HTTP.
+    h.doc.url = "http://a.test/"
+    let plain = h.want_image(url)
+    assert plain != high && h.images[plain].upgraded.is_empty()
+    assert h.io.tap.held.len() == 2 && h.io.tap.held[1].1.url == url
+}

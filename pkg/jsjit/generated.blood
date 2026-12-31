@@ -8,6 +8,10 @@ pub struct GeneratedEntry {
 
 pub shareable extern service GeneratedABI {
     @indirect fn enter(fp: u64) -> u64
+    /// Once, by the program's root. A setting of the process and not state of a layer: that would
+    /// travel as a hidden argument through every function of the engine.
+    fn allow(on: i32) = "bb_generated_allow"
+    fn allowed() -> i32 = "bb_generated_allowed"
 }
 
 /// What a page's own process does for the engine. Wired only by a root with
@@ -22,9 +26,9 @@ pub shareable service PageProcess {
     fn resident_bytes() -> Option<u64>
 }
 
-pub layer PageProcess.Live: PageProcess needs { GeneratedABI, Native } {
+pub layer PageProcess.Live: PageProcess needs { GeneratedABI } {
     fn enter(code: GeneratedEntry) -> Option<u64> {
-        if code.address == 0 || Native.permitted() != 1 { return .None }
+        if code.address == 0 || GeneratedABI.allowed() != 1 { return .None }
         .Some(GeneratedABI.enter(code.address))
     }
     fn resident_bytes() -> Option<u64> { std.perf.rss_bytes() }

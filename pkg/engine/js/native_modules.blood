@@ -60,6 +60,7 @@ pub enum NativeMod {
 /// Runs native `id` of `rt.mods[module]` with its arguments at `stack[base..base + argc]`: it puts the
 /// result in `rt.ret` and answers true, or a thrown value in `rt.exc` and answers false. Only the
 /// layers of `jsjit.RunGenerated` call this; the engine goes through `RunGenerated.native`.
+@inline
 pub fn invoke_native(mut rt: Runtime, module: u32, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     match rt.mods[module].clone() {
         .Custom(f) => f(mut rt, id, base, argc)
@@ -116,6 +117,7 @@ pub fn invoke_native(mut rt: Runtime, module: u32, id: u32, base: u32, argc: u32
 }
 
 /// The body of `Runtime.exotic`, called by the layers of `jsjit.RunGenerated`.
+@inline
 pub fn invoke_exotic(mut rt: Runtime, op: u32, o: u32, key: Key, v: Value) -> bool needs { jsjit.RunGenerated } {
     rt.exotic_mod is .Web && web.bind.exotic(mut rt, op, o, key, v)
 }

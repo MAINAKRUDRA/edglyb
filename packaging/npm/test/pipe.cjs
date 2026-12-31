@@ -20,13 +20,18 @@ test('--remote-debugging-pipe reaches the program through the launcher', { skip:
   const clean = { ...process.env, npm_config_user_agent: '', npm_lifecycle_event: '', npm_execpath: '' };
   for (const [how, env] of [['directly', clean], ['under a package manager', { ...clean, npm_execpath: 'npm' }]]) {
     const child = spawn(process.execPath, [path.join(dir, 'launcher.cjs'), '--remote-debugging-pipe', 'about:blank'],
-      { env, stdio: ['ignore', 'inherit', 'pipe', 'pipe', 'pipe'] });
+      { env, detached: true, stdio: ['ignore', 'inherit', 'pipe', 'pipe', 'pipe'] });
     let answer = '', errors = '';
     child.stderr.on('data', data => { errors += data; });
     child.stdio[4].on('data', data => { answer += data; });
     child.stdio[3].on('error', () => {}); // Closed at once when the program doesn't get it.
     child.stdio[3].end('{"id":1}\0');
-    const [code] = await once(child, 'close');
-    assert.deepEqual([code, answer, errors], [7, '{"id":1}\0', ''], how);
+    try {
+      const [code] = await once(child, 'close', { signal: AbortSignal.timeout(10_000) });
+      assert.deepEqual([code, answer, errors], [7, '{"id":1}\0', ''], how);
+    } finally {
+      // The launcher and the program share a group of their own.
+      try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+    }
   }
 });

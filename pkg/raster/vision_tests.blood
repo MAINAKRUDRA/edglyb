@@ -1,0 +1,23 @@
+namespace raster
+
+test "vision simulation preserves transparency and premultiplied colors" {
+    for kind in ["protanopia","deuteranopia","tritanopia","achromatopsia","reducedContrast"] {
+        let b = Bitmap { w:2, h:1, px:[128,0,0,128,0,0,0,0] }
+        simulate_vision(mut b, kind)
+        assert b.px[3] == 128 && b.px[7] == 0
+        assert b.px[0] <= 128 && b.px[1] <= 128 && b.px[2] <= 128
+        assert b.px[4] == 0 && b.px[5] == 0 && b.px[6] == 0
+    }
+}
+
+test "vision simulation matches Chromium red swatches within two levels" {
+    let samples: Vec<(str,i32,i32,i32)> = [("achromatopsia",127,127,127), ("protanopia",109,95,0),
+        ("deuteranopia",163,144,0), ("tritanopia",255,0,16), ("reducedContrast",255,187,187)]
+    for (kind,r,g,blue) in samples {
+        let b = Bitmap { w:1, h:1, px:[255,0,0,255] }
+        simulate_vision(mut b, kind)
+        assert (b.px[0].to_i32() - r).abs() <= 2
+        assert (b.px[1].to_i32() - g).abs() <= 2
+        assert (b.px[2].to_i32() - blue).abs() <= 2
+    }
+}

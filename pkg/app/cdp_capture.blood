@@ -2,10 +2,10 @@
 namespace app
 
 priv fn capture(mut c: Cdp, mut p: web.Page, v: std.json.Value) -> str needs { std.tasks.Tasks } fails { CdpError } {
-    capture_background(mut p, v, c.transparent)?
+    capture_background(mut p, v, c.transparent, c.vision)?
 }
 
-priv fn capture_background(mut p: web.Page, v: std.json.Value, alpha: bool) -> str needs { std.tasks.Tasks } fails { CdpError } {
+priv fn capture_background(mut p: web.Page, v: std.json.Value, alpha: bool, vision: str = "none") -> str needs { std.tasks.Tasks } fails { CdpError } {
     let clip: Option<base.Rect> = .None
     let scale: f64 = 1.0
     if j_has(v, "clip") {
@@ -33,7 +33,7 @@ priv fn capture_background(mut p: web.Page, v: std.json.Value, alpha: bool) -> s
     let transparent = alpha && format != "jpeg"
     let shot = try {
         let area = p.screenshot_clip(web.ShotOptions { clip, transparent })?
-        if !small && format != "jpeg" && move tall_shot(mut p, area, transparent) is .Some(tall) {
+        if vision == "none" && !small && format != "jpeg" && move tall_shot(mut p, area, transparent) is .Some(tall) {
             p.host.o.scale = was
             return "{\"data\":\"${std.enc.base64_str(tall.png, .Standard)}\"}"
         }
@@ -42,6 +42,7 @@ priv fn capture_background(mut p: web.Page, v: std.json.Value, alpha: bool) -> s
     p.host.o.scale = was
     match move shot {
         .Ok(m) => {
+            if vision != "none" { raster.simulate_vision(mut m, vision) }
             if small {
                 let w = std.num.max((m.w.to_f64() * scale).round().to_u32(), 1)
                 let h = std.num.max((m.h.to_f64() * scale).round().to_u32(), 1)

@@ -178,6 +178,7 @@ Rules that keep it whole: a command's function answers `Some(json)`, or `None` w
 - **Popups** with an opener are targets of their own in their opener's process, up to 20 to a process; others get a process each ([why](ARCHITECTURE.md#pages-popups-and-processes)). A popup can block on a synchronous dialog while its opener is still executing. The page then announces the target immediately, answers its initial frame-tree query and queues session settings. An auto-attached client that enables Page before releasing the target can answer the dialog. Heap commands wait until the dialog closes.
 - **Workers** are targets: dedicated ones attach under the page's session or the worker's that made them, shared ones under the browser's. They accept `Runtime`, `Network`, `Fetch` and `Log`.
 - `HeapProfiler.collectGarbage` collects the live frame heaps. `takeHeapSnapshot` writes objects and the properties between them, without closures' variables, strings or retained sizes. Any unknown method answers `-32601`, as in Chrome.
+- **Vision deficiencies** apply to `Page.captureScreenshot` until `Emulation.setEmulatedVisionDeficiency` receives `none`. Color and contrast use linear RGB. Blur is an approximation.
 - **The accessibility tree** has Chrome's nodes, properties and ignored parts (`node tests/cdp/axtree.mjs PATH`). It leaves out the insides of media elements and of date and colour inputs.
 - **Tracing** filters the categories reported by `Tracing.getCategories` with
   `categories` or `traceConfig.includedCategories` and `excludedCategories`.
@@ -198,7 +199,7 @@ Rules that keep it whole: a command's function answers `Some(json)`, or `None` w
   paused page refuses `window.open`: popup windows share the scheduler, and this
   avoids freezing unrelated windows without an independent clock.
 - **Screenshots** in WebP are lossless; a `quality` below 100 only coarsens colours.
-- **Refused with an error**: vision deficiencies, automatic dark mode, sensors, idle state, page scales other than 1, pausing in the debugger.
+- **Examples of commands refused with an error** include automatic dark mode, sensors, idle state and pausing in the debugger.
 - **Missing**: targets for cross-site frames (they stay in the page's target), prerendering, DevTools windows, installed web apps, WebMCP, WebRTC, WebTransport.
 - `Browser.getVersion` says `Chrome/151` because both libraries read a version there. The `User-Agent` stays the engine's own.
 

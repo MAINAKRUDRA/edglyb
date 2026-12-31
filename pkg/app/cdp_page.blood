@@ -109,6 +109,7 @@ pub struct Cdp {
     override_screen: bool = false
     actual_screen: Option<base.Size> = .None
     transparent: bool = false
+    vision: str = "none"
     /// The request a form or link makes, while `navigate` starts it.
     form: Option<net.Request> = .None
     /// Why the page's own script or refresh goes elsewhere, while `navigate` starts it.

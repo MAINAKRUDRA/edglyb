@@ -30,7 +30,9 @@ pub fn Io.ws_open(mut io: Io, inspect: bool, id: ReqId, url: str, protocols: Vec
     }
     let port = u.port ?? (if secure { 443 } else { 80 })
     for b in BAD_PORTS { if b == port { io.refuse(id, .Blocked, "blocked port"); return } }
-    if !origin_allowed(io.config,u) || io.config.block.contains(.WebSocket) || host_in_list(bare_host(u.host), io.config.block_hosts) || io.open >= MAX_SOCKETS {
+    if !origin_allowed(io.config,u) || io.config.block.contains(.WebSocket) ||
+        host_in_list(bare_host(u.host), io.config.block_hosts) || request_blocked(io.config, u.host, "GET", .WebSocket) ||
+        io.open >= MAX_SOCKETS {
         io.refuse(id, .Blocked, "WebSocket refused by policy")
         return
     }
@@ -139,7 +141,7 @@ pub fn Io.ws_read(mut io: Io, ci: u32) needs { std.sys.Net, std.sys.Poll, std.sy
             io.sockets[i].client = move cl
         }
         if h.status == 101 {
-            for field in h.headers { if field.name == "set-cookie" { io.jar.set_line(u, field.value, .Http, .Same, false, io.unix) } }
+            for field in h.headers { if field.name == "set-cookie" { io.set_cookie(u, field.value, .Http, .Same, false, io.unix) } }
         }
     }
     let events: Vec<http.WsEvent> = []

@@ -247,6 +247,19 @@ priv fn input_wheel(mut rt: js.Runtime, n: base.NodeId, pt: base.Point, delta: b
     wheel_scroll(mut rt.host, n, delta)
 }
 
+/// A later layout clamp can hide the wheel movement from the next animation frame.
+priv fn wheel_to(mut h: Host, box: Scroller, end: base.Point) -> bool {
+    if !scroll_to(mut h, box, end) { return false }
+    let doc = h.at
+    for request in mut h.cssom.smooth {
+        if request.doc != doc { continue }
+        let count = request.legs.len()
+        request.legs.retain { leg => leg.box != box }
+        if request.legs.len() != count { request.cut = true }
+    }
+    true
+}
+
 /// How far a page key goes, with `tall` pixels in sight: keep one eighth in sight, as on Linux Chromium.
 priv fn page_step(tall: f32) -> f32 { std.f32.max(1.0, (tall * 0.875).floor()) }
 
@@ -265,7 +278,7 @@ priv fn wheel_scroll(mut h: Host, n: base.NodeId, delta: base.Point, pages: f32 
             let x = if s.overflow_x is .Auto | .Scroll { old.x + delta.x } else { old.x }
             let y = if s.overflow_y is .Auto | .Scroll { old.y + down } else { old.y }
             let end = snapped_end(mut h, .Box(at), base.Point { x, y }, by)
-            if scroll_to(mut h, .Box(at), end) { return true }
+            if wheel_to(mut h, .Box(at), end) { return true }
         }
         let slot = slot_of(h, at)
         at = if slot.is_some() { slot } else { flat_parent(h.doc, at) }
@@ -288,7 +301,7 @@ priv fn wheel_scroll(mut h: Host, n: base.NodeId, delta: base.Point, pages: f32 
     let (_, port) = size_of(h, .Viewport)
     let down = delta.y + pages * page_step(port.h)
     let y = if oy is .Hidden | .Clip { pos.y } else { pos.y + down }
-    scroll_to(mut h, .Viewport, base.Point { x, y })
+    wheel_to(mut h, .Viewport, base.Point { x, y })
 }
 
 /// Whether the control `n` does something of its own with a key that scrolls elsewhere.

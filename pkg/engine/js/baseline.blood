@@ -236,9 +236,9 @@ priv struct Lower {
     leaving:u32 = 0
 }
 
-/// Compiled code saves about 14 cycles on each bytecode. A call of a
-/// built-in through the driver costs about 120 more than in the
-/// interpreter, one that goes through the single-step loop about 220.
+/// Compiled code saves about 14 to 20 cycles on each bytecode. A call of a
+/// built-in costs about 120 more than in the interpreter when the driver
+/// makes it, and 220 to 300 when the single-step loop does.
 priv const COST_CALL:u32 = 9
 priv const COST_STEP:u32 = 16
 priv const LOOP_TURNS:u64 = 7
@@ -2257,6 +2257,12 @@ priv fn of_class(rt:Runtime, bits:u64, class:u8) -> bool {
     v.is_object() && v.ix() < rt.heap.len() && rt.kind_of(v.ix()) == class
 }
 
+/// The built-ins that `resume_builtin` in tier_driver.blood calls itself.
+priv fn answered_at_exit(q:u8) -> bool {
+    (q >= Q_LOWER && q <= Q_STARTS) || q == Q_SLICE || (q >= Q_SET_ADD && q <= Q_MAP_HAS) || q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY ||
+        q == Q_RX_TEST || q == Q_RX_EXEC || q == Q_JOIN || q == Q_REPLACE
+}
+
 priv fn native_quick(rt:Runtime, bits:u64) -> u8 {
     let v = Value { bits }
     if v.is_object() && v.ix() < rt.heap.len() && rt.kind_of(v.ix()) == CLASS_NATIVE { quick_number(rt,v) } else { 0 }
@@ -2357,7 +2363,7 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
         if d.op == INVOKE { c.transfer(0,window,d.a,0,255) } else { c.transfer(0,window+1,d.a,argc-1,0) }
         return true
     }
-    if d.op != NEW && of_class(rt,first,CLASS_NATIVE) { c.leaving += COST_CALL }
+    if d.op != NEW && of_class(rt,first,CLASS_NATIVE) { c.leaving += if answered_at_exit(native_quick(rt,first)) { COST_CALL } else { COST_STEP } }
     if this == NIL { c.constant(RSI,UNDEFINED.bits) } else { c.m.slot(true,RSI,this) }
     c.transfer(mode,window,d.a,argc,parameter)
     true

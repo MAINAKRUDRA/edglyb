@@ -185,6 +185,7 @@ priv fn link_names(mut rt: Runtime, unit: u32) {
 
 /// ARRAY and REST have all the values already. Reserve both cells together,
 /// but keep separate headers: the list can grow or be retired independently.
+@inline(never)
 @overflow(wrap)
 priv fn stack_array(mut rt: Runtime, start: u32, n: u32) -> Value {
     if n == 0 { return rt.new_array_sized(0) }
@@ -207,6 +208,7 @@ priv fn stack_array(mut rt: Runtime, start: u32, n: u32) -> Value {
 }
 
 /// RECORD shapes have only inline data properties.
+@inline(never)
 @overflow(wrap)
 priv fn stack_record(mut rt: Runtime, shape: u32, start: u32) -> Value {
     let n = rt.shapes[shape].count
@@ -219,6 +221,7 @@ priv fn stack_record(mut rt: Runtime, shape: u32, start: u32) -> Value {
     Value.object(o)
 }
 
+@inline(never)
 priv fn closure(mut rt: Runtime, number: u32, env: Value) -> Value {
     let info = rt.funcs[number]
     let id = rt.units[info.unit].tree.funcs[info.index].name

@@ -96,8 +96,13 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
         "Emulation.setScriptExecutionDisabled" => p.host.tools.scripts_off = j_bool(v, "value", false)
         "Emulation.canEmulate" => return .Some("{\"result\":true}")
         "Emulation.setFocusEmulationEnabled" => p.host.tools.force_focus = j_bool(v,"enabled",false)
-        "Emulation.setScrollbarsHidden" | "Emulation.resetPageScaleFactor" => {}
-        "Emulation.setPageScaleFactor" => if j_num(v, "pageScaleFactor", 1.0) != 1.0 { fail cdp_fail("Page scale factors other than 1 aren't supported") }
+        "Emulation.setScrollbarsHidden" => {}
+        "Emulation.resetPageScaleFactor" => p.host.view.page_scale = .None
+        "Emulation.setPageScaleFactor" => {
+            let scale = j_num(v, "pageScaleFactor", 0.0)
+            if !(scale > 0.0) { fail cdp_params("Expected a positive page scale factor") }
+            p.host.view.page_scale = .Some(scale.to_f32())
+        }
         "Emulation.setCPUThrottlingRate" => {
             let rate = j_num(v, "rate", 1.0)
             if !(rate >= 1.0) { fail cdp_params("CPU throttling rate must be at least 1") }

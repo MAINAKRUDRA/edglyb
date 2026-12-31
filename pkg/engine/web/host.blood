@@ -157,6 +157,8 @@ pub struct View {
     pub phase: Phase = .Empty
     /// The viewport of a phone: geom_phone.blood.
     pub phone: Option<Phone> = .None
+    /// Pinch zoom overrides only the visual viewport of this document.
+    pub page_scale: Option<f32> = .None
     pub phone_dirty: bool = true
     pub scripts: Scripts = Scripts {}
     /// The debugger of this document's target needs script source records.

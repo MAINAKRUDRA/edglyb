@@ -129,6 +129,13 @@ pub fn Host.inner_size(h: Host) -> base.Size {
 
 /// What shows now, and at which scale.
 pub fn Host.shown_size(h: Host) -> (base.Size, f32) {
-    let .Some(p) = h.view.phone else { return (h.view.size, 1.0) }
-    (base.Size { w: p.device.w / p.scale, h: p.device.h / p.scale }, p.scale)
+    let device = h.view.size
+    let scale: f32 = 1.0
+    if h.view.phone is .Some(p) {
+        device = p.device
+        scale = std.f32.clamp(h.view.page_scale ?? p.scale, p.min, p.most)
+    } else if h.view.page_scale is .Some(s) {
+        scale = std.f32.clamp(s, 1.0, 4.0)
+    }
+    (base.Size { w: device.w / scale, h: device.h / scale }, scale)
 }

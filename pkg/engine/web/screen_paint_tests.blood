@@ -18,3 +18,12 @@ test "selector screenshots follow transforms on the target and its ancestors" {
     assert shot.w == 48 && shot.h == 24
     assert shot.px[0] == 0 && shot.px[1] == 0 && shot.px[2] == 255
 }
+
+test "selector screenshots crop to the painted shape inside an inline SVG" {
+    let p = Page.open(net.Handle.offline()?,PageOptions { width:160.0,height:64.0,scripts:true,visuals:false })
+    defer p.close()
+    p.host.set_content("<!doctype html><body style='margin:0'><svg width='100' height='60'><rect id='bar' x='10' y='5' width='40' height='20' fill='red'/></svg>","https://example.test/")
+    let shot = p.screenshot(ShotOptions { selector:"#bar" })?
+    assert shot.w == 40 && shot.h == 20
+    assert shot.px[0] == 255 && shot.px[1] == 0 && shot.px[2] == 0
+}

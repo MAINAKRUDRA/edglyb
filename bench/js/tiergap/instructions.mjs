@@ -17,7 +17,9 @@ for (let i = 2; i < process.argv.length; i++) {
 const files = ['richards', 'deltablue', 'react', 'react-dom'].map(n => ['/' + n + '.js', new URL('../fixtures/' + n + '.js', here)]);
 files.push(['/kernels.js', new URL('kernels.js', here)]);
 const bodies = new Map(files.map(([n, u]) => [n, fs.readFileSync(u)]));
-const html = '<!doctype html><body>' + files.map(([n]) => `<script src="${n}"></script>`).join('');
+// The page of tiergap.mjs.
+const html = '<!doctype html><meta charset="utf-8"><body><script>function BenchmarkSuite(){} function Benchmark(){} function alert(msg){throw Error(msg)}</script>'
+  + files.map(([n]) => `<script src="${n}"></script>`).join('');
 const server = http.createServer((q, r) => {
   const b = bodies.get(q.url);
   r.setHeader('content-type', b ? 'text/javascript' : 'text/html');

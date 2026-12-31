@@ -240,3 +240,16 @@ test "CLI accepts local file paths without a file:// prefix" {
         assert tidy_url("/tmp/not-allowed-in-api.html")? == "https:///tmp/not-allowed-in-api.html"
     }
 }
+
+test "CLI paths preserve a literal backslash on POSIX" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let page = tmp.join("a\\b.html")?
+        std.sys.Fs.write(page, b"literal")?
+        let url = cli_url(page)?
+        assert url.ends_with("/a%5Cb.html")
+        assert cli_url(url)? == url
+    }
+}

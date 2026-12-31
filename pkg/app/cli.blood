@@ -204,7 +204,8 @@ priv fn is_windows_drive(text: str) -> bool {
 
 /// Encode a filesystem path into a `file://` URL, keeping `/` separators and any Windows drive letter literal.
 priv fn path_to_file_url(path: str) -> str {
-    let slash = path.replace("\\", "/")
+    // On POSIX a backslash belongs to the filename, not the directory structure.
+    let slash = if std.os.target() is .Windows || is_windows_drive(path) { path.replace("\\", "/") } else { path.clone() }
     if is_windows_drive(slash) {
         let rest: str = ""
         std.url.encode_component(mut rest, slash[2..])

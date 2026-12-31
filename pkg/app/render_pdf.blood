@@ -25,8 +25,10 @@ priv fn print_page(mut page: web.Page, job: Job, until: u64, outline: bool = tru
         // whose first run uses an icon font.
         let face = page.host.db.select(fonts.Query { families:["sans-serif"] },'0')
         let _ = page.host.db.metrics(face,10.0)
-        let _ = page.host.load_missing_fonts()
     }
+    // Unlike screen paint, PDF recording has no second pass for missing glyphs.
+    page.host.db.request_deferred_bitmaps()
+    let _ = page.host.load_missing_fonts()
     let full = page.host.view.tree.page
     page.host.prepare_pictures(base.Rect { x:0.0,y:0.0,w:full.w,h:full.h })
     let options = print.Options { paper,outline,tagged:job.tagged_pdf,boxes:move setup.1,title:move title,ranges:job.page_ranges.clone(),header_footer:job.header_footer,background:job.print_background,until }

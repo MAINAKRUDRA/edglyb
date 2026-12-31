@@ -12,6 +12,7 @@ priv struct FontFile {
     mtime: i64 = 0
     data: Vec<u8> = []
     wanted: bool = false
+    deferred: bool = false
     web: bool = false
     /// Nothing usable in it.
     bad: bool = false
@@ -88,6 +89,7 @@ pub fn FontDb.add_file(mut db: FontDb, path: str, move bytes: Vec<u8>) {
         let f = ix.to_u64()
         db.files[f].data = move bytes
         db.files[f].wanted = false
+        db.files[f].deferred = false
         db.words.clear()
         db.version += 1
         db.files[f].stamp = db.version
@@ -98,6 +100,25 @@ pub fn FontDb.add_file(mut db: FontDb, path: str, move bytes: Vec<u8>) {
     }
     let ix = db.index_bytes(path, bytes)
     db.files[ix.to_u64()].data = move bytes
+}
+
+/// Layout can use a prefix of a large installed color font when only
+/// bitmap strikes are missing. A later paint must request the whole file.
+pub fn FontDb.try_layout_prefix(db: FontDb, path: str) -> bool {
+    let .Some(file) = db.by_path.lookup_str(path) else { return false }
+    if !db.files[file].data.is_empty() || db.files[file].bad { return false }
+    for e in db.entries { if e.file == file && e.info.color { return true } }
+    false
+}
+
+pub fn FontDb.add_layout_prefix(mut db: FontDb, path: str, move bytes: Vec<u8>) -> bool {
+    let .Some(file) = db.by_path.lookup_str(path) else { return false }
+    let size = db.files[file].size
+    if !db.files[file].data.is_empty() { return true }
+    if bytes.len() >= size || !index_prefix(bytes, IndexGap {}, size) { return false }
+    db.add_file(path, move bytes)
+    db.files[file].deferred = true
+    true
 }
 
 /// Learn what a file holds without keeping its bytes. For a sample of both
@@ -206,6 +227,14 @@ pub fn FontDb.has_pending_fonts(db: FontDb) -> bool {
         if r.scope == db.scope && r.wanted && r.entry.is_none() && !r.failed { return true }
     }
     false
+}
+
+/// A single-pass recorder needs the strikes before it draws. Walk the faces
+/// in use so prefixes cached by another page do not trigger full reads.
+pub fn FontDb.request_deferred_bitmaps(mut db: FontDb) {
+    for face in db.faces {
+        if db.files[face.file].deferred { db.files[face.file].wanted = true }
+    }
 }
 
 /// Paths of files whose bytes a chosen face needs. Asking clears the list.

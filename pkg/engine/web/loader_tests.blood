@@ -361,3 +361,26 @@ test "imports are looked for only where they may stand" {
     // What tokens alone can tell goes to the tokens.
     assert may_import("<!-- @import 'a.css';") && may_import("\u{FEFF}@import 'a.css';")
 }
+
+test "an unusable layout prefix falls back to one complete read" {
+    let queue = std.sync.Channel.new<net.Cmd>(4)
+    defer queue.release()
+    let h = Host.offline()?
+    defer h.close()
+    let old = std.mem.replace(mut h.io.tx, queue.sink())
+    old.release()
+    let size = FONT_HEAD + FONT_TAIL + 17
+    h.font.files.push(net.FontFile { path: "face.ttc", size, mtime: 0 })
+    h.font.phase = .Ready
+    read_font_file(mut h, 0, false, true)
+    let .Ok(first) = move queue.try_recv() else { assert false; return }
+    let .ReadFile { sample: .Some(prefix), .. } = first else { assert false; return }
+    assert prefix.size == size && prefix.head == FONT_HEAD && prefix.tail == 0
+    h.font_file_arrived(FontRead { ix: 0, sampled: false, layout: true }, .Some([0]))
+    let .Ok(next) = move queue.try_recv() else { assert false; return }
+    let .ReadFile { sample, .. } = next else { assert false; return }
+    if sample is .Some(full) { assert full.size == size && full.head == size && full.tail == 0 }
+    assert h.font.reading == 1
+    h.font_file_arrived(FontRead { ix: 0, sampled: false }, .None)
+    assert h.font.reading == 0
+}

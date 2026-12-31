@@ -265,7 +265,7 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
             h.view.tree.boxes[0].style = 0
         }
         h.clock.mark("layout")
-        let more = h.load_missing_fonts()
+        let more = h.load_missing_fonts(true)
         h.view.layout_dirty = false
         // Whoever draws or looks for resources asks for fonts later, with everything else.
         if !(reason is "resources" | "frame" | "paint" | "output") && fonts_at_hand(mut h) { more = true }

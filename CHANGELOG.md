@@ -34,6 +34,8 @@ All notable changes to Blood Browser are documented in this file.
   second instead of 60, so tests that wait for frames wait less.
 - `--urls-file` for page commands reads URLs from a text file, one per line, or
   from standard input with `-`.
+- `blood-browser mcp --user-data-dir DIR` keeps cookies and local storage between
+  starts, without opening private networks or local files.
 - GitHub community files: issue forms for bugs, features, and site
   compatibility; a Contributor Covenant Code of Conduct; CODEOWNERS;
   Dependabot configuration; and CI checks for repository metadata and the web

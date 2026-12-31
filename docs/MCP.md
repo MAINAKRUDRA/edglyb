@@ -95,6 +95,15 @@ provider. The tests use a local search endpoint, not a live provider.
   send it to a server, or transform it; text redaction cannot prevent a
   malicious recipient from disclosing it. Never put secrets in other
   tool arguments, URLs, prompts or debug logs.
+- Over stdio, `--user-data-dir DIR` keeps cookies and local storage for the
+  next start, so an agent needn't sign in again. Without it nothing is kept.
+  Private networks and local files stay blocked. One process can use a
+  directory at a time. Cookies without an expiry end with the browser, as in
+  Chrome. A cookie, or an origin's local storage, in which a granted secret is
+  recognized isn't saved. The file is readable only by you but **isn't
+  encrypted**, and whoever has it has your sessions. A new start may take
+  images and evaluate scripts on the signed-in site, which can read what its
+  pages can. `cookies` with action `clear` removes the cookies.
 - 2 MiB maximum request (a larger one gets an error and the server keeps
   running), 8 MiB maximum base64 screenshot, normally 8,000
   bytes per text page (up to 64,000, rounded to code point boundaries).

@@ -10,10 +10,16 @@ priv fn profile_error() -> u8 needs { std.sys.Stdio } {
     1
 }
 
+/// MCP over standard I/O has one client, the program that started it. Its
+/// pages still can't open local files.
+priv fn keeps_profile(cfg:CdpConfig) -> bool {
+    if cfg.user_data_dir == "" || cfg.token != "" { return false }
+    if cfg.tool_policy.enabled { return cfg.pipe }
+    !cfg.private_clients && cfg.page.files
+}
+
 priv fn cdp_serve(move cfg:CdpConfig) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
-    if cfg.user_data_dir == "" || cfg.private_clients || !cfg.page.files || cfg.token != "" {
-        return serve_profile(move cfg,"")?
-    }
+    if !keeps_profile(cfg) { return serve_profile(move cfg,"")? }
     let dir = cfg.user_data_dir.clone()
     std.sys.Fs.make_dir_all(dir) catch { _ => return profile_error() }
     let lock = std.os.lock_file(std.path.join(dir,".blood-lock")) catch { _ => return profile_error() }
@@ -41,17 +47,30 @@ priv fn profile_load(mut context:Context, file:str) needs { std.sys.Host } {
     }
 }
 
+/// A page picks a cookie's name and path as freely as its value. The pair is
+/// checked whole because a password with "=" in it is split between the two.
+priv fn holds_secret(c:net.Cookie, masks:Vec<str>) -> bool {
+    for text in ["${c.name}=${c.value}",c.path.clone(),c.domain.clone()] {
+        if tool_mask(text,masks) != text { return true }
+    }
+    false
+}
+
 priv fn profile_save(f:Front, file:str, at:u64 = 0) needs { std.sys.Host, std.os.Libc } {
     if file == "" || at >= f.contexts.len() { return }
     let now = std.sys.Clock.wall().ns/1000000000
+    // A site may keep the password it was given. The next start wouldn't know to redact it.
+    let masks:Vec<str> = []
+    for s in f.browsers { if s.browser.context == f.contexts[at].id { masks = s.browser.masks.clone() } }
     let cookies = jar_of(f,at)
-    cookies.retain { c => c.expires is .Some(exp) && exp > now }
+    cookies.retain { c => c.expires is .Some(exp) && exp > now && !holds_secret(c,masks) }
     let data = "{\"cookies\":${cookies_json(cookies)},\"storage\":["
     let count:u64 = 0
     f.contexts[at].storage.for_each { origin,items =>
-        if data.len() < PROFILE_MAX && !items.is_empty() {
+        let saved = storage_items_json(items)
+        if data.len() < PROFILE_MAX && !items.is_empty() && tool_mask(saved,masks) == saved && tool_mask(origin,masks) == origin {
             if count != 0 { data.push(",") }
-            data.push("[${q(origin)},${storage_items_json(items)}]")
+            data.push("[${q(origin)},$saved]")
             count += 1
         }
     }

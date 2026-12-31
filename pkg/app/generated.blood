@@ -1,0 +1,16 @@
+namespace app
+
+/// The page's permission. A native runs under a fresh provider of the same
+/// setting, so the scripts it calls back keep the permission at every depth.
+/// Here and not beside `RunGenerated.Off`: the engine holds no capability, and
+/// Blood charges a service's strongest layer to the package that defines it.
+priv layer Generated(enabled: bool): jsjit.RunGenerated needs { jsjit.PageProcess } {
+    fn enter(code: jsjit.GeneratedEntry) -> Option<u64> { if enabled { jsjit.PageProcess.enter(code) } else { .None } }
+    fn resident_bytes() -> Option<u64> { jsjit.PageProcess.resident_bytes() }
+    fn native(mut rt: js.Runtime, module: u32, id: u32, base: u32, argc: u32) -> bool {
+        provide { Generated(enabled) } { js.invoke_native(mut rt, module, id, base, argc) }
+    }
+    fn exotic(mut rt: js.Runtime, op: u32, o: u32, key: js.Key, v: js.Value) -> bool {
+        provide { Generated(enabled) } { js.invoke_exotic(mut rt, op, o, key, v) }
+    }
+}

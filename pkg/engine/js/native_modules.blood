@@ -57,9 +57,11 @@ pub enum NativeMod {
     WorldNative
 }
 
-/// Invoke under the current page's permission, including synchronous re-entry.
-priv fn invoke_module(m: NativeMod, mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
-    match m {
+/// Runs native `id` of `rt.mods[module]` with its arguments at `stack[base..base + argc]`: it puts the
+/// result in `rt.ret` and answers true, or a thrown value in `rt.exc` and answers false. Only the
+/// layers of `jsjit.RunGenerated` call this; the engine goes through `RunGenerated.native`.
+pub fn invoke_native(mut rt: Runtime, module: u32, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
+    match rt.mods[module].clone() {
         .Custom(f) => f(mut rt, id, base, argc)
         .Bindings(area) => web.invoke_binding(area, mut rt, id, base, argc)
         .Array => array_dispatch(mut rt, id, base, argc)
@@ -111,4 +113,9 @@ priv fn invoke_module(m: NativeMod, mut rt: Runtime, id: u32, base: u32, argc: u
         .WinRunJob => web.win_run_job(mut rt, id, base, argc)
         .WorldNative => web.world_native(mut rt, id, base, argc)
     }
+}
+
+/// The body of `Runtime.exotic`, called by the layers of `jsjit.RunGenerated`.
+pub fn invoke_exotic(mut rt: Runtime, op: u32, o: u32, key: Key, v: Value) -> bool needs { jsjit.RunGenerated } {
+    rt.exotic_mod is .Web && web.bind.exotic(mut rt, op, o, key, v)
 }

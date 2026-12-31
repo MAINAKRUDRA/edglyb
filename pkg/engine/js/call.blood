@@ -246,7 +246,7 @@ priv fn read_limit(used: u64, budget: u64, prior: u64) -> u64 {
 }
 pub fn Runtime.begin_read(mut rt: Runtime) {
     rt.read_heap = read_limit(rt.live_bytes + rt.debt,rt.heap_limit,rt.read_heap)
-    rt.read_rss = read_limit(std.perf.rss_bytes() ?? 0,page_limit(rt),rt.read_rss)
+    rt.read_rss = read_limit(jsjit.RunGenerated.resident_bytes() ?? 0,page_limit(rt),rt.read_rss)
     rt.asked = true
     rt.unweighed = 0
 }
@@ -268,12 +268,12 @@ priv fn claim_trim(mut rt: Runtime, rss: u64, pending: u64) -> bool {
 }
 
 priv fn resident(mut rt: Runtime, pending: u64) -> u64 {
-    let size = std.perf.rss_bytes() ?? 0
+    let size = jsjit.RunGenerated.resident_bytes() ?? 0
     if claim_trim(mut rt, size, pending) {
         let _ = std.mem.trim_heap()
         // The budget is unchanged. An unavailable measurement or a trim
         // that didn't release enough pages still goes through the guard.
-        return std.perf.rss_bytes() ?? size
+        return jsjit.RunGenerated.resident_bytes() ?? size
     }
     size
 }
@@ -411,10 +411,9 @@ priv fn native_window(mut rt: Runtime, f: Value, base: u32, argc: u32, target: V
     let previous = rt.realm
     rt.realm = (raw >> 40).to_u32()
     defer { rt.realm = previous }
-    let native = rt.mods[raw & 4095]
     let protect = raw & (2u64 << 36) == 0
     if protect { rt.no_gc += 1 }
-    let ok = invoke_module(native, mut rt, (raw >> 12).to_u32() & 65535, base, argc)
+    let ok = jsjit.RunGenerated.native(mut rt, (raw & 4095).to_u32(), (raw >> 12).to_u32() & 65535, base, argc)
     if protect { rt.no_gc -= 1 }
     if rt.worlds && (raw & 4095).to_u32() >= rt.core_mods {
         // Page state may hold a value another world stored there.

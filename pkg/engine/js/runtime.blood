@@ -874,7 +874,7 @@ pub const EXOTIC_SET: u32 = 4
 pub fn Runtime.exotic(mut rt: Runtime, op: u32, o: u32, key: Key, v: Value) -> bool needs { jsjit.RunGenerated } fails { Throw } {
     rt.exc = EMPTY
     rt.ret = TRUE
-    let done = rt.exotic_mod is .Web && web.bind.exotic(mut rt, op, o, key, v)
+    let done = jsjit.RunGenerated.exotic(mut rt, op, o, key, v)
     if !rt.exc.is_empty() { fail Throw { v: rt.exc } }
     done
 }

@@ -10,18 +10,22 @@ pub shareable extern service GeneratedABI {
     @indirect fn enter(fp: u64) -> u64
 }
 
-/// None means stay in the interpreter. No code is published yet.
-pub shareable service RunGenerated {
+/// What a page's own process does for the engine. Wired only by a root with
+/// FFI; the layer of `RunGenerated` it provides forwards to this. An operation
+/// is opaque to its callers, so the engine stays free of the raw ABI: Blood
+/// lets only a root provide a layer whose body reaches an extern service, and
+/// natives re-provide `RunGenerated` each time they run.
+pub shareable service PageProcess {
+    /// Enters published code where the platform allows it; `.None` means stay in the interpreter.
     fn enter(code: GeneratedEntry) -> Option<u64>
+    /// `std.perf.rss_bytes`, which wires a private extern service of its own.
+    fn resident_bytes() -> Option<u64>
 }
 
-pub layer RunGenerated.Off: RunGenerated {
-    fn enter(code: GeneratedEntry) -> Option<u64> { .None }
-}
-
-pub layer RunGenerated.Page(enabled: bool): RunGenerated needs { GeneratedABI, Native } {
+pub layer PageProcess.Live: PageProcess needs { GeneratedABI, Native } {
     fn enter(code: GeneratedEntry) -> Option<u64> {
-        if code.address == 0 || !enabled || Native.permitted() != 1 { return .None }
+        if code.address == 0 || Native.permitted() != 1 { return .None }
         .Some(GeneratedABI.enter(code.address))
     }
+    fn resident_bytes() -> Option<u64> { std.perf.rss_bytes() }
 }

@@ -3445,7 +3445,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
             c.m.jump(ALWAYS,c.shared+1)
             reason = 1
             // A throw hardly ever is what a loop does each time.
-            if d.op != RAISE { c.leaving += COST_STEP }
+            if d.op != RAISE { c.leaving += if d.op == ENUM_NEXT { COST_STEP } else { COST_CALL } }
         }
         if c.miss != NIL { c.exits.push(c.miss); c.exits.push(pc); c.exits.push(reason) }
         if c.poll != NIL { c.exits.push(c.poll); c.exits.push(pc); c.exits.push(4) }

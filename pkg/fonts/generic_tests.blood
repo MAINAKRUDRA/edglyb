@@ -129,3 +129,17 @@ test "a weight whose file can't be had goes on to the next family instead of bei
     assert db.faces[db.select(light,'A').ix].rule.is_some()
     assert db.faces[db.select(heavy,'A').ix].rule.is_none() && db.info(db.select(heavy,'A')).families[0] == "Fix Sans"
 }
+
+test "ui-sans-serif uses the installed sans generic on Linux" {
+    assert generic_names_for("ui-sans-serif",false) == generic_names_for("sans-serif",false)
+    assert generic_names_for("ui-sans-serif",true) == generic_names_for("system-ui",true)
+    if std.os.target() is .MacOs { return }
+    let db = FontDb.new()
+    db.files.push(FontFile { path:"test" })
+    for name in ["Unrelated","DejaVu Sans"] {
+        db_add_entry(mut db,FaceInfo { families:[base.own(name)],coverage:[32,126] },0,0)
+    }
+    let sans = db.select(Query { families:["sans-serif"] },'A')
+    let ui = db.select(Query { families:["ui-sans-serif"] },'A')
+    assert db.info(ui).families[0] == "DejaVu Sans" && ui == sans
+}

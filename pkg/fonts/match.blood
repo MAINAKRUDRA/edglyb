@@ -96,7 +96,7 @@ priv fn generic_names_for(folded: str, mac: bool) -> Vec<str> {
         }
     }
     if folded == "serif" { return ["times new roman", "tinos", "liberation serif", "dejavu serif", "noto serif"] }
-    if folded == "sans-serif" { return ["arial", "arimo", "liberation sans", "dejavu sans", "noto sans"] }
+    if folded == "sans-serif" || folded == "ui-sans-serif" { return ["arial", "arimo", "liberation sans", "dejavu sans", "noto sans"] }
     if folded == "monospace" { return ["dejavu sans mono", "liberation mono", "noto sans mono", "courier new"] }
     if folded == "system-ui" { return ["noto sans", "dejavu sans", "liberation sans", "arial"] }
     if folded == "sans" { return ["noto sans", "dejavu sans", "liberation sans", "arial"] }

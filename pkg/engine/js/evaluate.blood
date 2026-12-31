@@ -247,3 +247,35 @@ priv fn check_global_declarations(mut rt: Runtime, unit: u32) fails { Throw } {
         }
     }
 }
+
+/// Runtime.callFunctionOn must create a new function on each request. Reuse only
+/// the wrapper code so its indirect eval sees a stable caller unit.
+pub fn Runtime.eval_call_expression(mut rt: Runtime, source: str, name: str) -> Value fails { Throw } {
+    if source.len() > 65536 || source.len() > rt.heap_limit || rt.host.view.debug_evals || rt.host.tools.recording_coverage {
+        return rt.eval_script(source, name)?
+    }
+    let i = rt.units.len()
+    let end = i.saturating_sub(16)
+    while i > end {
+        i -= 1
+        let u: view Unit = rt.units[i]
+        if !u.call_expression || u.realm != rt.realm || u.eval_web_compat != rt.host.o.scripts || u.name != name ||
+            u.row != rt.origin_row || u.column != rt.origin_column || !u.tree.text().eq(source) { continue }
+        let first = u.first
+        rt.poll()?
+        rt.origin_row = 0
+        rt.origin_column = 0
+        let f = closure(mut rt, first, rt.realms[rt.realm].lexical)
+        return rt.call_open(f, rt.global(), [])?
+    }
+    // Use normal script evaluation on a miss. An immediate primitive need not
+    // link a unit at all, and a fully compiled script can retire its syntax.
+    let index = rt.units.len()
+    let result = rt.eval_script(source, name)?
+    if index < rt.units.len() && !rt.units[index].tree.nodes.is_empty() &&
+        !rt.units[index].tree.is_module && is_eval_function(rt.units[index].tree) {
+        rt.units[index].call_expression = true
+        rt.units[index].eval_web_compat = rt.host.o.scripts
+    }
+    result
+}

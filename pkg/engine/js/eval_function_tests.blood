@@ -127,3 +127,25 @@ test "indirect eval functions keep distinct caller locations after collection" {
     rt.collect()
     assert rt.eval_script("fs.every((f,i)=>{try{f()}catch(e){return e.stack.includes(i%2===0?'eval at first':'eval at second')}})", "errors")? == TRUE
 }
+
+test "repeated CDP call expressions return fresh functions without retaining more units" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let a = rt.eval_call_expression("(function f(){return 1})", "")?
+    let b = rt.eval_call_expression("(function f(){return 1})", "")?
+    assert a != b && rt.units.len() == 1
+    for _ in 0..2 { let _ = rt.eval_call_expression("(()=>tag`x`)", "")? }
+    assert rt.units.len() == 3
+}
+
+test "CDP primitive misses retain no more units than ordinary script evaluation" {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let source = "(42\n)"
+    let before = rt.units.len()
+    for _ in 0..100 { assert rt.eval_script(source, "")? == Value.int(42) }
+    let linked = rt.units.len() - before
+    let start = rt.units.len()
+    for _ in 0..100 { assert rt.eval_call_expression(source, "")? == Value.int(42) }
+    assert rt.units.len() == start + linked
+}

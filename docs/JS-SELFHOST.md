@@ -25,19 +25,25 @@ Each text begins with `$native()`. It hands the call to the native
 
 - where the tier is off or can't run: a native up the stack that provides `RunGenerated.Off`, coverage, another realm;
 - while the function itself was retired and waits;
-- when the callback isn't a compiled function of the realm, or one not seen yet: bound, native, async, given up by the
-  tier, or with more than one exit per call by the tier's own counts. The loop would leave compiled code for each
-  element, which costs more than the native.
+- when the callback isn't a compiled function of the realm, or one not seen yet: bound, native, async, refused or given
+  up by the tier. The loop would leave compiled code for each element, which costs more than the native.
 
-`$sort()` also wants an ordinary array of 32 to 1,000,000 elements and a comparator without a shortcut in
-`sort_callback`. A sort looks at its comparator again between runs, and `$finish` lets the native go on from its state.
+`$sort()` also wants an ordinary array of 32 to 1,000,000 elements and a comparator the native has no shortcut for: not
+`x - y`, nor `x.k - y.k` while the first two are small integers. A sort looks at its comparator again between runs, and
+`$finish` lets the native go on from its state.
 
 ## What compiled code needed
 
-In `baseline.blood`: one line that sends instructions from SH_NATIVE on to `selfhost_lower`, and one that sends `in` to
-`dense_has`. In the call stub (`bench/js/abi/native.s`): five instructions, so a callee with first_site -1 is pushed
-although the site is a tail call. `selfhost_lower` is in selfhost.blood. A dense element costs one bounds check, one hole
-check and one native call. `break` and `continue` that pass no handler or scope are a jump now (`jump_out`).
+- `baseline.blood`: one line sends instructions from SH_NATIVE on to `selfhost_lower`, which is in selfhost.blood and uses
+  the operations of `Lower`; ten names there are open to the package for that.
+- The call stub (`bench/js/abi/native.s`): a callee with first_site -1 is pushed although the site is a tail call, and
+  mode 4 gives arrow functions of modules an undefined receiver. `tier_driver.blood` has one line for that mode.
+- `break` and `continue` that pass no handler or scope are a jump (`jump_out` in bytecode.blood).
+
+## What a callback costs
+
+In user instructions, from the loop, through entry, body and return, to the next element. forEach with an empty callback:
+238. The hand-written loop: 272, of which 67 are the loop without the call. The native took 514. No driver takes part.
 
 ## Left native
 

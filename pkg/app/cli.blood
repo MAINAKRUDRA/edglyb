@@ -113,6 +113,7 @@ priv fn page_spec_with_intro(move intro: str) -> cli.Spec {
     option(mut s, "advance-ms", "", "Let this much page time pass after loading, without waiting for it: timers and script animations run")
     option(mut s, "settle-ms", "", "Soft limit on script settling, in milliseconds (5000)")
     option(mut s, "timeout", "", "Total timeout in milliseconds (30000)")
+    flag(mut s, "fail", "Count a page as failed (exit 4) if the site answers with status 400 or higher")
     option(mut s, "header", "H", "Name: value (repeatable)")
     option(mut s, "cookie", "b", "name=value (repeatable)")
     option(mut s, "cookie-file", "", "JSON object or array, Netscape file or name=value lines")
@@ -153,13 +154,16 @@ priv fn number(m: cli.Matches, key: str, fallback: u64, lo: u64, hi: u64) -> u64
     want_u64(key, .Str(value(m, key, "$fallback")), true, lo, hi)?
 }
 
+/// JSON, Netscape, or name=value cookies. Tolerates what Windows editors and shells add: a byte order mark and CRLF.
 priv fn cookies_from(mut r: ApiRequest, text: str) fails { ApiError } {
-    if text.trim().starts_with("{") || text.trim().starts_with("[") {
-        let v = std.json.decode_value_bytes(text, 16) ?? fail bad("invalid JSON in cookie file")
+    let start: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 }
+    let body = text[start..]
+    if body.trim().starts_with("{") || body.trim().starts_with("[") {
+        let v = std.json.decode_value_bytes(body, 16) ?? fail bad("invalid JSON in cookie file")
         set_field(mut r, "cookies", v, false)?
         return
     }
-    for line in text.lines() {
+    for line in body.lines() {
         let http = line.starts_with("#HttpOnly_")
         if line.trim() == "" || (line.starts_with("#") && !http) { continue }
         if !line.contains("\t") { r.job.cookies.push(cookie_text(line)?); continue }
@@ -204,6 +208,8 @@ priv struct Batch {
     output: str
     synced: bool
     jar: str = ""
+    /// `--fail`: an HTTP error page is a failure.
+    fail_http: bool = false
     json: bool
     width: u64
 }
@@ -273,7 +279,7 @@ priv fn batch(what: What, m: cli.Matches) -> Batch needs { std.sys.Fs, std.sys.S
     if urls.len() > 1 && output != "-" && !output.contains("{n}") { fail bad("use {n} in --output for multiple URLs") }
     let width = number(m, "concurrency", 4, 1, 64)?
     let json = r.json || r.job.timings || (urls.len() > 1 && output == "-")
-    Batch { job: move r.job, urls, output, synced: has(m, "sync"), json, width }
+    Batch { job: move r.job, urls, output, synced: has(m, "sync"), fail_http: has(m, "fail"), json, width }
 }
 
 priv fn page_exit(kind: FailKind) -> u8 {
@@ -286,10 +292,15 @@ priv fn page_exit(kind: FailKind) -> u8 {
     }
 }
 
+priv fn status_note(status: u32) -> str { "the site answered $status" }
+
+/// A page that loaded, but that `--fail` counts as failed for its HTTP status. Pages without one have 0 or 200.
+priv fn refused_page(b: Batch, o: Output) -> bool { b.fail_http && o.ok() && o.status >= 400 }
+
 priv fn emit_batch(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError } {
     // Each file is independent. A broken stdout stream still ends the batch.
     if b.output == "-" { return emit(b, n, move o)? }
-    let code = page_exit(o.fail)
+    let code = page_exit(if refused_page(b, o) { .HttpStatus } else { o.fail })
     emit(b, n, move o) catch {
         std.sys.IoError { kind, path, .. } => {
             std.sys.Stdio.eprintln("blood-browser: I/O error: $kind $path")
@@ -299,8 +310,14 @@ priv fn emit_batch(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host,
 }
 
 priv fn emit(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError } {
+    if refused_page(b, o) {
+        o.fail = .HttpStatus
+        o.message = status_note(o.status)
+    }
     let code = page_exit(o.fail)
+    let asked: view str = b.urls[n - 1]
     if !b.json {
+        if o.status >= 400 && !(o.fail is .HttpStatus) { std.sys.Stdio.eprintln("blood-browser: page $n: ${status_note(o.status)}") }
         for note in o.notes {
             if note == "page did not settle" { std.sys.Stdio.eprintln("blood-browser: $note") }
         }
@@ -309,11 +326,11 @@ priv fn emit(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.o
         if cut_short(b.job, o) { std.sys.Stdio.eprintln("blood-browser: page $n: ${web.CUT_NOTE}") }
     }
     if code != 0 {
-        std.sys.Stdio.eprintln("blood-browser: page $n: ${fail_code(o.fail)}: ${o.message}")
+        std.sys.Stdio.eprintln("blood-browser: page $n: ${fail_code(o.fail)}: ${o.message}${address_note(asked)}")
         if !b.json { return code }
     }
-    let data = if !o.ok() { std.bytes.Bytes.into_vec(error_body(fail_code(o.fail), o.message, "$n")) }
-        else if b.json { std.bytes.Bytes.into_vec(output_json(o, "$n")) }
+    let data = if !o.ok() { std.bytes.Bytes.into_vec(failed_json(o, "$n", asked)) }
+        else if b.json { std.bytes.Bytes.into_vec(output_json(o, "$n", asked)) }
         else { std.mem.take(mut o.body) }
     if b.output == "-" {
         std.sys.Stdio.write_out(data)?
@@ -356,7 +373,8 @@ priv fn parse_batch(what: What, args: Vec<str>) -> Batch needs { std.sys.Fs, std
         b.job.session_jar = .Some([])
         if std.sys.Fs.exists(jar)? {
             let bytes = std.sys.Fs.read(jar)?
-            b.job.session_jar = .Some(std.json.decode_bytes<Vec<net.Cookie>>(bytes) ?? fail bad("invalid cookie jar"))
+            let start: u64 = if bytes.len() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf { 3 } else { 0 }
+            b.job.session_jar = .Some(std.json.decode_bytes<Vec<net.Cookie>>(bytes[start..]) ?? fail bad("invalid cookie jar"))
         }
     }
     b.jar = move jar
@@ -460,7 +478,7 @@ priv fn run_batch(b: Batch, entered: u64) -> u8 needs { jsjit.Native, std.sys.Ho
     if b.urls.len() == 1 {
         let setup_us = (std.perf.now_ns() - entered) / 1000
         let out = render_cli(b.job)
-        if out.ok() && !jar.is_empty() {
+        if out.ok() && !refused_page(b, out) && !jar.is_empty() {
             let .Some(cookies) = out.session_jar else { fail bad("could not save cookie jar") }
             let f = std.sys.AtomicFile.create(jar, 384)?
             f.write_all(std.json.encode<Vec<net.Cookie>>(cookies)) catch {

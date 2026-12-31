@@ -55,7 +55,14 @@ pub fn install_bindings(mut rt: js.Runtime, worker: bool) {
 pub fn lazy_global(mut rt: js.Runtime, o: u32, key: js.Key, d: js.Desc) -> Option<js.Desc> fails { js.Throw } {
     if o != rt.global().ix() || rt.host.bindings.modules.is_empty() || rt.class_of(d.get) != js.CLASS_NATIVE { return .None }
     let raw = rt.hidden(d.get, 0).bits
-    if raw & 4095 != rt.host.bindings.modules[0].to_u64() || (raw >> 12) & 65535 < 0x4000 { return .None }
+    let id = (raw >> 12) & 65535
+    let gl = rt.host.bindings.singletons.lookup(64999) ?? js.UNDEFINED
+    let named = if raw & 4095 == rt.host.bindings.modules[0].to_u64() { id >= 0x4000 } else { gl.is_int() && raw & 4095 == gl.ix().to_u64() && id / 100 == 11 }
+    // A replacement setter must still run even if the lazy getter remains.
+    if !named || rt.class_of(d.set) != js.CLASS_NATIVE { return .None }
+    let setter = rt.hidden(d.set, 0).bits
+    let expected = if id >= 0xc000 { id + 0x2000 } else if id >= 0x4000 { id + 0x4000 } else { id + 100 }
+    if setter & 4095 != raw & 4095 || (setter >> 12) & 65535 != expected { return .None }
     let _ = rt.call(d.get, js.UNDEFINED, [])?
     rt.get_own(o, key)?
 }

@@ -31,6 +31,10 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         let loader = c.fresh_id()
         cancel_frame_request(mut c, mut p, frame)
         c.frames[frame].refused = ""
+        if cmd == 0 && c.requested != "" && (force_load || !same_but_fragment(c.frames[frame].url, target)) {
+            let reason = c.requested.clone()
+            c.emit_in(frame, .Page, "Page.frameRequestedNavigation", "{\"frameId\":\"$fid\",\"reason\":\"$reason\",\"url\":${q(target)},\"disposition\":\"currentTab\"}")
+        }
         c.started(frame, target, loader)
         if !p.frame_may_go(c.frames[frame].doc, target) {
             c.refused_frame(frame, target, loader)
@@ -60,6 +64,11 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
     if said {
         if cmd == 0 && c.form is .Some(req) {
             let reason = if req.method == "POST" { "formSubmissionPost" } else { "anchorClick" }
+            c.emit(.Page, "Page.frameRequestedNavigation", "{\"frameId\":\"$fid\",\"reason\":\"$reason\",\"url\":${q(target)},\"disposition\":\"currentTab\"}")
+        } else if cmd == 0 && c.requested != "" {
+            // As Chrome does for `location` and a refresh: a client waiting on the action that ran
+            // the script learns that a navigation follows.
+            let reason = c.requested.clone()
             c.emit(.Page, "Page.frameRequestedNavigation", "{\"frameId\":\"$fid\",\"reason\":\"$reason\",\"url\":${q(target)},\"disposition\":\"currentTab\"}")
         }
         c.started(0, target, loader)
@@ -211,7 +220,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     }
     let attached = std.text.trim_view(web.header(head, "content-disposition"))
     let download = std.text.eq_ignore_ascii_case(attached[..attached.find(";") ?? attached.len()].trim(), "attachment")
-    if head.status == 204 || head.status == 205 || download || (web.essence(web.header(head, "content-type")) != "" && web.shape_of(web.essence(web.header(head, "content-type"))).is_none()) {
+    if head.status == 204 || head.status == 205 || download || net.download_type(head.headers) {
         // The document loader stops even when a download keeps using
         // the connection. A renderer-requested navigation needs exactly
         // one terminal event or automation waits forever for its commit.
@@ -489,7 +498,9 @@ priv fn page_wishes(mut c: Cdp, mut p: web.Page) {
             c.frames[i].go = .None
             if i == 0 && c.nav is .Some(active) && active.cmd != 0 { continue }
             let repeat = url == c.frames[i].url
+            c.requested = "scriptInitiated"
             let _ = try navigate(mut c, mut p, i.to_u32(), url, source.url, 0, 0, repeat, source.policy)
+            c.requested = ""
         }
     }
 }
@@ -578,8 +589,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
     let start_ns = c.frames[frame].pending_start
     if response is .Some(head) && head.status != 204 && head.status != 205 {
         let field = web.header(head, "content-disposition")
-        let mime = web.essence(web.header(head, "content-type"))
-        if std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment") || (mime != "" && web.shape_of(mime).is_none()) {
+        if std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment") || net.download_type(head.headers) {
             nav_download(mut c, mut p, id.raw, head, head.url)
         } else {
             let from = committed_referrer(c, id.raw, head)

@@ -523,10 +523,11 @@ pub fn Runtime.array_push(mut rt: Runtime, o: Value, v: Value) {
 }
 
 /// Whether `v` is an ordinary array whose elements `0..length` can be read and written straight from
-/// its list, except for holes.
+/// its list, except for holes. Accessors and elements with other attributes are kept as properties.
 @inline
 pub fn Runtime.is_dense(rt: Runtime, v: Value) -> bool {
-    v.is_object() && rt.kind_of(v.ix()) == CLASS_ARRAY && rt.array_len(v.ix()) <= rt.list_cap(rt.elems(v.ix()))
+    v.is_object() && rt.kind_of(v.ix()) == CLASS_ARRAY && rt.array_len(v.ix()) <= rt.list_cap(rt.elems(v.ix())) &&
+        rt.shapes[rt.shape_of(v.ix())].flags & SF_INDEXES == 0
 }
 
 @inline

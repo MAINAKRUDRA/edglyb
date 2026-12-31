@@ -10,6 +10,7 @@ priv struct ToolPage {
     name: str = ""
     message: std.json.Value = .Null
     acted: bool = false
+    selection: Option<(NodeAt,str)> = .None
     refs: Vec<(u32,str)> = []
     numbers: Map<str,u64> = Map.new()
     before: u64 = 0
@@ -42,6 +43,7 @@ priv fn tool_enter(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
     c.tools.url = c.frames[0].url.clone()
     c.tools.before = p.host.doc.version
     c.tools.acted = false
+    c.tools.selection = .None
     c.tools.ready = 0
     c.tools.replay = ""
 }
@@ -111,6 +113,17 @@ priv fn tool_step(mut c:Cdp,mut p:web.Page) -> Option<ToolResult> needs { std.ta
     if c.tools.acted {
         if c.nav.is_some() || c.frames[0].loading || !c.downloads.is_empty() { return .None }
         if c.tools.file { return .Some(ToolResult { text:"Download requested. Check the configured download folder." }) }
+        // A change handler can undo the selection or navigate away. Only
+        // check the original control after the page has settled.
+        if c.tools.selection is .Some((a,loader)) && a.doc < p.host.documents() &&
+            c.frames.any({ f => f.live && f.doc == a.doc && f.loader == loader }) {
+            p.host.enter(a.doc)
+            let d: view dom.Document = p.host.doc
+            let there = !p.host.view.gone && !p.host.view.retired && in_document(d,a.node) && d.is_element(a.node,base.atom.SELECT)
+            let refused = there && !web.select_has_value(d,a.node,j_str(j_at(c.tools.message,"args"),"value"))
+            p.host.enter(p.top)
+            if refused { return .Some(tool_bad("The requested option is not selected. The page may have changed the selection.")) }
+        }
         return .Some(ToolResult { text:tool_summary(c,p) })
     }
     let args = j_at(c.tools.message,"args")
@@ -169,6 +182,10 @@ priv fn tool_step(mut c:Cdp,mut p:web.Page) -> Option<ToolResult> needs { std.ta
         let nodes = tool_nodes(c,mut p,args,true)?
         if nodes.len() == 0 { fail invalid_arg("No match. Request tree again, check the frame, or use wait.") }
         if nodes.len() > 1 { fail invalid_arg("More than one match. Use a unique ref from find.") }
+        if name == "select" {
+            let frame = c.frame_of_doc(nodes[0].doc)
+            c.tools.selection = .Some((nodes[0],c.frames[frame].loader.clone()))
+        }
         tool_action(mut c,mut p,name,args,nodes[0])?
     }
     c.tools.acted = true

@@ -577,13 +577,27 @@ pub fn Decls.serialize_cascade(d: Decls) -> str {
     for x in d.items {
         if x.id == 0 { put(mut out, x.name, val_text(x.v), x.important) }
     }
-    for p in pending {
-        put(mut out, PROP_NAMES[p.0], p.1, p.2)
-    }
-    for x in d.items {
-        if x.id != 0 && x.short == 0 {
-            put(mut out, PROP_NAMES[x.id], declaration_value(x.id, x.v), x.important)
+    // Keep unrelated declarations in source order. Logical and physical
+    // properties can compete even though they have different IDs.
+    let next: u64 = 0
+    for i in 0..d.items.len() {
+        let x: view Decl = d.items[i]
+        if x.id == 0 || x.short != 0 { continue }
+        let end = next
+        for j in next..pending.len() {
+            let id = pending[j].0
+            if pending[j].3 < i || id == prop.ALL || short_has(id, x.id) { end = j + 1 }
         }
+        while next < end {
+            let p = pending[next]
+            put(mut out, PROP_NAMES[p.0], p.1, p.2)
+            next += 1
+        }
+        put(mut out, PROP_NAMES[x.id], declaration_value(x.id, x.v), x.important)
+    }
+    for j in next..pending.len() {
+        let p = pending[j]
+        put(mut out, PROP_NAMES[p.0], p.1, p.2)
     }
     out
 }

@@ -56,12 +56,11 @@ priv fn cell_mark(doc: dom.Document, styles: Option<view css.Styles>, tags: [Tag
 }
 
 priv fn hidden_label(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId) -> bool {
-    if doc.has_attr(n, base.atom.HIDDEN) { return true }
     if styles is .Some(st) && n.ix.to_u64() < st.of_node.len() && st.of_node[n.ix] != css.NO_STYLE {
         let c: view css.ComputedStyle = st.pool[st.of_node[n.ix]]
         return c.display is .None || c.content_visibility_hidden
     }
-    false
+    doc.has_attr(n, base.atom.HIDDEN)
 }
 
 /// The text of `n` when it is there for screen readers only, as with `sr-only`, or "".

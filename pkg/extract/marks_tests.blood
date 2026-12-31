@@ -61,3 +61,10 @@ test "fallback labels retain numbers and skip hidden subtrees" {
     }
     assert marked("$icon<span class=sr-only>Yes<span> Preview only</span></span>") == "Yes Preview only"
 }
+
+test "visible checks survive a display override of hidden" {
+    let check = "<svg>$HOOK</svg>"
+    assert marked("<span hidden style='display:inline'>$check</span>") == "✓"
+    assert marked("<span hidden>$check</span>") == ""
+    assert marked("<span hidden style='display:none'>$check</span>") == ""
+}

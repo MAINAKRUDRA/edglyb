@@ -17,7 +17,7 @@ export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion
   builtin:7, wide:3, globals:4, primitives:3, web:4, turns:6,
   early:4, nested:6, chain:4,
   later:9, realms:9, arena:7, frames:5, shadow:7,
-  lookup:16, ropes:9, sets:9, instance:8, convert:9, cases:8, forms:9, handlers:7 };
+  lookup:16, ropes:9, sets:9, instance:8, convert:9, cases:8, forms:9, handlers:7, getters:9, adds:9 };
 
 // What every realm of a `realms` program has a copy of, under its own tag.
 // Each answer depends on the realm the function belongs to.
@@ -609,7 +609,7 @@ ${pick([`${v}old.push(${v}.work);`, `${v}old.push(${v}.make, ${v}.work);`, 'awai
         // Any number of shapes and keys through one site, so facts come from the shared table, and then stop being true.
         const n = pick([6, 14, 40]), L = fresh('L'), B = fresh('B'), i = fresh('i'), keys = pick([['x', 'y', 'z', 'w'], ['x', 'length', 'name', 'toString', 'constructor'], ['0', '1', 'x', '-1', '1.5'], Array.from({ length: 24 }, (_, k) => 'k' + k)]);
         const K = fresh('K'), f = n => `${n}${L}`, val = () => pick([lit(), small(), small(), '"v"']);
-        say(`const ${K} = ${JSON.stringify(keys)}${chance(1, 4) ? '.concat([Symbol.iterator, Symbol.toStringTag])' : ''}, ${B} = { ${pick(props)}: ${val()} }, ${L} = [];`);
+        say(`const ${K} = ${JSON.stringify(keys)}${chance(1, 4) ? '.concat([Symbol.toStringTag, Symbol("own")])' : ''}, ${B} = { ${pick(props)}: ${val()} }, ${L} = [];`);
         say(`for (let n = 0; n < ${n}; n++) { const o = ${pick([`n & 1 ? Object.create(${B}) : {}`, `n % 3 === 0 ? Object.create(${B}) : n % 3 === 1 ? { x: n, y: 1 } : [n]`, `n % 4 === 0 ? function(a, b) {} : n % 4 === 1 ? Object.create(null) : n % 4 === 2 ? Object.create(Object.create(${B})) : new (class Z { z = n; })`])}; for (let k = 0; k < n % 7; k++) try { o[${K}[(n * 5 + k) % ${K}.length]] = k; } catch {} ${L}.push(o); }`);
         if (chance(1, 3)) say(`for (let k = 0; k < 70; k++) ${L}[0]["d" + k] = k; delete ${L}[0].d5;`);
         if (chance(1, 3)) say(`${L}.push("str", 5, ${pick(['new Proxy({ x: 1 }, {})', 'new String("ab")', 'new Uint8Array(3)', '(function() { return arguments; })(1, 2)', 'Object.freeze({ x: 1 })', 'Object.preventExtensions({ y: 2 })'])});`);
@@ -623,6 +623,30 @@ ${pick([`${v}old.push(${v}.work);`, `${v}old.push(${v}.make, ${v}.work);`, 'awai
         // The table sees most of the facts here, before and after each change.
         say(`for (let r = 0; r < ${4 + int(5)}; r++) { for (let ${i} = 0; ${i} < ${pick([30, 90, 250])}; ${i}++) { try { ${use.map(q => `mix(${f(q)}(${some(i)}, ${key(i)}, ${i}));`).join(' ')} } catch (e) { note(e); } } try { ${cx.events.slice(-14).filter(() => chance(1, 2)).map((e, k) => `if (r === ${k % 6}) { ${e} }`).join(' ')} } catch (e) { note(e); } }`);
         break;
+      }
+      case 'getters': {
+        // Accessors found on prototypes by a hot read, then shadowed, replaced or removed at any level.
+        const K = [fresh('G'), fresh('G'), fresh('G')], f = fresh('gt'), o = fresh('i'), q = pick(['v', 'w', 'v']), c = inner(cx, { self: true, fuel: 15, funs: [], ctors: [] });
+        say(`class ${K[0]} { constructor() { this.x = 1; this.y = 2; } get ${q}() { ${pick(['return this.y;', `return ${E(c, 1)};`, 'mix(1); return this.x | 0;', 'throw 5;'])} } set ${q}(v) { ${pick(['this.y = v;', 'mix(v);'])} } } class ${K[1]} extends ${K[0]} {} class ${K[2]} extends ${K[1]} {}`.replace('this.x = 1; ', q === 'x' ? '' : 'this.x = 1; '));
+        say(`let ${o} = new ${pick(K)}, ${o}b = new ${K[2]}; function ${f}(o) { return o.${q}; } function ${f}s(o, v) { o.${q} = v; return o.y; } function ${f}m(o) { return o.${q} + o.y; }`);
+        for (const n of [f, f + 's', f + 'm']) cx.funs.push({ name: n, n: 1, cost: 20, on: (pk, a, k) => `${n}(${chance(3, 4) ? o : o + 'b'}, ${k.loop || 1})` });
+        const lvl = () => pick([...K.map(k => k + '.prototype'), `${o}`]);
+        cx.events = [...(cx.events || []), ...Array.from({ length: 5 }, () => `Object.defineProperty(${lvl()}, "${q}", { configurable: true, ${pick(['get() { return 50; }', 'get() { return 51; }, set(v) { mix(v); }', 'value: 9, writable: true', `value: ${lit()}`])} });`), `delete ${lvl()}.${q};`, `delete ${K[0]}.prototype.${q};`, `Object.setPrototypeOf(${K[1]}.prototype, { get ${q}() { return 3; } });`, `${o} = new ${pick(K)};`];
+        for (const [k, e] of cx.events.slice(-9).entries()) if (chance(1, 3)) say(`for (let r = 0; r < ${pick([5, 20, 90])}; r++) { try { mix(${f}(${o})); mix(${f}m(${o}b)); ${k & 1 ? `mix(${f}s(${o}, r));` : ''} } catch (e) { note(e); } } try { ${e} } catch (e) { note(e); }`);
+        say(`for (let r = 0; r < 9; r++) try { mix(${f}(${o})); mix(${f}m(${o}b)); } catch (e) { note(e); }`);
+        break;
+      }
+      case 'adds': {
+        // A site that adds a property, then a prototype that has something to say about it,
+        // or an object that is itself a prototype others have been read through.
+        for (let r = 0, n = 2 + int(4); r < n; r++) {
+          const T = fresh('ad'), q = pick(['n', 'x', 'k']) + r, base = chance(1, 2), mk = base ? `Object.create(${T}B)` : pick(['{}', '{ a: 1 }', 'new (class { b = 2; })', '[]']), on = base ? `${T}B` : 'Object.prototype', sure = pick([3, 9, 30]);
+          say(`const ${T}B = { b: 1 }; function ${T}(o, v) { ${chance(1, 3) ? '"use strict"; ' : ''}${pick([`o.${q} = v;`, `o.${q} = v;`, `o["${q}"] = v;`, `o[${T}K] = v;`, `o.a2 = 1; o.${q} = v;`])} return o; } const ${T}K = "${q}"; function ${T}g(o) { return o.${q}; } function ${T}i(o) { return "${q}" in o; }`);
+          say(`{ const m = ${mk}, c = Object.create(m); for (let i = 0; i < ${sure}; i++) { ${T}(${mk}, i); mix(${T}g(c)); mix(${T}i(c)); }
+  try { ${pick([`Object.defineProperty(${on}, "${q}", { configurable: true, set(v) { mix(v); }, get() { return 6; } });`, `Object.defineProperty(${on}, "${q}", { configurable: true, value: ${lit()}, writable: false });`, `${T}(m, ${lit()});`, `${T}(m, 5); mix(${T}g(c)); delete m.${q};`, `Object.defineProperty(${on}, "${q}", { configurable: true, get() { return 4; } });`, `${on}.${q} = 3;`, `Object.preventExtensions(m); ${T}(m, 1);`, `Object.setPrototypeOf(${base ? on : 'm'}, { set ${q}(v) { mix(8); } });`])} } catch (e) { note(e); }
+  for (let i = 0; i < 4; i++) try { mix(${T}g(c)); mix(${T}i(c)); const o = ${T}(${mk}, i); mix(Object.keys(o).join()); mix(${T}g(o)); } catch (e) { note(e); } delete ${on}.${q}; mix(Object.keys(${T}(${mk}, 2)).length); }`);
+        }
+        func(); break;
       }
       case 'ropes': {
         const f = fresh('ro'), g = fresh('ro'), o = fresh('o'), v = fresh('s'), piece = () => pick(['"ab"', '"x".repeat(9)', 'a', '"\u00e9"', '"\u4e2d"', '1.5', '-0', 'null', '""', '"k"', 'i', '"a rather long literal piece of text, "']);

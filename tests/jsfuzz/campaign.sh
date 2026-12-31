@@ -15,7 +15,7 @@ if [ ! -d "$2/tools/jsfuzz" ]; then
 fi
 here=$2/tools/jsfuzz s=${3:-400000000}
 export BROWSER=$1 CHROME=${CHROME-/usr/bin/google-chrome}
-export WEIGHTS=${WEIGHTS-'{"lookup":40,"ropes":25,"sets":25,"instance":20,"convert":25,"cases":20,"forms":25,"handlers":18,"nested":15,"chain":15,"later":15}'}
+export WEIGHTS=${WEIGHTS-'{"lookup":40,"ropes":25,"sets":25,"instance":20,"convert":25,"cases":20,"forms":25,"handlers":18,"nested":15,"chain":15,"later":15,"getters":18,"adds":18}'}
 plain=';exit=0;heat=1 exit=0'
 harsh='gc=61 heat=1 exit=0;arena=9 heat=1 window=4 exit=1000 trials=1000000;arena=3 heat=1;gc=97 arena=14 heat=1 window=4 exit=1000 trials=1000000;gc=61 window=12 exit=20 cooldown=40;arena=40 heat=1 exit=0;gc=31 arena=5;gc=61 exit=0'
 SETTINGS=$plain nohup node "$here/browser.mjs" run "$s" 5000000 "$2/eval" "${EVAL_JOBS:-3}" >>"$2/eval.log" 2>&1 </dev/null &

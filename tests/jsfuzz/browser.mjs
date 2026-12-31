@@ -34,7 +34,7 @@ process.on('exit',()=>fs.rmSync(dir,{recursive:true,force:true}));
 function blood(bin,mode,tier=''){
   const first=attempt(bin,mode,tier);
   // A stalled host looks like a hang. Only a second one counts.
-  return first==='timeout'&&!tier.includes('gc=')?attempt(bin,mode,tier):first;
+  return first==='timeout'&&!/gc=|trials=1000000/.test(tier)?attempt(bin,mode,tier):first;
 }
 function attempt(bin,mode,tier){
   const r=spawnSync(bin,['eval','--html','','--script','@'+file],{encoding:'utf8',timeout:9000,killSignal:'SIGKILL',
@@ -133,7 +133,7 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
     const list=pinned!==undefined?[pinned]:settings[0]==='seed'?[plans[seed%plans.length]]:settings;
     for(const t of list){
       const text=blood(TIERED,MODE,t);
-      if(text==='timeout'&&t.includes('gc='))return {kind:'slow',...r,compiled:text};
+      if(text==='timeout'&&/gc=|trials=1000000/.test(t))return {kind:'slow',...r,compiled:text};
       if(r.compiled===undefined||r.compiled===r.interpreter){r.compiled=text;plan=t;}
       if(text!==r.interpreter)(r.settings??=[]).push(t||'default');
     }

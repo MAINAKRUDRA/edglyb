@@ -334,12 +334,12 @@ priv fn ax_placeholder(h: web.Host, n: base.NodeId) -> Option<AxName> {
 
 /// The name of an element as it's told. When asking for many, make the labels once.
 priv fn ax_text(h: web.Host, l: AxLabels, n: base.NodeId) -> str { ax_told(ax_name(h, l, n)) }
-priv fn ax_name(h: web.Host, l: AxLabels, n: base.NodeId) -> AxName { let lines = web.LineIndex.new(); ax_name_indexed(h, l, mut lines, n) }
+priv fn ax_name(h: web.Host, l: AxLabels, n: base.NodeId) -> AxName { let lines = web.LineIndex.single(); ax_name_indexed(h, l, mut lines, n) }
 priv fn ax_name_indexed(h: web.Host, l: AxLabels, mut lines: web.LineIndex, n: base.NodeId) -> AxName { let seen: Set<u32> = Set.new(); ax_say(h, l, mut lines, n, AxAsk {}, mut seen) }
 priv fn ax_told(x: AxName) -> str { if x.from is .Attribute && web.collapse(x.text) == "" { x.text.clone() } else { ax_squeeze(x.text) } }
 
 priv fn ax_description(h: web.Host, l: AxLabels, n: base.NodeId, name: AxName) -> str {
-    let lines = web.LineIndex.new()
+    let lines = web.LineIndex.single()
     ax_description_indexed(h, l, mut lines, n, name)
 }
 

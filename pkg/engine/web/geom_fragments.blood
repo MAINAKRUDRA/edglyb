@@ -90,6 +90,8 @@ priv const NO_LAST_NONEMPTY: u64 = std.u64.MAX
 /// Lazily indexes each visited inline formatting context owner once in O(F) with no fragment cap,
 /// preserving exact forward document/line order and caching the last-line non-empty max `text_from`.
 pub struct LineIndex {
+    /// One-off names must not build a page-sized table for each control.
+    priv reusable: bool = true
     /// `(tree_version, box_count, line_count, frag_count)`
     priv stamp: (u64, u64, u64, u64)
     /// `(last_owner, last_max_text_from or NO_LAST_NONEMPTY)`
@@ -123,6 +125,7 @@ priv fn is_small_owner(t: layout.Tree, owner: u32) -> bool {
 }
 
 priv fn ensure_line_owner(mut idx: LineIndex, t: layout.Tree, owner: u32) -> Option<u64> {
+    if !idx.reusable { return .None }
     if !idx.chains.0.is_empty() && (idx.stamp.0 != t.version || idx.stamp.1 != t.boxes.len() || idx.stamp.2 != t.lines.len() || idx.stamp.3 != t.frags.len()) {
         idx.last = (layout.NONE, NO_LAST_NONEMPTY)
         idx.owners = Map.new()
@@ -167,4 +170,10 @@ priv fn ensure_line_owner(mut idx: LineIndex, t: layout.Tree, owner: u32) -> Opt
     idx.owners.insert(owner, max_from)
     idx.last = (owner, max_from)
     .Some(max_from)
+}
+
+pub fn LineIndex.single() -> LineIndex {
+    let idx = LineIndex.new()
+    idx.reusable = false
+    idx
 }

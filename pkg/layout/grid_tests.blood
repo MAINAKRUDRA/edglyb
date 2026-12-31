@@ -574,3 +574,26 @@ test "a percentage row gap is part of the height that the rows gave the grid" {
         assert rect(t,second).h == 50.0
     }
 }
+
+test "a grid track grows past its maximum for the size of an item, not for its contents" {
+    for (tall,least,want) in [(80.0f32,0.0f32,80.0f32),(0.0,70.0,70.0),(0.0,0.0,60.0),(30.0,0.0,60.0)] {
+        for span in [1u32,2] {
+            let p = page()
+            let g = grid_spec([.MinMax { min:.Auto,max:px(60.0),max_fr:0.0 },.MinMax { min:.Auto,max:px(60.0),max_fr:0.0 }])
+            g.auto_rows = [.MinMax { min:.Auto,max:px(60.0),max_fr:0.0 }]
+            let s = grid_box(move g)
+            s.column_gap = px(0.0)
+            s.row_gap = px(0.0)
+            let root = add(mut p,0,move s)
+            let i = style(.Block)
+            let k = span.to_f32()
+            if tall > 0.0 { i.height = px(tall * k); i.width = px(tall * k) }
+            if least > 0.0 { i.min_height = px(least * k); i.min_width = px(least * k) }
+            if span == 2 { i.grid_row = (.Line(1),.Line(3)); i.grid_column = (.Line(1),.Line(3)) }
+            let item = add(mut p,root,move i)
+            let _ = add(mut p,item,sized(200.0,200.0))
+            let t = solve(p)
+            for j in 0..span { assert t.grids[0].rows[j] == want && t.grids[0].columns[j] == want }
+        }
+    }
+}

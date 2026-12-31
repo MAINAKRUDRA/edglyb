@@ -501,15 +501,16 @@ priv fn contribute(mut v:Vec<Track>,i:u32,n:u32,gap:f32,amount:f32) {
 
 /// Base sizes use the minimum sizing function. Growth limits use the
 /// maximum, even for minmax(0,auto). Intrinsic minima may exceed a fixed
-/// maximum; only the automatic minimum is clamped by that maximum.
-priv fn contribute_grid(mut v:Vec<Track>,i:u32,n:u32,gap:f32,automatic:f32,small:f32,large:f32,floor:f32) {
+/// maximum, and so may `least`; only an automatic minimum that comes from
+/// the contents is clamped by that maximum.
+priv fn contribute_grid(mut v:Vec<Track>,i:u32,n:u32,gap:f32,automatic:f32,least:f32,small:f32,large:f32,floor:f32) {
     if n == 1 {
         let t = v[i]
         if !t.fixed {
             let base = match t.min_fn {
                 .MaxContent => large
                 .MinContent => small
-                _ => if t.max_fn is .FitContentLen(_) { automatic } else { fmin(t.ceiling,automatic) }
+                _ => if t.max_fn is .FitContentLen(_) { automatic } else { fmax(fmin(t.ceiling,automatic),least) }
             }
             v[i].size = fmax(t.size,base)
         }
@@ -732,9 +733,10 @@ priv fn orthogonal_width(mut c:Ctx,g:Grid,a:Cell) -> Option<f32> {
     .Some(width)
 }
 
-/// What one item asks of the tracks from `at` on that it spans.
+/// What one item asks of the tracks from `at` on that it spans. `least` is the part of `automatic` that its own size,
+/// minimum and edges ask for, whatever the greatest size of the tracks.
 @derive(Copy)
-priv struct Need { at:u32, n:u32, automatic:f32, small:f32, large:f32, floor:f32 }
+priv struct Need { at:u32, n:u32, automatic:f32, least:f32, small:f32, large:f32, floor:f32 }
 
 /// The room an item's own edges take beside the lines of the grid around it.
 @derive(Copy)
@@ -777,16 +779,16 @@ priv fn costly(mut c:Ctx,n:u64) -> bool { c.work += 1 + n / 8; c.spent() }
 priv fn pass_on(inner:Vec<Need>,at:u32,n:u32,e:Edge,flip:bool,mut out:Vec<Need>) {
     // The edges count even where the subgrid has no items.
     let lead = e.at(true,n == 1)
-    out.push(Need { at,n:1,automatic:lead,small:lead,large:lead,floor:lead })
+    out.push(Need { at,n:1,automatic:lead,least:lead,small:lead,large:lead,floor:lead })
     if n > 1 {
         let trail = e.at(false,true)
-        out.push(Need { at:at + n - 1,n:1,automatic:trail,small:trail,large:trail,floor:trail })
+        out.push(Need { at:at + n - 1,n:1,automatic:trail,least:trail,small:trail,large:trail,floor:trail })
     }
     for v in inner {
         if v.at + v.n > n { continue }
         let i = if flip { n - v.at - v.n } else { v.at }
         let add = e.at(i == 0,i + v.n == n)
-        out.push(Need { at:at + i,n:v.n,automatic:v.automatic + add,small:v.small + add,large:v.large + add,floor:v.floor + add })
+        out.push(Need { at:at + i,n:v.n,automatic:v.automatic + add,least:v.least + add,small:v.small + add,large:v.large + add,floor:v.floor + add })
     }
 }
 
@@ -825,7 +827,8 @@ priv fn width_needs(mut c:Ctx,g:Grid,mut out:Vec<Need>) {
             (if item.border_box { fmax(bp,min) } else { bp + min }) + m.l + m.r
         } else { v.0 }
         let amount = if cyclic || loose && (scroll || !explicit.is_nan()) { floor } else { v.0 }
-        out.push(Need { at:a.col,n:a.cols,automatic:amount,small:v.0,large:v.1,floor })
+        let least = if !(cyclic || loose) || item.min_width is .MinContent | .MaxContent | .FitContent { amount } else { fmin(floor,amount) }
+        out.push(Need { at:a.col,n:a.cols,automatic:amount,least,small:v.0,large:v.1,floor })
     }
 }
 
@@ -835,7 +838,7 @@ priv fn meet(needs:Vec<Need>,mut v:Vec<Track>,gap:f32) {
     let spans:Vec<u32> = []
     let flexible = false
     for a in needs {
-        if a.n == 1 { contribute_grid(mut v,a.at,1,gap,a.automatic,a.small,a.large,a.floor) }
+        if a.n == 1 { contribute_grid(mut v,a.at,1,gap,a.automatic,a.least,a.small,a.large,a.floor) }
         else if flexes(v,a) { flexible = true }
         else if !spans.contains(a.n) { spans.push(a.n) }
     }
@@ -843,7 +846,7 @@ priv fn meet(needs:Vec<Need>,mut v:Vec<Track>,gap:f32) {
     for n in spans { meet_span(needs,mut v,gap,n) }
     if !flexible { return }
     for a in needs {
-        if a.n > 1 && flexes(v,a) { contribute_grid(mut v,a.at,a.n,gap,a.automatic,a.small,a.large,a.floor) }
+        if a.n > 1 && flexes(v,a) { contribute_grid(mut v,a.at,a.n,gap,a.automatic,a.least,a.small,a.large,a.floor) }
     }
 }
 
@@ -885,6 +888,13 @@ priv fn meet_span(needs:Vec<Need>,mut v:Vec<Track>,gap:f32,n:u32) {
             for k in 0..n {
                 let t = v[a.at + k]
                 if count > 0.0 && !t.fixed && soft(t) { part[k] += rem / count }
+            }
+            let hard = for k in 0..n { if soft(v[a.at + k]) { break false } } else { true }
+            if hard {
+                // Every track has a limit, and only what doesn't come from the contents goes past them.
+                rem = a.least - gaps
+                for k in 0..n { let t = v[a.at + k]; rem -= t.size + part[k]; if !t.fixed { count += 1.0 } }
+                for k in 0..n { if rem > EPS && !v[a.at + k].fixed { part[k] += rem / count } }
             }
         }
         for k in 0..n { plan[a.at + k] = fmax(plan[a.at + k],part[k]) }
@@ -995,7 +1005,8 @@ priv fn row_needs(mut c:Ctx,mut g:Grid,b:u32,h:f32,mut out:Vec<Need>) {
         }
         let intrinsic = fmax(minimum,a.height) + m.t + m.b
         let floor = if a.rows > 1 { c.height_limits(a.b,h).0 } else { minimum }
-        out.push(Need { at:a.row,n:a.rows,automatic:minimum + m.t + m.b,small:intrinsic,large:intrinsic,floor:floor + m.t + m.b })
+        let least = if cyclic || loose && !intrinsic_min { fmin(minimum,fmax(or_else(c.height_limits(a.b,h).0,0.0),c.bp_y(a.b))) } else { minimum }
+        out.push(Need { at:a.row,n:a.rows,automatic:minimum + m.t + m.b,least:least + m.t + m.b,small:intrinsic,large:intrinsic,floor:floor + m.t + m.b })
     }
 }
 

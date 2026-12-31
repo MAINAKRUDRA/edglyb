@@ -49,9 +49,10 @@ test "decodeAudioData rejects bad input without throwing or consuming a view" {
         let failure;
         const first=ctx.decodeAudioData(a, null, e=>failure=e);
         first.catch(e=>invalid=e===failure && e instanceof DOMException && e.name==='EncodingError');
-        ctx.decodeAudioData(a).catch(e=>detached=e.name==='DataCloneError');
+        let sync=false;
+        ctx.decodeAudioData(a,null,e=>sync=e.name==='DataCloneError').catch(e=>detached=e.name==='DataCloneError');
         ctx.decodeAudioData(v).catch(e=>wrong=e instanceof TypeError && v.byteLength===8);
-        done=first instanceof Promise && a.byteLength===0 && !failure;
+        done=sync && first instanceof Promise && a.byteLength===0 && !failure;
         """)?
     rt.run_jobs()?
     assert win_eval(mut rt, "done && invalid && detached && wrong")? == js.TRUE

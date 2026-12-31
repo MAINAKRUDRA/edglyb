@@ -12,7 +12,9 @@ pub fn OfflineAudioContext_decode_audio_data(mut rt: js.Runtime, this: Handle, d
     if rt.buffer_span(data).is_none() {
         let e = dom_error(mut rt, "DataCloneError", "Audio data is already detached")
         rt.reject(p, e.v)
-        if rt.is_callable(error) { win_job(mut rt, 5, [error, e.v], 0) }
+        if rt.is_callable(error) {
+            let _ = rt.call(error, js.UNDEFINED, [e.v]) catch { js.Throw { v } => { report_event_error(mut rt, v); js.UNDEFINED } }
+        }
         return p
     }
     // Detach now, then let the platform task own the input and both callbacks.

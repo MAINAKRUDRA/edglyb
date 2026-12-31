@@ -313,3 +313,16 @@ index 37bd346..e7e9a25 100644
      a.used = ARENA_CHUNK
 +    a.count = 0
  }
+diff --git a/tests/test262/generated.blood b/tests/test262/generated.blood
+index 1706981..bbead44 100644
+--- a/tests/test262/generated.blood
++++ b/tests/test262/generated.blood
+@@ -11,7 +11,7 @@ priv layer Generated(on:bool,knobs:jsjit.Tuning):jsjit.RunGenerated needs { Ente
+     fn profiling() -> bool { false }
+     fn tuning() -> jsjit.Tuning { knobs }
+     fn generation() -> u64 { age.load(std.sync.Ordering.Relaxed) }
+-    fn publish(bytes:[u8]) -> u64 { if on { arena.with { mut a => jsjit.Arena.publish(mut a,bytes) } } else { 0 } }
++    fn publish(bytes:[u8]) -> u64 { if on { arena.with { mut a => jsjit.Arena.publish(mut a,bytes,knobs.arena) } } else { 0 } }
+     fn reset() {
+         arena.with { mut a => jsjit.Arena.reset(mut a) }
+         let _ = age.fetch_add(1u64,std.sync.Ordering.Relaxed)

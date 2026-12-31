@@ -379,7 +379,7 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGen
     let pc = frame.pc
     loop {
         if COUNT_FETCHES { profile_cold(mut rt, frame) }
-        else if !rt.host.tools.recording_coverage {
+        else if !rt.host.tools.recording_coverage && rt.fuel > 1 {
             // The usual cases of the frequent instructions: see hot.blood. It hands back what it can't finish.
             pc = hot_run(mut rt, pc, entry)?
             if pc >= HOT_CODE { return if pc == HOT_DONE { std.mem.replace(mut rt.ret, UNDEFINED) } else { EMPTY } }

@@ -636,7 +636,8 @@ priv const HOT_DONE: u32 = 0xFFFF_FFFF
 /// callbacks never need more than the fast loop, and don't pay for entering the other one.
 @inline(never)
 priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    if !COUNT_FETCHES && !rt.host.tools.recording_coverage {
+    // Without fuel the next call or back edge polls, which the full loop does. Generated code often leaves for just that.
+    if !COUNT_FETCHES && !rt.host.tools.recording_coverage && rt.fuel > 1 {
         let pc = hot_run(mut rt, rt.frames[rt.frames.len() - 1].pc, entry)?
         if pc == HOT_DONE { return std.mem.replace(mut rt.ret, UNDEFINED) }
         if pc == HOT_CODE { return EMPTY }
@@ -682,7 +683,6 @@ priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit.Ru
                 let b = (ins >> 16) & 255
                 let c = ins >> 24
                 if !short_binary(mut regs, tags, 0, a, b, c) {
-                    if cold { return pc.to_u32() }
                     let x = regs[b]
                     let y = if c < 128 { regs[c] } else { Value.int((c - 128).to_i32()) }
                     hot_plus(mut rt, x, y, base + a, pc.to_u32() + 1)?

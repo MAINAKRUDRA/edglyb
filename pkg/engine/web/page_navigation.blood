@@ -67,8 +67,9 @@ priv fn pending_navigation(mut p: Page) -> bool {
         let _ = p.host.request(move req, .Document)
     } else { p.host.navigate(nav.0, nav.1.url, false, nav.1.policy) }
     if popup {
-        // Keep the inherited origin until the response tells us where redirects ended.
+        // The blank document remains observable until the response commits.
         p.host.view.popup_url = std.mem.replace(mut p.host.doc.url, before)
+        p.host.view.popup_referrer = std.mem.take(mut p.host.view.referrer)
     }
     true
 }
@@ -82,7 +83,7 @@ priv fn page_event(mut p: Page, move ev: net.Event) {
         let url = with_fragment(head.url, p.host.view.popup_url)
         p.host.view.popup_url = ""
         let hops = p.host.view.redirects
-        let from = p.host.view.referrer.clone()
+        let from = std.mem.take(mut p.host.view.popup_referrer)
         // Neither reopening nor retiring the blank document may cancel the new load.
         if p.host.loads.remove(id.raw) is .Some(request) {
             if !p.keep_window(url) { p.fresh_document(url) }

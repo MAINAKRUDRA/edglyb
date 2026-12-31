@@ -110,3 +110,50 @@ test "meta referrer: iframe navigation takes the parent policy unless overridden
     assert h.io.tap.held[0].1.referer_policy == "no-referrer"
     assert h.io.tap.held[1].1.referer_policy == "origin"
 }
+
+/// Deliver the next bytes only after the external script has actually run.
+/// The image must be requested while the second script still holds the parser.
+priv fn streamed_meta(initial: str, script: str, expected: str, markup: str = "") fails { std.sys.IoError } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    p.host.doc.url = "https://events.test/page"
+    begin_parse(mut p.host, "utf-8")
+    feed_doc(mut p.host, "<!doctype html><meta name=referrer content=$initial><script src=/first.js></script>$markup")
+    assert !p.host.view.spec.scan.is_empty()
+    let id = net.ReqId { raw: p.host.io.next_id }
+    p.host.on_event(.Done { id, bytes: std.bytes.of_str(script) })
+    let _ = script_tasks(mut p)
+    assert p.host.view.referer_policy == expected
+    if !markup.is_empty() { assert !p.host.view.spec.scan.is_empty() }
+    feed_doc(mut p.host, "<script src=/second.js></script><img src=/after>")
+    assert p.host.doc.find(p.host.doc.root, base.atom.IMG).is_none()
+    assert p.host.io.tap.held.len() == 3
+    assert p.host.io.tap.held[2].1.url == "https://events.test/after"
+    assert p.host.io.tap.held[2].1.referer_policy == expected
+    end_input(mut p.host)
+    p.host.on_event(.Done { id: net.ReqId { raw: id.raw + 1 }, bytes: [] })
+    let _ = script_tasks(mut p)
+    assert p.host.doc.find(p.host.doc.root, base.atom.IMG).is_some()
+    assert p.host.io.tap.held.len() == 3
+}
+
+test "meta referrer: streamed edit tightens speculative policy" {
+    streamed_meta("origin", "document.querySelector('meta').content='no-referrer'", "no-referrer")?
+}
+
+test "meta referrer: streamed edit relaxes speculative policy" {
+    streamed_meta("no-referrer", "document.querySelector('meta').content='origin'", "origin")?
+}
+
+test "meta referrer: streamed insertion updates speculative policy" {
+    streamed_meta("origin", "var m=document.createElement('meta');m.name='referrer';m.content='no-referrer';document.head.append(m)", "no-referrer")?
+}
+
+test "meta referrer: streamed write updates speculative policy" {
+    streamed_meta("origin", "document.write('<meta name=referrer content=no-referrer>')", "no-referrer")?
+}
+
+test "meta referrer: streamed parser metadata preserves the scanner" {
+    streamed_meta("origin", "void 0", "no-referrer", "<meta name=referrer content=no-referrer>")?
+}

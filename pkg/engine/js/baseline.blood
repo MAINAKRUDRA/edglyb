@@ -131,7 +131,10 @@ priv const HANDLERS:u32 = 20
 /// The entry for key RSI in the Map or Set RAX (R11D: its class): address of
 /// the key, or 0 with the zero flag.
 priv const ENTRY:u32 = 21
-priv const ROUTINES:u32 = 22
+/// The holder of top-level name ESI in RAX (an index), given the scope the
+/// search starts in: then the address of its value.
+priv const NAMED:u32 = 22
+priv const ROUTINES:u32 = 23
 
 /// A register or a constant.
 @derive(Copy)
@@ -184,6 +187,7 @@ priv const LATER_LOOKUP:u32 = 10
 priv const LATER_ROUND:u32 = 11
 priv const LATER_GETTER:u32 = 12
 priv const LATER_ENDED:u32 = 13
+priv const LATER_TOP:u32 = 14
 
 priv struct Lower {
     m:jsjit.X64
@@ -606,7 +610,7 @@ priv fn Lower.element(mut c:Lower, rt:Runtime, dst:u32, recv:u32, key:u32, read:
 
 // -- Slow paths
 
-priv fn Lower.slow_paths(mut c:Lower) {
+priv fn Lower.slow_paths(mut c:Lower, rt:Runtime) {
     let i = 0u64
     // A slow path may add another.
     while i < c.later.len() {
@@ -616,11 +620,11 @@ priv fn Lower.slow_paths(mut c:Lower) {
         c.next = w.next
         c.miss = w.miss
         c.m.bind(w.at)
-        c.slow_path(w)
+        c.slow_path(rt,w)
     }
 }
 
-priv fn Lower.slow_path(mut c:Lower, w:Later) {
+priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
     match w.kind {
         LATER_ARITH => {
             if w.k == 0 {
@@ -720,6 +724,7 @@ priv fn Lower.slow_path(mut c:Lower, w:Later) {
             c.m.slot(true,RSI,w.dst)
             c.m.store(true,cell(RAX,0),RSI)
         }
+        LATER_TOP => { c.top_lookup(rt,w.k,w.dst,w.y.reg,w.x.reg,w.target == 1,w.miss) }
         LATER_CALL => {
             // The callee turned out not to be the built-in it was.
             c.value(RSI,w.y)
@@ -792,7 +797,7 @@ priv fn Lower.tag(mut c:Lower, dst:u8, src:u8) { c.m.mov(true,dst,src); c.m.shif
 /// Emit what is used. A routine only calls ones that come later here.
 priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
     let base = c.routines
-    for r in [PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY] {
+    for r in [NAMED,PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY] {
         if !c.m.used(base+r) { continue }
         c.m.bind(base+r)
         match r {
@@ -830,6 +835,7 @@ priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
             CEIL => c.floor_routine(false)
             EXTEND => c.extend_routine(rt)
             ENTRY => c.entry_routine()
+            NAMED => c.named_routine(rt)
             _ => c.handlers_routine()
         }
     }
@@ -1669,9 +1675,41 @@ priv fn Lower.floor_routine(mut c:Lower, down:bool) {
     c.refuse(no)
 }
 
+/// What `remember_top` knows, for a name that wasn't known yet, or was
+/// elsewhere, when the function was compiled.
+priv fn Lower.named_routine(mut c:Lower, rt:Runtime) {
+    let no = c.m.label()
+    let own = c.m.label()
+    let spill = c.m.label()
+    c.m.mov(false,R10,R11)
+    c.call(FIND)
+    c.m.jump(BELOW,no)
+    // Both shapes on the way must be the same.
+    c.m.load(true,RSI,cell(R11,rt.lookup*8+16))
+    c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,0))
+    c.m.hop(NOT_EQUAL,no)
+    c.m.shift(jsjit.SHR,true,RSI,32)
+    c.m.hop(EQUAL,own)
+    c.m.imm32(RAX,rt.global().ix())
+    c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,0))
+    c.m.hop(NOT_EQUAL,no)
+    c.m.bind(own)
+    c.m.load(false,R10,cell(R11,rt.lookup*8+8))
+    c.m.test(false,R10,R10)
+    c.m.hop(NEGATIVE,spill)
+    c.m.alu(jsjit.ADD,true,RAX,R10)
+    c.m.ret()
+    c.m.bind(spill)
+    c.m.load(false,RAX,cell(RAX,12))
+    c.m.alu_imm(jsjit.AND,false,R10,0x7fff_ffff)
+    c.m.alu(jsjit.ADD,true,RAX,R10)
+    c.m.ret()
+    c.refuse(no)
+}
+
 /// The probe of lib_table.blood. Keys whose hash or equality takes more
-/// than their bits are left to it: doubles, BigInts, text that isn't
-/// interned or has no hash yet.
+/// than their bits are left to it: doubles, BigInts, ropes, text without a
+/// hash yet, and two texts of the same hash.
 priv fn Lower.entry_routine(mut c:Lower) {
     let RBX = jsjit.RBX
     let RBP = jsjit.RBP
@@ -1710,8 +1748,8 @@ priv fn Lower.entry_routine(mut c:Lower) {
     c.m.hop(NOT_EQUAL,other)
     c.m.alu(jsjit.CMP,true,RBX,RCX)
     c.m.jump(NOT_BELOW,no)
-    c.m.test_byte(cell(RBX,5),(HF_ATOM>>40).to_u8())
-    c.m.jump(EQUAL,no)
+    c.m.test_byte(cell(RBX,5),(HF_ROPE>>40).to_u8())
+    c.m.jump(NOT_EQUAL,no)
     c.m.load(false,RBX,cell(RBX,12))
     c.m.test(false,RBX,RBX)
     c.m.jump(EQUAL,no)
@@ -1743,12 +1781,16 @@ priv fn Lower.entry_routine(mut c:Lower) {
     c.m.hop(EQUAL,found)
     c.m.bit(true,RBP,40)
     c.m.hop(NOT_BELOW,next)
-    // Text that isn't interned may still be equal.
+    // Other text differs if its hash does. Equal hashes take a comparison.
     c.m.alu(jsjit.XOR,true,RAX,RSI)
     c.m.shift(jsjit.SHR,true,RAX,48)
     c.m.hop(NOT_EQUAL,next)
     c.m.load(false,RAX,cell(R10,0))
-    c.m.test_byte(cell(RAX,5),(HF_ATOM>>40).to_u8())
+    c.m.test_byte(cell(RAX,5),(HF_ROPE>>40).to_u8())
+    c.m.hop(NOT_EQUAL,no)
+    c.m.load(false,R10,cell(RAX,12))
+    c.m.mov(false,RAX,RSI)
+    c.m.alu_load(jsjit.CMP,false,R10,cell(RAX,12))
     c.m.hop(EQUAL,no)
     c.m.bind(next)
     c.m.inc(false,RBX)
@@ -2064,27 +2106,35 @@ priv fn Lower.expect(mut c:Lower, reg:u8, bits:u64, other:u32) {
 /// The cell a top-level name's search starts in goes to EAX, and then the
 /// address of the value. False when the name hasn't been found yet.
 priv fn Lower.top(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp, write:bool) -> bool {
-    if rt.units[f.unit].bindings.is_empty() || f.regs <= 1 { return false }
-    let h = rt.units[f.unit].bindings[d.b]
-    if h.scope == 0 || (if write { !h.writable } else { h.accessor }) { return false }
-    let miss = c.out()
+    if f.regs <= 1 { return false }
     let level = d.c&127
+    let h = if rt.units[f.unit].bindings.is_empty() { NameIC {} } else { rt.units[f.unit].bindings[d.b] }
+    let known = h.scope != 0 && (if write { h.writable } else { !h.accessor })
+    if !known && (rt.lookup == 0 || h.scope != 0) { return false }
+    let done = c.m.label()
+    let miss = c.out()
+    if !known {
+        c.top_lookup(rt,f.unit,d.a,d.b,level,write,miss)
+        return true
+    }
+    let slow = if rt.lookup == 0 || h.module != 0 { miss }
+        else { c.defer_to(LATER_TOP,f.unit,reg_operand(level),reg_operand(d.b),d.a,if write { 1 } else { 0 },done) }
     let shape = h.scope
     if level == 0 {
         let scope = rt.realms[rt.realm].lexical.ix()
         c.m.cmp_id(word_at(scope),h.scope)
-        c.m.jump(NOT_EQUAL,miss)
+        c.m.jump(NOT_EQUAL,slow)
         if h.owner == 0 { c.m.imm32(RAX,scope) }
     } else {
         c.scope(level-1,miss)
         c.m.cmp_id(cell(RAX,0),h.scope)
-        c.m.jump(NOT_EQUAL,miss)
+        c.m.jump(NOT_EQUAL,slow)
     }
     if h.owner != 0 {
         // The global object, or another module's scope for an import.
         let target = if h.module != 0 { h.module } else { rt.global().ix() }
         c.m.cmp_id(word_at(target),h.owner)
-        c.m.jump(NOT_EQUAL,miss)
+        c.m.jump(NOT_EQUAL,slow)
         c.m.imm32(RAX,target)
         shape = h.owner
     }
@@ -2094,15 +2144,29 @@ priv fn Lower.top(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp, write:bool) -> 
         c.m.load(false,RAX,cell(RAX,12))
         at = cell(RAX,(1+h.slot-slots)*8)
     }
+    c.top_value(at,d.a,write,miss)
+    c.m.bind(done)
+    true
+}
+
+priv fn Lower.top_value(mut c:Lower, at:jsjit.Mem, reg:u32, write:bool, miss:u32) {
     let empty = c.pooled(POOL_EMPTY)
     c.m.load(true,RSI,at)
     c.m.alu_load(jsjit.CMP,true,RSI,empty)
     c.m.jump(EQUAL,miss)
     if write {
-        c.m.slot(true,RSI,d.a)
+        c.m.slot(true,RSI,reg)
         c.m.store(true,at,RSI)
-    } else { c.m.slot(false,RSI,d.a) }
-    true
+    } else { c.m.slot(false,RSI,reg) }
+}
+
+priv fn Lower.top_lookup(mut c:Lower, rt:Runtime, unit:u32, reg:u32, name:u32, level:u32, write:bool, miss:u32) {
+    if level == 0 { c.m.imm32(RAX,rt.realms[rt.realm].lexical.ix()) } else { c.scope(level-1,miss) }
+    c.m.imm32(RSI,name)
+    c.m.imm32(R11,unit | (if write { LOOK_SET_NAME } else { LOOK_NAME }))
+    c.call(NAMED)
+    c.m.jump(BELOW,miss)
+    c.top_value(cell(RAX,0),reg,write,miss)
 }
 
 /// EAX: the scope so many levels out.
@@ -2537,6 +2601,25 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.finish(NOT_EQUAL,a,0)
             return 2
         }
+        if k == 21 && !branch && y.reg != NIL && rt.lookup != 0 {
+            // object instanceof a constructor whose prototype is fixed
+            let miss = c.out()
+            c.want(y.reg,OBJECT_HI,miss)
+            c.object(x,miss)
+            c.m.load(false,R10,cell(RAX,0))
+            c.m.alu_imm(jsjit.OR,false,R10,LOOK_INSTANCE)
+            c.m.load(false,RSI,low(y.reg))
+            c.call(FIND)
+            c.m.jump(BELOW,miss)
+            c.m.load(true,R10,cell(R11,rt.lookup*8+8))
+            c.m.mov(false,RAX,R10)
+            c.m.shift(jsjit.SHR,true,R10,32)
+            c.m.alu_load(jsjit.CMP,false,R10,control(14))
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.test_imm(RAX,1)
+            c.finish(NOT_EQUAL,a,0)
+            return 2
+        }
         if k > 19 || k == 5 || (branch && k < 12) { return 1 }
         c.binary(k,reg_operand(x),y,if branch { NIL } else { a },target)
         return 2
@@ -2894,9 +2977,21 @@ priv fn Lower.foresee(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) {
         ARG => { if a == 5+d.b { return } }
         MOV => { if d.b < f.regs { v = c.guess[d.b] } }
         LOAD => { let ix = d.b | (d.c<<8); if ix < rt.consts.len() { v = rt.consts[ix].bits } }
-        GET => { if d.b < f.regs { v = guess_property(rt,Value { bits:c.guess[d.b] },rt.sites[f.first_site+d.c].key) } }
+        GET => {
+            if d.b < f.regs {
+                let site = rt.sites[f.first_site+d.c]
+                v = guess_property(rt,Value { bits:c.guess[d.b] },site.key)
+                if v == 0 && site.slot == DATA_SLOT && site.holder != 0 && site.epoch == rt.epoch { v = rt.heap[site.holder] }
+            }
+        }
         SCOPED => { if f.regs > 1 { v = guess_scoped(rt,c.guess[1],d.b,d.c) } }
         TOP => {
+            let name = rt.units[f.unit].names[d.b]
+            if d.c&127 == 0 && !is_unmade(name.bits) && name.is_string() && rt.heap[name.ix()] & HF_ATOM != 0 {
+                // Not found yet: look where it will be.
+                let key = Key { bits:name.bits }
+                v = guess_property(rt,rt.global(),key)
+            }
             if !rt.units[f.unit].bindings.is_empty() && f.regs > 1 {
                 let h = rt.units[f.unit].bindings[d.b]
                 if h.scope != 0 && !h.accessor {
@@ -2974,7 +3069,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
         pc = after
         count += 1
     }
-    c.slow_paths()
+    c.slow_paths(rt)
     // Exits name the instruction and leave through one of five endings.
     let i = 0u64
     while i < c.exits.len() {

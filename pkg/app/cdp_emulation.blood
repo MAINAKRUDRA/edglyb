@@ -236,7 +236,13 @@ priv fn listed_languages(list: str) -> Vec<str> {
         let at = part[end..].find("q=") ?? part.len()
         if at < part.len() { weight = std.num.parse_f64(part[end+at+2..].trim()) ?? 1.0 }
         // Intl refuses "*" and whatever else names no language. A weight of 0 says "not this one".
-        if weight <= 0.0 || names.contains(name) || js.canonical_locale(name) == "" { continue }
+        if weight <= 0.0 || js.canonical_locale(name) == "" { continue }
+        // Repeated tags represent one preference at the strongest stated weight.
+        if names.find_index({ n => std.text.eq_ignore_ascii_case(n, name) }) is .Some(old) {
+            if weights[old] >= weight { continue }
+            let _ = try names.remove(old)
+            let _ = try weights.remove(old)
+        }
         let i = names.len()
         while i > 0 && weights[i-1] < weight { i -= 1 }
         let _ = try names.insert(i, name)

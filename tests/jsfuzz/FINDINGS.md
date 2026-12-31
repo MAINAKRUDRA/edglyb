@@ -1,6 +1,51 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Now: perf/js-tiers d8f3d3c
+## Now: perf/js-tiers 45fbf03, built-ins as bytecode
+
+**Running unattended** since 31 December, 23:06 UTC: ~/fuzz-runs/45fbf03/a, four eval workers and one page worker,
+three tier settings each, started by
+
+    EVAL_JOBS=4 tests/jsfuzz/campaign.sh ~/builds/blood-browser-45fbf03 ~/fuzz-runs/45fbf03/a 900000000
+
+It has three new kinds (callbacks, sorts, walks) with a third of the weight. ~/fuzz-runs/d8f3d3c/d goes on beside it at lower
+priority, see below. `~/fuzz-runs/look.sh DIR` prints what either has done and found. There is no testing build of
+45fbf03 (gc=, arena=, defect=) yet: the commit to port is aa9e606.
+
+### C5. A method called without a receiver works on an object left in the caller's frame. Open, serious
+
+    (()=>{const sort=[].sort,keep=[3,1,2];function use(a){return a.length}function run(){use(keep);try{sort();return "sorted"}catch(e){return e.name}}let r;for(let i=0;i<9;i++)r=run();return r+" "+keep.join()})()
+
+| interpreter | baseline | exit=0 | heat=1 exit=0 | node |
+|---|---|---|---|---|
+| TypeError 3,1,2 | sorted 1,2,3 | sorted 1,2,3 | sorted 1,2,3 | TypeError 3,1,2 |
+
+`sort` has no receiver, yet the array of an unrelated earlier call gets sorted. d8f3d3c is right.
+By reading: selfhost_native (selfhost.blood) hands the call to the native with its arguments at frame.args, and the
+native reads the receiver from the slot before them. Compiled code passes the undefined of a BARE_CALL in a register and never
+writes that slot. It takes a compiled caller, a method already turned into bytecode, and a call the text
+gives back: no callback, a native, bound, async or Proxy one, or a sort below 32 elements. `m.call(undefined, f)` is
+right. A bound callback is shown the foreign elements: C5b. Found by seeds 800000583, 800000612 and 810000646.
+Cases: cases/compiler/C5-detached-method.js, C5b-detached-callback.js.
+
+### C4. Recursion through a callback ends at another depth, and not always the same. To decide
+
+    cases/compiler/C4-depth-through-callbacks.js: a function that calls itself through a.map, a.forEach and so on
+
+interpreter: RangeError at depth 320 every time / tier: 320, 619 or 5333, changing from call to call in one program as
+methods and callbacks become compiled / node: several thousand. No wrong value otherwise. It follows from the
+design (a frame in place of a native entry), but a page can see it. Statistics call such programs `compiler-depth`,
+or `compiler-notes` when only the recorded depth differs.
+
+### Checked and equal in all three settings
+
+Names, lengths, property lists, [native code], `new`, caller and arguments of all 16 methods before and after they
+change; stacks when the first, second or last callback throws, at 3, 40 and 70 elements; `caller` inside callbacks;
+12 sorts of callback (undefined, class, async, generator, bound, native, Proxy ...) on 8 methods; sorts with 11
+comparators at 2 to 1,000 elements with the same number of comparisons; sorts whose comparator is given up half way;
+callbacks and methods of another window; lengths, holes, getters and prototypes changed during a loop. Then about
+1,500 generated programs in the default settings, and 1,196 under constant retirement, with nothing but C4 and C5.
+
+## Before: perf/js-tiers d8f3d3c
 
 **Running unattended** since 31 December, 22:51 UTC, all in ~/fuzz-runs/d8f3d3c/d, started by
 
@@ -21,6 +66,8 @@
   `SETTINGS=seed TIERS=` the setting printed.
 - Until they are fixed C2 (`compiler-notes`) and C3 (heap limit or timeout in the tier only) will come again.
 - Finished: d8f3d3c/a, b and c, about 125,000 programs. c alone 93,900 with C2 once and C3 once, nothing else.
+
+Two timeouts of the setting arena=3 (seeds 750002002 and 750002442) are only slow: they end right after 17 and 8 s.
 
 ### Planted defects in the rewritten lowering (aa9e606)
 
@@ -195,6 +242,13 @@ has no new target. tests/jsfuzz/cases/engine/E2-new-target-other-window.js lists
 
 interpreter: false / tier: false / node: true. Objects on the left are right. OrdinaryHasInstance unwraps a bound
 function before it looks at the left side. cases/engine/E4-instanceof-bound.js.
+
+### E5. Array methods on another window's array make arrays of that window
+
+    [].map.call(frame.contentWindow.Array.from([1]), x=>x) instanceof Array
+
+interpreter: false / tier: false / Chrome 151: true. Also filter, slice, concat, flatMap and splice. ArraySpeciesCreate
+ignores a constructor that is the Array of another realm. cases/engine/E5-species-other-window.js.
 
 ### E3. The window of a removed frame goes blank
 

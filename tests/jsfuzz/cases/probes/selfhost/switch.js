@@ -1,0 +1,2 @@
+(()=>{const out=[],N=[];for(let r=0;r<14;r++)for(const n of [40,200,900]){const a=Array.from({length:n},(_,i)=>({k:(i*37)%(n>>1),i}));let c=0;const t={get v(){return 1}};const bad=new Function("t","n","f",`let c=0;return (x,y)=>{c++;if(c>n){delete t["q"+(c&7)];t["q"+(c&3)]=c;f(c)}return x.k<y.k?-1:x.k>y.k?1:0}`)(t,(r*61)%n,v=>{c=v});const b=r&1?a.toSorted(bad):a.sort(bad);let h=0,ok=1;for(let i=0;i<b.length;i++){h=(h*31+b[i].i)|0;if(i&&(b[i-1].k>b[i].k||b[i-1].k===b[i].k&&b[i-1].i>b[i].i))ok=0}out.push(ok,h);N.push(c)}
+return [0,out,[N.join()]]})()

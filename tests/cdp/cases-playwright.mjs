@@ -609,6 +609,52 @@ t('worker response CSP controls imports and their redirects', async ({ page, eq 
     for (const server of [site, outside]) { server.close(); server.closeAllConnections(); }
   }
 });
+
+async function alternateTabWrites({ page, context, base, eq }, withPopup = false) {
+  const open = async tab => {
+    await tab.goto(base + '/');
+    await tab.evaluate(() => new Promise((resolve, reject) => {
+      const r = indexedDB.open('tabs', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('rows');
+      r.onsuccess = () => { window.db = r.result; resolve(); };
+      r.onerror = () => reject(r.error);
+    }));
+    return tab;
+  };
+  const step = (tab, key) => tab.evaluate(key => new Promise((resolve, reject) => {
+    const tx = window.db.transaction('rows', key ? 'readwrite' : 'readonly');
+    const store = tx.objectStore('rows');
+    if (key) store.put(key, key);
+    const keys = store.getAllKeys();
+    tx.oncomplete = () => resolve(keys.result);
+    tx.onabort = () => reject(tx.error);
+  }), key);
+
+  let first = page;
+  if (withPopup) {
+    await page.goto(base + '/');
+    [first] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open(''); })]);
+  }
+  const a = await open(first), b = await open(await context.newPage());
+  await step(a, 'a1');
+  // Don't warm B with a readonly transaction before its first write.
+  const onB = await step(b, 'b1');
+  const onA = await step(a, 'a2');
+  const fresh = await open(await context.newPage());
+  const all = ['a1', 'a2', 'b1'];
+  eq([onB, onA, await step(fresh), await step(b)], [['a1', 'b1'], all, all, all]);
+
+  if (withPopup) {
+    // The popup still shares the process transport after its opener closes.
+    await page.close();
+    await step(b, 'b2');
+    eq(await step(a), ['a1', 'a2', 'b1', 'b2']);
+  }
+}
+
+t('IndexedDB: two open tabs alternate completed writes', alternateTabWrites);
+t('IndexedDB: a popup and another tab alternate completed writes', args => alternateTabWrites(args, true));
+
 for (const setup of ['new', 'deleted store', 'controller restore', 'resizable buffer']) {
   t('IndexedDB: a page and a worker alternate writes / ' + setup, async ({ page, context, base, eq }) => {
     // Restore into a new target before either of its two connections writes.

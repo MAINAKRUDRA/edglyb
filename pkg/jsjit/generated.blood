@@ -4,7 +4,8 @@ namespace jsjit
 pub shareable extern service Process {
     fn begin(words: [u64]) = "bb_process_begin"
     fn setting(i: u32) -> u64 = "bb_process_setting"
-    fn settings(mut out: [u64]) = "bb_process_settings"
+    /// By value: a copy through a buffer stalls the driver, which asks before each entry.
+    fn tuning() -> Tuning = "bb_process_tuning"
     fn generation() -> u64 = "bb_process_generation"
     fn renew() = "bb_process_renew"
     fn take(mut arena: [u64]) = "bb_process_take"
@@ -34,14 +35,10 @@ pub shareable service PageProcess {
 }
 
 pub layer PageProcess.Live: PageProcess needs { Process, Code } {
-    fn enabled() -> bool { Process.setting(0) != 0 }
-    fn profiling() -> bool { Process.setting(1) != 0 }
-    fn tuning() -> Tuning {
-        let w: [u64; 7] = [0; 7]
-        Process.settings(mut w)
-        Tuning { heat: w[2], exit_cost: w[3], window: w[4], trials: w[5], cooldown: w[6] }
-    }
-    fn generation() -> u64 { Process.generation() }
+    @inline(always) fn enabled() -> bool { Process.setting(0) != 0 }
+    @inline(always) fn profiling() -> bool { Process.setting(1) != 0 }
+    @inline(always) fn tuning() -> Tuning { Process.tuning() }
+    @inline(always) fn generation() -> u64 { Process.generation() }
     fn publish(bytes: [u8]) -> u64 {
         if Process.setting(0) == 0 { return 0 }
         let a = take_arena()
@@ -75,4 +72,40 @@ priv fn put_arena(a: Arena) needs { Process } {
     w[1] = a.used
     for i in 0..a.chunks.len() { w[2 + i] = a.chunks[i] }
     Process.put(w)
+}
+
+/// When a function is compiled and when its code is given up. Read once
+/// from the environment at the root (BLOOD_JS_TIER="heat=64 trials=3 ..."),
+/// for experiments; the defaults are the measured choice.
+@repr(C) @derive(Copy)
+pub struct Tuning {
+    /// Calls and backedges in the interpreter before a function compiles.
+    pub heat: u64 = 3
+    /// The cost of one side exit, in native bytecodes that would pay for it.
+    pub exit_cost: u64 = 10
+    /// Side exits in a window before the ratio is judged.
+    pub window: u64 = 64
+    /// Compilations with the sites of the day before a cooldown.
+    pub trials: u64 = 1
+    /// Events in the interpreter before a function given up compiles again.
+    pub cooldown: u64 = 65536
+}
+
+/// "name=number" words; anything else is ignored.
+pub fn Tuning.parse(text:str) -> Tuning {
+    let t = Tuning {}
+    for word in text.split(" ") {
+        let parts = word.split("=")
+        if parts.len() != 2 { continue }
+        let n = std.num.parse_u64(parts[1]) ?? continue
+        match parts[0] {
+            "heat" => t.heat = std.num.max(n,1)
+            "exit" => t.exit_cost = n
+            "window" => t.window = std.num.max(n,1)
+            "trials" => t.trials = n
+            "cooldown" => t.cooldown = n
+            _ => {}
+        }
+    }
+    t
 }

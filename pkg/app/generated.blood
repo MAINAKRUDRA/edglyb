@@ -21,10 +21,10 @@ pub layer Machine.Live: Machine needs { Enter } {
 /// Blood charges a service's strongest layer to the package that defines it.
 /// No state here either: `jsjit.PageProcess` has it.
 priv layer Generated: jsjit.RunGenerated needs { jsjit.PageProcess, Machine } {
-    fn enabled() -> bool { jsjit.PageProcess.enabled() }
-    fn profiling() -> bool { jsjit.PageProcess.profiling() }
-    fn tuning() -> jsjit.Tuning { jsjit.PageProcess.tuning() }
-    fn generation() -> u64 { jsjit.PageProcess.generation() }
+    @inline(always) fn enabled() -> bool { jsjit.PageProcess.enabled() }
+    @inline(always) fn profiling() -> bool { jsjit.PageProcess.profiling() }
+    @inline(always) fn tuning() -> jsjit.Tuning { jsjit.PageProcess.tuning() }
+    @inline(always) fn generation() -> u64 { jsjit.PageProcess.generation() }
     fn publish(bytes:[u8]) -> u64 { jsjit.PageProcess.publish(bytes) }
     fn reset() { jsjit.PageProcess.reset() }
     fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], metadata:[u64], targets:[u64]) -> u64 {

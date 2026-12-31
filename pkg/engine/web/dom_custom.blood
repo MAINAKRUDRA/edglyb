@@ -113,6 +113,8 @@ pub fn CustomElementRegistry_define(mut rt: js.Runtime, this: Ref, name: str, ct
     let ix = rt.host.dom.custom.defs.len().to_u32()
     rt.host.dom.custom.defs.push(move d)
     rt.host.dom.custom.by_name.insert(registry_key(this.ix, a), ix)
+    // The parser stops at them from now on. One that only takes what scripts write doesn't.
+    if this.ix == 0 && local == a && !rt.host.view.parser.is_empty() && !rt.host.view.scripts.opened { rt.host.view.parser[0].watch(a) }
     upgrade_tree(mut rt, dom.PAGE, this.ix)
     rt.host.dom.custom.seen = rt.host.doc.nodes.len().to_u32()
     if rt.host.dom.custom.waiting.remove(registry_key(this.ix, a)) is .Some(p) { rt.resolve(p, ctor) }
@@ -227,7 +229,8 @@ priv fn upgrade_tree(mut rt: js.Runtime, top: base.NodeId, registry: u32) {
     }
 }
 
-/// The parser has added nodes behind our back: upgrade those before more scripts run.
+/// The parser has added nodes behind our back: upgrade those before more scripts run. Where it stops for a custom
+/// element, `parsed_elements` makes it instead.
 pub fn custom_parsed(mut rt: js.Runtime) {
     if !rt.host.dom.custom.active() { return }
     let i = rt.host.dom.custom.seen

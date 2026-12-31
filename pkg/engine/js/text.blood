@@ -218,7 +218,8 @@ priv fn push_utf8(rt: Runtime, c: Chars, mut out: Vec<u8>, lone: bool) {
 
 /// Ropes up to this many units are only made by compiled code, and are written out before they become part of a
 /// longer text: see `plus_routine` in baseline.blood.
-priv const SHORT_ROPE: u32 = 256
+/// Taking one apart takes at most two steps for each of its units.
+priv const SHORT_ROPE: u32 = 1024
 
 @inline(never)
 priv fn flatten_short(mut rt: Runtime, v: Value) {

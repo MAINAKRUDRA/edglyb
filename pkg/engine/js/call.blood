@@ -23,6 +23,9 @@ pub struct Func {
     pub slots: u8 = 0
     /// Name of the captured `this` of a derived constructor, or NIL.
     pub this_name: u32 = NIL
+    /// Set once compiled. How a call may enter with nothing but a frame (`DIRECT_STRICT` and so on), 0 when it needs more.
+    pub direct: u8 = 0
+    pub realm: u32 = 0
 }
 pub struct Unit {
     pub reusable: bool = false

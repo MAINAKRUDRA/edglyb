@@ -501,6 +501,8 @@ priv fn compile(mut rt: Runtime, number: u32) needs { jsjit.RunGenerated } fails
     rt.funcs[number].start = b.origin
     rt.funcs[number].end = b.here()
     rt.funcs[number].regs = b.high
+    rt.funcs[number].realm = rt.units[info.unit].realm
+    rt.funcs[number].direct = direct_call(rt.funcs[number], rt.units[info.unit].tree.is_module)
     charge_metadata(mut rt, b.code.len() * 4 + b.sites.len() * 64 + b.values.len() * 8 + b.call_positions.len() * 8)
     if !b.kernels.is_empty() {
         charge_metadata(mut rt, b.kernels.len() * 512)

@@ -17,13 +17,10 @@ priv struct ReqRec {
     failed: bool = false
     /// `Fetch` holds it: the id clients know the pause by.
     paused: str = ""
-    /// The id it was held by first. Chrome asks about credentials with it again and again: clients see from that
-    /// theirs were wrong.
-    job: str = ""
     /// Its answer has been given once with credentials added.
     tried_auth: bool = false
     tried_proxy: bool = false
-    /// A client is deciding about its 401: what comes is kept back, and whether that was all of it.
+    /// The owner is deciding a server or proxy challenge.
     auth_wait: bool = false
     fetch: Vec<FetchMatch> = []
     owner: u32 = NONE_IX

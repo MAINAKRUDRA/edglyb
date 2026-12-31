@@ -158,6 +158,116 @@ t('Fetch sessions: disable and detach pass a held request to the remaining clien
   eq(await again, false);
 });
 
+t('Fetch sessions: disable replies before the next listener continues a synchronous XHR', async ({ context, page, base, eq }) => {
+  await page.goto(base + '/');
+  const open = () => cdp(context, page, [{urlPattern:'*/plain.txt*'}]);
+  const sessions = [await open(), await open()];
+  const xhr = path => page.evaluate(url => {
+    const x = new XMLHttpRequest();
+    x.open('GET', url, false);
+    x.send();
+    return x.responseText;
+  }, path);
+  const pending = sessions.map(pause);
+  const result = xhr('/plain.txt?sync-handoff');
+  const i = await Promise.race(pending.map((event, i) => event.then(() => i)));
+  await sessions[i].send('Fetch.disable');
+  const {requestId} = await pending[1-i];
+  await sessions[1-i].send('Fetch.continueRequest', {requestId});
+  eq(await result, 'plain body');
+
+  await sessions[1-i].send('Fetch.disable');
+  eq(await xhr('/plain.txt?sync-after'), 'plain body');
+});
+
+t('Fetch sessions: Blood stores cookies only from the accepted response', async ({ context, page, base, eq }) => {
+  await page.goto(base + '/');
+  const route = await cdp(context, page, [{urlPattern:'*/plain.txt'}]);
+  const open = () => cdp(context, page, response('*/plain.txt'));
+  const listeners = [await open(), await open()];
+  const headers = name => [{name:'Set-Cookie', value:name + '=1; Path=/'}];
+  const cookies = async () => (await context.cookies(base)).map(c => c.name);
+  for (const accept of [false, true]) {
+    const start = pause(route);
+    const pending = listeners.map(pause);
+    const result = page.evaluate(() => fetch('/plain.txt').then(r => r.headers.get('set-cookie'), () => 'blocked'));
+    await route.send('Fetch.fulfillRequest', {
+      requestId:(await start).requestId, responseCode:200, responseHeaders:headers('draft'),
+      body:Buffer.from('fixture').toString('base64'),
+    });
+    const i = await Promise.race(pending.map((event, i) => event.then(() => i)));
+    await listeners[i].send('Fetch.continueResponse', {
+      requestId:(await pending[i]).requestId, responseCode:200, responseHeaders:headers('edited'),
+    });
+    const last = await pending[1-i];
+    eq(last.responseHeaders.filter(h => h.name.toLowerCase() === 'set-cookie').map(h => h.value), ['edited=1; Path=/']);
+    eq(await cookies(), []);
+    const requestId = last.requestId;
+    if (accept) await listeners[1-i].send('Fetch.continueResponse', {requestId});
+    else await listeners[1-i].send('Fetch.failRequest', {requestId, errorReason:'BlockedByClient'});
+    eq(await result, accept ? null : 'blocked');
+    eq(await cookies(), accept ? ['edited'] : []);
+  }
+});
+
+async function authHandoff({context, page, eq}, start, source, leave) {
+  const sessions = [await context.newCDPSession(page), await context.newCDPSession(page)];
+  for (const s of sessions) await s.send('Fetch.enable', {patterns:[{urlPattern:'*/auth*'}], handleAuthRequests:true});
+  const prompts = sessions.map((s, i) => new Promise(resolve =>
+    s.once('Fetch.authRequired', event => resolve({i, ...event}))));
+  const requests = sessions.map(async s => {
+    const {requestId} = await pause(s);
+    await s.send('Fetch.continueRequest', {requestId});
+    return requestId;
+  });
+  const result = start();
+  const ids = await Promise.all(requests);
+  eq(ids[0] === ids[1], false);
+  const first = await Promise.race(prompts);
+  eq(first.authChallenge.source, source);
+  eq(first.requestId, ids[first.i]);
+  await leave(sessions[first.i]);
+
+  const next = 1 - first.i;
+  const second = await Promise.race([prompts[next], result.then(() => null)]);
+  eq(second?.authChallenge, first.authChallenge);
+  eq(second.requestId, ids[next]);
+  await sessions[next].send('Fetch.continueWithAuth', {
+    requestId:second.requestId,
+    authChallengeResponse:{response:'ProvideCredentials', username:'user', password:'pass'}
+  });
+  eq(await result, 200);
+}
+
+t('Fetch sessions: Blood passes a server challenge to the other listener on disable', async args => {
+  const {page, base, server, eq} = args;
+  await page.goto(base + '/');
+  await authHandoff(args, () => page.evaluate(() => fetch('/auth?handoff').then(r => r.status)),
+    'Server', s => s.send('Fetch.disable'));
+  eq(server.seen.filter(r => r.path === '/auth' && r.query === '?handoff').length, 2);
+});
+
+t('Fetch sessions: Blood passes a proxy challenge to the other listener on detach', async ({browser, base, eq}) => {
+  const {createServer} = await import('node:http');
+  let attempts = 0;
+  const proxy = createServer((req, res) => {
+    if (req.url.endsWith('/auth?proxy-handoff')) attempts++;
+    if (req.headers['proxy-authorization'] !== 'Basic ' + Buffer.from('user:pass').toString('base64')) res.writeHead(407, {'Proxy-Authenticate':'Basic realm="fixture"'});
+    else res.writeHead(200, {'Content-Type':'text/html'});
+    res.end('<title>fixture</title>');
+  });
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  try {
+    const context = await browser.newContext({proxy:{server:'http://127.0.0.1:' + proxy.address().port}});
+    try {
+      const page = await context.newPage();
+      await authHandoff({context, page, eq}, () => page.goto(base + '/auth?proxy-handoff').then(r => r.status()),
+        'Proxy', s => s.detach());
+      eq(attempts, 2);
+    } finally { await context.close(); }
+  } finally { proxy.closeAllConnections(); proxy.close(); }
+});
+
 t('response intercept navigation: read and fulfill', async ({ context, page, base, eq, ok }) => {
   const s = await cdp(context, page, response('*/second'));
   const paused = pause(s);

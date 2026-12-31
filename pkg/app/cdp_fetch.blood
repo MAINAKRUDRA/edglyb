@@ -14,6 +14,8 @@ priv struct FetchMatch {
     request: bool = false
     response: bool = false
     auth: bool
+    /// Auth prompts reuse this session's request id, including on retries.
+    job: str = ""
 }
 
 priv fn match_fetch(c: Cdp, mut r: ReqRec, frame: u32, service: bool) {
@@ -54,7 +56,7 @@ priv fn next_pause(mut c: Cdp, raw: u64, response: bool) -> Option<(u32, str)> {
         if response { x.fetch[i].response = false }
         else {
             x.fetch[i].request = false
-            if x.fetch[i].auth && x.job == "" { x.job = job.clone() }
+            if x.fetch[i].auth { x.fetch[i].job = job.clone() }
         }
     })
     .Some((session, job))
@@ -86,10 +88,27 @@ priv fn go_on(mut c: Cdp, mut p: web.Page, id: net.ReqId, change: Option<net.Req
     let _ = p.host.io.release(id, r)
 }
 
+/// Only the final headers count. The network already handled any original
+/// Set-Cookie fields, while a supplied response has no such fields.
+priv fn store_response_cookies(io: net.Handle, req: net.Request, headers: Vec<net.Header>, received: Vec<net.Header> = []) -> bool {
+    let lines: Vec<(str, str)> = []
+    for field in headers {
+        if field.name != "set-cookie" { continue }
+        if !can_auth(req) { return false }
+        if !received.any({ old => old.name == field.name && old.value == field.value }) {
+            lines.push((req.url.clone(), field.value.clone()))
+        }
+    }
+    if lines.is_empty() { return false }
+    io.send(.PutCookies(move lines))
+    true
+}
+
 /// Give a held request an answer of our own, as if the network had.
 priv fn answer_with(mut p: web.Page, id: net.ReqId, req: net.Request, move head: net.Head, move body: Vec<u8>) {
     let visible = head.clone()
     if !net.inspector_filter(req, mut visible) { answer_failed(mut p, id, "net::ERR_FAILED"); return }
+    if store_response_cookies(p.host.io, req, head.headers) { p.host.tools.cookies_dirty = true }
     if mock_redirect(mut p, id, req, head) { return }
     p.host.io.drop_response(id)
     let _ = p.host.io.withhold(id)
@@ -133,9 +152,15 @@ priv fn auth_wanted(mut c: Cdp, id: net.ReqId, head: net.Head) -> bool {
         let from = r + 7
         realm = base.own(ask[from..ask.find_from("\"", from) ?? ask.len()])
     }
-    let job = rec.job.clone()
+    let job = rec.fetch[i].job.clone()
     if job == "" { c.fetch.next += 1; job = "interception-job-${c.fetch.next}.0" }
-    edit(mut c.net.reqs, id.raw, { mut r => r.owner = session; r.paused = job.clone(); r.job = job.clone(); r.head = .Some(head.clone()); r.auth_wait = true })
+    edit(mut c.net.reqs, id.raw, { mut r =>
+        r.owner = session
+        r.paused = job.clone()
+        r.fetch[i].job = job.clone()
+        r.head = .Some(head.clone())
+        r.auth_wait = true
+    })
     c.emit_to(session, "Fetch.authRequired", "{\"requestId\":\"$job\",\"request\":$rj,\"frameId\":\"$fid\",\"resourceType\":\"$kind\",\"authChallenge\":{\"source\":\"${if proxy { "Proxy" } else { "Server" }}\",\"origin\":${q(u)},\"scheme\":${q(lower_ascii(ask[..space]))},\"realm\":${q(realm)}}}")
     true
 }
@@ -243,9 +268,6 @@ priv fn fetch_command(mut c: Cdp, mut p: web.Page, session: u32, cmd: i64, metho
             if phrase == "" { phrase = reason(status.to_u16()) }
             let inspect = rec.fetch.any({ m => m.session != session && m.response })
             finish_pause(mut c, raw)
-            for i in 0..list.len() {
-                if list[i].name == "set-cookie" && can_auth(req) { p.host.io.send(.PutCookies([(req.url.clone(), list[i].value.clone())])) }
-            }
             let reply = net.Head { status: status.to_u16(), status_text: phrase, url: req.url.clone(), redirected: req.chain.hops != 0, headers: move list, protocol: "http/1.1" }
             // A client does not inspect its own answer. Other clients
             // can still read, replace or refuse it before delivery.

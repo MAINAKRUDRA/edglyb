@@ -52,7 +52,7 @@ priv fn sync_controller(h: web.Host, raw: u64) -> Option<Cdp> {
     .Some(move c)
 }
 
-priv fn sync_decision(mut c: Cdp, mut p: web.Page, f: [u8]) -> bool {
+priv fn sync_decision(mut c: Cdp, mut p: web.Page, mut f: [u8]) -> bool {
     if f.len() < 5 || (f[0] != FRAME_CDP && f[0] != FRAME_CTL) { return false }
     let session = std.bytes.load_u32_le(f, 1)
     let invited = false
@@ -67,9 +67,11 @@ priv fn sync_decision(mut c: Cdp, mut p: web.Page, f: [u8]) -> bool {
     let method = j_str(v, "method")
     let params = j_at(v, "params")
     if method == "Fetch.disable" {
-        // Release this blocked call now. Replay the command on the
-        // owning controller to change policy and send the sole reply.
+        // The next listener may wait for this reply before continuing.
+        // Let the owning controller apply the policy without replying again.
         disable_fetch(mut c, mut p, session)
+        c.answer(session, cmd, .Ok("{}"))
+        f[0] = web.FRAME_QUEUED
         return false
     }
     let stream = method is "IO.read" | "IO.close"
@@ -130,7 +132,7 @@ priv fn drive_sync(mut c: Cdp, mut p: web.Page, raw: u64, until: u64) {
         match move e {
             .WsMessage { id, text, bytes } if id == net.WIRE => {
                 if bytes.is_empty() { p.host.tools.wire.push(move bytes); break }
-                if !sync_decision(mut c, mut p, bytes) { p.host.tools.wire.push(move bytes) }
+                if !sync_decision(mut c, mut p, mut bytes) { p.host.tools.wire.push(move bytes) }
             }
             other => p.host.backlog.push(move other)
         }

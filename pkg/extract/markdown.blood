@@ -21,7 +21,7 @@ priv struct Frame {
 }
 
 @derive(Copy)
-priv struct ListSt { ordered: bool, num: i64, step: i64, mark: u8, width: u32, some: bool = false }
+priv struct ListSt { ordered: bool, num: i64, step: i64, mark: u8, width: u32, some: bool = false, marked: bool = false }
 
 /// A definition list: whether an item is open, and what came last.
 @derive(Copy)
@@ -344,6 +344,10 @@ priv fn leave(mut k: Walk, doc: dom.Document, styles: Option<view css.Styles>, f
         .List => leave_list(mut k)
         .Item | .SubList => {
             if f.act is .SubList { leave_list(mut k) }
+            // Empty items advance the counter without writing a marker.
+            if f.act is .Item && k.w.flat is .No && in_item(k.w) && all_started(k.w) && k.lists.len() > 0 {
+                k.lists[k.lists.len() - 1].marked = true
+            }
             leave_item(mut k.w)
         }
         .Note => {
@@ -482,26 +486,11 @@ priv fn enter_list(mut k: Walk, doc: dom.Document, mut f: Frame, ordered: bool) 
         }
         if doc.has_attr(n, base.atom.START) { num = int_attr(doc, n, base.atom.START, num) }
     }
-    // The first marker decides whether a list can interrupt a paragraph: in CommonMark
-    // an ordered list can only do so when it starts at 1.
-    let first: i64 = num
-    if ordered {
-        let c = doc.nodes[n.ix].first
-        while c.is_some() {
-            if doc.is_element(c, base.atom.LI) {
-                if doc.has_attr(c, base.atom.VALUE) { first = int_attr(doc, c, base.atom.VALUE, first) }
-                break
-            }
-            c = doc.nodes[c.ix].next
-        }
-    }
     let mark: u8 = if ordered { '.' } else { '-' }
     if k.w.flat is .No {
         if in_item(k.w) {
-            // Close under the item's text. A blank line that a paragraph asked for isn't needed,
-            // unless the nested list starts at a number other than 1, which cannot interrupt it.
-            let level: u8 = if ordered && first != 1 { BR_BLANK } else { BR_LINE }
-            if k.w.mid || level == BR_BLANK { brk(mut k.w, level) } else if k.w.pending == BR_SOFT { k.w.pending = BR_LINE }
+            // Close under the item's text. A blank line that a paragraph asked for isn't needed.
+            if k.w.mid { brk(mut k.w, BR_LINE) } else if k.w.pending == BR_SOFT { k.w.pending = BR_LINE }
         } else {
             brk(mut k.w, BR_BLANK)
         }
@@ -584,7 +573,11 @@ priv fn enter_item(mut k: Walk, doc: dom.Document, mut f: Frame) {
         if k.w.flat is .Cell { k.w.bullet = if ordered { num + 1 } else { 0 } }
         return
     }
-    if k.w.mid || k.w.pending == BR_NONE { brk(mut k.w, BR_LINE) }
+    // A paragraph can only be interrupted by an ordered marker starting at 1.
+    // Use the number after filtering hidden nodes and applying the item's value.
+    if ordered && num != 1 && in_item(k.w) && !k.lists[k.lists.len() - 1].marked {
+        brk(mut k.w, BR_BLANK)
+    } else if k.w.mid || k.w.pending == BR_NONE { brk(mut k.w, BR_LINE) }
     k.w.list_end = std.u64.MAX
     open_box(mut k.w, Pre { kind: .Item, width, mark, ordered, num: num.to_u64() })
 }

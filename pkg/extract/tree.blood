@@ -329,7 +329,7 @@ priv fn shows(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId
     // MathJax 3 has this class on the container that holds the formula itself.
     // Ignore only that token there; other hidden/icon tokens still hide the container.
     let flags = flags_of(doc, n, known, tag is .Mjx)
-    if flags & (CF_ICON | CF_HIDDEN) != 0 || flags & CF_READER != 0 && !in_flow(styles, n) { return .No }
+    if flags & (CF_ICON | CF_HIDDEN) != 0 || flags & CF_READER != 0 && !reader_label_shown(styles, n) { return .No }
     if styles is .Some(st) && n.ix.to_u64() < st.of_node.len() {
         let ix = st.of_node[n.ix]
         if ix == css.NO_STYLE {
@@ -345,19 +345,28 @@ priv fn shows(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId
         let c: view css.ComputedStyle = st.pool[ix]
         if c.display is .None || c.content_visibility_hidden { return .No }
         // The usual ways to keep text for screen readers only.
-        if c.position is .Absolute && !(c.overflow_x is .Visible) && ((tiny(c.width) || tiny(c.max_width)) && !padded(c,1) || (tiny(c.height) || tiny(c.max_height)) && !padded(c,0)) { return .No }
+        if (c.position is .Absolute || flags & CF_READER != 0) && !(c.overflow_x is .Visible) && ((tiny(c.width) || tiny(c.max_width)) && !padded(c,1) || (tiny(c.height) || tiny(c.max_height)) && !padded(c,0)) { return .No }
         if !(st.texts[c.text].visibility is .Visible) { return .Invisible }
         return .Yes
     }
     unstyled(doc, n, aria, sty)
 }
 
-/// Whether styles leave `n` among its neighbours. Every way to hide text for all but screen readers takes it out
-/// of there, so a class name that says so is wrong about this one: a wide screen shows it, or no rule goes with it.
-priv fn in_flow(styles: Option<view css.Styles>, n: base.NodeId) -> bool {
+/// Keep the unstyled fallback and the conservative rule for positioned labels.
+/// Being in flow alone does not rule out common visually-hidden techniques.
+priv fn reader_label_shown(styles: Option<view css.Styles>, n: base.NodeId) -> bool {
     let .Some(st) = styles else { return false }
     if n.ix.to_u64() >= st.of_node.len() || st.of_node[n.ix] == css.NO_STYLE { return false }
-    !(st.pool[st.of_node[n.ix]].position is .Absolute | .Fixed)
+    let c: view css.ComputedStyle = st.pool[st.of_node[n.ix]]
+    if c.position is .Absolute | .Fixed || c.opacity == 0.0 { return false }
+    if c.clip_path is "inset(50%)" | "inset(100%)" | "circle(0px)" { return false }
+    if c.position is .Relative {
+        for side in 0..4 {
+            if c.inset[side] is .Len(l) && l is .Px(x) && x.abs() >= 999.0 { return false }
+        }
+    }
+    if st.texts[c.text].indent is .Px(x) && x <= -999.0 { return false }
+    true
 }
 
 priv fn unstyled(doc: dom.Document, n: base.NodeId, aria: bool, sty: Option<u64>) -> Vis {

@@ -20,6 +20,18 @@ test "a class for screen readers hides only what styles take out of the flow" {
     assert text(d, .None, Options {}) == "Open now"
 }
 
+test "in-flow labels for screen readers can still be hidden" {
+    for rule in ["opacity:0", "clip-path:inset(50%)", "position:relative;left:-9999px", "text-indent:-9999px", "width:1px;height:1px;overflow:hidden"] {
+        let d = page("<div class=sr-only><a href='/map'>Map</a></div><p>Read</p>")
+        let s = styled(mut d, ".sr-only{$rule}")
+        assert text(d, .Some(s), Options {}) == "Read"
+        assert links(d, .Some(s), Options {}).is_empty()
+    }
+    let d = page("<div class=sr-only>Read</div>")
+    let s = styled(mut d, ".sr-only{opacity:0;clip-path:inset(50%)}div.sr-only{opacity:1;clip-path:none}")
+    assert text(d, .Some(s), Options {}) == "Read"
+}
+
 test "checkbox reflects a live change, not just its default" {
     let d = page("<ul><li><input type=checkbox checked>Go</ul>")
     let n = d.find(d.root, base.atom.INPUT)

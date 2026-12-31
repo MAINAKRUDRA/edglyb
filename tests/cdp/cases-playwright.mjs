@@ -403,6 +403,26 @@ t('a page keeps a clock', async ({ page, ok }) => { const a = await page.evaluat
 
 // Wider ground
 t('download by attachment', async ({ page, base, eq }) => { await page.goto(base + '/downloads'); const [d] = await Promise.all([page.waitForEvent('download'), page.click('#att')]); eq(d.suggestedFilename(), 'data.bin'); eq([...fs.readFileSync(await d.path())], [0, 1, 2, 250, 251]); eq(page.url(), base + '/downloads'); });
+for (const [name, start] of Object.entries({
+  'src': () => { document.querySelector('iframe').src = '/file.bin'; },
+  'form': () => { const f = document.createElement('form'); f.action = '/file.bin'; f.target = 'sink'; document.body.append(f); f.submit(); },
+  'src, removed on load': () => { const f = document.querySelector('iframe'); f.onload = () => f.remove(); f.src = '/file.bin'; },
+  'blob': () => { document.querySelector('iframe').src = URL.createObjectURL(new Blob([new Uint8Array([0, 1, 2, 250, 251])], { type: 'application/octet-stream' })); },
+})) t(`download in a frame by ${name}`, async ({ page, base, eq }) => {
+  await page.goto(base + '/downloads');
+  await page.evaluate(() => { const f = document.createElement('iframe'); f.name = 'sink'; f.hidden = true; document.body.append(f); });
+  const [d] = await Promise.all([page.waitForEvent('download'), page.evaluate(start)]);
+  if (name !== 'blob') eq(d.suggestedFilename(), 'data.bin');
+  eq([...fs.readFileSync(await d.path())], [0, 1, 2, 250, 251]);
+  eq(page.url(), base + '/downloads');
+});
+t('download in a frame goes on when the page leaves', async ({ page, base, eq }) => {
+  await page.goto(base + '/downloads');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { const f = document.createElement('iframe'); f.src = '/download-slow'; document.body.append(f); })]);
+  await page.goto(base + '/');
+  eq(await d.failure(), null);
+  eq(fs.readFileSync(await d.path(), 'utf8'), 'abcdef');
+});
 t('download by attribute and saveAs', async ({ page, base, eq }) => { await page.goto(base + '/downloads'); const [d] = await Promise.all([page.waitForEvent('download'), page.click('#attr')]); eq(d.suggestedFilename(), 'named.txt'); await d.saveAs('/tmp/cdp-saved.txt'); eq(fs.readFileSync('/tmp/cdp-saved.txt', 'utf8'), 'plain body'); });
 t('download a blob', async ({ page, base, eq }) => { await page.goto(base + '/downloads'); const [d] = await Promise.all([page.waitForEvent('download'), page.click('#blob')]); eq(d.suggestedFilename(), 'made.txt'); eq(fs.readFileSync(await d.path(), 'utf8'), 'made here'); });
 t('a POST form', async ({ page, base, eq }) => { await page.goto(base + '/post'); await page.click('#go'); await page.waitForURL('**/api/echo'); eq(JSON.parse(await page.textContent('body')).body, 'field=a+b%26c&t=x'); });

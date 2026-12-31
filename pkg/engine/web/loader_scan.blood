@@ -545,6 +545,7 @@ priv fn frame_sandbox(mut v: View, parent: View, doc: dom.Document, owner: base.
     v.no_top = parent.no_top || (boxed && !has_word(flags, "allow-top-navigation"))
     v.opaque_origin = parent.opaque_origin || (boxed && !has_word(flags, "allow-same-origin"))
     v.no_popups = parent.no_popups || (boxed && !has_word(flags, "allow-popups"))
+    v.no_downloads = parent.no_downloads || (boxed && !has_word(flags, "allow-downloads"))
     v.no_modals = parent.no_modals || (boxed && !has_word(flags, "allow-modals"))
     v.free_popups = if boxed { (!parent.boxed || parent.free_popups) && has_word(flags, "allow-popups-to-escape-sandbox") } else { parent.free_popups }
 }

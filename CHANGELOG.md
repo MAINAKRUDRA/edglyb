@@ -41,6 +41,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- A file sent to an iframe, by its `src`, a form or a blob URL, is now a download that
+  DevTools clients hear of, instead of being dropped.
 - PowerShell tab completion lists the commands again. It reads the sections of the new
   command-line help.
 - `Page.addScriptToEvaluateOnNewDocument` with `runImmediately` and a `worldName`

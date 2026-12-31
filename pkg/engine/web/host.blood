@@ -245,6 +245,8 @@ pub struct View {
     /// Sandboxed without `allow-popups`; with `allow-popups-to-escape-sandbox`.
     pub no_popups: bool = false
     pub free_popups: bool = false
+    /// Sandboxed without `allow-downloads`.
+    pub no_downloads: bool = false
     pub retired: bool = false
     pub redirects: u32 = 0
     pub depth: u32 = 0

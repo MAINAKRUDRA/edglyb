@@ -69,7 +69,8 @@ test "CLI publishes whole files in both modes and propagates save errors" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let path = tmp.join("result-1")?
         let pattern = tmp.join("result-{n}")?
-        let b = batch(.Screenshot, cli.matches(page_spec(), ["localhost", "-o", pattern.clone()])?)?
+        let b = batch(.Screenshot, cli.matches(page_spec(), ["localhost", "localhost:3000", "-o", pattern.clone()])?)?
+        assert b.urls.len() == 2 && !b.json
         assert !b.synced && emit(b, 1, Output { body: b"first" })? == 0
         assert std.sys.Fs.read_text(path)? == "first"
         let synced = batch(.Screenshot, cli.matches(page_spec(), ["localhost", "--sync", "-o", pattern.clone()])?)?

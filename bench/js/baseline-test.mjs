@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // Code outlives runtimes, and runtimes hold more than one realm.
-if (process.argv[3] !== "cases") for (const mode of ['lifetime', 'realms'])
+// `cases` leaves these out; any other word picks cases by name.
+if (!process.argv[3]) for (const mode of ['lifetime', 'realms'])
   console.log('ok', mode, execFileSync(process.argv[2], [mode], {encoding:'utf8'}).trim());
 
 const dir = mkdtempSync(join(tmpdir(), 'baseline-test-'));
@@ -153,7 +154,7 @@ cases.push(
     const o={f(a,b,c){return [a,b,c,this===o].join()},get g(){return this.f(1)}};const many=(a,b,c,d,e,f,g)=>[a,b,c,d,e,f,g].join();
     return ()=>{const out=[];for(let i=0;i<8;i++){out.push(depth(40),tail(500,0),argc(),argc(1,undefined),new P(i).x,new Q(i).x,new C(i).x,o.f(i),o.f(1,2,3,4),o.g,many(1),many(1,2,3,4,5,6,7,8),attempt(P,1),attempt(()=>null.f()),attempt(()=>o.nope()),attempt(()=>new o.f),[3,1,2].sort((a,b)=>a-b).join())}return digest(out)}`)],
 );
-const only = process.argv[3];
+const only = process.argv[3] === 'cases' ? '' : process.argv[3];
 const run = promisify(execFile);
 const queue = cases.filter(([name]) => !only || name.includes(only));
 let failed = 0;

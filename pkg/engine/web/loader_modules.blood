@@ -23,20 +23,35 @@ priv fn import_map(mut h: Host, text: str) {
         for scope in spelled.keys_view() { import_entries(mut read, scope, values.get(spelled.get(scope) ?? 0), from) }
     }
     let lengths: Set<(u64, u64)> = Set.new()
-    for i in h.view.scripts.import_samples {
-        let entry = h.view.scripts.imports.keys_view()[i]
-        lengths.insert((entry.0.len(), entry.1.len()))
+    for i in 0..h.view.scripts.import_samples.len() / 2 {
+        lengths.insert(sample_lengths(h.view.scripts, i))
     }
     for entry in read.keys_view() {
-        if h.view.scripts.imports.contains(entry) || settled(h.view.scripts.asked, entry) { continue }
-        if lengths.insert((entry.0.len(), entry.1.len())) { h.view.scripts.import_samples.push(h.view.scripts.imports.len()) }
-        h.view.scripts.imports.insert(entry.clone(), read.get(entry) ?? "")
+        let key = import_key(entry.0, entry.1)
+        if h.view.scripts.imports.contains(key) || settled(h.view.scripts.asked, entry) { continue }
+        if lengths.insert((entry.0.len(), entry.1.len())) {
+            h.view.scripts.import_samples.push(entry.0.len().to_u32())
+            h.view.scripts.import_samples.push(entry.1.len().to_u32())
+        }
+        h.view.scripts.imports.insert(move key, read.get(entry) ?? "")
     }
 }
 
+/// Encode the tuple unambiguously, even when either string contains delimiters.
+/// Keeping the existing string map avoids expanding Page's compiler type graph.
+priv fn import_key(scope: str, name: str) -> str { "${scope.len()}:$scope$name" }
+
+priv fn sample_lengths(s: Scripts, i: u64) -> (u64, u64) {
+    (s.import_samples[2 * i].to_u64(), s.import_samples[2 * i + 1].to_u64())
+}
+
 /// Whether a map comes too late for an entry, because a module in its scope has already asked for its name.
-priv fn settled(asked: Vec<(str, str)>, entry: (str, str)) -> bool {
-    for (from, name) in asked { if map_covers(entry.1, name) && (entry.0.is_empty() || map_covers(entry.0, from)) { return true } }
+priv fn settled(asked: Vec<str>, entry: (str, str)) -> bool {
+    for i in 0..asked.len() / 2 {
+        let from: view str = asked[2 * i]
+        let name: view str = asked[2 * i + 1]
+        if map_covers(entry.1, name) && (entry.0.is_empty() || map_covers(entry.0, from)) { return true }
+    }
     false
 }
 
@@ -78,11 +93,11 @@ priv fn specifier_url(name: str, from: str) -> Option<std.url.Url> {
 }
 
 /// The entry with a scope and a name of these lengths that is for this import. Each can be a folder of what is asked.
-priv fn entry_for(map: Map<(str, str), str>, from: str, name: str, lengths: (u64, u64)) -> Option<(str, str)> {
+priv fn entry_for(map: Map<str, str>, from: str, name: str, lengths: (u64, u64)) -> Option<str> {
     let .Some(scope) = from.get_view(0, lengths.0) else { return .None }
     let .Some(start) = name.get_view(0, lengths.1) else { return .None }
     if start != name && !start.ends_with("/") || !scope.is_empty() && scope != from && !scope.ends_with("/") { return .None }
-    let entry = (base.own(scope), base.own(start))
+    let entry = import_key(scope, start)
     if map.contains(entry) { .Some(entry) } else { .None }
 }
 
@@ -93,23 +108,25 @@ priv fn mapped_url(mut s: Scripts, name: str, from: str) -> Option<str> {
     let key = if own is .Some(u) { u.text.clone() } else { base.own(name) }
     let url = if own is .None { "" } else { key.clone() }
     let best: Option<(u64, u64)> = .None
-    for i in s.import_samples {
-        let sample = s.imports.keys_view()[i]
-        let lengths = (sample.0.len(), sample.1.len())
+    for i in 0..s.import_samples.len() / 2 {
+        let lengths = sample_lengths(s, i)
         if best is .Some(b) && lengths < b { continue }
         let .Some(entry) = entry_for(s.imports, from, key, lengths) else { continue }
-        if entry.1 != key && own is .Some(u) && !url_special(u.scheme) { continue }
+        if lengths.1 != key.len() && own is .Some(u) && !url_special(u.scheme) { continue }
         best = .Some(lengths)
         url = s.imports.get(entry) ?? ""
-        if entry.1 != key && !url.is_empty() {
-            let .Ok(u) = try std.url.resolve(url, key[entry.1.len()..]) else { url = ""; continue }
+        if lengths.1 != key.len() && !url.is_empty() {
+            let .Ok(u) = try std.url.resolve(url, key[lengths.1..]) else { url = ""; continue }
             url = if u.text.starts_with(url) { u.text.clone() } else { "" }
         }
     }
     if url.is_empty() { return .None }
-    if s.asked.len() < 1024 {
-        let pair = (base.own(from), move key)
-        if !s.asked.contains(pair) { s.asked.push(move pair) }
+    if s.asked.len() < 2 * 1024 {
+        for i in 0..s.asked.len() / 2 {
+            if s.asked[2 * i] == from && s.asked[2 * i + 1] == key { return .Some(move url) }
+        }
+        s.asked.push(base.own(from))
+        s.asked.push(move key)
     }
     .Some(move url)
 }
@@ -142,7 +159,12 @@ priv fn module_imports(mut h: Host, ix: u32) {
             return
         }
         let dep = module_dependency(mut h, url, json)
-        if dep == NO_SLOT { h.view.scripts.items[ix].state = .Failed; return }
+        if dep == NO_SLOT {
+            h.view.scripts.items[ix].state = .Failed
+            // One module too many is an error of the page, so window.onerror hears of it.
+            if !h.view.scripts.modules.contains(url) { h.view.scripts.items[ix].fault = .Some((false, "Module graph limit")) }
+            return
+        }
         h.view.scripts.items[ix].deps.push(dep)
     }
     h.view.scripts.items[ix].program.push(move tree)
@@ -175,10 +197,30 @@ priv fn graph_loaded(s: Scripts, root: u32) -> bool {
     true
 }
 
-priv fn runnable(s: Scripts, ix: u32) -> bool {
+/// A module that is still on its way, among `root` and what it needs. The last import is looked at first: it tends to
+/// come last.
+priv fn loading_module(s: Scripts, root: u32) -> u32 {
+    let todo: Vec<u32> = [root]
+    let seen: Set<u32> = Set.new()
+    while !todo.is_empty() {
+        let k = todo.pop() ?? root
+        if !seen.insert(k) { continue }
+        if s.items[k].state is .Loading { return k }
+        for dep in s.items[k].deps { todo.push(dep) }
+    }
+    NO_SLOT
+}
+
+/// Asked again after every answer, so a script remembers one module it waits for. Once that has come, look at what it
+/// needs itself, and only then at the whole graph.
+priv fn runnable(mut s: Scripts, ix: u32) -> bool {
     if s.items[ix].state is .Loading { return false }
     if !s.items[ix].module { return true }
-    execution_order(s, ix).is_some()
+    let awaited = s.items[ix].awaited
+    if awaited != NO_SLOT { awaited = loading_module(s, awaited) }
+    if awaited == NO_SLOT { awaited = loading_module(s, ix) }
+    s.items[ix].awaited = awaited
+    awaited == NO_SLOT
 }
 
 
@@ -186,7 +228,7 @@ priv fn module_dependency(mut h: Host, url: str, json: bool) -> u32 {
     if h.view.scripts.modules.lookup(url) is .Some(dep) {
         return if h.view.scripts.items[dep].json == json { dep } else { NO_SLOT }
     }
-    if h.view.scripts.modules.len() >= 1024 { h.note("too many module imports"); return NO_SLOT }
+    if h.view.scripts.modules.len() >= js.MAX_MODULES { h.note("too many module imports"); return NO_SLOT }
     let dep = h.view.scripts.items.len().to_u32()
     h.view.scripts.modules.insert(base.own(url), dep)
     h.view.scripts.items.push(Script {

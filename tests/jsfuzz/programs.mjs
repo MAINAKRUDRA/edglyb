@@ -153,7 +153,7 @@ export function program(seed, weights = {}) {
       `Object.prototype.${p} = ${lit()};`,
       `Object.defineProperty(Object.getPrototypeOf(${o}) ?? {}, "${p}", { configurable: true, get() { return ${lit()}; }, set(v) { mix(v); } });`);
     if (a) ways.push(`${a}.push(${lit()});`, `delete ${a}[1];`, `${a}.length = ${int(4)};`, `${a}[${int(20)}] = ${lit()};`,
-      `Object.freeze(${a});`, `${a}[1] = ${pick(edge)};`, `Object.defineProperty(${a}, "2", { configurable: true, get() { return ${lit()}; } });`,
+      `if (!ArrayBuffer.isView(${a})) Object.freeze(${a});`, `${a}[1] = ${pick(edge)};`, `Object.defineProperty(${a}, "2", { configurable: true, get() { return ${lit()}; } });`,
       `${a}.unshift(${lit()});`, `${a}.x = 1;`, `${a}[1] = ${pick(rare)};`, `${a}.length = 4294967295; ${a}.length = 5;`, `${a}[70000] = 1; ${a}.length = 6;`,
       `Object.setPrototypeOf(${a}, { __proto__: Array.prototype, 1: 9, get 2() { mix(5); return 4; } });`, `Array.prototype[1] = ${lit()};`,
       `Array.prototype[Symbol.iterator] = function*() { yield 1; yield 2; };`,

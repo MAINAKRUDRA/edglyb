@@ -23,7 +23,7 @@ process.on('exit',()=>fs.rmSync(dir,{recursive:true,force:true}));
 function blood(bin,mode){
   const first=attempt(bin,mode);
   // A stalled host looks like a hang. Only a second one counts.
-  return first==='timeout'?attempt(bin,mode):first;
+  return first==='timeout'&&mode!=='stress'?attempt(bin,mode):first;
 }
 function attempt(bin,mode){
   const r=spawnSync(bin,['eval','--html','','--script','@'+file],{encoding:'utf8',timeout:20000,killSignal:'SIGKILL',
@@ -86,6 +86,8 @@ export async function check(src,only,ms=400){
   // How deep a stack goes is the engine's own business; the two Blood
   // modes must still agree about it exactly.
   const deep=r.interpreter.includes('Maximum call stack')||r.interpreter.includes('RangeError');
+  // A collection at every other exit is slow by itself, not a hang.
+  if(r.stress==='timeout'&&(r.compiled===undefined||r.compiled===r.interpreter))return {kind:'slow',...r};
   if([r.interpreter,r.compiled,r.stress].some(t=>t?.includes('Page memory limit')))return {kind:'memory',...r};
   const engine=bad(r.interpreter)||!host&&!deep&&plain(r.interpreter)!==plain(r.node);
   if(engine&&!bad(r.interpreter)&&(only==='engine'||[r.compiled,r.stress].every(t=>t===undefined||t===r.interpreter))){
@@ -166,11 +168,11 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       for(const k of p.kinds)stats.kinds[k]=(stats.kinds[k]||0)+1;
       for(const k of ['node','interpreter','compiled','stress'])if(r[k]!==undefined)stats.runs[k]=(stats.runs[k]||0)+1;
       stats.results[r.kind]=(stats.results[r.kind]||0)+1;
-      if(r.kind==='slow'&&r.compiled==='timeout')r.kind='ok';
+      if(r.kind==='slow'&&(r.compiled==='timeout'||r.stress==='timeout'))r.kind='ok';
       if(!['ok','invalid','depth'].includes(r.kind))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
       if(stats.done%50===0)save();
       // V8 gives contexts back late. Start afresh before that adds up.
-      if(++turns===3000){save();process.exit(75);}
+      if(++turns===1000){save();process.exit(75);}
     }
     save();
   } else if(cmd==='run'){

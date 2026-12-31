@@ -112,9 +112,10 @@ test "auto outline is white in a dark scheme, a solid one keeps its color" {
         assert s.outline.color == color
         assert css.computed_text(st,n,.None,"outline-color") == "rgb(16, 16, 16)"
     }
-    d.set_attr(n,base.atom.STYLE,"color-scheme:dark;outline:2px solid blue")
+    d.set_attr(n,base.atom.STYLE,"color-scheme:dark;outline:2px solid blue;transform:translateX(0px)")
     let st = e.style_all(mut d)
-    assert st.pool[st.of_node[n.ix]].outline.color == rgb(0,0,255)
+    let .Some(s) = lower_paint(st,st.of_node[n.ix]) else { assert false; return }
+    assert s.outline.color == rgb(0,0,255)
 }
 
 test "legend interrupts the fieldset stroke, not its background" {

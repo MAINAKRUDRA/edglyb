@@ -1229,14 +1229,19 @@ priv fn Lower.box_routine(mut c:Lower) {
     c.m.ret()
 }
 
-/// Two strings make a rope, as the interpreter does for long ones.
+/// Two strings make a rope. The interpreter makes one only above 256 units,
+/// so that taking it apart costs little for each unit however often one
+/// text is part of another. Shorter ropes from here stay that cheap by
+/// never growing: with one in it, a longer text is left to `Runtime.concat`,
+/// which writes it out first. A longer rope is made only where that would
+/// make the same, that is when one side is a long rope already.
 priv fn Lower.plus_routine(mut c:Lower, rt:Runtime) {
     let text = c.m.label()
     let first = c.m.label()
     let second = c.m.label()
     let no = c.m.label()
     c.call(DOUBLES)
-    c.m.hop(BELOW,text)
+    c.m.jump(BELOW,text)
     c.m.scalar(jsjit.ADDSD)
     c.call(BOX)
     c.m.test(true,RSP,RSP)
@@ -1257,14 +1262,37 @@ priv fn Lower.plus_routine(mut c:Lower, rt:Runtime) {
     c.m.load(true,R10,cell(RAX,0))
     c.m.load(true,R11,cell(RSI,0))
     c.m.test(false,R10,R10)
-    c.m.hop(EQUAL,second)
+    c.m.jump(EQUAL,second)
     c.m.test(false,R11,R11)
-    c.m.hop(EQUAL,first)
+    c.m.jump(EQUAL,first)
     // Far below any limit on strings or the heap.
     c.m.alu_imm(jsjit.CMP,false,R10,0x10_0000)
     c.m.jump(ABOVE,no)
     c.m.alu_imm(jsjit.CMP,false,R11,0x10_0000)
     c.m.jump(ABOVE,no)
+    let short = c.m.label()
+    c.m.push(RAX)
+    c.m.mov(false,RAX,R10)
+    c.m.alu(jsjit.ADD,false,RAX,R11)
+    c.m.alu_imm(jsjit.CMP,false,RAX,SHORT_ROPE)
+    c.m.pop(RAX)
+    c.m.jump(NOT_ABOVE,short)
+    let either = c.m.label()
+    for word in [R10,R11] {
+        // A rope must be long; one of the two must be one.
+        let flat = c.m.label()
+        c.m.bit(true,word,41) // HF_ROPE
+        c.m.hop(NOT_BELOW,flat)
+        c.m.alu_imm(jsjit.CMP,false,word,SHORT_ROPE)
+        c.m.jump(NOT_ABOVE,no)
+        c.m.bind(flat)
+    }
+    c.m.bit(true,R10,41)
+    c.m.hop(BELOW,either)
+    c.m.bit(true,R11,41)
+    c.m.jump(NOT_BELOW,no)
+    c.m.bind(either)
+    c.m.bind(short)
     // Word 1: left and right. Word 0: length, kind and whether it's wide.
     c.m.shift(jsjit.SHL,true,RSI,32)
     c.m.alu(jsjit.OR,true,RSI,RAX)
@@ -2324,7 +2352,9 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
         c.expect(RAX,first,generic)
         c.m.slot(true,RAX,this)
         c.value(RSI,receiver)
-        if d.op == INVOKE { c.transfer(mode,window,d.a,0,255) } else { c.transfer(mode,window+1,d.a,argc-1,0) }
+        // Never a tail call: the interpreter gives it a frame, which counts
+        // for the depth of the stack and shows in the traces of errors.
+        if d.op == INVOKE { c.transfer(0,window,d.a,0,255) } else { c.transfer(0,window+1,d.a,argc-1,0) }
         return true
     }
     if d.op != NEW && of_class(rt,first,CLASS_NATIVE) { c.leaving += COST_CALL }

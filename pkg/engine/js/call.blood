@@ -244,7 +244,7 @@ priv fn read_limit(used: u64, budget: u64, prior: u64) -> u64 {
     if used > budget && prior > budget { return prior }
     std.num.max(budget, used.saturating_add(READ_RESERVE))
 }
-pub fn Runtime.begin_read(mut rt: Runtime) {
+pub fn Runtime.begin_read(mut rt: Runtime) needs { jsjit.RunGenerated } {
     rt.read_heap = read_limit(rt.live_bytes + rt.debt,rt.heap_limit,rt.read_heap)
     rt.read_rss = read_limit(jsjit.RunGenerated.resident_bytes() ?? 0,page_limit(rt),rt.read_rss)
     rt.asked = true
@@ -267,7 +267,7 @@ priv fn claim_trim(mut rt: Runtime, rss: u64, pending: u64) -> bool {
     true
 }
 
-priv fn resident(mut rt: Runtime, pending: u64) -> u64 {
+priv fn resident(mut rt: Runtime, pending: u64) -> u64 needs { jsjit.RunGenerated } {
     let size = jsjit.RunGenerated.resident_bytes() ?? 0
     if claim_trim(mut rt, size, pending) {
         let _ = std.mem.trim_heap()

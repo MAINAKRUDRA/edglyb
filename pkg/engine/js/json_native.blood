@@ -1575,7 +1575,7 @@ priv fn fj_object(mut rt: Runtime, mut p: FastJson, depth: u32) -> Value fails {
     o_val
 }
 
-priv fn json_parse_latin_fast(mut rt: Runtime, text: Value) -> Value fails { Throw } {
+priv fn json_parse_latin_fast(mut rt: Runtime, text: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if rt.heap[text.ix()] & (HF_WIDE | HF_ROPE) != 0 { return EMPTY }
     if rt.gc_stress { return EMPTY }
     if (rt.gc_due || rt.full_due) && rt.no_gc == 0 {

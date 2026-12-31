@@ -2,7 +2,7 @@ namespace js
 
 // Leave a 16 MiB hole before a live list so the next callback can reuse
 // a large run even if the collector trims the end of the heap.
-priv fn free_callback_run(mut rt: Runtime) {
+priv fn free_callback_run(mut rt: Runtime) needs { jsjit.RunGenerated } {
     let _ = rt.new_list(2_097_151)
     let tail = rt.new_list(32_767)
     let _ = rt.root(Value.cell(tail))

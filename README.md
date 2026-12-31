@@ -57,6 +57,26 @@ Open a new terminal. Grab a page's HTML, after its JavaScript has run:
 blood-browser html example.com
 ```
 
+On pages that load ads, analytics or other slow resources, wait for the
+content you need instead of waiting for every resource or a quiet network.
+For example, run:
+
+```sh
+blood-browser text --json --wait-until domcontentloaded --timeout 4000 \
+  --wait-function 'document.querySelector("#quote")?.innerText.trim().length > 0' \
+  --selector '#quote' \
+  --html '<p id="quote"></p><script>
+    setTimeout(() => document.querySelector("#quote").textContent="42", 50)
+  </script>'
+```
+
+The example returns `"content":"42"`. For a real page, replace `--html`
+and its argument with the URL, then adjust the selector and readiness condition.
+Use `content`, `notes` and the exit status to check the result. A hard
+`--timeout` limits the job, but cannot guarantee a partial page if it expires.
+See [waiting for content](apps/web/content/docs/guides/waiting.mdx) for
+the distinction between the job deadline and the settlement budget.
+
 Take a screenshot:
 
 ```sh

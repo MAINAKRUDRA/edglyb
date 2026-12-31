@@ -79,11 +79,34 @@ blood-browser text --advance-ms 6000 --html '<p>Draft</p><script>
 Expect `Saved`. The HTTP field is `advance_ms`. Advancing page time
 doesn't make a remote server respond sooner.
 
+## Read content before slow resources finish
+
+If the content you need is in the DOM while ads or images are still
+loading, use `domcontentloaded` with an explicit readiness expression
+instead of the default `settled` wait:
+
+```sh
+blood-browser text --json --wait-until domcontentloaded --timeout 4000 \
+  --wait-function 'document.querySelector("#quote")?.innerText.trim().length > 0' \
+  --selector '#quote' \
+  --html '<p id="quote"></p><script>
+    setTimeout(() => document.querySelector("#quote").textContent="42", 50)
+  </script>'
+```
+
+Expect `"content":"42"` in the JSON. Substitute a URL for `--html` on a
+real site, and choose a condition that also excludes any loading
+placeholder. If the expression never becomes true, the command fails
+rather than treating the current output as ready.
+
 ## Recognize a partial result
 
-`--timeout` covers the whole job in milliseconds. A missing document or
-a selector timeout normally fails. A slow initial load can return a
-partial page with a note.
+`--timeout` is the hard deadline for the whole job in milliseconds,
+including network and encoding time. A missing document or an unmet
+explicit wait normally fails. A slow initial load can return a partial
+page with a note, but that is not guaranteed if the hard deadline
+expires. `--settle-ms` only bounds page-controlled work, not all the
+initial network requests.
 
 If scripts keep running, `--settle-ms` (default 5000) can stop them and
 skip later waits and actions. Check for `page did not settle` in the

@@ -227,6 +227,12 @@ test "HTML: steps keep their count and land on a decimal maximum" {
     check_html(mut rt, "x.stepUp(); x.value === '0.3'")?
     check_html(mut rt, "r.value = '0.3'; r.value === '0.3'")?
     check_html(mut rt, "r.stepUp(); r.value === '0.3'")?
+    check_html(mut rt, "x.value = '0.1'; x.stepUp(3); x.value === '0.3'")?
+    check_html(mut rt, "r.value = '0.1'; r.stepDown(-3); r.value === '0.3'")?
+    check_html(mut rt, "r.stepDown(4); r.value === '0'")?
+    check_html(mut rt, "x.max = '0.29'; x.value = '0.1'; x.stepUp(3); x.value === '0.2'")?
+    check_html(mut rt, "x.value = '0.4'; x.stepUp(0); x.value === '0.2'")?
+    check_html(mut rt, "n.value = '5'; n.stepUp(0); n.stepDown(0); n.value === '5'")?
     check_html(mut rt, "n.value = '1'; n.stepUp(3); n.value === '6'")?
     check_html(mut rt, "n.value = '9'; n.stepDown(3); n.value === '4'")?
     check_html(mut rt, "n.value = '5'; n.stepDown(); n.value === '4'")?

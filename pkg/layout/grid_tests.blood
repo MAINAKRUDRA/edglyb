@@ -616,3 +616,25 @@ test "spanning items with definite size widen flexible tracks without overlappin
     let t = solve(p)
     assert rect(t,a).x == 0.0 && rect(t,b).x == 200.0
 }
+
+test "a spanning definite height widens flexible rows but auto height ignores its content minimum" {
+    for definite in [true,false] {
+        let p = page()
+        let g = grid_spec([.Size(px(100.0))])
+        g.rows.tracks = [.Fr(1.0),.Fr(1.0),.Fr(1.0)]
+        let s = grid_box(move g)
+        s.height = px(300.0)
+        s.row_gap = px(0.0)
+        let root = add(mut p,0,move s)
+        let span = style(.Block)
+        span.grid_row = (.Auto,.Span(2))
+        if definite { span.height = px(280.0) }
+        let a = add(mut p,root,move span)
+        if !definite { let _ = add(mut p,a,sized(10.0,280.0)) }
+        let b = add(mut p,root,style(.Block))
+        let t = solve(p)
+        let want = if definite { 280.0f32 } else { 200.0f32 }
+        assert rect(t,a).y == 0.0 && rect(t,a).h == want
+        assert rect(t,b).y == want
+    }
+}

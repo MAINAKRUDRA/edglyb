@@ -119,6 +119,8 @@ priv fn tool_step(mut c:Cdp,mut p:web.Page) -> Option<ToolResult> needs { std.ta
     }
     if c.tools.acted {
         let seq = c.tools.seq
+        // A frame navigation can turn into a download when its headers arrive.
+        if c.frames.any({ f => f.live && f.pending_request != 0 && f.pending_tool == seq }) { return .None }
         if c.nav.is_some() || c.frames[0].loading || c.downloads.any({ d => d.tool_seq == seq }) { return .None }
         if c.tools.refused != 0 { return .Some(tool_bad("Download failed: the server answered HTTP ${c.tools.refused}. No file was saved.")) }
         if c.tools.file { return .Some(ToolResult { text:"Download requested. Check the configured download folder." }) }

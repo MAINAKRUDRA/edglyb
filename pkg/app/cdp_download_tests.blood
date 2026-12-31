@@ -131,3 +131,31 @@ test "late download errors do not fail a different tool call" {
     download_head(mut c, mut p, id, file_answer(404, ""))
     assert c.downloads.is_empty() && c.tools.refused == 0
 }
+
+test "a frame download belongs to the tool that started its navigation" {
+    let c = download_target()
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("", "https://example.test/")
+    c.frames.push(FrameRec { doc: 0, id: "child", parent: 0, loader: "old", url: "about:blank" })
+    c.tools.seq = 1
+    c.tools.acted = true
+    let id = net.ReqId { raw: 5 }
+    c.frames[1].pending_request = id.raw
+    c.frames[1].pending_tool = 1
+    provide { std.tasks.PoolTasks } {
+        assert tool_step(mut c, mut p)?.is_none()
+        finish_frame_request(mut c, mut p, id, .Some(file_answer(200, "")))
+        assert c.downloads.len() == 1 && c.downloads[0].tool_seq == 1
+        assert tool_step(mut c, mut p)?.is_none()
+        assert download_data(mut c, mut p, id.raw, b"abc", true, false)
+        assert tool_step(mut c, mut p)?.is_some()
+    }
+    for owner in [2u64, 1u64] {
+        c.frames[1].pending_request = id.raw
+        c.frames[1].pending_tool = owner
+        finish_frame_request(mut c, mut p, id, .Some(file_answer(207, "")))
+        assert c.downloads.is_empty() && c.frames[1].pending_tool == 0
+        assert c.tools.refused == (if owner == 1 { 207u16 } else { 0u16 })
+    }
+}

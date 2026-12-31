@@ -53,6 +53,7 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         let start_ns = std.perf.now_ns()
         let id = p.host.start_control_navigation(move req)
         c.frames[frame].pending_request = id.raw
+        c.frames[frame].pending_tool = c.tools.seq
         c.frames[frame].pending_start = start_ns
         c.frames[frame].pending_loader = loader.clone()
         return .Some("{\"frameId\":\"$fid\",\"loaderId\":\"$loader\"}")
@@ -585,6 +586,7 @@ priv fn cancel_frame_request(mut c: Cdp, mut p: web.Page, frame: u32) {
     let raw = c.frames[frame].pending_request
     if raw == 0 { return }
     c.frames[frame].pending_request = 0
+    c.frames[frame].pending_tool = 0
     abort_control(mut c, mut p, raw)
     request_failed(mut c, raw, "net::ERR_ABORTED", true)
 }
@@ -593,15 +595,17 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
     let ix = c.frames.find_index({ f => f.live && f.pending_request == id.raw }) ?? return
     let frame = ix.to_u32()
     c.frames[frame].pending_request = 0
+    let seq = std.mem.take(mut c.frames[frame].pending_tool)
     let loader = std.mem.take(mut c.frames[frame].pending_loader)
     let start_ns = c.frames[frame].pending_start
     if response is .Some(head) && head.status != 204 && head.status != 205 {
         let field = web.header(head, "content-disposition")
         if std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment") || net.download_type(head.headers) {
             if head.status < 200 || head.status > 299 {
+                if seq != 0 && seq == c.tools.seq { c.tools.refused = head.status }
                 request_failed(mut c, id.raw, "net::ERR_INVALID_RESPONSE", false)
                 p.host.io.send(.Cancel(id))
-            } else { nav_download(mut c, mut p, id.raw, head, head.url) }
+            } else { nav_download(mut c, mut p, id.raw, head, head.url, seq) }
         } else {
             let from = committed_referrer(c, id.raw, head)
             c.drop_worlds(mut p, frame)

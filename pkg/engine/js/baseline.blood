@@ -189,6 +189,9 @@ priv const LATER_GETTER:u32 = 12
 priv const LATER_ENDED:u32 = 13
 priv const LATER_TOP:u32 = 14
 
+/// For tools that attribute code to bytecodes.
+pub fn opcode_at(rt:Runtime, pc:u32) -> u32 { decode_base(rt,pc).op }
+
 priv struct Lower {
     m:jsjit.X64
     id:u32

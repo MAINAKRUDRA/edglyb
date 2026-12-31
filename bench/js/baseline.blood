@@ -92,6 +92,10 @@ priv fn codegen(args:Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
     }
     if !ran { return 6 }
     let hex = args.len() > 3 && args[3] == "hex"
+    // Per opcode: how many, and bytes up to the next one. Slow paths,
+    // exits, routines and constants come last, under number 256.
+    let by_op = args.len() > 3 && args[3] == "sizes"
+    let sizes = Vec.filled<u64>(514,0)
     let functions = 0u64
     let ops = 0u64
     let failed = 0u64
@@ -119,6 +123,7 @@ priv fn codegen(args:Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
             if plan.instructions == 0 { continue }
             functions += 1
             ops += plan.instructions.to_u64()
+            if by_op { inline_sizes(rt,f,plan,mut sizes) }
             bytes += plan.asm64.bytes.len()
             for x in plan.asm64.bytes { hash = (hash ^ x.to_u64()).wrapping_mul(1099511628211) }
             if hex {
@@ -130,7 +135,24 @@ priv fn codegen(args:Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails {
         }
         best = std.num.min(best,ns)
     }
+    if by_op { for op in 0..257 { if sizes[op*2] != 0 { std.sys.Stdio.write_out("$op\t${sizes[op*2]}\t${sizes[op*2+1]}\n")? } } }
     std.sys.Stdio.write_out("$functions functions, $failed failed, $ops bytecodes, $bytes bytes (${bytes*100/std.num.max(ops,1)} per 100), $best ns (${best/std.num.max(ops,1)} each), hash $hash\n")?
     0
     }
+}
+
+priv fn inline_sizes(rt:js.Runtime, f:js.Func, plan:js.Baseline, mut sizes:Vec<u64>) {
+    let at = plan.asm64.labels[0].to_u64()
+    let op = 0u64
+    for i in 0u64..(f.end-f.start).to_u64() {
+        let here = plan.asm64.labels[i].to_u64()
+        if here == 0xffff_ffff { continue }
+        sizes[op*2+1] += here-at
+        at = here
+        op = js.opcode_at(rt,f.start+i.to_u32()).to_u64()
+        sizes[op*2] += 1
+    }
+    // The last instruction is a RET: 19 bytes.
+    sizes[513] += plan.asm64.bytes.len()-at
+    sizes[512] += 1
 }

@@ -20,6 +20,9 @@ pub struct Top {
     pub loader: str = ""
     /// Opened with features that ask for a small window without bars.
     pub popup: bool = false
+    /// An explicitly opened blank page is already the requested document,
+    /// not a placeholder waiting for the first URL passed to window.open.
+    priv opened_blank: bool = false
     /// Opened with a `javascript:` address: it stays without one, as nothing is ever committed.
     pub scripted: bool = false
     /// Clients have heard that its blank document is committed.
@@ -235,6 +238,9 @@ pub fn Window_open(mut rt: js.Runtime, url: str, target: str, features: str) -> 
     let page = frame_view(rt.host, frame_top(rt.host, rt.host.at)).size
     let size = base.Size { w: if f.w > 0.0 { std.f32.clamp(f.w, 100.0, 16384.0) } else { page.w }, h: if f.h > 0.0 { std.f32.clamp(f.h, 100.0, 16384.0) } else { page.h } }
     let context = open_top(mut rt.host, true, name, size)
+    if to.is_empty() || to == "about:blank" {
+        if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].opened_blank = true }
+    }
     // Asking for anything but all of a normal window's bars makes a popup.
     if top_index(rt.host, context) is .Some(i) { rt.host.tops[i].popup = f.popup ?? (f.any && !(f.bars && f.menu && !f.fixed && f.scroll && f.status)) }
     if is_script_url(to) {
@@ -377,6 +383,7 @@ pub fn Page.keep_window(mut p: Page, url: str) -> bool {
     let context = p.host.window_of(doc)
     if !p.host.view.blank || p.host.view.scripts.opens != 0 || p.host.view.scripts.realm == NO_SLOT { return false }
     if p.host.view.creator == NO_SLOT || p.host.view.opaque_origin || p.host.window_doc(context) != doc { return false }
+    if top_index(p.host, context) is .Some(i) && p.host.tops[i].opened_blank { return false }
     let to = std.url.parse(url) catch { std.Malformed { .. } => return false }
     if frame_origin(p.host, doc) != to.origin() { return false }
     let how = p.host.view.arrival

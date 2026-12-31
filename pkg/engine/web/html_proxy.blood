@@ -245,7 +245,15 @@ priv fn peer_op(mut rt: js.Runtime, id: u32, index: u32, a: js.Args) -> js.Value
         }
     }
     if id == 5 { return peer_own(mut rt, r, target, args)? }
+    // A location write to a blank popup navigates from the caller, not from about:blank.
+    let location = id == 1 && prop.is_string() && frame_view(rt.host, target).blank &&
+        frame_view(rt.host, target).parent == NO_SLOT && rt.to_utf8(prop) == (if window { "location" } else { "href" })
     let back = peer_enter(mut rt, target)?
+    if location && !rt.host.view.retired && (window || rt.host.bindings.singletons.lookup(CLS_LOCATION) is .Some(v) && v.ix() == r.ix) {
+        peer_leave(mut rt, back)
+        send_window(mut rt, target, rt.arg(a, 2))?
+        return js.TRUE
+    }
     let result = try peer_run(mut rt, r, id, args)
     let value = match result { .Ok(v) => v, .Err(e) => e.v }
     let exported = peer_export(mut rt, value)

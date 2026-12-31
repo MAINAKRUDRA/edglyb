@@ -12,6 +12,7 @@ has the rules it applies and what to do about the cases it reports.
     --check    change nothing; list what lacks a row (exit 1 if anything does)
 """
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import subprocess
@@ -43,36 +44,31 @@ def sources():
 
 
 def register_natives():
-    """Turn `NativeMod { f: x }` into the tag the static match has for `x`."""
-    tags = {fn: tag for tag, fn in re.findall(
-        r'^        \.(\w+) => (?:[\w.]+\.)?(\w+)\(mut rt, id, base, argc\)', TABLE.read_text(), re.M)}
-    moved = set()
+    """Turn `NativeMod { f: x }` into the tag the static match has for `x`, and let the match see it."""
+    arms = re.findall(r'^        \.(\w+) => (?:([\w.]+)\.)?(\w+)\(mut rt, id, base, argc\)', TABLE.read_text(), re.M)
+    tags = {fn: tag for tag, _, fn in arms}
+    outside = {(space, fn) for _, space, fn in arms if space}
     for path in sources():
         text = path.read_text()
-        if 'NativeMod {' not in text or path == TABLE:
-            continue
+        engine = path.parts[:2] == ('pkg', 'engine')
+        space = re.search(r'^namespace (\S+)', text, re.M)
 
         def tag(m):
-            name = m[2]
-            if 'pkg/engine' in str(path) and 'test' not in path.name and name not in tags:
-                problem(f'{path}: {name}', 'a new native module: add a variant and an arm for it to '
-                        f'{TABLE}, and make the function `pub` if it is outside `js`')
+            if '//' in m[1]:
+                return m[0]
+            if engine and 'test' not in path.name and m[3] not in tags:
+                problem(f'{path}: {m[3]}', 'a new native module: add a variant and an arm for it to ' + str(TABLE))
                 return m[0]
             counts['registration'] += 1
-            moved.add(name)
-            return f'{m[1]}.{tags[name]}' if name in tags else f'{m[1]}.Custom({name})'
-        new = re.sub(r'((?:js\.)?NativeMod) \{\s*f:\s*([\w.]+)\s*\}', tag, text)
+            return m[1] + m[2] + (f'.{tags[m[3]]}' if m[3] in tags else f'.Custom({m[3]})')
+
+        def show(m):
+            return 'pub ' + m[1] if (space[1], m[2]) in outside else m[0]
+        new = text if path == TABLE else re.sub(r'^(.*?)((?:js\.)?NativeMod) \{\s*f:\s*(\w+)\s*\}', tag, text, flags=re.M)
+        if engine and space:
+            new = re.sub(r'^priv (fn (\w+)\()', show, new, flags=re.M)
         if new != text:
             path.write_text(new)
-    # The match is in `js`; dispatchers of other namespaces have to be visible to it.
-    for path in sources():
-        text = path.read_text()
-        space = re.search(r'^namespace (\S+)', text, re.M)
-        if path.parts[:2] == ('pkg', 'engine') and space and space[1] != 'js':
-            new = re.sub(r'^priv (fn (\w+)\(mut rt: ?js\.Runtime, ?id: ?u32, ?base: ?u32, ?argc: ?u32\) -> bool)',
-                         lambda m: 'pub ' + m[1] if m[2] in moved else m[0], text, flags=re.M)
-            if new != text:
-                path.write_text(new)
 
 
 def find(lines, line, name):
@@ -176,13 +172,15 @@ def fix(places, change):
             if i is not None:
                 starts.add(i)
         before = list(lines)
+        # A plain callback of a test or a probe wires its own provider, as a root does.
+        plain = set(re.findall(r'\.Custom\((\w+)\)', ''.join(lines)))
         for i in sorted(starts, reverse=True):
             m = DECL.match(lines[i])
             j, sig = head(lines, i)
             if SERVICE in sig or PROVIDES.search(''.join(lines[i:end_of(lines, i)+1])):
                 continue
             todo.append(f'{path}:{i+1}: {m[1] or m[2]}')
-            root = not m[1] or m[1] == 'main' or m[1].startswith('bench_')
+            root = not m[1] or m[1] == 'main' or m[1].startswith('bench_') or m[1] in plain
             give_provider(lines, i) if root else give_row(lines, i)
         if change and lines != before:
             path.write_text(''.join(lines))
@@ -217,8 +215,10 @@ def reach():
             if at and at[1] and re.search(re.escape(SERVICE) + r'\.[a-z]\w*\(', line):
                 places[path].add(at)
                 seeds.add(f'{space[1]}.{at[1]}')
-    for seed in sorted(seeds):
-        code, out = blood('show', '--callers', '--all', '--kind', 'calls', seed)
+    # About 1 GB each, so a few at a time.
+    with ThreadPoolExecutor(3) as pool:
+        graphs = list(pool.map(lambda seed: blood('show', '--callers', '--all', '--kind', 'calls', seed), sorted(seeds)))
+    for code, out in graphs:
         if code:
             sys.exit(out)
         for name, path, line in re.findall(r'^  (.*?)  (\S+\.blood):(\d+) \(depth', out, re.M):
@@ -243,6 +243,13 @@ def refused(out):
     return places, other
 
 
+def generate(*args):
+    run = subprocess.run([sys.executable, 'tools/idl/gen.py', *args], stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True)
+    if run.returncode:
+        problem(' '.join(['tools/idl/gen.py', *args]), run.stdout[-2000:])
+
+
 def main():
     if sys.argv[1:] not in ([], ['--check']):
         sys.exit(__doc__)
@@ -250,6 +257,8 @@ def main():
         missing = fix(reach(), False)
         print('\n'.join(missing) or 'every function that reaches JavaScript has its row')
         sys.exit(bool(missing))
+    # The IDL output comes first: its rows follow tools/idl/effects.txt, which is recorded again below.
+    generate()
     register_natives()
     fix(reach(), True)
     while not problems:
@@ -262,10 +271,7 @@ def main():
                 problem(msg, 'not about this service, or not something this tool can fix')
     if not problems:
         subprocess.run([sys.executable, 'tools/idl/effects.py'], check=True)
-        gen = subprocess.run([sys.executable, 'tools/idl/gen.py', '--check'], stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True)
-        if gen.returncode:
-            problem('tools/idl/gen.py --check', gen.stdout[-2000:])
+        generate('--check')
     print(', '.join(f'{n} {what}(s) added' for what, n in counts.items()) or 'nothing to add')
     if problems:
         print('\nCould not fix:')

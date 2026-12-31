@@ -333,6 +333,9 @@ pub struct Ctx {
     priv line_spans: Map<u32,(f32,f32)> = Map.new()
     /// What stands for the pictures that didn't come.
     priv alts: Map<u32,AltWords> = Map.new()
+    priv editors: Map<u32,(u32,u32)> = Map.new()
+    priv editor_text: Vec<str> = []
+    priv editor_runs: Vec<fonts.Run> = []
     priv reaches: Map<(u32,u32),f32> = Map.new()
     pub grids: Vec<css.GridStyle>
     pub grid_of: Map<u32, u32>

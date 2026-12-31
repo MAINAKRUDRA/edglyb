@@ -191,6 +191,8 @@ pub struct Options {
     /// A box with its text, style and lines takes about a kilobyte. What a page has beyond this gets
     /// none (`Tree.cut`), and the page is as long as the boxes it got.
     pub max_boxes: u64 = 250_000
+    /// Live values override the authored defaults, including when cleared.
+    pub editors: Map<u32,str> = Map.new()
     /// Intrinsic CSS content image sizes by (style index, content index).
     pub generated: Map<(u32,u32),Replaced> = Map.new()
     /// See `Tree.awake`.

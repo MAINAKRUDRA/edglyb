@@ -81,7 +81,7 @@ priv fn solve_tree(doc: dom.Document, parent: base.NodeId, styles: css.Styles, m
             }
         }
         previous.clear()
-        c.prepare(doc,styles,mut db,builder.texts)
+        c.prepare(doc,styles,mut db,builder.texts,o.editors)
     }
     c.gen_texts = std.mem.take(mut builder.texts)
     previous.clear()

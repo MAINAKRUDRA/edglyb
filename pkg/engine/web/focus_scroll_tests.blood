@@ -14,6 +14,23 @@ test "focus centres a field that's out of sight, reveals one that's cut off, and
         """)? == "\"1715,1715,10,0,0,465,1750\""
 }
 
+test "field-sizing content tracks live edits, wrapping, limits and reset" {
+    let p = input_page("<style>textarea,input{field-sizing:content;box-sizing:border-box;font:14px/20px monospace;padding:9px;border:1px solid}textarea{width:80px;max-height:100px}input{min-width:40px;max-width:120px}</style><form id=f><textarea id=t rows=7></textarea><input id=i placeholder='Example'></form>")?
+    defer p.close()
+    assert p.evaluate("t.offsetHeight")? == "40"
+    assert p.evaluate("t.value='a\\nb\\nc\\n';t.offsetHeight")? == "100"
+    assert p.evaluate("t.value+='d\\ne';t.offsetHeight")? == "100"
+    assert p.evaluate("t.value='abcdefghijklmnopqrstuvwxyz';t.offsetHeight>40")? == "true"
+    assert p.evaluate("t.wrap='off';t.offsetHeight")? == "40"
+    assert p.evaluate("t.placeholder='a\\nb';f.reset();t.offsetHeight")? == "60"
+    assert p.evaluate("t.style.minHeight='75px';t.offsetHeight")? == "75"
+    assert p.evaluate("t.style.boxSizing='content-box';t.offsetHeight")? == "95"
+    assert p.evaluate("i.offsetWidth>40 && i.offsetWidth<120")? == "true"
+    assert p.evaluate("i.value='x';i.offsetWidth")? == "40"
+    assert p.evaluate("i.value='abcdefghijklmnopqrstuvwxyz';i.offsetWidth")? == "120"
+    assert p.evaluate("i.style.fieldSizing='fixed';i.style.maxWidth='none';i.offsetWidth>120")? == "true"
+}
+
 test "textarea scroll size follows the live value, wrapping and padding" {
     let p = input_page("<form id=f><textarea rows=1 id=t style='box-sizing:border-box;width:90px;padding:2px 3px 4px;border:1px solid;font:16px/20px monospace'>One&#10;Two</textarea></form>")?
     defer p.close()
@@ -30,4 +47,15 @@ test "textarea scroll size follows the live value, wrapping and padding" {
     assert p.evaluate("t.style.height='0px';t.scrollHeight")? == "46"
     assert p.evaluate("t.style.zoom='2';t.scrollHeight")? == "46"
     assert p.evaluate("t.style.display='none';t.scrollHeight")? == "0"
+}
+
+test "field-sizing content measures fallback text and reserves editor decorations" {
+    let p = input_page("<style>input{field-sizing:content;font:16px monospace;border:0;padding:0}</style><input id=plainInput><input id=u type=unknown><input id=s type=search><input id=n type=number>")?
+    defer p.close()
+    assert p.evaluate("[plainInput,u,s,n].map(e=>e.offsetWidth).join()")? == "\"1,1,16,16\""
+    assert p.evaluate("[plainInput,u,s,n].forEach(e=>e.placeholder='long placeholder');[u,s,n].every(e=>e.offsetWidth===plainInput.offsetWidth)")? == "true"
+    assert p.evaluate("[plainInput,u,s,n].forEach(e=>e.value='123');u.offsetWidth===plainInput.offsetWidth && s.offsetWidth===plainInput.offsetWidth+15 && n.offsetWidth===s.offsetWidth")? == "true"
+    assert p.evaluate("[plainInput,s,n].forEach(e=>{e.style.appearance='none';e.value='';e.placeholder='x'});s.offsetWidth===16 && n.offsetWidth===16")? == "true"
+    assert p.evaluate("[plainInput,s,n].forEach(e=>e.style.zoom='2');[s,n].map(e=>Math.round(e.getBoundingClientRect().width)).join()")? == "\"30,31\""
+    assert p.evaluate("[plainInput,s,n].forEach(e=>e.placeholder='long placeholder');[s,n].every(e=>e.offsetWidth===plainInput.offsetWidth)")? == "true"
 }

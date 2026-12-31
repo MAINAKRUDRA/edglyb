@@ -260,9 +260,65 @@ priv fn number_digits(doc: dom.Document, n: base.NodeId) -> f32 {
     before + after
 }
 
+pub fn field_content(s:css.Styles, ix:u32) -> bool {
+    if ix >= s.resolved.len() { return false }
+    let .Some(css.Val.Kw(k)) = s.resolved[ix].props.get_view(css.prop.FIELD_SIZING) else { return false }
+    k == css.kw.CONTENT
+}
+
+priv fn measure_editor(mut c:Ctx, mut p:Prep, doc:dom.Document, s:css.Styles, mut db:fonts.FontDb, b:u32, editors:Map<u32,str>, h:f32) -> bool {
+    let n = c.t.boxes[b].node
+    let area = doc.is_element(n,base.atom.TEXTAREA)
+    let kind = std.text.ascii_lower_str(base.own(doc.attr(n,base.atom.TYPE) ?? "text"))
+    // Unknown input types fall back to text, just as in HTMLInputElement.type.
+    if !area {
+        if !doc.is_element(n,base.atom.INPUT) { return false }
+        if kind is "hidden" | "date" | "month" | "week" | "time" | "datetime-local" | "range" | "color" | "checkbox" | "radio" | "file" | "submit" | "image" | "reset" | "button" { return false }
+    }
+    let value = editors.get(n.ix) ?? (if area { doc.text_content(n) } else { base.own(doc.attr(n,base.atom.VALUE) ?? "") })
+    let empty = value.is_empty()
+    if empty {
+        value = base.own(doc.attr(n,base.atom.PLACEHOLDER) ?? "")
+        if area && value.ends_with("\n") { value = base.own(value[..value.len()-1]) }
+    } else if !area && kind == "password" && !editors.contains(n.ix) {
+        let masked = ""
+        for _ in value.chars() { masked.push("•") }
+        value = move masked
+    }
+    let tx = c.st(b).text
+    let t = c.tx(b).to_owned()
+    let w: f32 = 1.0
+    if area {
+        c.w[b].flags &= ~W_SCROLLER_TEXT
+        let wrap = std.text.ascii_lower_str(base.own(doc.attr(n,base.atom.WRAP) ?? "")) != "off"
+        let start = c.editor_runs.len().to_u32()
+        let rows: u64 = 0
+        for line in value.split("\n") {
+            let run = db.shape(line,t.face,options(text_at(c,s,tx),t.size,t.rtl))
+            w = fmax(w,run.width)
+            rows += 1
+            if wrap { c.editor_text.push(base.own(line)); c.editor_runs.push(move run) }
+        }
+        if wrap { c.editors.insert(b,(start,c.editor_runs.len().to_u32())) }
+        c.w[b].nat = Replaced { w, h:rows.to_f32()*t.line_height, ratio:0.0 }
+    } else {
+        w = fmax(w,label_width(mut c,mut p,s,mut db,tx,label_case(text_at(c,s,tx),value)))
+        // The placeholder overlays the editor, not just its editable part.
+        // Reserve the spin button or the font-scaled search cancel button
+        // (9px at 13px, with 2px on each side), even before typing.
+        if kind is "number" | "search" {
+            let zoom = text_at(c,s,tx).zoom
+            let extra = if kind == "number" { 15.0*zoom } else { std.num.clamp((t.size*9.0/13.0).round(),5.0,21.0)+4.0*zoom }
+            w = if empty { fmax(w,1.0+extra) } else { w+extra }
+        }
+        c.w[b].nat = Replaced { w, h, ratio:0.0 }
+    }
+    true
+}
+
 /// Resolve widget content sizes after font matching, before intrinsic layout.
 /// Rows use the used line-height; a menu uses its font height plus the bevel.
-priv fn measure_control(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Styles, mut db: fonts.FontDb, b: u32) {
+priv fn measure_control(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Styles, mut db: fonts.FontDb, b: u32, editors:Map<u32,str>) {
     let n = c.t.boxes[b].node
     let t = c.tx(b).to_owned()
     let normal = t.ascent + t.descent
@@ -276,6 +332,7 @@ priv fn measure_control(mut c: Ctx, mut p: Prep, doc: dom.Document, s: css.Style
     let ix = c.t.boxes[b].style
     // A text field that asks for a share of a height measures its letters where there is none to share.
     let h = if dim_pct(s.pool[ix].height) { letters } else { line }
+    if field_content(s,ix) && measure_editor(mut c,mut p,doc,s,mut db,b,editors,h) { return }
     let cols = positive(doc,n,base.atom.SIZE,20).to_f32()
     let fallback = t.size * 0.58
     let w = db.field_width(t.face,t.size,t.zero,cols) ?? (cols*fmax(fallback,fallback.round())+t.size*1.25).round()

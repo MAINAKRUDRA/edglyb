@@ -1,0 +1,1 @@
+(()=>{const sort=[].sort,keep=[3,1,2];function use(a){return a.length}function run(){use(keep);try{sort();return "sorted"}catch(e){return e.name}}let r;for(let i=0;i<9;i++)r=run();return r+" "+keep.join()})()

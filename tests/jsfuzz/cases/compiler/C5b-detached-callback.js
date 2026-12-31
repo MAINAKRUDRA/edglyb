@@ -1,0 +1,1 @@
+(()=>{const each=[].forEach,keep=["k1","k2"];let got="";const cb=function(v){got+=v}.bind(null);function use(a){return a.length}function run(){use(keep);try{each(cb);return "none"}catch(e){return e.name}}let r;for(let i=0;i<9;i++)r=run();return r+" "+got})()

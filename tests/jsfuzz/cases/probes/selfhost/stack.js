@@ -1,0 +1,2 @@
+(()=>{let o=[],M=[];for(const m of ["map","forEach","filter","some","find","findLast","reduce","reduceRight","flatMap","sort","toSorted"])for(const n of [3,40,70]){const a=Array.from({length:n},(_,i)=>(i*7)%n);let k=0;function cb(x,y){k++;if(k===at)throw new Error("at"+k);return x-y||0}let at;for(const p of [1,2,n-1]){for(let i=0;i<5;i++){k=0;at=p;try{a[m](cb,0)}catch(e){M.push(m+n+e.message+e.stack)}}}}
+return [M.length,[],[M.join("\n").length,M.join("\n").slice(0,9000)]]})()

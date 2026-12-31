@@ -17,7 +17,8 @@ export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion
   builtin:7, wide:3, globals:4, primitives:3, web:4, turns:6,
   early:4, nested:6, chain:4,
   later:9, realms:9, arena:7, frames:5, shadow:7,
-  lookup:16, ropes:9, sets:9, instance:8, convert:9, cases:8, forms:9, handlers:7, getters:9, adds:9 };
+  lookup:16, ropes:9, sets:9, instance:8, convert:9, cases:8, forms:9, handlers:7, getters:9, adds:9,
+  callbacks:26, sorts:14, walks:6 };
 
 // What every realm of a `realms` program has a copy of, under its own tag.
 // Each answer depends on the realm the function belongs to.
@@ -648,6 +649,55 @@ ${pick([`${v}old.push(${v}.work);`, `${v}old.push(${v}.make, ${v}.work);`, 'awai
         }
         func(); break;
       }
+      case 'callbacks': {
+        // The array methods that become bytecode on their third call, or the first with 64 elements. Everything a
+        // text could do otherwise than its native: what it reads and when, what it calls, what it makes.
+        const F = fresh('cb'), A = fresh('ar'), R = fresh('run'), D = fresh('deep'), n = pick([0, 1, 2, 5, 31, 63, 64, 65, 90, 150]), times = pick([1, 2, 3, 4, 7]);
+        const M = pick(['forEach', 'map', 'filter', 'some', 'every', 'find', 'findIndex', 'findLast', 'findLastIndex', 'reduce', 'reduceRight', 'flatMap', 'map', 'filter', 'forEach']), red = M.startsWith('reduce');
+        const at = pick([0, 1, n >> 1, Math.max(0, n - 2), Math.max(0, n - 1)]), el = () => pick(['i', 'i', 'i * 0.5', 'i % 7', '"s" + i', '{ v: i }', 'i & 1 ? i : undefined', '[i, [i]]', 'i > 40 ? null : i', '-0']);
+        const make = pick([`Array.from({ length: ${n} }, (_, i) => ${el()})`, `Array.from({ length: ${n} }, (_, i) => ${el()})`, `Array.from({ length: ${n} }, (_, i) => i)`,
+          `(() => { const a = Array.from({ length: ${n} }, (_, i) => ${el()}); for (let k = 1; k < a.length; k += ${pick([2, 3, 17])}) delete a[k]; return a; })()`,
+          `(() => { const a = Array.from({ length: ${n} }, (_, i) => i); Object.defineProperty(a, ${Math.min(at + 1, 80)}, { configurable: true, enumerable: true, get() { mix("get"); return ${lit()}; }, set(v) { mix(v); } }); return a; })()`,
+          `(() => { const a = { length: ${pick([n, '"' + n + '"', n + '.7', '-1', '{ valueOf() { mix("len"); return ' + n + '; } }'])} }; for (let i = 0; i < ${n}; i += ${pick([1, 1, 3])}) a[i] = ${el()}; return a; })()`,
+          `Object.${pick(['freeze', 'seal', 'preventExtensions'])}(Array.from({ length: ${n} }, (_, i) => i))`, `"x".repeat(${n})`, `new Proxy(Array.from({ length: ${n} }, (_, i) => i), { get(t, k, r) { if (k === "3") mix("trap"); return Reflect.get(t, k, r); }, has(t, k) { if (k === "2") mix("has"); return k in t; } })`,
+          `(function() { return arguments; })(...Array.from({ length: ${Math.min(n, 90)} }, (_, i) => i))`, `new ${pick(['Int8', 'Float64', 'Uint16'])}Array(${n}).fill(3)`,
+          `(() => { class S extends Array { ${pick(['', 'static get [Symbol.species]() { mix("sp"); return Array; }', 'static get [Symbol.species]() { return undefined; }', 'static get [Symbol.species]() { return function(n) { mix(n); return Object.preventExtensions([]); }; }', 'static get [Symbol.species]() { return function(n) { return { length: 9, n }; }; }', 'constructor(...a) { super(...a); mix("new"); }'])} } const a = new S; for (let i = 0; i < ${n}; i++) a.push(${el()}); return a; })()`,
+          `(() => { const a = Array.from({ length: ${n} }, (_, i) => i); a.constructor = ${pick(['undefined', '{ [Symbol.species]: function(n) { return new Array(n); } }', '{ [Symbol.species]: null }', '7', 'Object', '{ get [Symbol.species]() { throw new TypeError("species"); } }'])}; return a; })()`]);
+        // What the callback does to the array, or to the world, at one element.
+        const deed = pick(['', '', '', 'o.push(1, 2);', `o.length = ${Math.max(0, at)};`, 'o.length = 0;', 'o.pop();', 'o.shift();', 'o.unshift(5);', 'delete o[i + 1];', 'o[i + 1] = "new";', 'o[i + 3] = { late: 1 };', 'Object.defineProperty(o, i + 1, { configurable: true, get() { mix("late"); return 11; } });', 'Object.freeze(o);', 'o.splice(i, 2);', 'Array.prototype[i + 1] = "proto";', `Array.prototype.${M} = function() { return "changed"; };`, 'Object.setPrototypeOf(o, null);', 'o.constructor = undefined;', `${F} = (x) => 4;`, 'throw new TypeError("deed");', 'throw i;', `return ${F}z(v);`, 'Object.defineProperty(Object.prototype, String(i + 1), { configurable: true, get() { mix("op"); return 1; } });', 'trace();', `mix(${R}(1, true));`, 'eval("i++");', 'Function.prototype.call = Function.prototype.apply = null;', 'mix(arguments.length);'].filter(x => x !== undefined));
+        const c = inner(cx, { fuel: 15, funs: [], ctors: [], args: true }), V = red ? 'v' : 'v'; c.reads.push('i', 'i', 'st');
+        const ret = red ? pick(['return a;', 'return (a | 0) + (v | 0);', 'return v;', `return ${E(c, 1)};`, 'return "" + (a === undefined);']) : pick(['return v;', `return ${E(c, 1)};`, 'return i % 3 === 0;', `return i === ${at};`, 'return [v, i];', 'return [[v], i, , 2];', '', 'return v > 3;', 'return { length: 2, 0: 1 };', 'return typeof v === "number" ? v * 2 : v;', 'return this === undefined ? 1 : typeof this;', 'return st++;', 'return i > 60;']);
+        const deedAt = deed ? `if (i === ${at}) { ${/arguments|eval/.test(deed) ? deed : deed} }` : '', par = red ? pick(['a, v, i, o', 'a, v, i, o', 'a, v, i, o, z = 3']) : pick(['v, i, o', 'v, i, o', 'v, i, o', 'v, i = 0, o', 'v, i, o, ...rest']);
+        say(`var st = 0; let ${F}z = (x) => x; let ${F} = ${pick([`function(${par}) { ${chance(1, 3) && !/[=.]/.test(par) ? '"use strict"; ' : ''}st++; mix(v); ${deedAt} ${ret} }`, `function(${par}) { ${deedAt} ${ret} }`, `function(${par}) { ${deedAt} ${ret} }`, `(${par}) => { ${deedAt.replace(/mix\(arguments.length\);/, '')} ${ret.replace(/this/g, 'st')} }`, `(${red ? 'a, v' : 'v'}) => ${red ? 'a + v' : pick(['v', 'v * 2', '[v]', '!v', 'mix(v)'])}`, `(function(${par}) { ${ret} }).bind({ q: 1 })`, `async function(${par}) { ${ret} }`, `function*(${par}) { yield v; }`, pick(['Number', 'String', 'Boolean', 'Math.max', 'Array.isArray', 'parseInt', 'Object']), `new Proxy(function(${par}) { ${ret} }, {})`, pick(['undefined', 'null', '{}', 'class { }', '"f"', '5']), `(() => { class Z { m(${par}) { ${deedAt} ${ret} } } return new Z().m; })()`, `function(${par}) { try { ${deedAt} ${ret} } finally { mix(i); } }`]).replace(/return this === undefined/, 'return this === undefined')};`);
+        const T = pick(['', '', ', { t: 1 }', ', undefined', ', null', ', 5', ', "s"', ', []']), init = red ? pick(['', '', ', 0', ', undefined', ', "i"', ', []']) : T;
+        const form = pick([`a.${M}(${F}${init})`, `a.${M}(${F}${init})`, `Array.prototype.${M}.call(a, ${F}${init})`, `Array.prototype.${M}.call(a, ${F}${init})`, `Array.prototype.${M}.apply(a, [${F}${init}])`, `Reflect.apply(${A}m, a, [${F}${init}])`, `${A}m.call(a, ${F}${init})`, `${A}m.bind(a)(${F}${init})`, `a.${M}?.(${F}${init})`, chance(1, 12) ? `(0, a.${M})(${F})` : `a.${M}(${F}${init})`, `a["${M}"](...[${F}${init}])`, `${A}m.call(${pick(['null', 'undefined', '5', 'true'])}, ${F})`, `a.${M}()`]);
+        const tell = `const said = v => { mix(v); if (v && typeof v === "object") { mix(v.length); mix(Array.isArray(v)); mix(Object.getPrototypeOf(v) === Array.prototype); let k = 0; for (const q of Object.keys(v)) { if (k++ > 70) break; mix(q); mix(v[q]); } } };`;
+        say(`const ${A}m = Array.prototype.${M}; ${tell.replace('const said', `const ${A}s`)} function ${R}(times, small) { for (let t = 0; t < times; t++) { const a = small ? [1, 2] : ${make}; try { ${A}s(${form}); } catch (e) { note(e); } ${A}s(a); } return times; }`);
+        say(`function ${D}(n) { return n ? (() => ${D}(n - 1))() : ${R}(${times}, false); }`);
+        const about = `{ const m = ${A}m; mix(m.name); mix(m.length); mix(Object.getOwnPropertyNames(m).join()); mix("prototype" in m); mix(String(m).includes("[native code]")); mix(Object.keys(m).length); try { new m(); } catch (e) { mix(e.name); } put(String(m)); }`;
+        say(`${chance(1, 2) ? about : ''} ${pick([`${R}(${times}, false);`, `${R}(${times}, true); ${R}(${times}, false);`, `${R}(2, false); ${R}(3, true); ${R}(2, false);`, `${D}(${pick([1, 9])});`, `for (let t = 0; t < 9; t++) ${R}(1, t % 3 === 1);`])} Array.prototype.${M} = ${A}m; ${about}`);
+        // Hot afterwards too, when the closure has been compiled and perhaps given up.
+        cx.funs.push({ name: R, n: 0, cost: n > 12 ? 999 : 250, on: (pk, a, k) => `${R}(1, ${chance(3, 4)})` });
+        break;
+      }
+      case 'sorts': {
+        const S = fresh('so'), C = fresh('cmp'), n = pick([0, 1, 2, 7, 15, 16, 31, 32, 33, 63, 64, 65, 130, 300, 700]), M = pick(['sort', 'sort', 'toSorted']), kf = pick(['i * 7 % 13', '(i * 31) % 101', 'i', '-i', 'i & 3', 'i < 50 ? i : 100 - i', '(i * i) % 57 * 0.5', '"k" + (i * 5) % 9', '(i >> 4) * 3 - (i & 15)', '0']);
+        // Comparators that keep to the rules give one answer; what the others give is the engine's own.
+        const good = [`(x, y) => x.k < y.k ? -1 : x.k > y.k ? 1 : 0`, `(x, y) => y.k > x.k ? 1 : y.k < x.k ? -1 : 0`, `function(x, y) { cc++; return x.k < y.k ? -1 : x.k > y.k ? 1 : -0; }`, `(x, y) => x.k === y.k ? NaN : x.k < y.k ? "-1" : "2"`, `(x, y) => x.k === y.k ? undefined : x.k < y.k ? -Infinity : 0.5`, `(x, y) => ({ valueOf() { return x.k < y.k ? -1 : x.k > y.k ? 1 : 0; } })`, `(x, y) => { if (cc++ === 40) trace(); return String(x.k).localeCompare(String(y.k)); }`, `(function(x, y) { return x.k < y.k ? -1 : +(x.k > y.k); }).bind(null)`, ...(/"/.test(kf) ? [] : ['(x, y) => x.k - y.k', '(x, y) => y.k - x.k', '(x, y) => { const d = x.k - y.k; return d; }', '(x, y) => (x.k - y.k) * 1.5'])];
+        const wild = [`(x, y) => 1`, `(x, y) => -1`, `(x, y) => cc++ % 3 - 1`, `(x, y) => x.k > y.k`, `(x, y) => Math.imul(cc++, 7919) % 5 - 2`, `(x, y) => { if (cc++ === ${pick([0, 1, 20, 90])}) a.length = ${int(9)}; return x.k < y.k ? -1 : 1; }`, `(x, y) => { if (cc++ === ${pick([0, 5, 60])}) a.push({ k: 3, i: 999 }); return x.k < y.k ? -1 : 1; }`, `(x, y) => { if (cc++ < 9) a[cc] = { k: cc, i: -cc }; return x.k < y.k ? -1 : 1; }`];
+        const bad = [`(x, y) => { if (cc++ === ${pick([0, 1, 33, 200])}) throw new RangeError("cmp"); return x.k < y.k ? -1 : 1; }`, `(x, y) => 1n`, `(x, y) => Symbol.iterator`, `async (x, y) => 0`, '{}', 'null', '5', 'undefined'];
+        const sort = pick(['good', 'good', 'good', 'wild', 'bad']), cmp = pick({ good, wild, bad }[sort]), set = sort === 'wild' ? 'put' : 'mix';
+        const mk = pick(['', '', '', `for (let q = 1; q < a.length; q += 5) delete a[q];`, `for (let q = 2; q < a.length; q += 9) a[q] = undefined;`, `Object.freeze(a);`, `Object.defineProperty(a, 1, { configurable: true, enumerable: true, get() { return { k: 2, i: 1 }; }, set(v) { mix("set"); } });`, `Array.prototype[3] = { k: ${/"/.test(kf) ? '"k1"' : 1}, i: 77 }; delete a[3];`, `a = Object.assign({ length: a.length }, a);`, `a = new (class S extends Array {})(...a);`]);
+        say(`var cc = 0; function ${S}(r) { let a = Array.from({ length: ${n} }, (_, i) => ({ k: ${kf}, i })); ${mk} cc = 0; const ${C} = ${cmp}; let h = 7; try { const b = ${pick([`a.${M}(${C})`, `a.${M}(${C})`, `Array.prototype.${M}.call(a, ${C})`, `Reflect.apply(Array.prototype.${M}, a, [${C}])`])}; for (let q = 0; q < b.length; q++) h = (h * 31 + (q in b ? b[q] ? b[q].i : 5 : 6)) | 0; ${set}(h); mix(b === a); } catch (e) { note(e); } h = 1; for (let q = 0; q < a.length; q++) h = (h * 31 + (q in a ? a[q] ? a[q].i : 5 : 6)) | 0; ${sort === 'good' ? 'mix' : 'put'}(h); put(cc); delete Array.prototype[3]; return 1; }`);
+        say(`for (let r = 0; r < ${pick([1, 3, 6])}; r++) ${S}(r);`);
+        cx.funs.push({ name: S, n: 1, cost: n > 12 ? 999 : 250 }); break;
+      }
+      case 'walks': {
+        const W = fresh('wk'), K = pick(['Map', 'Set']), n = pick([0, 1, 3, 20, 70]), deed = pick(['', 'm.delete(k);', 'm.clear();', `if (g++ < 9) ${K === 'Map' ? 'm.set("n" + g, g)' : 'm.add("n" + g)'};`, `if (g++ < 5) { m.delete(k); ${K === 'Map' ? 'm.set(k, 1)' : 'm.add(k)'}; }`, 'throw k;', `${K}.prototype.forEach = null;`, 'mix(typeof this);', 'trace();', 'm.delete(1);', 'if (g++ < 3) m.forEach((x) => mix(x));']);
+        say(`function ${W}(r) { let g = 0; const m = new ${K}(Array.from({ length: ${n} }, (_, i) => ${K === 'Map' ? '[i % 40, i]' : 'i % 50'})); try { mix(${pick(['m.forEach', `${K}.prototype.forEach.call(m,`, 'm.forEach'])}${''}(function(v, k, o) { mix(v); mix(k === v); if (g > 500) throw "loop"; ${deed} mix(o === m); }${pick(['', ', 7', ', null'])})); } catch (e) { note(e); } mix(m.size); return m.size; }`.replace('.call(m,(', '.call(m, '));
+        say(`for (let r = 0; r < ${pick([1, 4, 8])}; r++) ${W}(r); try { ${K}.prototype.forEach.call(${pick(['{}', 'new Map', 'new Set', 'null'])}, () => 1); } catch (e) { note(e); }`);
+        cx.funs.push({ name: W, n: 1, cost: n > 9 ? 999 : 250 }); break;
+      }
       case 'ropes': {
         const f = fresh('ro'), g = fresh('ro'), o = fresh('o'), v = fresh('s'), piece = () => pick(['"ab"', '"x".repeat(9)', 'a', '"\u00e9"', '"\u4e2d"', '1.5', '-0', 'null', '""', '"k"', 'i', '"a rather long literal piece of text, "']);
         say(`let ${v} = ${pick(['""', '"start"', '"\\ud83d"'])}; const ${o} = { k1: 1, xab: 2 };`);
@@ -806,7 +856,7 @@ function note(e) {
   mix(e instanceof Error ? e.name : e);
   if (M.length < 10) put(e instanceof Error ? String(e.stack).slice(0, 400) : typeof e);
 }
-function put(v) { Object.defineProperty(M, M.length, { value: v, writable: true, enumerable: true, configurable: true }); }
+function put(v) { if (M.length < 60) Object.defineProperty(M, M.length, { value: v, writable: true, enumerable: true, configurable: true }); }
 function trace() { if (M.length < 10) put(String(new Error("at").stack).slice(0, 500)); }
 var OV = { valueOf() { mix(1); return 4; } }, OS = { toString() { trace(); return "os"; } };
 var ST = "abcAB", MP = new Map([[1, 2], ["k", 3]]), SE = new Set([1, "q"]), RX = /b/;

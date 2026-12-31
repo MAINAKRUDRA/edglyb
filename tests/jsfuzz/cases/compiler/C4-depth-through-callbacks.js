@@ -1,0 +1,1 @@
+(()=>{let o=[];function mk(m,n){let d=0;const a=Array.from({length:n},(_,i)=>i?0:1);function r(){d++;return a[m](x=>x?r():0,0)}return()=>{d=0;try{r()}catch(e){return e.name+d}return "ok"+d}}for(const m of ["map","forEach","some","find","reduce","flatMap"])for(const n of [2,70]){const f=mk(m,n);o.push(m+n+":"+[f(),f(),f(),f()].join())}return [o.length,[],[o.join(" ")]]})()

@@ -34,7 +34,7 @@ process.on('exit',()=>fs.rmSync(dir,{recursive:true,force:true}));
 function blood(bin,mode,tier=''){
   const first=attempt(bin,mode,tier);
   // A stalled host looks like a hang. Only a second one counts.
-  return first==='timeout'&&!/gc=|trials=1000000/.test(tier)?attempt(bin,mode,tier):first;
+  return first==='timeout'&&!/gc=|trials=1000000|arena=\d\b/.test(tier)?attempt(bin,mode,tier):first;
 }
 function attempt(bin,mode,tier){
   const r=spawnSync(bin,['eval','--html','','--script','@'+file],{encoding:'utf8',timeout:9000,killSignal:'SIGKILL',
@@ -133,7 +133,7 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
     const list=pinned!==undefined?[pinned]:settings[0]==='seed'?[plans[seed%plans.length]]:settings;
     for(const t of list){
       const text=blood(TIERED,MODE,t);
-      if(text==='timeout'&&/gc=|trials=1000000/.test(t))return {kind:'slow',...r,compiled:text};
+      if(text==='timeout'&&/gc=|trials=1000000|arena=\d\b/.test(t))return {kind:'slow',...r,compiled:text};
       if(r.compiled===undefined||r.compiled===r.interpreter){r.compiled=text;plan=t;}
       if(text!==r.interpreter)(r.settings??=[]).push(t||'default');
     }
@@ -149,6 +149,10 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
   if(full(r.interpreter))return {kind:'memory',...r};
   if(full(r.stress)&&!full(r.compiled))return {kind:'memory',...r};
   let engine=bad(r.interpreter)||r.node!==undefined&&!deep&&plain(r.interpreter)!==plain(r.node);
+  // Recursion through a callback goes to another depth once the method is
+  // bytecode (C4). Such programs are told by node on half the stack.
+  if(r.compiled!==undefined&&r.compiled!==r.interpreter&&r.compiled!=='timeout'&&!host&&!src.startsWith('//realms')&&confirm(src,984)!==confirm(src,492))
+    return {kind:'compiler-depth',engine,...r,plan};
   if(engine&&src.startsWith('//realms')&&!bad(r.interpreter)&&process.env.CHROME){
     // The stand-in for frames is not a browser. Chrome decides.
     r.node=await page(src)??r.node;
@@ -246,7 +250,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       if(r.kind==='compiler'&&plain(r.compiled)===plain(r.interpreter))r.kind='compiler-notes';
       stats.results[r.kind]=(stats.results[r.kind]||0)+1;
       if(r.kind==='slow'&&(r.compiled==='timeout'||r.stress==='timeout'))r.kind='ok';
-      if(!['ok','invalid','depth','flaky'].includes(r.kind))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
+      if(!['ok','invalid','depth','flaky','compiler-depth'].includes(r.kind))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
       if(stats.done%50===0)save();
       // V8 gives contexts back late. Start afresh before that adds up.
       if(++turns===1000){save();await chrome?.close();process.exit(75);}

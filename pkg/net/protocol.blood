@@ -500,6 +500,7 @@ pub fn is_text_type(t: str) -> bool {
 }
 
 /// Keep interrupted document handling consistent with the navigation loader.
-pub fn download_type(t: str) -> bool {
+pub fn download_type(headers: Vec<Header>) -> bool {
+    let (t, _) = document_type(headers)
     !t.is_empty() && !t.starts_with("image/") && !is_xml_type(t) && !is_text_type(t)
 }

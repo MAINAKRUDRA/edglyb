@@ -168,6 +168,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         'short-chunked-file': b'Transfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n',
                         'whole-file': b'Content-Length: 3\r\n\r\nabc' }
             return self.raw(b'HTTP/1.1 200 OK\r\n' + disposition + framing[path])
+        if path in ('short-last-html', 'short-last-binary', 'short-joined-html'):
+            fields = {
+                'short-last-html': b'application/octet-stream\r\nContent-Type: text/html',
+                'short-last-binary': b'text/html\r\nContent-Type: application/octet-stream',
+                'short-joined-html': b'application/octet-stream, text/html; note="x, application/octet-stream", */*',
+            }
+            return self.raw(b'HTTP/1.1 200 OK\r\nContent-Type: ' + fields[path] + b'\r\nContent-Length: 1000\r\n\r\nabc')
         if path == 'short-binary':
             return self.raw(b'HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 1000\r\n\r\nabc')
         if path == 'truncated':
@@ -399,6 +406,9 @@ def main():
             check(p, http_url + p, ok)
         for p in ['short-file', 'short-chunked-file', 'short-binary']:
             check(p, http_url + p, 'http/1.1 200 Protocol:*', action='site')
+        check('last type downloads', http_url + 'short-last-binary', 'http/1.1 200 Protocol:*', action='site')
+        for p in ['short-last-html', 'short-joined-html']:
+            check(p, http_url + p, 'http/1.1 200 3 bytes', action='site')
         check('complete attachment', http_url + 'whole-file', 'http/1.1 200 3 bytes', action='site')
         check('partial document', http_url + 'truncated', 'http/1.1 200 3 bytes', action='site')
         for p in ['bad', 'badlength', 'badchunk', 'truncated', 'bighead']:

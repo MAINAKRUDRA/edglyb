@@ -208,7 +208,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) {
     }
     let attached = std.text.trim_view(web.header(head, "content-disposition"))
     let download = std.text.eq_ignore_ascii_case(attached[..attached.find(";") ?? attached.len()].trim(), "attachment")
-    if head.status == 204 || head.status == 205 || download || (web.essence(web.header(head, "content-type")) != "" && web.shape_of(web.essence(web.header(head, "content-type"))).is_none()) {
+    if head.status == 204 || head.status == 205 || download || net.download_type(head.headers) {
         // The document loader stops even when a download keeps using
         // the connection. A renderer-requested navigation needs exactly
         // one terminal event or automation waits forever for its commit.
@@ -557,8 +557,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
     let start_ns = c.frames[frame].pending_start
     if response is .Some(head) && head.status != 204 && head.status != 205 {
         let field = web.header(head, "content-disposition")
-        let mime = web.essence(web.header(head, "content-type"))
-        if std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment") || (mime != "" && web.shape_of(mime).is_none()) {
+        if std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment") || net.download_type(head.headers) {
             nav_download(mut c, mut p, id.raw, head, head.url)
         } else {
             let from = if c.net.reqs.get_view(id.raw) is .Some(rec) { rec.req.referrer.clone() } else { "" }

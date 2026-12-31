@@ -362,6 +362,8 @@ priv fn dispatch_mode<T>(mut rt: Runtime, entry: u64) -> Value needs { jsjit.Run
                 return EMPTY
             }
             first = false
+            // Leave compiled code what would have kept it here.
+            learn(mut rt, fi)
         }
         if trace { profile_cold(mut rt,frame) }
         let ins = 0u32

@@ -9,308 +9,2474 @@ pub struct Baseline {
     pub instructions:u32 = 0
     pub calls:bool = false
     pub start:u32 = 0
+    /// Set when the assembler could not make a jump: a mistake here, not
+    /// a property of the script. The function stays interpreted.
+    pub far:u32 = 0
 }
 
-/// RAX and RSI contain the two boxed inputs. R10 and R11 are scratch.
-/// R8 holds remaining fuel; R9 counts instructions since entry.
-priv fn cold_exit(mut m:jsjit.X64,pc:u32,shared:u32) {
-    m.bytes.push(0xb8)
-    m.word(pc)
-    m.jump(16,shared)
+// Register conventions: RDI is the frame's first register, RDX and RCX
+// the heap and its length in words, R8 the remaining fuel, R9 the
+// control words. RAX, RSI, R10 and R11 are free within an instruction.
+priv const RAX:u8 = jsjit.RAX
+priv const RCX:u8 = jsjit.RCX
+priv const RDX:u8 = jsjit.RDX
+priv const RSP:u8 = jsjit.RSP
+priv const RSI:u8 = jsjit.RSI
+priv const RDI:u8 = jsjit.RDI
+priv const R8:u8 = jsjit.R8
+priv const R9:u8 = jsjit.R9
+priv const R10:u8 = jsjit.R10
+priv const R11:u8 = jsjit.R11
+/// Upper halves of tagged values. A register's tag is compared in
+/// memory, which needs no register and leaves nothing to undo.
+priv const INT_HI:u32 = 0xFFF9_0000
+priv const SPECIAL_HI:u32 = 0xFFFA_0000
+priv const OBJECT_HI:u32 = 0xFFFB_0000
+priv const STRING_HI:u32 = 0xFFFC_0000
+priv const SYMBOL_HI:u32 = 0xFFFD_0000
+priv const XMM0:u8 = jsjit.XMM0
+priv const XMM1:u8 = jsjit.XMM1
+priv const OVERFLOW:u8 = jsjit.OVERFLOW
+priv const BELOW:u8 = jsjit.BELOW
+priv const NOT_BELOW:u8 = jsjit.NOT_BELOW
+priv const EQUAL:u8 = jsjit.EQUAL
+priv const NOT_EQUAL:u8 = jsjit.NOT_EQUAL
+priv const NOT_NEGATIVE:u8 = jsjit.NOT_NEGATIVE
+priv const NOT_ABOVE:u8 = jsjit.NOT_ABOVE
+priv const ABOVE:u8 = jsjit.ABOVE
+priv const NEGATIVE:u8 = jsjit.NEGATIVE
+priv const PARITY:u8 = jsjit.PARITY
+priv const LESS:u8 = jsjit.LESS
+priv const NOT_LESS:u8 = jsjit.NOT_LESS
+priv const NOT_GREATER:u8 = jsjit.NOT_GREATER
+priv const GREATER:u8 = jsjit.GREATER
+priv const ALWAYS:u8 = jsjit.ALWAYS
+
+/// Byte `disp` of the heap cell whose index is in a register. Byte 4 of
+/// a header is the class, byte 5 the first flags (see heap.blood).
+@inline(always)
+priv fn cell(index:u8, disp:u32) -> jsjit.Mem { jsjit.indexed(RDX,index,disp) }
+/// A heap word at a fixed index.
+@inline(always)
+priv fn word_at(index:u32) -> jsjit.Mem { jsjit.at(RDX,index*8) }
+/// A control word; docs/JS-TIERS.md lists them.
+@inline(always)
+priv fn control(word:u32) -> jsjit.Mem { jsjit.at(R9,word*8) }
+/// The payload and the tag of a register of the running function.
+@inline(always)
+@overflow(wrap)
+priv fn low(slot:u32) -> jsjit.Mem { jsjit.at(RDI,slot*8) }
+@inline(always)
+@overflow(wrap)
+priv fn high(slot:u32) -> jsjit.Mem { jsjit.at(RDI,slot*8+4) }
+
+// Constants that sit behind the code of a function that uses them.
+priv const POOL: [u64;9] = [INT_BITS, 0xFFFA_0000_0000_0004, 0xFFFA_0000_0000_0000, 0xFFFA_0000_0000_0001,
+    0xFFFA_0000_0000_0003, 0xFFFA_0000_0000_0002, 0x7FF8_0000_0000_0000, 0xFFFB_0000_0000_0000, 0xFFFC_0000_0000_0000]
+priv const POOL_INT:u32 = 0
+priv const POOL_EMPTY:u32 = 1
+priv const POOL_UNDEFINED:u32 = 2
+priv const POOL_NULL:u32 = 3
+priv const POOL_TRUE:u32 = 4
+priv const POOL_FALSE:u32 = 5
+priv const POOL_NAN:u32 = 6
+priv const POOL_STRING:u32 = 8
+
+// Routines behind the code of a function that calls them. Arguments are in
+// RAX and RSI; all four scratch registers and both double registers may
+// change. Unless noted the carry flag means no: nothing was changed, and
+// the instruction leaves compiled code.
+/// Zero flag: ToBoolean(RAX) is false. Always answers.
+priv const TRUTH:u32 = 0
+/// Zero flag: RAX is undefined, null or document.all. Always answers.
+priv const NULLISH:u32 = 1
+/// Zero flag: RAX === RSI.
+priv const SAME:u32 = 2
+/// Zero flag: RAX == RSI.
+priv const LOOSE:u32 = 3
+/// Numbers in RAX and RSI to XMM0 and XMM1.
+priv const DOUBLES:u32 = 4
+/// XMM0 to a value in RAX, an int32 when it is one. Always answers.
+priv const BOX:u32 = 5
+/// RAX + RSI, also of strings.
+priv const PLUS:u32 = 6
+/// ToInt32 of RAX and RSI, of numbers and special values.
+priv const INTS:u32 = 7
+/// ToInt32 of RAX alone. Keeps RSI.
+priv const INT:u32 = 8
+/// typeof RAX, as the string.
+priv const TYPEOF:u32 = 9
+/// Address of the property ESI (a cell index) of RAX, to read.
+priv const READ_NAMED:u32 = 10
+/// The same to write, adding it if need be.
+priv const WRITE_NAMED:u32 = 11
+/// Address of RAX[RSI] to read; both are values.
+priv const READ_KEYED:u32 = 12
+priv const WRITE_KEYED:u32 = 13
+/// The number the lookup table has for RAX and key RSI, of kind R11D.
+priv const ASK:u32 = 14
+/// Entry of shape R10D and key ESI: offset in R11.
+priv const FIND:u32 = 15
+/// Next key of a walk with state RAX over RSI: zero flag at the end, else
+/// the key in RAX and the state after it in R11.
+priv const STEP:u32 = 16
+/// Math.floor and Math.ceil of a double in RAX.
+priv const FLOOR:u32 = 17
+priv const CEIL:u32 = 18
+/// Address for element ESI of array RAX (an index) that extends it by one.
+priv const EXTEND:u32 = 19
+/// Zero flag: handlers of this frame, less the RAX on top, are all there are.
+/// R10 is the frame's depth. Always answers.
+priv const HANDLERS:u32 = 20
+/// The entry for key RSI in the Map or Set RAX (R11D: its class): address of
+/// the key, or 0 with the zero flag.
+priv const ENTRY:u32 = 21
+priv const ROUTINES:u32 = 22
+
+/// A register or a constant.
+@derive(Copy)
+priv struct Operand { known:bool, reg:u32, bits:u64 }
+
+priv fn reg_operand(reg:u32) -> Operand { Operand { known:true, reg, bits:0 } }
+priv fn fixed(bits:u64) -> Operand { Operand { known:true, reg:NIL, bits } }
+priv fn Operand.is_int(x:Operand) -> bool { x.reg == NIL && x.bits>>48 == TAG_INT }
+priv fn Operand.maybe_int(x:Operand) -> bool { x.reg != NIL || x.bits>>48 == TAG_INT }
+
+priv fn rhs_operand(rt:Runtime, f:Func, c:u32) -> Operand {
+    let none = Operand { known:false, reg:NIL, bits:0 }
+    if c < 128 || c >= 0x8000_0000 {
+        let reg = c & 0x7fff_ffff
+        return if reg < f.regs { reg_operand(reg) } else { none }
+    }
+    if c < RHS_CONST { return fixed(Value.int((c-128).to_i32()).bits) }
+    let ix = c & ~RHS_CONST
+    if ix < rt.consts.len() { fixed(rt.consts[ix].bits) } else { none }
 }
 
-priv fn check_tag(mut m:jsjit.X64, right:bool, tag:u64) {
-    m.emit([0x49,0x89,if right { 0xf2 } else { 0xc2 },0x49,0xc1,0xea,48,0x41,0x81,0xfa])
-    m.word(tag.to_u32())
+/// A slow path, emitted behind the function so that the usual path falls through.
+@derive(Copy)
+priv struct Later {
+    kind:u32
+    /// Where it starts and where it goes back to.
+    at:u32
+    back:u32
+    miss:u32
+    pc:u32
+    next:u32
+    k:u32
+    x:Operand
+    y:Operand
+    dst:u32
+    target:u32
 }
 
-priv fn to_scalar(mut m:jsjit.X64, right:bool, miss:u32) {
-    let dbl = m.label()
-    let done = m.label()
-    check_tag(mut m,right,TAG_INT)
-    m.jump(2,dbl)
-    m.jump(5,miss)
-    m.emit([0xf2,0x0f,0x2a,if right { 0xce } else { 0xc0 }])
-    m.jump(16,done)
-    m.bind(dbl)
-    m.emit([0x66,0x48,0x0f,0x6e,if right { 0xce } else { 0xc0 }])
-    m.bind(done)
+priv const LATER_ARITH:u32 = 0
+priv const LATER_COMPARE:u32 = 1
+priv const LATER_INTS:u32 = 2
+priv const LATER_UNSIGNED:u32 = 3
+priv const LATER_GET:u32 = 4
+priv const LATER_PUT:u32 = 5
+priv const LATER_LENGTH:u32 = 6
+priv const LATER_INDEX:u32 = 7
+priv const LATER_SETINDEX:u32 = 8
+priv const LATER_CALL:u32 = 9
+priv const LATER_LOOKUP:u32 = 10
+priv const LATER_ROUND:u32 = 11
+priv const LATER_GETTER:u32 = 12
+priv const LATER_ENDED:u32 = 13
+
+priv struct Lower {
+    m:jsjit.X64
+    id:u32
+    pc:u32 = 0
+    next:u32 = 0
+    /// Labels: shared exits by reason, routines, constants.
+    shared:u32 = 0
+    routines:u32 = 0
+    pool:u32 = 0
+    miss:u32 = NIL
+    poll:u32 = NIL
+    /// Triples of label, bytecode position and reason.
+    exits:Vec<u32> = []
+    later:Vec<Later> = []
+    /// A TRY or FINALLY stands before this instruction.
+    guarded:bool = false
+    calls:bool = false
+    /// What each register may hold, from the values there are now; 0 for
+    /// no idea. Only ever a guess: the code checks before relying on it.
+    guess:Vec<u64> = []
+    epoch:u32 = 0
+    profile:bool = false
 }
 
-priv fn relation(k:u32, fp:bool) -> u8 {
+/// The label for leaving at this instruction, which hasn't done anything yet.
+priv fn Lower.out(mut c:Lower) -> u32 {
+    if c.miss == NIL { c.miss = c.m.label() }
+    c.miss
+}
+
+priv fn Lower.defer_to(mut c:Lower, kind:u32, k:u32, x:Operand, y:Operand, dst:u32, target:u32, back:u32) -> u32 {
+    let at = c.m.label()
+    let miss = c.out()
+    c.later.push(Later { kind, at, back, miss, pc:c.pc, next:c.next, k, x, y, dst, target })
+    at
+}
+
+@inline
+priv fn Lower.call(mut c:Lower, routine:u32) { c.m.call(c.routines+routine) }
+
+/// Jump unless the register has this tag.
+@inline
+priv fn Lower.want(mut c:Lower, slot:u32, hi:u32, other:u32) {
+    c.m.cmp_id(high(slot),hi)
+    c.m.jump(NOT_EQUAL,other)
+}
+
+/// EAX: the cell of an object in a register, inside the heap.
+priv fn Lower.object(mut c:Lower, slot:u32, other:u32) {
+    c.want(slot,OBJECT_HI,other)
+    c.m.load(false,RAX,low(slot))
+    c.inside(RAX,other)
+}
+
+@inline
+priv fn Lower.inside(mut c:Lower, reg:u8, other:u32) {
+    c.m.alu(jsjit.CMP,true,reg,RCX)
+    c.m.jump(NOT_BELOW,other)
+}
+
+@inline
+priv fn Lower.pooled(c:Lower, n:u32) -> jsjit.Mem { jsjit.pooled(c.pool+n) }
+
+priv fn Lower.constant(mut c:Lower, reg:u8, bits:u64) {
+    for i in 1u32..7 { if POOL[i] == bits { let at = c.pooled(i); c.m.load(true,reg,at); return } }
+    c.m.imm(reg,bits)
+}
+
+priv fn Lower.value(mut c:Lower, reg:u8, x:Operand) {
+    if x.reg == NIL { c.constant(reg,x.bits) } else { c.m.slot(true,reg,x.reg) }
+}
+
+/// op dst32,x for an operand known to hold an int32.
+priv fn Lower.int_op(mut c:Lower, op:u8, dst:u8, x:Operand) {
+    if x.reg == NIL { c.m.alu_imm(op,false,dst,x.bits.to_u32()) } else { c.m.alu_load(op,false,dst,low(x.reg)) }
+}
+priv fn Lower.int_value(mut c:Lower, dst:u8, x:Operand) {
+    if x.reg == NIL { c.m.imm32(dst,x.bits.to_u32()) } else { c.m.load(false,dst,low(x.reg)) }
+}
+
+/// EAX is an int32: box and store it.
+priv fn Lower.store_int(mut c:Lower, dst:u32) {
+    let int = c.pooled(POOL_INT)
+    c.m.alu_load(jsjit.OR,true,RAX,int)
+    c.m.slot(false,RAX,dst)
+}
+
+/// The flags hold a comparison: branch when it is false, or store it.
+priv fn Lower.finish(mut c:Lower, cc:u8, dst:u32, target:u32) {
+    if dst == NIL { c.m.jump(cc ^ 1,target); return }
+    let no = c.pooled(POOL_FALSE)
+    c.m.load(true,RAX,no)
+    c.m.set(cc,RAX)
+    c.m.or_al(2)
+    c.m.slot(false,RAX,dst)
+}
+
+priv fn relation(k:u32) -> u8 {
     match k {
-        12 | 14 => 4
-        13 | 15 => 5
-        16 => if fp { 2 } else { 12 }
-        17 => if fp { 6 } else { 14 }
-        18 => if fp { 7 } else { 15 }
-        _ => if fp { 3 } else { 13 }
+        12 | 14 => EQUAL
+        13 | 15 => NOT_EQUAL
+        16 => LESS
+        17 => NOT_GREATER
+        18 => GREATER
+        _ => NOT_LESS
     }
 }
 
-priv fn compare_result(mut m:jsjit.X64, cc:u8, dst:u32, branch:bool, target:u32) {
-    if branch { m.jump(cc ^ 1,target) }
+/// Binary operators 0 to 19 by their number in the bytecode. Int32 operands
+/// are inline. `dst` is NIL for a branch.
+priv fn Lower.binary(mut c:Lower, k:u32, x:Operand, y:Operand, dst:u32, target:u32) {
+    let back = c.m.label()
+    if k >= 12 && k <= 15 && !(y.is_int()) {
+        // The operands can be anything. For a constant that isn't a number
+        // `===` compares bits; other text needs a look only if it's a string.
+        c.value(RAX,x)
+        if k >= 14 && y.reg == NIL && y.bits >= SPECIAL_BITS && y.bits < OBJECT_BITS {
+            c.constant(RSI,y.bits)
+            c.m.alu(jsjit.CMP,true,RAX,RSI)
+        } else {
+            let miss = c.out()
+            c.value(RSI,y)
+            c.call(if k >= 14 { SAME } else { LOOSE })
+            c.m.jump(BELOW,miss)
+        }
+        c.finish(relation(k),dst,target)
+        return
+    }
+    if k == 3 {
+        c.numbers(k,x,y,dst)
+        return
+    }
+    let slow = c.defer_to(if k >= 12 { LATER_COMPARE } else if k >= 6 { LATER_INTS } else { LATER_ARITH },k,x,y,dst,target,back)
+    if !y.maybe_int() {
+        // A double or a string on the right: the inline path would never run.
+        c.m.jump(ALWAYS,slow)
+        c.m.bind(back)
+        return
+    }
+    if x.reg == NIL { if !x.is_int() { c.m.jump(ALWAYS,slow); c.m.bind(back); return } } else { c.want(x.reg,INT_HI,slow) }
+    if y.reg != NIL { c.want(y.reg,INT_HI,slow) }
+    if k >= 12 {
+        if y.reg == NIL && x.reg != NIL { c.m.alu_mem(jsjit.CMP,false,low(x.reg),y.bits.to_u32()) }
+        else {
+            c.int_value(RAX,x)
+            c.int_op(jsjit.CMP,RAX,y)
+        }
+        c.finish(relation(k),dst,target)
+        c.m.bind(back)
+        return
+    }
+    c.int_value(RAX,x)
+    if k >= 6 {
+        if y.reg != NIL { c.int_value(RSI,y) }
+        // The slow path comes back here with ESI converted too.
+        c.m.bind(back)
+        c.int_bits(k,y,dst)
+        return
+    }
+    match k {
+        0 => { c.int_op(jsjit.ADD,RAX,y); c.m.jump(OVERFLOW,slow) }
+        1 => { c.int_op(jsjit.SUB,RAX,y); c.m.jump(OVERFLOW,slow) }
+        2 => {
+            c.int_value(RSI,y)
+            c.m.mul(false,RAX,RSI)
+            c.m.jump(OVERFLOW,slow)
+            // Zero may be negative zero.
+            c.m.test(false,RAX,RAX)
+            c.m.jump(EQUAL,slow)
+        }
+        _ => {
+            c.int_value(RSI,y)
+            // Unsigned remainder is exact for nonnegative operands.
+            c.m.test(false,RAX,RAX)
+            c.m.jump(NEGATIVE,slow)
+            c.m.test(false,RSI,RSI)
+            c.m.jump(NOT_GREATER,slow)
+            c.m.mov(true,R10,RDX)
+            c.m.alu(jsjit.XOR,false,RDX,RDX)
+            c.m.div(RSI)
+            c.m.mov(false,RAX,RDX)
+            c.m.mov(true,RDX,R10)
+        }
+    }
+    c.store_int(dst)
+    c.m.bind(back)
+}
+
+/// EAX op ESI or a constant, both int32.
+priv fn Lower.int_bits(mut c:Lower, k:u32, y:Operand, dst:u32) {
+    if k >= 9 {
+        let op = match k { 9 => jsjit.AND, 10 => jsjit.OR, _ => jsjit.XOR }
+        if y.reg == NIL { c.m.alu_imm(op,false,RAX,y.bits.to_u32()) } else { c.m.alu(op,false,RAX,RSI) }
+        c.store_int(dst)
+        return
+    }
+    let op = match k { 6 => jsjit.SHL, 7 => jsjit.SAR, _ => jsjit.SHR }
+    let n = (y.bits & 31).to_u8()
+    if y.reg == NIL { if n != 0 { c.m.shift(op,false,RAX,n) } }
     else {
-        m.imm(0,FALSE.bits)
-        m.emit([0x0f,0x90+cc,0xc0,0x0c,2])
-        m.slot(false,0,dst)
+        c.m.mov(true,R10,RCX)
+        c.m.mov(false,RCX,RSI)
+        c.m.shift_cl(op,false,RAX)
+        c.m.mov(true,RCX,R10)
     }
+    if k == 8 && (y.reg != NIL || n == 0) {
+        let done = c.m.label()
+        let big = c.defer_to(LATER_UNSIGNED,k,y,y,dst,0,done)
+        c.m.test(false,RAX,RAX)
+        c.m.jump(NEGATIVE,big)
+        c.store_int(dst)
+        c.m.bind(done)
+    } else { c.store_int(dst) }
 }
 
-priv fn box_int(mut m:jsjit.X64, dst:u32) {
-    m.imm(6,INT_BITS)
-    m.emit([0x48,0x09,0xf0])
-    m.slot(false,0,dst)
+/// - * / on any two numbers.
+priv fn Lower.numbers(mut c:Lower, k:u32, x:Operand, y:Operand, dst:u32) {
+    let miss = c.out()
+    c.value(RAX,x)
+    c.value(RSI,y)
+    c.call(DOUBLES)
+    c.m.jump(BELOW,miss)
+    c.m.scalar(match k { 1 => jsjit.SUBSD, 2 => jsjit.MULSD, _ => jsjit.DIVSD })
+    c.call(BOX)
+    c.m.slot(false,RAX,dst)
 }
 
-priv fn arithmetic(mut m:jsjit.X64, k:u32, dst:u32, branch:bool, target:u32, miss:u32) {
-    let done = m.label()
-    let fp = m.label()
-    if k != 3 {
-        check_tag(mut m,false,TAG_INT)
-        m.jump(5,fp)
-        check_tag(mut m,true,TAG_INT)
-        m.jump(5,fp)
-        if k >= 12 {
-            m.emit([0x39,0xf0])
-            compare_result(mut m,relation(k,false),dst,branch,target)
-        } else {
-            match k {
-                0 | 1 => { m.emit([if k == 0 { 1 } else { 0x29 },0xf0]); m.jump(0,miss) }
-                2 => {
-                    m.emit([0x41,0x89,0xc3,0x0f,0xaf,0xc6])
-                    m.jump(0,miss)
-                    m.emit([0x85,0xc0])
-                    let nonzero = m.label()
-                    m.jump(5,nonzero)
-                    m.emit([0x41,0x09,0xf3])
-                    m.jump(8,miss) // negative zero
-                    m.bind(nonzero)
-                }
-                4 => {
-                    // Unsigned remainder is exact for nonnegative inputs.
-                    m.emit([0x85,0xc0])
-                    m.jump(8,miss)
-                    m.emit([0x85,0xf6])
-                    m.jump(14,miss)
-                    m.emit([0x52,0x31,0xd2,0xf7,0xf6,0x89,0xd0,0x5a])
-                }
-                6 | 7 | 8 => {
-                    m.emit([0x51,0x89,0xf1])
-                    if k == 6 { m.emit([0xd3,0xe0]) }
-                    else if k == 7 { m.emit([0xd3,0xf8]) }
-                    else { m.emit([0xd3,0xe8]) }
-                    m.bytes.push(0x59)
-                    if k == 8 {
-                        m.emit([0x85,0xc0])
-                        m.jump(8,miss)
-                    }
-                }
-                9 => m.emit([0x21,0xf0])
-                10 => m.emit([0x09,0xf0])
-                11 => m.emit([0x31,0xf0])
-                _ => m.jump(16,miss)
-            }
-            box_int(mut m,dst)
-        }
-        m.jump(16,done)
-    }
-    m.bind(fp)
-    if k >= 12 && k <= 15 {
-        let numbers = m.label()
-        let identity = m.label()
-        // Strict comparison with a non-number is bit identity except
-        // for two strings or two BigInts. Loose comparison only takes
-        // this shortcut for identical tags that cannot coerce.
-        if k >= 14 {
-            let left_string = m.label()
-            check_tag(mut m,false,TAG_STRING)
-            m.jump(4,left_string)
-            check_tag(mut m,false,TAG_BIGINT)
-            m.jump(4,miss)
-            check_tag(mut m,false,TAG_SPECIAL)
-            m.jump(3,identity)
-            check_tag(mut m,true,TAG_SPECIAL)
-            m.jump(3,identity)
-            m.jump(16,numbers)
-            m.bind(left_string)
-            check_tag(mut m,true,TAG_STRING)
-            m.jump(5,identity)
-        } else {
-            let other = m.label()
-            check_tag(mut m,false,TAG_OBJECT)
-            m.jump(5,other)
-            check_tag(mut m,true,TAG_OBJECT)
-            m.jump(4,identity)
-            m.jump(16,miss)
-            m.bind(other)
-        }
-        check_tag(mut m,false,TAG_STRING)
-        m.jump(5,numbers)
-        check_tag(mut m,true,TAG_STRING)
-        m.jump(5,miss)
-        m.emit([0x48,0x39,0xf0])
-        m.jump(4,identity)
-        // Different atom indexes imply different text.
-        m.emit([0x89,0xc0,0x89,0xf6])
-        bounded(mut m,miss)
-        m.emit([0xf6,0x44,0xc2,5,(HF_ATOM>>40).to_u8()])
-        m.jump(4,miss)
-        m.emit([0x48,0x39,0xce])
-        m.jump(3,miss)
-        m.emit([0xf6,0x44,0xf2,5,(HF_ATOM>>40).to_u8()])
-        m.jump(4,miss)
-        m.bind(identity)
-        m.emit([0x48,0x39,0xf0])
-        compare_result(mut m,relation(k,false),dst,branch,target)
-        m.jump(16,done)
-        m.bind(numbers)
-    }
-    if k <= 3 || k >= 12 {
-        to_scalar(mut m,false,miss)
-        to_scalar(mut m,true,miss)
-        if k >= 12 {
-            m.emit([0x66,0x0f,0x2e,0xc1])
-            m.jump(10,miss)
-            compare_result(mut m,relation(k,true),dst,branch,target)
-        } else {
-            m.scalar(match k { 0 => 0x58, 1 => 0x5c, 2 => 0x59, _ => 0x5e })
-            m.emit([0x66,0x0f,0x2e,0xc0])
-            m.jump(10,miss)
-            m.emit([0x66,0x48,0x0f,0x7e,0xc0])
-            m.slot(false,0,dst)
-        }
-    } else { m.jump(16,miss) }
-    m.bind(done)
-}
+// -- Properties
 
-/// Check RAX as an unsigned word index before each heap access.
-priv fn bounded(mut m:jsjit.X64, miss:u32) {
-    m.emit([0x48,0x39,0xc8])
-    m.jump(3,miss)
-}
+/// A place a property was found in: for objects of this shape at a word
+/// offset (OVERFLOW_OFFSET: in the spill list), or at a fixed address.
+@derive(Copy)
+priv struct Known { shape:u32, offset:u32, address:u32 }
 
-priv fn heap_add(mut m:jsjit.X64, delta:u32, miss:u32) {
-    if delta < 128 { m.emit([0x48,0x83,0xc0,delta.to_u8()]) }
-    else { m.emit([0x48,0x05]); m.word(delta) }
-    bounded(mut m,miss)
-}
-
-priv fn transfer_slot(mut m:jsjit.X64, dst:u32, read:bool) {
-    if read {
-        m.emit([0x48,0x8b,0x34,0xc2])
-        m.slot(false,6,dst)
-    } else {
-        m.slot(true,6,dst)
-        m.emit([0x48,0x89,0x34,0xc2])
-    }
-}
-
-/// RAX is a checked receiver index. On hit it becomes the checked
-/// slot index. Keep RSI intact for INVOKE's receiver. No cached value
-/// or spill-list address survives an exit.
-priv fn property_index(mut m:jsjit.X64, rt:Runtime, site:Site, read:bool, miss:u32) {
-    let hit = m.label()
-    if read && site.key == js.sym.LENGTH {
-        let other = m.label()
-        m.emit([0x80,0x7c,0xc2,4,CLASS_ARRAY])
-        m.jump(5,other)
-        heap_add(mut m,2,miss)
-        m.jump(16,hit)
-        m.bind(other)
-    }
-    let transition = !read && site.holder == 0 && site.inherited != 0 &&
-        site.inherited < rt.shapes.len() && site.slot != 0 && site.slot < rt.shapes.len()
-    if transition || (read && site.holder != 0 && site.slot == DATA_SLOT && site.inherited != OF_STRING) {
-        let other = m.label()
-        m.emit([0x81,0x3c,0xc2])
-        m.word(site.inherited)
-        m.jump(5,other)
-        m.emit([0x41,0x81,0x79,112])
-        m.word(site.epoch)
-        m.jump(5,miss)
-        if transition {
-            m.emit([0xf6,0x44,0xc2,5,3]) // HF_WATCHED | HF_LAZY
-            m.jump(5,miss)
-            m.emit([0x49,0x89,0xc2])
-            heap_add(mut m,2+rt.shapes[site.inherited].count,miss)
-            m.emit([0x42,0xc7,0x04,0xd2])
-            m.word(site.slot)
-        } else {
-            m.bytes.push(0xb8)
-            m.word(site.holder)
-            bounded(mut m,miss)
-        }
-        m.jump(16,hit)
-        m.bind(other)
+/// What a site can say, and for one that says nothing yet, what the value
+/// expected in the receiver's register says.
+priv fn site_entries(rt:Runtime, site:Site, read:bool, guess:u64) -> Vec<Known> {
+    let out:Vec<Known> = []
+    if read && site.holder != 0 && site.slot == DATA_SLOT && site.inherited != OF_STRING && site.epoch == rt.epoch {
+        out.push(Known { shape:site.inherited, offset:0, address:site.holder })
     }
     for i in 0u32..4 {
         let off = site.slots[i]
+        if site.shapes[i] == 0 || off == 0 { continue }
         let watched = site.watched & (1u8<<i.to_u8()) != 0
-        if site.shapes[i] == 0 || off == 0 ||
-            (!read && (watched || site.watched & (16u8<<i.to_u8()) != 0)) { continue }
-        let next = m.label()
-        m.emit([0x81,0x3c,0xc2])
-        m.word(site.shapes[i])
-        m.jump(5,next)
         if watched {
-            m.emit([0x41,0x81,0x79,112])
-            m.word(site.epoch)
-            m.jump(5,miss)
-            m.bytes.push(0xb8)
-            m.word(off)
-            bounded(mut m,miss)
-        } else if off & OVERFLOW_OFFSET != 0 {
-            heap_add(mut m,1,miss)
-            m.emit([0x8b,0x44,0xc2,4])
-            heap_add(mut m,off & ~OVERFLOW_OFFSET,miss)
-        } else { heap_add(mut m,off,miss) }
-        m.jump(16,hit)
-        m.bind(next)
+            if read && site.epoch == rt.epoch { out.push(Known { shape:site.shapes[i], offset:0, address:off }) }
+        } else if read || site.watched & (16u8<<i.to_u8()) == 0 {
+            out.push(Known { shape:site.shapes[i], offset:off, address:0 })
+        }
     }
-    m.jump(16,miss)
-    m.bind(hit)
+    let v = Value { bits:guess }
+    if out.is_empty() && v.is_object() && site.key != js.sym.LENGTH && site.inherited == 0 &&
+        rt.kind_of(v.ix()) >= CLASS_OBJECT && !is_exotic(rt.kind_of(v.ix())) && rt.kind_of(v.ix()) != CLASS_STATE {
+        let shape = rt.shape_of(v.ix())
+        let pos = rt.find_prop(shape,site.key)
+        if pos != NIL && rt.shapes[shape].flags & SF_DICT == 0 {
+            let p = rt.prop_at(shape,pos)
+            let s = rt.shapes[shape]
+            if p.flags & ACCESSOR == 0 && (read || p.flags & WRITABLE != 0) {
+                out.push(Known { shape, offset:if p.slot < s.inline_slots { 2+s.hidden.to_u32()+p.slot } else { OVERFLOW_OFFSET | (p.slot-s.inline_slots.to_u32()+1) }, address:0 })
+            }
+        }
+    }
+    out
 }
 
-priv fn dense(mut m:jsjit.X64, dst:u32, key:u32, read:bool, miss:u32) {
-    m.emit([0x80,0x7c,0xc2,4,CLASS_ARRAY])
-    m.jump(5,miss)
-    if !read {
-        m.emit([0xf6,0x44,0xc2,5,(HF_FROZEN_ELEMS>>40).to_u8()])
-        m.jump(5,miss)
-    }
-    m.slot(true,6,key)
-    check_tag(mut m,true,TAG_INT)
-    m.jump(5,miss)
-    dense_element(mut m,dst,read,miss)
+/// The site found a getter whose function this is, or UNDEFINED.
+priv fn site_getter(rt:Runtime, site:Site) -> Value {
+    if site.holder == 0 || site.slot < ACCESS_SLOT || site.epoch != rt.epoch || site.slot == OWN_ACCESS { return UNDEFINED }
+    let pair = rt.heap[site.holder].to_u32()
+    if rt.kind_of(pair) != KIND_ACCESSOR { return UNDEFINED }
+    rt.val(pair+1)
 }
 
-priv fn dense_element(mut m:jsjit.X64,dst:u32,read:bool,miss:u32) {
-    heap_add(mut m,1,miss)
-    m.emit([0x8b,0x04,0xc2])
-    bounded(mut m,miss)
-    m.emit([0x3b,0x34,0xc2])
-    m.jump(3,miss)
-    m.emit([0x89,0xf6,0x48,0x01,0xf0])
-    heap_add(mut m,1,miss)
-    m.imm(6,EMPTY.bits)
-    m.emit([0x48,0x39,0x34,0xc2])
-    m.jump(4,miss)
-    transfer_slot(mut m,dst,read)
+/// Compare the shape of the object in RAX with what the site knows, and on
+/// a match put the value into RSI (reads) or RSI into the property. What
+/// matches goes to `done` or falls through; the rest goes to `other`.
+@overflow(wrap)
+priv fn Lower.known(mut c:Lower, list:Vec<Known>, read:bool, done:u32, other:u32) {
+    let n = list.len()
+    for i in 0..n {
+        let e = list[i]
+        let next = if i+1 == n { other } else { c.m.label() }
+        c.m.cmp_id(cell(RAX,0),e.shape)
+        c.m.jump(NOT_EQUAL,next)
+        let at = cell(RAX,e.offset*8)
+        if e.address != 0 {
+            c.m.cmp_id(control(14),c.epoch)
+            c.m.jump(NOT_EQUAL,other)
+            at = word_at(e.address)
+        } else if e.offset & OVERFLOW_OFFSET != 0 {
+            c.m.load(false,RAX,cell(RAX,12))
+            c.inside(RAX,other)
+            at = cell(RAX,(e.offset & ~OVERFLOW_OFFSET)*8)
+        }
+        if read { c.m.load(true,RSI,at) } else { c.m.store(true,at,RSI) }
+        if i+1 < n {
+            c.m.jump(ALWAYS,done)
+            c.m.bind(next)
+        }
+    }
 }
 
-priv fn rhs_load(mut m:jsjit.X64, rt:Runtime, f:Func, c:u32) -> bool {
-    if c < 128 || c >= 0x8000_0000 {
-        let reg = c & 0x7fff_ffff
-        if reg >= f.regs { return false }
-        m.slot(true,6,reg)
-    } else if c < RHS_CONST { m.imm(6,Value.int((c-128).to_i32()).bits) }
-    else {
-        let ix = c & ~RHS_CONST
-        if ix >= rt.consts.len() { return false }
-        m.imm(6,rt.consts[ix].bits)
+priv fn Lower.get(mut c:Lower, rt:Runtime, site:Site, dst:u32, recv:u32) {
+    let store = c.m.label()
+    let x = reg_operand(recv)
+    let key = site.key.ix()
+    let length = site.key == js.sym.LENGTH
+    let entries = site_entries(rt,site,true,c.guess[recv])
+    let getter = site_getter(rt,site)
+    let script = rt.class_of(getter) == CLASS_FUNCTION && dst < 256 && c.next != NIL
+    if !length && entries.is_empty() && !script {
+        // Nothing known: ask the table right away.
+        let miss = c.out()
+        if rt.lookup == 0 { c.m.jump(ALWAYS,miss); return }
+        c.m.slot(true,RAX,recv)
+        c.m.imm32(RSI,key)
+        c.call(READ_NAMED)
+        c.m.jump(BELOW,miss)
+        c.m.load(true,RSI,cell(RAX,0))
+        c.m.slot(false,RSI,dst)
+        return
     }
+    let slow = if rt.lookup == 0 { c.out() } else { c.defer_to(LATER_GET,key,x,x,dst,0,store) }
+    if length {
+        let other = c.defer_to(LATER_LENGTH,0,x,x,dst,0,store)
+        c.object(recv,other)
+        c.m.cmp_byte(cell(RAX,4),CLASS_ARRAY)
+        let plain = if entries.is_empty() { slow } else { c.m.label() }
+        c.m.jump(NOT_EQUAL,plain)
+        c.m.load(true,RSI,cell(RAX,16))
+        if !entries.is_empty() {
+            c.m.jump(ALWAYS,store)
+            c.m.bind(plain)
+        }
+    } else { c.object(recv,slow) }
+    let last = slow
+    if script {
+        last = c.defer_to(LATER_GETTER,site.holder,fixed(site.inherited.to_u64() | (rt.epoch.to_u64()<<32)),x,dst,slow,store)
+        c.calls = true
+        if entries.is_empty() { c.m.jump(ALWAYS,last) }
+    }
+    c.known(entries,true,store,last)
+    c.m.bind(store)
+    c.m.slot(false,RSI,dst)
+}
+
+priv fn Lower.put(mut c:Lower, rt:Runtime, site:Site, src:u32, recv:u32) {
+    let done = c.m.label()
+    let x = reg_operand(recv)
+    let entries = site_entries(rt,site,false,c.guess[recv])
+    let adds = site.holder == 0 && site.inherited != 0 && site.epoch == rt.epoch &&
+        site.inherited < rt.shapes.len() && site.slot != 0 && site.slot < rt.shapes.len()
+    if entries.is_empty() && !adds {
+        let miss = c.out()
+        if rt.lookup == 0 { c.m.jump(ALWAYS,miss) } else { c.write_named(recv,site.key.ix(),src,miss) }
+        return
+    }
+    let slow = if rt.lookup == 0 { c.out() } else { c.defer_to(LATER_PUT,site.key.ix(),x,reg_operand(src),0,0,done) }
+    c.object(recv,slow)
+    c.m.slot(true,RSI,src)
+    if adds {
+        // A new property of an ordinary object, with nothing of that name
+        // on the prototypes. Neither may anything rely on the old shape.
+        let next = if entries.is_empty() { slow } else { c.m.label() }
+        c.m.cmp_id(cell(RAX,0),site.inherited)
+        c.m.jump(NOT_EQUAL,next)
+        c.m.cmp_id(control(14),site.epoch)
+        c.m.jump(NOT_EQUAL,slow)
+        c.m.test_byte(cell(RAX,5),3) // HF_WATCHED | HF_LAZY
+        c.m.jump(NOT_EQUAL,slow)
+        c.m.store_imm(cell(RAX,0),site.slot)
+        c.m.store(true,cell(RAX,(2+rt.shapes[site.inherited].count)*8),RSI)
+        if !entries.is_empty() {
+            c.m.jump(ALWAYS,done)
+            c.m.bind(next)
+        }
+    }
+    c.known(entries,false,done,slow)
+    c.m.bind(done)
+}
+
+/// a[i] where both are what they mostly are. RSI is the value to store or
+/// the one loaded; `done` stores it for reads.
+priv fn Lower.element(mut c:Lower, rt:Runtime, dst:u32, recv:u32, key:u32, read:bool) {
+    let done = c.m.label()
+    let slow = if rt.lookup == 0 { c.out() }
+        else { c.defer_to(if read { LATER_INDEX } else { LATER_SETINDEX },rt.realm,reg_operand(recv),reg_operand(key),dst,0,done) }
+    let hint = Value { bits:c.guess[key] }
+    if hint.is_string() || hint.is_symbol() {
+        c.m.jump(ALWAYS,slow)
+    } else {
+        c.want(key,INT_HI,slow)
+        c.object(recv,slow)
+        c.m.cmp_byte(cell(RAX,4),CLASS_ARRAY)
+        c.m.jump(NOT_EQUAL,slow)
+        if !read {
+            c.m.test_byte(cell(RAX,5),(HF_FROZEN_ELEMS>>40).to_u8())
+            c.m.jump(NOT_EQUAL,slow)
+        }
+        c.m.load(false,RAX,cell(RAX,8))
+        c.m.load(false,RSI,low(key))
+        c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,0))
+        c.m.jump(NOT_BELOW,slow)
+        c.m.alu(jsjit.ADD,true,RAX,RSI)
+        let empty = c.pooled(POOL_EMPTY)
+        c.m.load(true,RSI,cell(RAX,8))
+        c.m.alu_load(jsjit.CMP,true,RSI,empty)
+        c.m.jump(EQUAL,slow)
+        if !read {
+            c.m.slot(true,RSI,dst)
+            c.m.store(true,cell(RAX,8),RSI)
+        }
+    }
+    c.m.bind(done)
+    if read { c.m.slot(false,RSI,dst) }
+}
+
+// -- Slow paths
+
+priv fn Lower.slow_paths(mut c:Lower) {
+    let i = 0u64
+    // A slow path may add another.
+    while i < c.later.len() {
+        let w = c.later[i]
+        i += 1
+        c.pc = w.pc
+        c.next = w.next
+        c.miss = w.miss
+        c.m.bind(w.at)
+        c.slow_path(w)
+    }
+}
+
+priv fn Lower.slow_path(mut c:Lower, w:Later) {
+    match w.kind {
+        LATER_ARITH => {
+            if w.k == 0 {
+                c.value(RAX,w.x)
+                c.value(RSI,w.y)
+                c.call(PLUS)
+                c.m.jump(BELOW,w.miss)
+                c.m.slot(false,RAX,w.dst)
+            } else if w.k == 4 {
+                // The remainder takes the sign of the left operand.
+                c.want(w.x.reg,INT_HI,w.miss)
+                if w.y.reg != NIL { c.want(w.y.reg,INT_HI,w.miss) } else if !w.y.is_int() { c.m.jump(ALWAYS,w.miss); return }
+                let store = c.m.label()
+                c.int_value(RAX,w.x)
+                c.int_value(RSI,w.y)
+                c.m.test(false,RSI,RSI)
+                c.m.jump(NOT_GREATER,w.miss)
+                c.m.neg(false,RAX)
+                c.m.mov(true,R10,RDX)
+                c.m.alu(jsjit.XOR,false,RDX,RDX)
+                c.m.div(RSI)
+                c.m.mov(false,RAX,RDX)
+                c.m.mov(true,RDX,R10)
+                c.m.neg(false,RAX)
+                let int = c.pooled(POOL_INT)
+                c.m.load(true,RSI,int)
+                c.m.hop(NOT_EQUAL,store)
+                c.m.imm(RSI,0x8000_0000_0000_0000)
+                c.m.bind(store)
+                c.m.alu(jsjit.OR,true,RAX,RSI)
+                c.m.slot(false,RAX,w.dst)
+            } else { c.numbers(w.k,w.x,w.y,w.dst) }
+        }
+        LATER_COMPARE => {
+            c.value(RAX,w.x)
+            c.value(RSI,w.y)
+            if w.k < 16 {
+                c.call(if w.k >= 14 { SAME } else { LOOSE })
+                c.m.jump(BELOW,w.miss)
+                c.finish(relation(w.k),w.dst,w.target)
+            } else {
+                // Written so that NaN fails: above means neither less,
+                // equal nor unordered.
+                c.call(DOUBLES)
+                c.m.jump(BELOW,w.miss)
+                if w.k < 18 { c.m.compare_double(XMM1,XMM0) } else { c.m.compare_double(XMM0,XMM1) }
+                c.finish(if w.k == 16 || w.k == 18 { ABOVE } else { NOT_BELOW },w.dst,w.target)
+            }
+        }
+        LATER_INTS => {
+            c.value(RAX,w.x)
+            if w.y.reg == NIL {
+                if !w.y.is_int() { c.m.jump(ALWAYS,w.miss); return }
+                c.call(INT)
+            } else {
+                c.value(RSI,w.y)
+                c.call(INTS)
+            }
+            c.m.jump(BELOW,w.miss)
+        }
+        LATER_UNSIGNED => {
+            c.m.mov(false,RAX,RAX)
+            c.m.int_to_double(true,XMM0,RAX)
+            c.m.from_double(RAX,XMM0)
+            c.m.slot(false,RAX,w.dst)
+        }
+        LATER_GET => {
+            c.m.slot(true,RAX,w.x.reg)
+            c.m.imm32(RSI,w.k)
+            c.call(READ_NAMED)
+            c.m.jump(BELOW,w.miss)
+            c.m.load(true,RSI,cell(RAX,0))
+        }
+        LATER_PUT => {
+            c.write_named(w.x.reg,w.k,w.y.reg,w.miss)
+        }
+        LATER_LENGTH => {
+            c.want(w.x.reg,STRING_HI,w.miss)
+            c.m.load(false,RSI,low(w.x.reg))
+            c.inside(RSI,w.miss)
+            c.m.load(false,RSI,cell(RSI,0))
+            let int = c.pooled(POOL_INT)
+            c.m.alu_load(jsjit.OR,true,RSI,int)
+        }
+        LATER_INDEX => {
+            c.m.slot(true,RAX,w.x.reg)
+            c.m.slot(true,RSI,w.y.reg)
+            c.call(READ_KEYED)
+            c.m.jump(BELOW,w.miss)
+            c.m.load(true,RSI,cell(RAX,0))
+        }
+        LATER_SETINDEX => {
+            c.m.slot(true,RAX,w.x.reg)
+            c.m.slot(true,RSI,w.y.reg)
+            c.call(WRITE_KEYED)
+            c.m.jump(BELOW,w.miss)
+            c.m.slot(true,RSI,w.dst)
+            c.m.store(true,cell(RAX,0),RSI)
+        }
+        LATER_CALL => {
+            // The callee turned out not to be the built-in it was.
+            c.value(RSI,w.y)
+            c.transfer(w.k,w.target,w.dst,w.x.bits.to_u32(),w.x.reg)
+            return
+        }
+        LATER_LOOKUP => {
+            // INVOKE: the function goes to RAX.
+            c.m.slot(true,RAX,w.x.reg)
+            c.m.imm32(RSI,w.k)
+            c.call(READ_NAMED)
+            c.m.jump(BELOW,w.miss)
+            c.m.load(true,RSI,cell(RAX,0))
+        }
+        LATER_ROUND => {
+            c.value(RAX,w.x)
+            c.call(w.k)
+            c.m.jump(BELOW,w.miss)
+            c.m.slot(false,RAX,w.dst)
+        }
+        LATER_GETTER => {
+            // A getter that is a script function: a call without arguments
+            // whose result goes to the target of the read.
+            c.m.cmp_id(cell(RAX,0),w.x.bits.to_u32())
+            c.m.jump(NOT_EQUAL,w.target)
+            c.m.cmp_id(control(14),(w.x.bits>>32).to_u32())
+            c.m.jump(NOT_EQUAL,w.target)
+            c.m.load(false,RAX,word_at(w.k))
+            c.m.load(true,RAX,cell(RAX,8))
+            c.m.slot(true,RSI,w.y.reg)
+            c.transfer(0,0,w.dst,0,0)
+            return
+        }
+        LATER_ENDED => {
+            // An array iterator past the end: RAX is the array, R11 the
+            // iterator, which lets go of it.
+            c.m.cmp_id(cell(RAX,20),INT_HI)
+            c.m.jump(NOT_EQUAL,w.miss)
+            c.m.load(false,R10,low(w.x.reg))
+            c.constant(RSI,TRUE.bits)
+            c.m.store(true,cell(R10,40),RSI)
+            c.constant(RSI,UNDEFINED.bits)
+            c.m.store(true,cell(R11,24),RSI)
+            if w.k == 0 { c.constant(RSI,EMPTY.bits) }
+            c.m.slot(false,RSI,w.dst)
+        }
+        _ => {}
+    }
+    c.m.jump(ALWAYS,w.back)
+}
+
+priv fn Lower.write_named(mut c:Lower, recv:u32, key:u32, src:u32, miss:u32) {
+    c.m.slot(true,RAX,recv)
+    c.m.imm32(RSI,key)
+    c.call(WRITE_NAMED)
+    c.m.jump(BELOW,miss)
+    c.m.slot(true,RSI,src)
+    c.m.store(true,cell(RAX,0),RSI)
+}
+
+// -- Routines
+
+/// No: nothing changed, and the carry flag is set.
+priv fn Lower.refuse(mut c:Lower, no:u32) { c.m.bind(no); c.m.stc(); c.m.ret() }
+
+/// R10D: the tag of a value.
+@inline
+priv fn Lower.tag(mut c:Lower, dst:u8, src:u8) { c.m.mov(true,dst,src); c.m.shift(jsjit.SHR,true,dst,48) }
+
+/// Emit what is used. A routine only calls ones that come later here.
+priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
+    let base = c.routines
+    for r in [PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY] {
+        if !c.m.used(base+r) { continue }
+        c.m.bind(base+r)
+        match r {
+            TRUTH => c.truth_routine()
+            NULLISH => c.nullish_routine()
+            SAME => c.same_routine(false)
+            LOOSE => c.same_routine(true)
+            DOUBLES => c.doubles_routine()
+            BOX => c.box_routine()
+            PLUS => c.plus_routine(rt)
+            INTS => {
+                let no = c.m.label()
+                c.call(INT)
+                c.m.hop(BELOW,no)
+                // The first result waits in XMM1, which INT leaves alone.
+                c.m.to_double(XMM1,RAX)
+                c.m.mov(true,RAX,RSI)
+                c.call(INT)
+                c.m.hop(BELOW,no)
+                c.m.mov(false,RSI,RAX)
+                c.m.from_double(RAX,XMM1)
+                c.m.test(false,RSI,RSI)
+                c.m.bind(no)
+                c.m.ret()
+            }
+            INT => c.int_routine()
+            TYPEOF => c.typeof_routine()
+            READ_NAMED | ASK => c.read_routine(rt,r == ASK)
+            WRITE_NAMED => c.write_routine(rt)
+            READ_KEYED => c.keyed_routine(rt,true)
+            WRITE_KEYED => c.keyed_routine(rt,false)
+            FIND => c.find_routine(rt)
+            STEP => c.step_routine(rt)
+            FLOOR => c.floor_routine(true)
+            CEIL => c.floor_routine(false)
+            EXTEND => c.extend_routine(rt)
+            ENTRY => c.entry_routine()
+            _ => c.handlers_routine()
+        }
+    }
+}
+
+priv fn Lower.truth_routine(mut c:Lower) {
+    let int = c.m.label()
+    let special = c.m.label()
+    let object = c.m.label()
+    let sized = c.m.label()
+    let no = c.m.label()
+    c.tag(R10,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_SPECIAL.to_u32())
+    c.m.hop(EQUAL,special)
+    c.m.hop(ABOVE,object)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+    c.m.hop(EQUAL,int)
+    c.m.to_double(XMM0,RAX)
+    c.m.alu(jsjit.XOR,false,R10,R10)
+    c.m.to_double(XMM1,R10)
+    c.m.compare_double(XMM0,XMM1)
+    c.m.hop(PARITY,no)
+    c.m.ret()
+    c.m.bind(special)
+    // Only true has 3 in it.
+    c.m.alu_imm(jsjit.CMP,false,RAX,3)
+    c.m.set(EQUAL,RAX)
+    c.m.bind(int)
+    c.m.test(false,RAX,RAX)
+    c.m.ret()
+    c.m.bind(object)
+    c.m.mov(false,RAX,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_SYMBOL.to_u32())
+    c.m.hop(EQUAL,sized)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.hop(NOT_BELOW,sized)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_OBJECT.to_u32())
+    let text = c.m.label()
+    c.m.hop(NOT_EQUAL,text)
+    c.m.cmp_byte(cell(RAX,4),CLASS_HOST_ALL)
+    c.m.ret()
+    c.m.bind(text)
+    // Text and BigInts begin with their length.
+    c.m.alu_mem(jsjit.CMP,false,cell(RAX,0),0)
+    c.m.ret()
+    c.m.bind(sized)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.m.bind(no)
+    c.m.alu(jsjit.CMP,false,RAX,RAX)
+    c.m.ret()
+}
+
+priv fn Lower.nullish_routine(mut c:Lower) {
+    let done = c.m.label()
+    c.m.mov(true,R10,RAX)
+    c.m.alu_imm(jsjit.OR,true,R10,1)
+    let null = c.pooled(POOL_NULL)
+    c.m.alu_load(jsjit.CMP,true,R10,null)
+    c.m.hop(EQUAL,done)
+    c.tag(R10,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_OBJECT.to_u32())
+    c.m.hop(NOT_EQUAL,done)
+    c.m.mov(false,RAX,RAX)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.hop(NOT_BELOW,done)
+    c.m.cmp_byte(cell(RAX,4),CLASS_HOST_ALL)
+    c.m.bind(done)
+    c.m.ret()
+}
+
+/// Strict equality, and the loose cases that convert nothing.
+priv fn Lower.same_routine(mut c:Lower, loose:bool) {
+    let same = c.m.label()
+    let differ = c.m.label()
+    let number = c.m.label()
+    let no = c.m.label()
+    c.m.alu(jsjit.CMP,true,RAX,RSI)
+    c.m.jump(EQUAL,same)
+    c.tag(R10,RAX)
+    c.tag(R11,RSI)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_SPECIAL.to_u32())
+    c.m.jump(BELOW,number)
+    c.m.alu(jsjit.CMP,false,R11,R10)
+    if loose {
+        // Different types: null and undefined equal only each other and
+        // document.all, which is left to the interpreter as conversions are.
+        let alike = c.m.label()
+        let left = c.m.label()
+        let right = c.m.label()
+        let with_object = c.m.label()
+        c.m.hop(EQUAL,alike)
+        c.m.alu_imm(jsjit.CMP,false,R10,TAG_SPECIAL.to_u32())
+        c.m.hop(NOT_EQUAL,right)
+        c.m.alu_imm(jsjit.CMP,false,RAX,1)
+        c.m.jump(ABOVE,no)
+        c.m.mov(false,R10,RSI)
+        c.m.alu_imm(jsjit.CMP,false,R11,TAG_OBJECT.to_u32())
+        c.m.hop(EQUAL,with_object)
+        c.m.jump(ALWAYS,differ)
+        c.m.bind(right)
+        c.m.alu_imm(jsjit.CMP,false,R11,TAG_SPECIAL.to_u32())
+        c.m.jump(NOT_EQUAL,no)
+        c.m.alu_imm(jsjit.CMP,false,RSI,1)
+        c.m.jump(ABOVE,no)
+        c.m.alu_imm(jsjit.CMP,false,R10,TAG_OBJECT.to_u32())
+        c.m.mov(false,R10,RAX)
+        c.m.jump(NOT_EQUAL,differ)
+        c.m.bind(with_object)
+        c.m.alu(jsjit.CMP,true,R10,RCX)
+        c.m.jump(NOT_BELOW,no)
+        c.m.cmp_byte(cell(R10,4),CLASS_HOST_ALL)
+        c.m.jump(EQUAL,no)
+        c.m.jump(ALWAYS,differ)
+        c.m.bind(alike)
+        c.m.alu_imm(jsjit.CMP,false,R10,TAG_SPECIAL.to_u32())
+        c.m.hop(NOT_EQUAL,left)
+        // Both special with different bits: null and undefined are 0 and 1.
+        c.m.alu(jsjit.OR,false,RAX,RSI)
+        c.m.alu_imm(jsjit.CMP,false,RAX,1)
+        c.m.jump(EQUAL,same)
+        c.m.jump(ALWAYS,differ)
+        c.m.bind(left)
+    } else { c.m.jump(NOT_EQUAL,differ) }
+    // Same type, different bits. Interned text differs then; other text
+    // does if it is of another length. BigInts are left alone.
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_STRING.to_u32())
+    c.m.jump(BELOW,differ)
+    let text = c.m.label()
+    c.m.hop(EQUAL,text)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_BIGINT.to_u32())
+    c.m.jump(EQUAL,no)
+    c.m.jump(ALWAYS,differ)
+    c.m.bind(text)
+    c.m.mov(false,R10,RAX)
+    c.m.mov(false,R11,RSI)
+    c.m.alu(jsjit.CMP,true,R10,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.alu(jsjit.CMP,true,R11,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.load(true,R10,cell(R10,0))
+    c.m.load(true,R11,cell(R11,0))
+    c.m.alu(jsjit.CMP,false,R10,R11)
+    c.m.hop(NOT_EQUAL,differ)
+    c.m.alu(jsjit.AND,true,R10,R11)
+    c.m.bit(true,R10,42) // HF_ATOM
+    c.m.hop(NOT_BELOW,no)
+    c.m.bind(differ)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.m.bind(number)
+    if loose {
+        // A number and another type may convert, but for null and undefined.
+        c.m.alu_imm(jsjit.CMP,false,R11,TAG_SPECIAL.to_u32())
+        let plain = c.m.label()
+        c.m.hop(BELOW,plain)
+        c.m.hop(NOT_EQUAL,no)
+        c.m.alu_imm(jsjit.CMP,false,RSI,1)
+        c.m.hop(NOT_ABOVE,differ)
+        c.m.hop(ALWAYS,no)
+        c.m.bind(plain)
+    }
+    c.call(DOUBLES)
+    c.m.hop(BELOW,differ)
+    c.m.compare_double(XMM0,XMM1)
+    c.m.hop(PARITY,differ)
+    c.m.hop(NOT_EQUAL,differ)
+    c.m.alu(jsjit.CMP,false,RAX,RAX)
+    c.m.ret()
+    c.m.bind(same)
+    // All but NaN.
+    let nan = c.pooled(POOL_NAN)
+    if loose {
+        // Reached for null == undefined too, whose bits are gone.
+        c.m.alu(jsjit.CMP,true,RAX,RSI)
+        let fine = c.m.label()
+        c.m.hop(NOT_EQUAL,fine)
+        c.m.alu_load(jsjit.CMP,true,RAX,nan)
+        c.m.hop(EQUAL,differ)
+        c.m.bind(fine)
+    } else {
+        c.m.alu_load(jsjit.CMP,true,RAX,nan)
+        c.m.hop(EQUAL,differ)
+    }
+    c.m.alu(jsjit.CMP,false,RAX,RAX)
+    c.m.ret()
+    c.refuse(no)
+}
+
+priv fn Lower.doubles_routine(mut c:Lower) {
+    let no = c.m.label()
+    for side in 0..2 {
+        let from = if side == 0 { RAX } else { RSI }
+        let to = if side == 0 { XMM0 } else { XMM1 }
+        let double = c.m.label()
+        let done = c.m.label()
+        c.tag(R10,from)
+        c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+        c.m.hop(BELOW,double)
+        c.m.hop(NOT_EQUAL,no)
+        c.m.int_to_double(false,to,from)
+        c.m.hop(ALWAYS,done)
+        c.m.bind(double)
+        c.m.to_double(to,from)
+        c.m.bind(done)
+    }
+    c.m.test(false,RAX,RAX)
+    c.m.ret()
+    c.refuse(no)
+}
+
+priv fn Lower.box_routine(mut c:Lower) {
+    let double = c.m.label()
+    let nan = c.m.label()
+    let int = c.pooled(POOL_INT)
+    c.m.double_to_int(false,R10,XMM0)
+    c.m.int_to_double(false,XMM1,R10)
+    c.m.from_double(RAX,XMM0)
+    c.m.from_double(R11,XMM1)
+    // Bits, so that negative zero stays.
+    c.m.alu(jsjit.CMP,true,RAX,R11)
+    c.m.hop(NOT_EQUAL,double)
+    c.m.mov(false,RAX,R10)
+    c.m.alu_load(jsjit.OR,true,RAX,int)
+    c.m.ret()
+    c.m.bind(double)
+    c.m.compare_double(XMM0,XMM0)
+    c.m.hop(PARITY,nan)
+    c.m.ret()
+    c.m.bind(nan)
+    let value = c.pooled(POOL_NAN)
+    c.m.load(true,RAX,value)
+    c.m.ret()
+}
+
+/// Two strings make a rope, as the interpreter does for long ones.
+priv fn Lower.plus_routine(mut c:Lower, rt:Runtime) {
+    let text = c.m.label()
+    let first = c.m.label()
+    let second = c.m.label()
+    let no = c.m.label()
+    c.call(DOUBLES)
+    c.m.hop(BELOW,text)
+    c.m.scalar(jsjit.ADDSD)
+    c.call(BOX)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.m.bind(text)
+    c.tag(R10,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_STRING.to_u32())
+    c.m.jump(NOT_EQUAL,no)
+    c.tag(R10,RSI)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_STRING.to_u32())
+    c.m.jump(NOT_EQUAL,no)
+    c.m.mov(false,RAX,RAX)
+    c.m.mov(false,RSI,RSI)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.alu(jsjit.CMP,true,RSI,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.load(true,R10,cell(RAX,0))
+    c.m.load(true,R11,cell(RSI,0))
+    c.m.test(false,R10,R10)
+    c.m.hop(EQUAL,second)
+    c.m.test(false,R11,R11)
+    c.m.hop(EQUAL,first)
+    // Far below any limit on strings or the heap.
+    c.m.alu_imm(jsjit.CMP,false,R10,0x10_0000)
+    c.m.jump(ABOVE,no)
+    c.m.alu_imm(jsjit.CMP,false,R11,0x10_0000)
+    c.m.jump(ABOVE,no)
+    // Word 1: left and right. Word 0: length, kind and whether it's wide.
+    c.m.shift(jsjit.SHL,true,RSI,32)
+    c.m.alu(jsjit.OR,true,RSI,RAX)
+    c.m.mov(false,RAX,R10)
+    c.m.alu(jsjit.ADD,false,RAX,R11)
+    c.m.alu(jsjit.OR,true,R10,R11)
+    c.m.shift(jsjit.SHR,true,R10,40)
+    c.m.alu_imm(jsjit.AND,false,R10,1) // HF_WIDE
+    c.m.shift(jsjit.SHL,true,R10,40)
+    c.m.alu(jsjit.OR,true,R10,RAX)
+    c.m.imm(RAX,head(KIND_STRING,0,2) | HF_ROPE)
+    c.m.alu(jsjit.OR,true,R10,RAX)
+    c.m.load(false,RAX,control(18))
+    c.m.lea(R11,jsjit.at(RAX,2))
+    c.m.alu_load(jsjit.CMP,true,R11,control(19))
+    c.m.hop(ABOVE,no)
+    c.m.alu(jsjit.CMP,true,R11,RCX)
+    c.m.hop(ABOVE,no)
+    c.m.store(true,control(18),R11)
+    c.m.store(true,cell(RAX,0),R10)
+    c.m.store(true,cell(RAX,8),RSI)
+    let string = c.pooled(POOL_STRING)
+    c.m.bind(first)
+    c.m.alu_load(jsjit.OR,true,RAX,string)
+    c.m.ret()
+    c.m.bind(second)
+    c.m.mov(false,RAX,RSI)
+    c.m.hop(ALWAYS,first)
+    c.refuse(no)
+    let _ = rt
+}
+
+priv fn Lower.int_routine(mut c:Lower) {
+    let int = c.m.label()
+    let double = c.m.label()
+    let no = c.m.label()
+    c.tag(R10,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+    c.m.hop(EQUAL,int)
+    c.m.hop(BELOW,double)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_SPECIAL.to_u32())
+    c.m.hop(NOT_EQUAL,no)
+    // true is 1; false, null and undefined are 0.
+    c.m.alu_imm(jsjit.CMP,false,RAX,3)
+    c.m.set(EQUAL,RAX)
+    c.m.bind(int)
+    // Drop the tag: a shift by zero emits nothing that would.
+    c.m.mov(false,RAX,RAX)
+    c.m.test(false,RAX,RAX)
+    c.m.ret()
+    c.m.bind(double)
+    // The low half of a 64-bit conversion is the result modulo 2^32.
+    c.m.to_double(XMM0,RAX)
+    c.m.double_to_int(true,R10,XMM0)
+    c.m.mov(true,R11,R10)
+    c.m.shift(jsjit.SHL,true,R11,1)
+    c.m.hop(EQUAL,no)
+    c.m.mov(false,RAX,R10)
+    c.m.test(false,RAX,RAX)
+    c.m.ret()
+    c.m.bind(no)
+    // Zero comes here as well as what is out of range.
+    let refuse = c.m.label()
+    c.m.test(true,R10,R10)
+    c.m.hop(NOT_EQUAL,refuse)
+    c.m.alu(jsjit.XOR,false,RAX,RAX)
+    c.m.ret()
+    c.refuse(refuse)
+}
+
+priv fn Lower.typeof_routine(mut c:Lower) {
+    let no = c.m.label()
+    let by_class = c.m.label()
+    c.tag(R10,RAX)
+    let tags: [(u64,Key);6] = [(TAG_STRING,js.sym.STRING),(TAG_INT,js.sym.NUMBER),(TAG_OBJECT,js.sym.OBJECT),(TAG_SYMBOL,js.sym.SYMBOL),(TAG_BIGINT,js.sym.BIGINT),(TAG_SPECIAL,js.sym.BOOLEAN)]
+    for t in tags {
+        let next = c.m.label()
+        c.m.alu_imm(jsjit.CMP,false,R10,t.0.to_u32())
+        if t.0 == TAG_OBJECT { c.m.jump(EQUAL,by_class); continue }
+        c.m.hop(if t.0 == TAG_INT { ABOVE } else { NOT_EQUAL },next)
+        if t.0 == TAG_SPECIAL {
+            let bool = c.m.label()
+            let undef = c.m.label()
+            c.m.alu_imm(jsjit.CMP,false,RAX,1)
+            c.m.hop(ABOVE,bool)
+            c.m.hop(BELOW,undef)
+            c.m.imm(RAX,js.sym.OBJECT.bits)
+            c.m.ret()
+            c.m.bind(undef)
+            c.m.test(true,RSP,RSP)
+            c.m.imm(RAX,js.sym.UNDEFINED.bits)
+            c.m.ret()
+            c.m.bind(bool)
+        }
+        c.m.imm(RAX,t.1.bits)
+        // The comparison that led here may have set the carry flag.
+        if t.0 == TAG_INT { c.m.test(true,RAX,RAX) }
+        c.m.ret()
+        c.m.bind(next)
+    }
+    c.m.jump(ALWAYS,no)
+    c.m.bind(by_class)
+    c.m.mov(false,RAX,RAX)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.hop(NOT_BELOW,no)
+    c.m.load_byte(R10,cell(RAX,4))
+    let function = c.m.label()
+    for class in [CLASS_FUNCTION,CLASS_NATIVE,CLASS_BOUND] {
+        c.m.alu_imm(jsjit.CMP,false,R10,class.to_u32())
+        c.m.hop(EQUAL,function)
+    }
+    for class in [CLASS_PROXY,CLASS_HOST_ALL] {
+        c.m.alu_imm(jsjit.CMP,false,R10,class.to_u32())
+        c.m.hop(EQUAL,no)
+    }
+    c.m.imm(RAX,js.sym.OBJECT.bits)
+    c.m.test(true,RAX,RAX)
+    c.m.ret()
+    c.m.bind(function)
+    c.m.imm(RAX,js.sym.FUNCTION.bits)
+    c.m.ret()
+    c.refuse(no)
+}
+
+/// RAX a value, ESI a key with its kind. Then the lookup table's answer:
+/// an address, or for ASK a number.
+priv fn Lower.read_routine(mut c:Lower, rt:Runtime, ask:bool) {
+    let string = c.m.label()
+    let find = c.m.label()
+    let special = c.m.label()
+    let spill = c.m.label()
+    let number = c.m.label()
+    let no = c.m.label()
+    if ask {
+        // The key is a value: interned text or a symbol.
+        c.key_cell(no)
+        c.m.alu(jsjit.OR,false,RSI,R11)
+    }
+    c.tag(R10,RAX)
+    c.m.mov(false,RAX,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_OBJECT.to_u32())
+    c.m.hop(NOT_EQUAL,string)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.load(false,R10,cell(RAX,0))
+    c.m.bind(find)
+    c.call(FIND)
+    c.m.jump(BELOW,no)
+    c.m.load(true,R10,cell(R11,rt.lookup*8+8))
+    c.m.test(false,R10,R10)
+    c.m.hop(NEGATIVE,spill)
+    c.m.test_imm(R10,LOOK_FIXED | LOOK_VALUE)
+    c.m.hop(NOT_EQUAL,special)
+    c.m.mov(false,R10,R10)
+    c.m.alu(jsjit.ADD,true,RAX,R10)
+    c.m.ret()
+    c.m.bind(spill)
+    c.m.load(false,RAX,cell(RAX,12))
+    c.m.alu_imm(jsjit.AND,false,R10,0x7fff_ffff)
+    c.m.alu(jsjit.ADD,true,RAX,R10)
+    c.m.ret()
+    c.m.bind(special)
+    c.m.bit(false,R10,29)
+    c.m.hop(BELOW,number)
+    c.m.mov(true,R11,R10)
+    c.m.shift(jsjit.SHR,true,R11,32)
+    c.m.alu_load(jsjit.CMP,false,R11,control(14))
+    c.m.hop(NOT_EQUAL,no)
+    c.m.bind(number)
+    c.m.mov(false,RAX,R10)
+    c.m.alu_imm(jsjit.AND,false,RAX,0x1fff_ffff)
+    c.m.ret()
+    c.m.bind(string)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_STRING.to_u32())
+    c.m.hop(NOT_EQUAL,no)
+    c.m.imm32(R10,string_shape(rt))
+    c.m.jump(ALWAYS,find)
+    c.refuse(no)
+}
+
+/// RSI: a value to the cell of an interned string or a symbol.
+priv fn Lower.key_cell(mut c:Lower, no:u32) {
+    let symbol = c.m.label()
+    let fine = c.m.label()
+    c.tag(R10,RSI)
+    c.m.mov(false,RSI,RSI)
+    c.m.alu(jsjit.CMP,true,RSI,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_STRING.to_u32())
+    c.m.hop(NOT_EQUAL,symbol)
+    c.m.test_byte(cell(RSI,5),(HF_ATOM>>40).to_u8())
+    c.m.jump(EQUAL,no)
+    c.m.hop(ALWAYS,fine)
+    c.m.bind(symbol)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_SYMBOL.to_u32())
+    c.m.jump(NOT_EQUAL,no)
+    c.m.bind(fine)
+}
+
+priv fn Lower.write_routine(mut c:Lower, rt:Runtime) {
+    let add = c.m.label()
+    let spill = c.m.label()
+    let old = c.m.label()
+    let no = c.m.label()
+    c.tag(R10,RAX)
+    c.m.mov(false,RAX,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_OBJECT.to_u32())
+    c.m.jump(NOT_EQUAL,no)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.load(false,R10,cell(RAX,0))
+    c.m.alu_imm(jsjit.OR,false,RSI,LOOK_WRITE)
+    c.call(FIND)
+    c.m.hop(BELOW,add)
+    c.m.load(false,R10,cell(R11,rt.lookup*8+8))
+    c.m.test(false,R10,R10)
+    c.m.hop(NEGATIVE,old)
+    c.m.alu(jsjit.ADD,true,RAX,R10)
+    c.m.ret()
+    c.m.bind(old)
+    c.m.load(false,RAX,cell(RAX,12))
+    c.m.alu_imm(jsjit.AND,false,R10,0x7fff_ffff)
+    c.m.alu(jsjit.ADD,true,RAX,R10)
+    c.m.ret()
+    c.m.bind(add)
+    // A new property: nothing may rely on the old shape, and nothing on
+    // the prototypes may have got the name since.
+    c.m.load(false,R10,cell(RAX,0))
+    c.m.alu_imm(jsjit.XOR,false,RSI,LOOK_WRITE^LOOK_ADD)
+    c.call(FIND)
+    c.m.jump(BELOW,no)
+    c.m.load(true,R10,cell(R11,rt.lookup*8+8))
+    c.m.mov(true,RSI,R10)
+    c.m.shift(jsjit.SHR,true,RSI,32)
+    c.m.alu_load(jsjit.CMP,false,RSI,control(14))
+    c.m.jump(NOT_EQUAL,no)
+    c.m.test_byte(cell(RAX,5),3) // HF_WATCHED | HF_LAZY
+    c.m.jump(NOT_EQUAL,no)
+    c.m.load(false,R11,cell(R11,rt.lookup*8+16))
+    c.m.test(false,R10,R10)
+    c.m.hop(NEGATIVE,spill)
+    c.m.store(false,cell(RAX,0),R11)
+    c.m.mov(false,R10,R10)
+    c.m.alu(jsjit.ADD,true,RAX,R10)
+    c.m.ret()
+    c.m.bind(spill)
+    // The spill list must have room already.
+    c.m.load(false,RSI,cell(RAX,12))
+    c.m.alu_imm(jsjit.AND,false,R10,0x7fff_ffff)
+    let room = c.m.label()
+    c.m.alu_load(jsjit.CMP,false,R10,cell(RSI,0))
+    c.m.hop(NOT_ABOVE,room)
+    // The first property outside the cell makes the list.
+    c.m.test(false,RSI,RSI)
+    c.m.jump(NOT_EQUAL,no)
+    c.m.alu_imm(jsjit.CMP,false,R10,3)
+    c.m.jump(ABOVE,no)
+    c.m.push(R10)
+    c.m.push(R11)
+    c.new_list(RSI,3,no,16)
+    c.m.pop(R11)
+    c.m.pop(R10)
+    c.m.store(false,cell(RAX,12),RSI)
+    c.m.bind(room)
+    c.m.store(false,cell(RAX,0),R11)
+    c.m.mov(false,RAX,RSI)
+    c.m.alu(jsjit.ADD,true,RAX,R10)
+    c.m.ret()
+    c.refuse(no)
+}
+
+/// A list of `n` (odd) empty values, its index in `dst`. R10 and R11 change.
+/// Without room for it `undo` bytes come off the stack first.
+priv fn Lower.new_list(mut c:Lower, dst:u8, n:u32, no:u32, undo:u32) {
+    let fine = c.m.label()
+    let full = c.m.label()
+    c.m.load(false,dst,control(18))
+    c.m.lea(R10,jsjit.at(dst,n+1))
+    c.m.alu_load(jsjit.CMP,true,R10,control(19))
+    c.m.hop(ABOVE,full)
+    c.m.alu(jsjit.CMP,true,R10,RCX)
+    c.m.hop(NOT_ABOVE,fine)
+    c.m.bind(full)
+    if undo != 0 { c.m.alu_imm(jsjit.ADD,true,RSP,undo) }
+    c.m.jump(ALWAYS,no)
+    c.m.bind(fine)
+    c.m.store(true,control(18),R10)
+    c.m.imm(R10,n.to_u64() | (KIND_LIST.to_u64()<<32))
+    c.m.store(true,cell(dst,0),R10)
+    let empty = c.pooled(POOL_EMPTY)
+    c.m.load(true,R10,empty)
+    for i in 1u32..n+1 { c.m.store(true,cell(dst,i*8),R10) }
+}
+
+priv fn Lower.find_routine(mut c:Lower, rt:Runtime) {
+    let yes = c.m.label()
+    c.m.mul_imm(false,R11,R10,LOOK_MIX)
+    c.m.alu(jsjit.XOR,false,R11,RSI)
+    c.m.mul_imm(false,R11,R11,LOOK_MIX2)
+    c.m.shift(jsjit.SHR,false,R11,22)
+    c.m.shift(jsjit.SHL,false,R11,2)
+    c.m.shift(jsjit.SHL,true,RSI,32)
+    c.m.alu(jsjit.OR,true,R10,RSI)
+    c.m.shift(jsjit.SHR,true,RSI,32)
+    c.m.alu_store(jsjit.CMP,true,cell(R11,rt.lookup*8),R10)
+    c.m.hop(EQUAL,yes)
+    c.m.alu_imm(jsjit.XOR,false,R11,4)
+    c.m.alu_store(jsjit.CMP,true,cell(R11,rt.lookup*8),R10)
+    c.m.hop(EQUAL,yes)
+    c.m.stc()
+    c.m.bind(yes)
+    c.m.ret()
+}
+
+/// RAX[RSI]: an element of an ordinary list, or a named property.
+priv fn Lower.keyed_routine(mut c:Lower, rt:Runtime, read:bool) {
+    let named = c.m.label()
+    let list = c.m.label()
+    let no = c.m.label()
+    c.tag(R10,RSI)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+    c.m.jump(NOT_EQUAL,named)
+    c.tag(R10,RAX)
+    c.m.mov(false,RAX,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_OBJECT.to_u32())
+    c.m.jump(NOT_EQUAL,no)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.mov(false,RSI,RSI)
+    c.m.load_byte(R10,cell(RAX,4))
+    if read {
+        // Classes whose elements are all in the list.
+        for class in [CLASS_OBJECT,CLASS_PLAIN_ARGUMENTS] {
+            c.m.alu_imm(jsjit.CMP,false,R10,class.to_u32())
+            c.m.hop(EQUAL,list)
+        }
+        c.m.jump(ALWAYS,no)
+        c.m.bind(list)
+        c.m.load(false,RAX,cell(RAX,8))
+        c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,0))
+        c.m.jump(NOT_BELOW,no)
+        c.m.alu(jsjit.ADD,true,RAX,RSI)
+        c.m.alu_imm(jsjit.ADD,true,RAX,1)
+        let empty = c.pooled(POOL_EMPTY)
+        c.m.load(true,R10,cell(RAX,0))
+        c.m.alu_load(jsjit.CMP,true,R10,empty)
+        c.m.jump(EQUAL,no)
+        c.m.test(true,RAX,RAX)
+        c.m.ret()
+    } else {
+        c.m.alu_imm(jsjit.CMP,false,R10,CLASS_ARRAY.to_u32())
+        c.m.jump(EQUAL,c.routines+EXTEND)
+        c.m.jump(ALWAYS,no)
+    }
+    c.m.bind(named)
+    c.key_cell(no)
+    c.m.jump(ALWAYS,c.routines+(if read { READ_NAMED } else { WRITE_NAMED }))
+    c.refuse(no)
+    let _ = rt
+}
+
+/// The end of an ordinary array, when its list has room. Nothing inherited
+/// may have elements, which these prototypes show by shape and list.
+priv fn Lower.extend_routine(mut c:Lower, rt:Runtime) {
+    let no = c.m.label()
+    let array = rt.proto(P_ARRAY).ix()
+    let object = rt.proto(P_OBJECT).ix()
+    let shape = find_transition(rt,array|0x8000_0000,0,(4<<16)|(1<<8)|CLASS_ARRAY.to_u32())
+    let a = rt.shape_of(array)
+    let b = rt.shape_of(object)
+    if shape == 0 || (rt.shapes[a].flags | rt.shapes[b].flags) & (SF_DICT | SF_INDEXES) != 0 || rt.shapes[a].proto != object || rt.shapes[b].proto != 0 {
+        c.refuse(no)
+        return
+    }
+    c.m.cmp_id(cell(RAX,0),shape)
+    c.m.jump(NOT_EQUAL,no)
+    c.m.test_byte(cell(RAX,5),((HF_FROZEN_ELEMS|HF_SEALED_ELEMS|HF_NO_EXTEND|HF_FIXED_LENGTH|HF_PROTO)>>40).to_u8())
+    c.m.jump(NOT_EQUAL,no)
+    for (at,s) in [(array,a),(object,b)] {
+        c.m.cmp_id(word_at(at),s)
+        c.m.jump(NOT_EQUAL,no)
+        c.m.alu_mem(jsjit.CMP,false,jsjit.at(RDX,at*8+8),0)
+        c.m.jump(NOT_EQUAL,no)
+    }
+    let room = c.m.label()
+    let fits = c.m.label()
+    let last = c.m.label()
+    c.m.mov(false,RSI,RSI)
+    c.m.cmp_id(cell(RAX,20),INT_HI)
+    c.m.jump(NOT_EQUAL,no)
+    c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,16))
+    c.m.jump(ABOVE,no)
+    c.m.bind(room)
+    c.m.load(false,R11,cell(RAX,8))
+    c.m.alu_load(jsjit.CMP,false,RSI,cell(R11,0))
+    c.m.hop(BELOW,fits)
+    // The first element makes the list. A full one grows in the interpreter.
+    c.m.alu(jsjit.OR,false,R11,RSI)
+    c.m.jump(NOT_EQUAL,no)
+    c.new_list(R11,5,no,0)
+    c.m.store(false,cell(RAX,8),R11)
+    c.m.bind(fits)
+    c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,16))
+    // Below the end this fills a hole.
+    c.m.hop(BELOW,last)
+    c.m.lea(R10,jsjit.at(RSI,1))
+    let int = c.pooled(POOL_INT)
+    c.m.alu_load(jsjit.OR,true,R10,int)
+    c.m.store(true,cell(RAX,16),R10)
+    c.m.bind(last)
+    c.m.mov(false,RAX,R11)
+    c.m.alu(jsjit.ADD,true,RAX,RSI)
+    c.m.alu_imm(jsjit.ADD,true,RAX,1)
+    c.m.ret()
+    c.refuse(no)
+}
+
+/// The `arguments` of a strict function: length, iterator and the accessor
+/// that throws, then the pair of that accessor and the list, all in one go.
+priv fn Lower.arguments_cell(mut c:Lower, rt:Runtime, f:Func, dst:u32) -> bool {
+    let ast = rt.units[f.unit].tree.funcs[f.index]
+    if mapped_arguments(ast) { return false }
+    let shape = find_transition(rt,rt.proto(P_OBJECT).ix()|0x8000_0000,0,(6<<16)|CLASS_PLAIN_ARGUMENTS.to_u32())
+    for (key,flags) in [(js.sym.LENGTH,HIDDEN),(js.sym.AT_ITERATOR,HIDDEN),(js.sym.CALLEE,ACCESSOR)] {
+        if shape != 0 { shape = find_transition(rt,shape,key.bits,flags) }
+    }
+    if shape == 0 || rt.shapes[shape].words != 6 { return false }
+    let miss = c.out()
+    let again = c.m.label()
+    let done = c.m.label()
+    c.m.load(true,R11,control(3))
+    c.m.mul_imm(true,R11,R11,56)
+    c.m.alu_load(jsjit.ADD,true,R11,jsjit.at(RSP,16))
+    c.m.load(false,RSI,jsjit.at(R11,0xffff_ffe4))
+    c.m.alu_imm(jsjit.CMP,false,RSI,64)
+    c.m.jump(ABOVE,miss)
+    // Six words, four for the pair, one before the list's odd number.
+    c.m.load(false,RAX,control(18))
+    c.m.mov(false,R10,RSI)
+    c.m.alu_imm(jsjit.OR,false,R10,1)
+    c.m.alu_imm(jsjit.ADD,true,R10,11)
+    c.m.alu(jsjit.ADD,true,R10,RAX)
+    c.m.alu_load(jsjit.CMP,true,R10,control(19))
+    c.m.jump(ABOVE,miss)
+    c.inside_end(R10,miss)
+    c.m.store(true,control(18),R10)
+    let empty = c.pooled(POOL_EMPTY)
+    let int = c.pooled(POOL_INT)
+    c.m.load(true,RSI,empty)
+    c.m.store(true,cell(R10,0xffff_fff8),RSI)
+    c.m.imm(RSI,head(CLASS_PLAIN_ARGUMENTS,shape,6))
+    c.m.store(true,cell(RAX,0),RSI)
+    c.m.lea(RSI,jsjit.at(RAX,10))
+    c.m.store(true,cell(RAX,8),RSI)
+    c.m.load(false,RSI,jsjit.at(R11,0xffff_ffe4))
+    c.m.alu_load(jsjit.OR,true,RSI,int)
+    c.m.store(true,cell(RAX,16),RSI)
+    c.m.imm(RSI,rt.proto(F_ARRAY_VALUES).bits)
+    c.m.store(true,cell(RAX,24),RSI)
+    c.m.imm(RSI,TAG_CELL<<48)
+    c.m.lea(R10,jsjit.at(RAX,6))
+    c.m.alu(jsjit.OR,true,RSI,R10)
+    c.m.store(true,cell(RAX,32),RSI)
+    c.constant(RSI,UNDEFINED.bits)
+    c.m.store(true,cell(RAX,40),RSI)
+    c.m.imm(RSI,head(KIND_ACCESSOR,0,4))
+    c.m.store(true,cell(RAX,48),RSI)
+    c.m.imm(RSI,rt.proto(F_THROW_TYPE_ERROR).bits)
+    c.m.store(true,cell(RAX,56),RSI)
+    c.m.store(true,cell(RAX,64),RSI)
+    c.m.alu(jsjit.XOR,false,RSI,RSI)
+    c.m.store(true,cell(RAX,72),RSI)
+    c.m.load(false,R10,jsjit.at(R11,0xffff_ffe4))
+    c.m.alu_imm(jsjit.OR,false,R10,1)
+    c.m.imm(RSI,KIND_LIST.to_u64()<<32)
+    c.m.alu(jsjit.OR,true,RSI,R10)
+    c.m.store(true,cell(RAX,80),RSI)
+    // RSI walks the new list from its end; R11 is such that the same index
+    // finds the argument.
+    c.m.load(false,RSI,jsjit.at(R11,0xffff_ffe4))
+    c.m.alu(jsjit.ADD,true,RSI,RAX)
+    c.m.load(false,R10,jsjit.at(R11,0xffff_ffcc))
+    c.m.load(false,R11,jsjit.at(R11,0xffff_ffd8))
+    c.m.alu(jsjit.SUB,true,R10,R11)
+    c.m.alu(jsjit.SUB,true,R10,RAX)
+    c.m.lea(R11,jsjit.indexed(RDI,R10,0))
+    c.m.bind(again)
+    c.m.alu(jsjit.CMP,true,RSI,RAX)
+    c.m.hop(EQUAL,done)
+    c.m.alu_imm(jsjit.SUB,true,RSI,1)
+    c.m.load(true,R10,jsjit.indexed(R11,RSI,0))
+    c.m.store(true,cell(RSI,88),R10)
+    c.m.hop(ALWAYS,again)
+    c.m.bind(done)
+    let object = c.pooled(7)
+    c.m.alu_load(jsjit.OR,true,RAX,object)
+    c.m.slot(false,RAX,dst)
     true
+}
+
+priv fn Lower.step_routine(mut c:Lower, rt:Runtime) {
+    let no = c.m.label()
+    let end = c.m.label()
+    c.tag(R10,RAX)
+    c.m.hop(NOT_EQUAL,no)
+    c.tag(R10,RSI)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_OBJECT.to_u32())
+    c.m.hop(NOT_EQUAL,no)
+    c.m.mov(false,RSI,RSI)
+    c.m.alu(jsjit.CMP,true,RSI,RCX)
+    c.m.hop(NOT_BELOW,no)
+    c.m.mov(false,R10,RAX)
+    c.m.alu_load(jsjit.CMP,false,R10,cell(RSI,0))
+    c.m.hop(NOT_EQUAL,no)
+    c.m.mov(true,RSI,RAX)
+    c.m.shift(jsjit.SHR,true,RSI,32)
+    c.m.alu_imm(jsjit.OR,false,RSI,LOOK_STEP)
+    c.call(FIND)
+    c.m.hop(BELOW,no)
+    c.m.load(false,R10,cell(R11,rt.lookup*8+8))
+    c.m.imm(RSI,1u64<<32)
+    c.m.alu(jsjit.ADD,true,RSI,RAX)
+    c.m.mov(true,R11,RSI)
+    c.m.alu_imm(jsjit.AND,false,R10,0x1fff_ffff)
+    c.m.hop(EQUAL,end)
+    c.m.mov(false,RAX,R10)
+    let string = c.pooled(POOL_STRING)
+    c.m.alu_load(jsjit.OR,true,RAX,string)
+    c.m.bind(end)
+    c.m.ret()
+    c.refuse(no)
+}
+
+priv fn Lower.floor_routine(mut c:Lower, down:bool) {
+    let no = c.m.label()
+    let whole = c.m.label()
+    let box = c.m.label()
+    c.tag(R10,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+    c.m.hop(NOT_BELOW,no)
+    c.m.to_double(XMM0,RAX)
+    c.m.double_to_int(true,R10,XMM0)
+    // Out of range gives the one value whose double is itself plus nothing.
+    c.m.mov(true,R11,R10)
+    c.m.alu_imm(jsjit.SUB,true,R11,1)
+    c.m.hop(OVERFLOW,no)
+    c.m.int_to_double(true,XMM1,R10)
+    c.m.compare_double(XMM1,XMM0)
+    c.m.hop(if down { NOT_ABOVE } else { NOT_BELOW },whole)
+    if down { c.m.mov(true,R10,R11) } else { c.m.inc(true,R10) }
+    c.m.bind(whole)
+    // Zero keeps the sign of the operand.
+    c.m.test(true,R10,R10)
+    c.m.hop(NOT_EQUAL,box)
+    c.m.shift(jsjit.SHR,true,RAX,63)
+    c.m.shift(jsjit.SHL,true,RAX,63)
+    c.m.to_double(XMM0,RAX)
+    let done = c.m.label()
+    c.m.hop(ALWAYS,done)
+    c.m.bind(box)
+    c.m.int_to_double(true,XMM0,R10)
+    c.m.bind(done)
+    c.call(BOX)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.refuse(no)
+}
+
+/// The probe of lib_table.blood. Keys whose hash or equality takes more
+/// than their bits are left to it: doubles, BigInts, text that isn't
+/// interned or has no hash yet.
+priv fn Lower.entry_routine(mut c:Lower) {
+    let RBX = jsjit.RBX
+    let RBP = jsjit.RBP
+    let no = c.m.label()
+    let other = c.m.label()
+    let mix = c.m.label()
+    let probe = c.m.label()
+    let next = c.m.label()
+    let found = c.m.label()
+    let absent = c.m.label()
+    let refuse = c.m.label()
+    c.tag(R10,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_OBJECT.to_u32())
+    c.m.jump(NOT_EQUAL,refuse)
+    c.m.mov(false,RAX,RAX)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.jump(NOT_BELOW,refuse)
+    c.m.load_byte(R10,cell(RAX,4))
+    c.m.alu(jsjit.CMP,false,R10,R11)
+    c.m.jump(NOT_EQUAL,refuse)
+    c.tag(R10,RSI)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+    c.m.jump(BELOW,refuse)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_BIGINT.to_u32())
+    c.m.jump(EQUAL,refuse)
+    c.m.push(RBX)
+    c.m.push(RBP)
+    c.m.mov(false,RBX,RSI)
+    c.m.load(false,RBP,cell(RAX,24))
+    c.m.test(false,RBP,RBP)
+    c.m.jump(EQUAL,absent)
+    c.m.dec(false,RBP)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+    c.m.hop(EQUAL,mix)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_STRING.to_u32())
+    c.m.hop(NOT_EQUAL,other)
+    c.m.alu(jsjit.CMP,true,RBX,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.test_byte(cell(RBX,5),(HF_ATOM>>40).to_u8())
+    c.m.jump(EQUAL,no)
+    c.m.load(false,RBX,cell(RBX,12))
+    c.m.test(false,RBX,RBX)
+    c.m.jump(EQUAL,no)
+    // A mark that the key is text, above the mask.
+    c.m.flip_bit(true,RBP,40)
+    c.m.hop(ALWAYS,mix)
+    c.m.bind(other)
+    c.m.mov(true,R10,RSI)
+    c.m.shift(jsjit.SHR,true,R10,32)
+    c.m.alu(jsjit.XOR,false,RBX,R10)
+    c.m.bind(mix)
+    for (shift,by) in [(16u8,0x7feb_352du32),(15u8,0x846c_a68bu32),(16u8,0u32)] {
+        c.m.mov(false,R10,RBX)
+        c.m.shift(jsjit.SHR,false,R10,shift)
+        c.m.alu(jsjit.XOR,false,RBX,R10)
+        if by != 0 { c.m.mul_imm(false,RBX,RBX,by) }
+    }
+    c.m.load(false,R11,cell(RAX,16))
+    c.m.bind(probe)
+    c.m.alu(jsjit.AND,false,RBX,RBP)
+    c.m.mov(false,R10,RBX)
+    c.m.alu(jsjit.ADD,true,R10,R11)
+    c.m.load(false,R10,cell(R10,8))
+    c.m.test(false,R10,R10)
+    c.m.hop(EQUAL,absent)
+    c.m.alu(jsjit.ADD,true,R10,R11)
+    c.m.load(true,RAX,cell(R10,0))
+    c.m.alu(jsjit.CMP,true,RAX,RSI)
+    c.m.hop(EQUAL,found)
+    c.m.bit(true,RBP,40)
+    c.m.hop(NOT_BELOW,next)
+    // Text that isn't interned may still be equal.
+    c.m.alu(jsjit.XOR,true,RAX,RSI)
+    c.m.shift(jsjit.SHR,true,RAX,48)
+    c.m.hop(NOT_EQUAL,next)
+    c.m.load(false,RAX,cell(R10,0))
+    c.m.test_byte(cell(RAX,5),(HF_ATOM>>40).to_u8())
+    c.m.hop(EQUAL,no)
+    c.m.bind(next)
+    c.m.inc(false,RBX)
+    c.m.hop(ALWAYS,probe)
+    c.m.bind(found)
+    c.m.mov(true,RAX,R10)
+    c.m.pop(RBP)
+    c.m.pop(RBX)
+    c.m.test(true,RAX,RAX)
+    c.m.ret()
+    c.m.bind(absent)
+    c.m.pop(RBP)
+    c.m.pop(RBX)
+    c.m.alu(jsjit.XOR,false,RAX,RAX)
+    c.m.ret()
+    c.m.bind(no)
+    c.m.pop(RBP)
+    c.m.pop(RBX)
+    c.refuse(refuse)
+}
+
+priv fn Lower.handlers_routine(mut c:Lower) {
+    c.m.load(true,R10,control(3))
+    c.m.mul_imm(true,R11,R10,56)
+    // One word further down than in the function itself: the return address.
+    c.m.alu_load(jsjit.ADD,true,R11,jsjit.at(RSP,24))
+    c.m.load(false,R11,jsjit.at(R11,0xffff_ffd0))
+    c.m.alu(jsjit.ADD,true,RAX,R11)
+    c.m.alu_load(jsjit.CMP,true,RAX,control(6))
+    c.m.ret()
+}
+
+// -- Calls
+
+/// RAX holds the callee and RSI the receiver. On failure the stub leaves
+/// at this instruction. Mode 1 slides a strict tail call down, 2 constructs.
+priv fn Lower.transfer(mut c:Lower, mode:u32, window:u32, dst:u32, argc:u32, parameter:u32) {
+    c.m.store_imm(control(8),mode)
+    c.m.imm32(R10,window | (dst<<8) | (argc<<16) | (parameter<<24))
+    c.m.imm32(R11,c.next)
+    c.m.store_imm(control(13),c.pc)
+    c.m.jump_mem(control(16))
+}
+
+/// The built-ins that are done in place, by their number in quick.blood.
+/// `this` and the arguments are registers.
+priv fn in_place(rt:Runtime, q:u8, this:u32, n:u64) -> bool {
+    (q == Q_IMUL && n >= 2) || ((q == Q_FLOOR || q == Q_CEIL || q == Q_ABS) && n >= 1) || ((q == Q_MIN || q == Q_MAX) && n == 2) ||
+        (q == Q_IS_ARRAY && n >= 1) || (q == Q_HAS_OWN && n >= 1 && rt.lookup != 0 && this != NIL) || (q == Q_SAME && n >= 2) ||
+        (q == Q_PUSH && n == 1 && this != NIL) || (q >= Q_SET_ADD && q <= Q_MAP_HAS && this != NIL && n >= (if q == Q_MAP_SET { 2 } else { 1 }))
+}
+
+priv fn Lower.write_builtin(mut c:Lower, q:u8, this:u32, args:Vec<u32>, dst:u32) {
+    let x = args[0]
+    let miss = c.out()
+    match q {
+        Q_IMUL => {
+            let join = c.m.label()
+            let slow = c.defer_to(LATER_INTS,0,reg_operand(x),reg_operand(args[1]),dst,0,join)
+            c.want(x,INT_HI,slow)
+            c.want(args[1],INT_HI,slow)
+            c.m.load(false,RAX,low(x))
+            c.m.load(false,RSI,low(args[1]))
+            c.m.bind(join)
+            c.m.mul(false,RAX,RSI)
+            c.store_int(dst)
+        }
+        Q_FLOOR | Q_CEIL => {
+            let done = c.m.label()
+            let slow = c.defer_to(LATER_ROUND,if q == Q_FLOOR { FLOOR } else { CEIL },reg_operand(x),reg_operand(x),dst,0,done)
+            c.want(x,INT_HI,slow)
+            c.m.slot(true,RAX,x)
+            c.m.slot(false,RAX,dst)
+            c.m.bind(done)
+        }
+        Q_ABS => {
+            let done = c.m.label()
+            c.want(x,INT_HI,miss)
+            c.m.load(false,RAX,low(x))
+            c.m.test(false,RAX,RAX)
+            c.m.hop(NOT_NEGATIVE,done)
+            c.m.neg(false,RAX)
+            c.m.jump(OVERFLOW,miss)
+            c.m.bind(done)
+            c.store_int(dst)
+        }
+        Q_MIN | Q_MAX => {
+            c.want(x,INT_HI,miss)
+            c.want(args[1],INT_HI,miss)
+            c.m.load(false,RAX,low(x))
+            c.m.load(false,RSI,low(args[1]))
+            c.m.alu(jsjit.CMP,false,RAX,RSI)
+            c.m.move_if(if q == Q_MIN { GREATER } else { LESS },false,RAX,RSI)
+            c.store_int(dst)
+        }
+        Q_IS_ARRAY => {
+            // A proxy may stand for an array.
+            let no = c.m.label()
+            let done = c.m.label()
+            c.want(x,OBJECT_HI,no)
+            c.m.load(false,RAX,low(x))
+            c.inside(RAX,miss)
+            c.m.cmp_byte(cell(RAX,4),CLASS_PROXY)
+            c.m.jump(EQUAL,miss)
+            c.m.cmp_byte(cell(RAX,4),CLASS_ARRAY)
+            c.m.bind(no)
+            c.finish(EQUAL,dst,0)
+            c.m.bind(done)
+        }
+        Q_HAS_OWN => {
+            c.m.slot(true,RAX,this)
+            c.m.slot(true,RSI,x)
+            c.m.imm32(R11,LOOK_OWN)
+            c.call(ASK)
+            c.m.jump(BELOW,miss)
+            c.m.test(false,RAX,RAX)
+            c.finish(NOT_EQUAL,dst,0)
+        }
+        Q_SAME => {
+            // Object.is: equal bits. Numbers may be stored in two ways.
+            let done = c.m.label()
+            let equal = c.m.label()
+            c.m.slot(true,RAX,x)
+            c.m.slot(true,RSI,args[1])
+            c.m.alu(jsjit.CMP,true,RAX,RSI)
+            c.m.hop(EQUAL,equal)
+            c.tag(R10,RAX)
+            c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+            c.m.jump(BELOW,miss)
+            c.tag(R10,RSI)
+            c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+            c.m.jump(BELOW,miss)
+            c.call(SAME)
+            c.m.jump(BELOW,miss)
+            c.m.bind(equal)
+            c.finish(EQUAL,dst,0)
+            c.m.bind(done)
+        }
+        Q_SET_ADD | Q_SET_HAS | Q_MAP_SET | Q_MAP_GET | Q_MAP_HAS => {
+            // What is there already; new keys are added by the interpreter.
+            let set = q == Q_SET_ADD || q == Q_SET_HAS
+            c.m.slot(true,RAX,this)
+            c.m.slot(true,RSI,x)
+            c.m.imm32(R11,(if set { CLASS_SET } else { CLASS_MAP }).to_u32())
+            c.call(ENTRY)
+            c.m.jump(BELOW,miss)
+            if q == Q_SET_HAS || q == Q_MAP_HAS { c.finish(NOT_EQUAL,dst,0) }
+            else if q == Q_MAP_GET {
+                let store = c.m.label()
+                c.constant(RSI,UNDEFINED.bits)
+                c.m.hop(EQUAL,store)
+                c.m.load(true,RSI,cell(RAX,8))
+                c.m.bind(store)
+                c.m.slot(false,RSI,dst)
+            } else {
+                c.m.jump(EQUAL,miss)
+                if q == Q_MAP_SET {
+                    c.m.slot(true,RSI,args[1])
+                    c.m.store(true,cell(RAX,8),RSI)
+                }
+                c.m.slot(true,RAX,this)
+                c.m.slot(false,RAX,dst)
+            }
+        }
+        _ => {
+            // push: the element after the last, and then the new length.
+            c.object(this,miss)
+            c.m.cmp_byte(cell(RAX,4),CLASS_ARRAY)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.cmp_id(cell(RAX,20),INT_HI)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.load(false,RSI,cell(RAX,16))
+            c.call(EXTEND)
+            c.m.jump(BELOW,miss)
+            c.m.load(true,R10,low(x))
+            c.m.store(true,cell(RAX,0),R10)
+            c.m.lea(RAX,jsjit.at(RSI,1))
+            c.store_int(dst)
+        }
+    }
+}
+
+/// What `v[key]` is now, looked at without running anything, or 0.
+priv fn guess_property(rt:Runtime, v:Value, key:Key) -> u64 {
+    let at = if v.is_object() { v.ix() } else if v.is_string() { rt.proto(P_STRING).ix() } else { return 0 }
+    if at >= rt.heap.len() { return 0 }
+    for _ in 0..8 {
+        let class = rt.kind_of(at)
+        if class < CLASS_OBJECT || class == CLASS_STATE || class == CLASS_PROXY || class == CLASS_MODULE { return 0 }
+        let shape = rt.shape_of(at)
+        let pos = rt.find_prop(shape,key)
+        if pos != NIL {
+            let p = rt.prop_at(shape,pos)
+            return if p.flags & ACCESSOR != 0 { 0 } else { rt.heap[rt.slot_at(at,shape,p.slot)] }
+        }
+        at = rt.shapes[shape].proto
+        if at == 0 { return 0 }
+    }
+    0
+}
+
+priv fn native_quick(rt:Runtime, bits:u64) -> u8 {
+    let v = Value { bits }
+    if v.is_object() && v.ix() < rt.heap.len() && rt.kind_of(v.ix()) == CLASS_NATIVE { quick_number(rt,v) } else { 0 }
+}
+
+/// CALL, BARE_CALL, INVOKE and NEW. False when there is nothing to emit.
+priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
+    if d.a > 255 || d.next >= f.end { return false }
+    let miss = c.out()
+    let window = d.b
+    let argc = d.c
+    let parameter = 0u32
+    let this = NIL
+    let args:Vec<u32> = []
+    let callee = 0u64
+    c.calls = true
+    if d.op == INVOKE {
+        let s = rt.sites[f.first_site+d.c]
+        window = s.scratch.to_u32()
+        parameter = s.parameter.to_u32()
+        argc = if parameter == 0 { 0 } else { 1 }
+        if parameter == 0 { parameter = 255 }
+        else if parameter > f.regs { return false }
+        else { args.push(parameter-1) }
+        if d.b >= f.regs { return false }
+        this = d.b
+        callee = guess_property(rt,Value { bits:c.guess[d.b] },s.key)
+        if callee == 0 && s.slot == DATA_SLOT && s.holder != 0 && s.epoch == rt.epoch { callee = rt.heap[s.holder] }
+        // The function goes to RAX.
+        let found = c.m.label()
+        let entries = site_entries(rt,s,true,c.guess[d.b])
+        let slow = if rt.lookup == 0 || entries.is_empty() { miss } else { c.defer_to(LATER_LOOKUP,s.key.ix(),reg_operand(d.b),reg_operand(d.b),0,0,found) }
+        if entries.is_empty() {
+            if rt.lookup == 0 { return false }
+            c.m.slot(true,RAX,d.b)
+            c.m.imm32(RSI,s.key.ix())
+            c.call(READ_NAMED)
+            c.m.jump(BELOW,miss)
+            c.m.load(true,RSI,cell(RAX,0))
+        } else {
+            c.object(d.b,slow)
+            c.known(entries,true,found,slow)
+        }
+        c.m.bind(found)
+        c.m.mov(true,RAX,RSI)
+    } else {
+        if window > 255 || window+1 >= f.regs { return false }
+        c.m.slot(true,RAX,window)
+        if d.op != BARE_CALL { this = window+1 }
+        callee = c.guess[window]
+        for i in 0u32..argc { args.push(window+2+i) }
+    }
+    if argc > 255 || window+2+argc > f.regs { return false }
+    let mode = if d.op == NEW { 2 } else if f.strict && tail_return(rt.code,d.next,d.a) { 1 } else { 0 }
+    let q = if d.op == NEW { 0u8 } else { native_quick(rt,callee) }
+    let first = callee
+    let second = 0u64
+    if q == Q_CALL && !args.is_empty() && this != NIL {
+        // f.call(x, ...) with f a built-in too.
+        second = c.guess[this]
+        q = native_quick(rt,second)
+        if q == Q_CALL { q = 0 }
+        if q != 0 {
+            let more = args.len()
+            let inner = this
+            this = args[0]
+            let rest:Vec<u32> = []
+            for i in 1..more { rest.push(args[i]) }
+            args = move rest
+            if !in_place(rt,q,this,args.len()) { q = 0; this = inner; args = [] }
+            else {
+                let generic = c.defer_to(LATER_CALL,mode,Operand { known:true, reg:parameter, bits:argc.to_u64() },reg_operand(inner),d.a,window,miss)
+                c.expect(RAX,first,generic)
+                c.m.slot(true,RSI,inner)
+                c.expect(RSI,second,generic)
+                c.write_builtin(q,this,args,d.a)
+                return true
+            }
+        }
+    } else if q != 0 && in_place(rt,q,this,args.len()) {
+        let receiver = if this == NIL { fixed(UNDEFINED.bits) } else { reg_operand(this) }
+        let generic = c.defer_to(LATER_CALL,mode,Operand { known:true, reg:parameter, bits:argc.to_u64() },receiver,d.a,window,miss)
+        c.expect(RAX,first,generic)
+        c.write_builtin(q,this,args,d.a)
+        return true
+    }
+    if native_quick(rt,first) == Q_CALL && this != NIL && mode != 2 && (d.op == INVOKE || argc != 0) {
+        // f.call(x, ...): the arguments are where a call of f has them, one
+        // register further, and the first is the receiver.
+        let receiver = if d.op == INVOKE { if argc == 0 { fixed(UNDEFINED.bits) } else { reg_operand(parameter-1) } } else { reg_operand(window+2) }
+        let generic = c.defer_to(LATER_CALL,mode,Operand { known:true, reg:parameter, bits:argc.to_u64() },reg_operand(this),d.a,window,miss)
+        c.expect(RAX,first,generic)
+        c.m.slot(true,RAX,this)
+        c.value(RSI,receiver)
+        if d.op == INVOKE { c.transfer(mode,window,d.a,0,255) } else { c.transfer(mode,window+1,d.a,argc-1,0) }
+        return true
+    }
+    if this == NIL { c.constant(RSI,UNDEFINED.bits) } else { c.m.slot(true,RSI,this) }
+    c.transfer(mode,window,d.a,argc,parameter)
+    true
+}
+
+/// Jump unless a register holds this very value.
+priv fn Lower.expect(mut c:Lower, reg:u8, bits:u64, other:u32) {
+    c.m.imm(R10,bits)
+    c.m.alu(jsjit.CMP,true,reg,R10)
+    c.m.jump(NOT_EQUAL,other)
+}
+
+// -- Names and scopes
+
+/// The cell a top-level name's search starts in goes to EAX, and then the
+/// address of the value. False when the name hasn't been found yet.
+priv fn Lower.top(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp, write:bool) -> bool {
+    if rt.units[f.unit].bindings.is_empty() || f.regs <= 1 { return false }
+    let h = rt.units[f.unit].bindings[d.b]
+    if h.scope == 0 || (if write { !h.writable } else { h.accessor }) { return false }
+    let miss = c.out()
+    let level = d.c&127
+    let shape = h.scope
+    if level == 0 {
+        let scope = rt.realms[rt.realm].lexical.ix()
+        c.m.cmp_id(word_at(scope),h.scope)
+        c.m.jump(NOT_EQUAL,miss)
+        if h.owner == 0 { c.m.imm32(RAX,scope) }
+    } else {
+        c.scope(level-1,miss)
+        c.m.cmp_id(cell(RAX,0),h.scope)
+        c.m.jump(NOT_EQUAL,miss)
+    }
+    if h.owner != 0 {
+        // The global object, or another module's scope for an import.
+        let target = if h.module != 0 { h.module } else { rt.global().ix() }
+        c.m.cmp_id(word_at(target),h.owner)
+        c.m.jump(NOT_EQUAL,miss)
+        c.m.imm32(RAX,target)
+        shape = h.owner
+    }
+    let slots = rt.shapes[shape].inline_slots.to_u32()
+    let at = cell(RAX,(2+rt.shapes[shape].hidden.to_u32()+h.slot)*8)
+    if h.slot >= slots {
+        c.m.load(false,RAX,cell(RAX,12))
+        at = cell(RAX,(1+h.slot-slots)*8)
+    }
+    let empty = c.pooled(POOL_EMPTY)
+    c.m.load(true,RSI,at)
+    c.m.alu_load(jsjit.CMP,true,RSI,empty)
+    c.m.jump(EQUAL,miss)
+    if write {
+        c.m.slot(true,RSI,d.a)
+        c.m.store(true,at,RSI)
+    } else { c.m.slot(false,RSI,d.a) }
+    true
+}
+
+/// EAX: the scope so many levels out.
+priv fn Lower.scope(mut c:Lower, levels:u32, miss:u32) {
+    c.m.load(false,RAX,low(1))
+    for _ in 0u32..levels { c.m.load(false,RAX,cell(RAX,16)) }
+    c.inside(RAX,miss)
+}
+
+priv fn Lower.scoped(mut c:Lower, a:u32, b:u32, slot:u32, read:bool) {
+    let miss = c.out()
+    c.scope(if read { b } else { b>>1 },miss)
+    let at = cell(RAX,(ENV_FIRST+slot)*8)
+    if slot >= ENV_INLINE {
+        c.m.load(false,RAX,cell(RAX,12))
+        at = cell(RAX,(1+slot-ENV_INLINE)*8)
+    }
+    if read || b&1 == 0 {
+        let empty = c.pooled(POOL_EMPTY)
+        c.m.load(true,RSI,at)
+        c.m.alu_load(jsjit.CMP,true,RSI,empty)
+        c.m.jump(EQUAL,miss)
+    }
+    if read { c.m.slot(false,RSI,a) }
+    else {
+        c.m.slot(true,RSI,a)
+        c.m.store(true,at,RSI)
+    }
+}
+
+/// The value a scope holds now, for guesses.
+priv fn guess_scoped(rt:Runtime, env:u64, levels:u32, slot:u32) -> u64 {
+    let at = Value { bits:env }
+    for i in 0u32..levels+1 {
+        if !at.is_object() || at.ix() >= rt.heap.len() || rt.kind_of(at.ix()) != CLASS_ENV { return 0 }
+        if i < levels { at = rt.val(at.ix()+2) }
+    }
+    if slot < rt.shapes[rt.shape_of(at.ix())].count { rt.heap[env_slot(rt,at.ix(),slot)] } else { 0 }
+}
+
+// -- Control
+
+/// Spend a unit of fuel on the way back to the start of a loop.
+priv fn Lower.turn(mut c:Lower) {
+    if c.poll == NIL { c.poll = c.m.label() }
+    let poll = c.poll
+    c.m.alu_imm(jsjit.CMP,false,R8,1)
+    c.m.jump(NOT_ABOVE,poll)
+    c.m.dec(false,R8)
+    if !c.profile { c.count() }
+}
+
+/// Count an entry or a turn of a loop for the retirement rule.
+priv fn Lower.count(mut c:Lower) { c.m.inc_mem(true,jsjit.at(R9,352+c.id*32)) }
+
+/// The cases of a SWITCH by type, each group a binary search.
+priv fn Lower.switch(mut c:Lower, rt:Runtime, f:Func, a:u32, other:u32, pc:u32, mask:u32) -> bool {
+    let groups: Vec<u64> = []
+    let i = 0u32
+    while i <= mask {
+        let ix = rt.code[pc+i*2]
+        let to = rt.code[pc+i*2+1]
+        i += 1
+        if ix == NIL { continue }
+        if to < f.start || to >= f.end || ix >= rt.consts.len() { return false }
+        let v = rt.consts[ix]
+        // A double never gets here; its case is compared further down.
+        if v.is_double() || v.is_bigint() { continue }
+        groups.push(v.bits)
+    }
+    let after = pc+2*(mask+1)
+    if other < f.start || other >= f.end || after >= f.end { return false }
+    std.slice.sort_u64(mut groups)
+    let chain = after-f.start
+    let default = other-f.start
+    c.m.load(false,R10,high(a))
+    c.m.load(false,RAX,low(a))
+    c.m.alu_imm(jsjit.CMP,false,R10,INT_HI)
+    c.m.jump(BELOW,chain)
+    c.m.alu_imm(jsjit.CMP,false,R10,0xFFFE_0000)
+    c.m.jump(EQUAL,chain)
+    // Text that isn't interned is compared case by case.
+    let known = c.m.label()
+    c.m.alu_imm(jsjit.CMP,false,R10,STRING_HI)
+    c.m.hop(NOT_EQUAL,known)
+    c.inside(RAX,chain)
+    c.m.test_byte(cell(RAX,5),(HF_ATOM>>40).to_u8())
+    c.m.jump(EQUAL,chain)
+    c.m.bind(known)
+    let from = 0u64
+    while from < groups.len() {
+        let hi = (groups[from]>>32).to_u32()
+        let to = from
+        while to < groups.len() && (groups[to]>>32).to_u32() == hi { to += 1 }
+        let next = c.m.label()
+        c.m.alu_imm(jsjit.CMP,false,R10,hi)
+        c.m.jump(NOT_EQUAL,if to == groups.len() { default } else { next })
+        c.search(rt,f,pc,mask,groups,from,to,default)
+        c.m.bind(next)
+        from = to
+    }
+    if groups.is_empty() { c.m.jump(ALWAYS,default) }
+    true
+}
+
+priv fn Lower.search(mut c:Lower, rt:Runtime, f:Func, pc:u32, mask:u32, list:Vec<u64>, from:u64, to:u64, default:u32) {
+    if to-from <= 3 {
+        for i in from..to {
+            c.m.alu_imm(jsjit.CMP,false,RAX,list[i].to_u32())
+            let target = case_target(rt,pc,mask,list[i])
+            c.m.jump(EQUAL,target-f.start)
+        }
+        c.m.jump(ALWAYS,default)
+        return
+    }
+    let mid = (from+to)/2
+    let upper = c.m.label()
+    c.m.alu_imm(jsjit.CMP,false,RAX,list[mid].to_u32())
+    c.m.jump(NOT_BELOW,upper)
+    c.search(rt,f,pc,mask,list,from,mid,default)
+    c.m.bind(upper)
+    c.search(rt,f,pc,mask,list,mid,to,default)
+}
+
+/// The probe of the interpreter: the first of equal cases counts.
+@overflow(wrap)
+priv fn case_target(rt:Runtime, pc:u32, mask:u32, bits:u64) -> u32 {
+    let i = case_hash(bits) & mask
+    while rt.consts[rt.code[pc+i*2]].bits != bits { i = (i+1) & mask }
+    rt.code[pc+i*2+1]
+}
+
+// Handlers pushed by compiled code wait in control words 1 and 2 (the last)
+// and 42 and 43 (the one before it). The upper half of the first word is
+// the depth of the handler's frame, the second word the scope. The lower
+// half is the position of the TRY plus one (21 bits), then how many
+// handlers of the interpreter's own list are to be dropped before this one
+// joins it (10 bits), and on top whether it is a FINALLY. With no depth
+// the word is only such a number. An exit does what waits, oldest first.
+priv const CLEANUP:u32 = 0x8000_0000
+priv const DROP_SHIFT:u8 = 21
+priv const DROPS:u32 = 0x7fe0_0000
+
+priv fn Lower.push_handler(mut c:Lower, cleanup:bool) {
+    let miss = c.out()
+    let waits = c.m.label()
+    let ready = c.m.label()
+    let word = (c.pc+1) | (if cleanup { CLEANUP } else { 0 })
+    c.m.load(true,RAX,control(1))
+    c.m.mov(true,R10,RAX)
+    c.m.shift(jsjit.SHR,true,R10,32)
+    c.m.hop(NOT_EQUAL,waits)
+    c.m.alu_imm(jsjit.CMP,false,RAX,1000)
+    c.m.jump(ABOVE,miss)
+    c.m.shift(jsjit.SHL,false,RAX,DROP_SHIFT)
+    c.m.alu_imm(jsjit.OR,false,RAX,word)
+    c.m.hop(ALWAYS,ready)
+    c.m.bind(waits)
+    c.m.alu_mem(jsjit.CMP,true,control(42),0)
+    c.m.jump(NOT_EQUAL,miss)
+    c.m.store(true,control(42),RAX)
+    c.m.load(true,RAX,control(2))
+    c.m.store(true,control(43),RAX)
+    c.m.imm32(RAX,word)
+    c.m.bind(ready)
+    c.m.store(false,control(1),RAX)
+    c.m.load(false,RAX,control(3))
+    c.m.store(false,jsjit.at(R9,12),RAX)
+    c.m.slot(true,RAX,1)
+    c.m.store(true,control(2),RAX)
+    c.m.inc_mem(true,control(6))
+}
+
+/// Drop the last handler. R10 is the frame's depth.
+priv fn Lower.pop_handler(mut c:Lower, any:bool, miss:u32) {
+    let ours = c.m.label()
+    let keep = c.m.label()
+    let done = c.m.label()
+    c.m.alu_store(jsjit.CMP,false,jsjit.at(R9,12),R10)
+    c.m.hop(EQUAL,ours)
+    // Not one that waits: the interpreter's list has it. EXIT can't tell
+    // whether that is a FINALLY.
+    if !any { c.m.jump(ALWAYS,miss) }
+    else {
+        c.m.alu_mem(jsjit.CMP,false,jsjit.at(R9,12),0)
+        c.m.jump(NOT_EQUAL,miss)
+        c.m.inc_mem(false,control(1))
+        c.m.hop(ALWAYS,done)
+    }
+    c.m.bind(ours)
+    c.m.load(false,RAX,control(1))
+    if !any {
+        c.m.test(false,RAX,RAX)
+        c.m.jump(NEGATIVE,miss)
+    }
+    c.m.alu_imm(jsjit.AND,false,RAX,DROPS)
+    c.m.shift(jsjit.SHR,false,RAX,DROP_SHIFT)
+    c.m.hop(NOT_EQUAL,keep)
+    c.m.load(true,RAX,control(43))
+    c.m.store(true,control(2),RAX)
+    c.m.load(true,RAX,control(42))
+    c.m.alu(jsjit.XOR,false,R10,R10)
+    c.m.store(true,control(42),R10)
+    c.m.bind(keep)
+    c.m.store(true,control(1),RAX)
+    c.m.bind(done)
+    c.m.dec_mem(true,control(6))
+}
+
+/// Called by the driver for each waiting entry after an exit, before
+/// anything can throw or collect.
+pub fn baseline_publish_handler(mut rt:Runtime, entry:u64, pending:u64, env:u64) {
+    let word = pending.to_u32()
+    let drops = if pending>>32 == 0 { word } else { (word & DROPS) >> DROP_SHIFT }
+    let n = rt.handlers.len()
+    rt.handlers.truncate(n-std.num.min(n,drops.to_u64()))
+    if pending>>32 == 0 { return }
+    let d = decode_base(rt,(word & 0x1f_ffff)-1)
+    let owner = entry+(pending>>32)-1
+    rt.handlers.push(Handler { frame:owner.to_u32(), pc:d.b, env:Value {bits:env}, dst:rt.frames[owner].base+d.a, cleanup:d.op == FINALLY })
+}
+
+/// The next element of an array that is walked with the original iterator.
+/// The position moves on after the last check.
+priv fn Lower.next_element(mut c:Lower, dst:u32, state:u32, expected:u64, pattern:bool) {
+    let miss = c.out()
+    let done = c.m.label()
+    let ended = c.defer_to(LATER_ENDED,if pattern { 1 } else { 0 },reg_operand(state),reg_operand(state),dst,0,done)
+    c.object(state,miss)
+    if pattern {
+        // Past the end once: the rest is undefined.
+        let more = c.m.label()
+        let yes = c.pooled(POOL_TRUE)
+        let none = c.pooled(POOL_UNDEFINED)
+        c.m.load(true,RSI,yes)
+        c.m.alu_store(jsjit.CMP,true,cell(RAX,40),RSI)
+        c.m.hop(NOT_EQUAL,more)
+        c.m.load(true,RSI,none)
+        c.m.slot(false,RSI,dst)
+        c.m.jump(ALWAYS,done)
+        c.m.bind(more)
+    }
+    c.m.imm(RSI,expected)
+    c.m.alu_store(jsjit.CMP,true,cell(RAX,32),RSI)
+    c.m.jump(NOT_EQUAL,miss)
+    c.m.cmp_id(cell(RAX,28),OBJECT_HI)
+    c.m.jump(NOT_EQUAL,miss)
+    c.m.load(false,R11,cell(RAX,24))
+    c.inside(R11,miss)
+    c.m.cmp_byte(cell(R11,4),CLASS_STATE)
+    c.m.jump(NOT_EQUAL,miss)
+    c.m.alu_mem(jsjit.CMP,true,cell(R11,16),STATE_ARRAY_ITERATOR)
+    c.m.jump(NOT_EQUAL,miss)
+    c.m.alu_mem(jsjit.CMP,true,cell(R11,40),3)
+    c.m.jump(NOT_EQUAL,miss)
+    c.m.cmp_id(cell(R11,36),INT_HI)
+    c.m.jump(NOT_EQUAL,miss)
+    c.m.cmp_id(cell(R11,28),OBJECT_HI)
+    c.m.jump(NOT_EQUAL,miss)
+    c.m.load(false,RSI,cell(R11,32))
+    c.m.load(false,RAX,cell(R11,24))
+    c.inside(RAX,miss)
+    c.m.cmp_byte(cell(RAX,4),CLASS_ARRAY)
+    c.m.jump(NOT_EQUAL,miss)
+    c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,16))
+    c.m.jump(NOT_BELOW,ended)
+    c.m.load(false,RAX,cell(RAX,8))
+    c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,0))
+    c.m.jump(NOT_BELOW,miss)
+    c.m.alu(jsjit.ADD,true,RAX,RSI)
+    let empty = c.pooled(POOL_EMPTY)
+    c.m.load(true,RSI,cell(RAX,8))
+    c.m.alu_load(jsjit.CMP,true,RSI,empty)
+    c.m.jump(EQUAL,miss)
+    c.m.inc_mem(false,cell(R11,32))
+    c.m.slot(false,RSI,dst)
+    c.m.bind(done)
+}
+
+/// Reserve a complete ordinary record, closure, scope or dense literal in
+/// the already handed-out bump range. The checked end dominates every store.
+priv fn Lower.literal(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
+    let array = d.op == ARRAY
+    let function = d.op == CLOSURE
+    let scope = d.op == ENV
+    let empty = d.op == OBJECT
+    let name = EMPTY_STRING
+    let shape = d.b
+    if array {
+        shape = find_transition(rt,rt.proto(P_ARRAY).ix()|0x8000_0000,0,(4<<16)|(1<<8)|CLASS_ARRAY.to_u32())
+    } else if empty {
+        shape = find_transition(rt,rt.proto(P_OBJECT).ix()|0x8000_0000,0,(6<<16)|CLASS_OBJECT.to_u32())
+    } else if function {
+        let callee = rt.funcs[d.b]
+        let ast = rt.units[callee.unit].tree.funcs[callee.index]
+        let proto = rt.proto(function_proto(ast))
+        shape = find_transition(rt,proto.ix()|0x8000_0000,0,(8<<16)|(6<<8)|CLASS_FUNCTION.to_u32())
+        if ast.name != NIL {
+            name = rt.units[callee.unit].names[ast.name]
+            if is_unmade(name.bits) { return false }
+        }
+        if f.regs <= 1 { return false }
+    }
+    if shape == 0 { return false }
+    let words = rt.shapes[shape].words.to_u32()
+    let count = if array { d.b } else if empty { 0 } else { rt.shapes[shape].count }
+    if words > 64 || count > 48 { return false }
+    if !scope && !function && !empty && (d.c >= f.regs || count > f.regs-d.c) { return false }
+    if d.op == RECORD && (count+2 > words || rt.shapes[shape].class != CLASS_OBJECT) { return false }
+    let miss = c.out()
+    let size = words + (if array && count > 0 { (count|1)+1 } else { 0 })
+    c.m.load(false,RAX,control(18))
+    c.m.lea(R10,jsjit.at(RAX,size))
+    c.m.alu_load(jsjit.CMP,true,R10,control(19))
+    c.m.jump(ABOVE,miss)
+    c.inside_end(R10,miss)
+    c.m.store(true,control(18),R10)
+    c.m.imm(RSI,head(rt.shapes[shape].class,shape,words) | (if function { HF_LAZY } else { 0 }))
+    c.m.store(true,cell(RAX,0),RSI)
+    if array && count > 0 { c.m.lea(RSI,jsjit.at(RAX,words)) } else { c.m.alu(jsjit.XOR,false,RSI,RSI) }
+    c.m.store(true,cell(RAX,8),RSI)
+    // What RSI holds, to load a constant once for several words.
+    let have = 0u64
+    for i in 2u32..size {
+        let from = NIL
+        let bits = UNDEFINED.bits
+        if function {
+            if i == 2 { bits = Value.raw(d.b.to_u64()).bits } else if i == 3 { from = 1 } else if i == 6 { bits = name.bits }
+        } else if scope {
+            if i == 2 { from = d.a }
+            else if i == 4 { bits = Value.raw((d.c&127).to_u64()).bits }
+            else if i >= ENV_FIRST && i-ENV_FIRST < count && d.c&128 != 0 &&
+                rt.tables[rt.shapes[shape].table].props[i-ENV_FIRST].flags & ENUMERABLE == 0 { bits = EMPTY.bits }
+        } else if array {
+            if i == 2 { bits = Value.int(count.to_i32()).bits }
+            else if i == words { bits = (count|1).to_u64()|(KIND_LIST.to_u64()<<32) }
+            else if i > words { if i-words-1 < count { from = d.c+i-words-1 } else { bits = EMPTY.bits } }
+        } else if i-2 < count { from = d.c+i-2 }
+        if from != NIL { c.m.slot(true,RSI,from); have = 0 }
+        else if have != bits || bits == 0 { c.constant(RSI,bits); have = bits }
+        c.m.store(true,cell(RAX,i*8),RSI)
+    }
+    let object = c.pooled(7)
+    c.m.alu_load(jsjit.OR,true,RAX,object)
+    c.m.slot(false,RAX,d.a)
+    true
+}
+
+@inline
+priv fn Lower.inside_end(mut c:Lower, reg:u8, other:u32) {
+    c.m.alu(jsjit.CMP,true,reg,RCX)
+    c.m.jump(ABOVE,other)
+}
+
+/// An argument that isn't in a register of its own.
+priv fn Lower.argument(mut c:Lower, a:u32, n:u32) {
+    let store = c.m.label()
+    let miss = c.out()
+    c.m.load(true,RAX,control(3))
+    c.m.mul_imm(true,RAX,RAX,56)
+    c.m.alu_load(jsjit.ADD,true,RAX,jsjit.at(RSP,16))
+    c.m.alu_mem(jsjit.CMP,false,jsjit.at(RAX,0xffff_ffe4),n)
+    let none = c.pooled(POOL_UNDEFINED)
+    c.m.load(true,RSI,none)
+    c.m.hop(NOT_ABOVE,store)
+    c.m.load(false,RSI,jsjit.at(RAX,0xffff_ffcc))
+    c.m.alu_imm(jsjit.ADD,true,RSI,n)
+    c.m.alu_load(jsjit.CMP,true,RSI,control(4))
+    c.m.jump(NOT_BELOW,miss)
+    c.m.load(false,RAX,jsjit.at(RAX,0xffff_ffd8))
+    c.m.alu(jsjit.SUB,true,RSI,RAX)
+    c.m.load(true,RSI,jsjit.indexed(RDI,RSI,0))
+    c.m.bind(store)
+    c.m.slot(false,RSI,a)
 }
 
 @derive(Copy)
@@ -330,337 +2496,509 @@ priv fn decode_base(rt:Runtime, pc:u32) -> BaselineOp {
     }
 }
 
-priv fn lower_base(mut m:jsjit.X64, rt:Runtime, f:Func, pc:u32, d:BaselineOp, miss:u32, poll:u32) -> u8 {
+// -- Instructions
+
+/// Emit one instruction. The result is the exit reason to count when it
+/// leaves; 1 stands for an instruction that always does.
+priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 {
     let op = d.op
     let a = d.a
     let b = d.b
-    let c = d.c
-    let target = b - std.num.min(b,f.start)
+    let c3 = d.c
     // Optional accelerators carry no JS semantics without the worker.
     if op == NATIVE_LOOP || op == NATIVE_ITER || op == NATIVE_MASK || op == LOOP_ENV { return 2 }
     if a >= f.regs { return 1 }
-    if op == CLEAR && b <= 32 && b <= f.regs-a {
-        m.imm(0,if c == 0 { UNDEFINED.bits } else { EMPTY.bits })
-        for i in 0u32..b { m.slot(false,0,a+i) }
-    } else if op == TOP {
-        if !global_read(mut m,rt,f,d,miss) { return 1 }
-        return 3
-    } else if op == NAME_VALUE && c == 0 {
-        let name = rt.units[f.unit].names[b]
-        if is_unmade(name.bits) || !name.is_string() { return 1 }
-        m.slot(true,0,a)
-        check_tag(mut m,false,TAG_OBJECT)
-        m.jump(5,miss)
-        m.emit([0x89,0xc0])
-        bounded(mut m,miss)
-        m.emit([0x80,0x7c,0xc2,4,CLASS_FUNCTION])
-        m.jump(5,miss)
-        m.emit([0xf6,0x44,0xc2,5,(HF_LAZY>>40).to_u8()])
-        m.jump(4,miss)
-        heap_add(mut m,6,miss)
-        m.imm(6,name.bits)
-        m.emit([0x48,0x89,0x34,0xc2])
-    } else if op == RECORD || op == ARRAY || op == CLOSURE || op == ENV {
-        if !literal_cell(mut m,rt,f,d,miss) { return 1 }
-        return 3
-    } else if op == ARG && b < 128 {
-        let missing = m.label()
-        let store = m.label()
-        m.emit([0x49,0x8b,0x41,24,0x48,0xff,0xc8,0x48,0x3b,0x44,0x24,24])
-        m.jump(3,miss)
-        m.emit([0x48,0x6b,0xc0,56,0x48,0x03,0x44,0x24,16,0x83,0x78,28,b.to_u8()])
-        m.jump(6,missing)
-        m.emit([0x8b,0x70,4,0x48,0x83,0xc6,b.to_u8(),0x49,0x3b,0x71,32])
-        m.jump(3,miss)
-        m.emit([0x8b,0x40,16,0x48,0x29,0xc6,0x48,0x8b,0x04,0xf7])
-        m.jump(16,store)
-        m.bind(missing)
-        m.imm(0,UNDEFINED.bits)
-        m.bind(store)
-        m.slot(false,0,a)
-    } else if op == NEXT && c == 0 && b < f.regs {
-        next_array(mut m,a,b,rt.intrinsics[rt.realm*INTRINSICS+F_ARRAY_ITERATOR_NEXT].bits,miss)
-        return 3
-    } else if (op == FINALLY || op == TRY) && f.regs > 1 {
-        // Save two pending handlers in order. Each carries its owner
-        // depth; logical handler depth includes these across calls.
-        m.emit([0x49,0x83,0xb9])
-        m.word(336)
-        m.bytes.push(0)
-        m.jump(5,miss)
-        m.emit([0x49,0x8b,0x41,8,0x49,0x89,0x81])
-        m.word(336)
-        m.emit([0x49,0x8b,0x41,16,0x49,0x89,0x81])
-        m.word(344)
-        m.slot(true,0,1)
-        m.emit([0x49,0x89,0x41,16,0x41,0xc7,0x41,8])
-        m.word(pc+1)
-        m.emit([0x41,0x8b,0x41,24,0x41,0x89,0x41,12,0x49,0xff,0x41,48])
-    } else if op == END_TRY {
-        m.emit([0x41,0x8b,0x41,24,0x41,0x39,0x41,12])
-        m.jump(5,miss)
-        m.emit([0x49,0x8b,0x81])
-        m.word(336)
-        m.emit([0x49,0x89,0x41,8,0x49,0x8b,0x81])
-        m.word(344)
-        m.emit([0x49,0x89,0x41,16,0x31,0xc0,0x49,0x89,0x81])
-        m.word(336)
-        m.emit([0x49,0xff,0x49,48])
-    } else if op == RESUME && a+1 < f.regs {
-        m.slot(true,0,a+1)
-        m.imm(6,UNDEFINED.bits)
-        m.emit([0x48,0x39,0xf0])
-        m.jump(5,miss)
-        m.slot(true,0,a)
-        m.slot(false,0,0)
-    } else if op == MOV && b < f.regs {
-        m.slot(true,0,b)
-        m.slot(false,0,a)
-    } else if op == LOAD && (b | (c<<8)) < rt.consts.len() {
-        m.imm(0,rt.consts[b | (c<<8)].bits)
-        m.slot(false,0,a)
-    } else if op == CALL || op == BARE_CALL || op == INVOKE || op == NEW {
-        return native_site(mut m,rt,f,pc,d,miss)
-    } else if op == RET {
-        m.slot(true,6,a)
-        m.emit([0x41,0xc7,0x41,104])
-        m.word(pc)
-        m.emit([0x41,0xff,0xa1])
-        m.word(136)
-    } else if (op == SCOPED || op == SET_SCOPED) && b < 32 && c < 0x7fff_ffff && f.regs > 1 {
-        let levels = if op == SCOPED { b } else { b>>1 }
-        m.slot(true,0,1)
-        m.emit([0x89,0xc0])
-        for _ in 0u32..levels {
-            heap_add(mut m,2,miss)
-            m.emit([0x8b,0x04,0xc2])
-        }
-        if c < ENV_INLINE { heap_add(mut m,ENV_FIRST+c,miss) }
-        else {
-            heap_add(mut m,1,miss)
-            m.emit([0x8b,0x44,0xc2,4])
-            heap_add(mut m,1+c-ENV_INLINE,miss)
-        }
-        if op == SCOPED || b&1 == 0 {
-            m.imm(6,EMPTY.bits)
-            m.emit([0x48,0x39,0x34,0xc2])
-            m.jump(4,miss)
-        }
-        transfer_slot(mut m,a,op == SCOPED)
-    } else if (op == TO_KEY || op == TO_TEXT) && b < f.regs {
-        m.slot(true,0,b)
-        check_tag(mut m,false,TAG_STRING)
-        m.jump(5,miss)
-        if op == TO_KEY {
-            m.emit([0x89,0xc0])
-            bounded(mut m,miss)
-            m.emit([0xf6,0x44,0xc2,5,(HF_ATOM>>40).to_u8()])
-            m.jump(4,miss)
-            m.slot(true,0,b)
-        }
-        if a != b { m.slot(false,0,a) }
-    } else if (op == JDEF || op == JNULL) && b >= d.next && b < f.end {
-        m.slot(true,0,a)
-        if op == JNULL { m.emit([0x48,0x83,0xc8,1]) }
-        m.imm(6,if op == JNULL { NULL.bits } else { UNDEFINED.bits })
-        m.emit([0x48,0x39,0xf0])
-        m.jump(if op == JNULL { 4 } else { 5 },target)
-    } else if (op == GET || op == PUT || op == INDEX || op == SETINDEX) && b < f.regs {
-        let complete = m.label()
-        m.slot(true,0,b)
-        if op == GET && rt.sites[f.first_site+c].key == js.sym.LENGTH {
-            let other = m.label()
-            check_tag(mut m,false,TAG_STRING)
-            m.jump(5,other)
-            m.emit([0x89,0xc0])
-            bounded(mut m,miss)
-            m.emit([0x8b,0x04,0xc2])
-            box_int(mut m,a)
-            m.jump(16,complete)
-            m.bind(other)
-        }
-        check_tag(mut m,false,TAG_OBJECT)
-        m.jump(5,miss)
-        m.emit([0x89,0xc0])
-        bounded(mut m,miss)
-        if op == GET || op == PUT {
-            property_index(mut m,rt,rt.sites[f.first_site+c],op == GET,miss)
-            transfer_slot(mut m,a,op == GET)
-        } else if c < f.regs { dense(mut m,a,c,op == INDEX,miss) }
-        else { return 1 }
-        m.bind(complete)
-        return 3
-    } else if op == UN && b < f.regs && c == 2 {
-        m.slot(true,0,b)
-        let yes = m.label()
-        let store = m.label()
-        branch_truth(mut m,true,yes,miss)
-        m.imm(0,TRUE.bits)
-        m.jump(16,store)
-        m.bind(yes)
-        m.imm(0,FALSE.bits)
-        m.bind(store)
-        m.slot(false,0,a)
-    } else if op == UN && b < f.regs && c == 4 {
-        m.slot(true,0,b)
-        let store = m.label()
-        let string = m.label()
-        let number = m.label()
-        let object = m.label()
-        check_tag(mut m,false,TAG_STRING)
-        m.jump(4,string)
-        check_tag(mut m,false,TAG_SPECIAL)
-        m.jump(2,number)
-        check_tag(mut m,false,TAG_OBJECT)
-        m.jump(5,miss)
-        m.emit([0x89,0xc0])
-        bounded(mut m,miss)
-        m.emit([0x80,0x7c,0xc2,4,CLASS_OBJECT])
-        m.jump(4,object)
-        m.emit([0x80,0x7c,0xc2,4,CLASS_ARRAY])
-        m.jump(5,miss)
-        m.bind(object)
-        m.imm(0,js.sym.OBJECT.bits)
-        m.jump(16,store)
-        m.bind(number)
-        m.imm(0,js.sym.NUMBER.bits)
-        m.jump(16,store)
-        m.bind(string)
-        m.imm(0,js.sym.STRING.bits)
-        m.bind(store)
-        m.slot(false,0,a)
-    } else if op == AS_NUM && b < f.regs {
-        m.slot(true,0,b)
-        check_tag(mut m,false,TAG_INT)
-        m.jump(7,miss)
-        if a != b { m.slot(false,0,a) }
-    } else if op == UPDATE && b < f.regs {
-        m.slot(true,0,b)
-        check_tag(mut m,false,TAG_INT)
-        m.jump(5,miss)
-        m.emit([0xff,if c == 0 { 0xc0 } else { 0xc8 }])
-        m.jump(0,miss)
-        box_int(mut m,a)
-    } else if op == JFCMP && c == NIL && b >= f.start && b < f.end {
-        // Loose equality with null also includes document.all.
-        m.slot(true,0,a)
-        if d.extra < 14 {
-            let primitive = m.label()
-            check_tag(mut m,false,TAG_OBJECT)
-            m.jump(5,primitive)
-            m.emit([0x89,0xc0])
-            bounded(mut m,miss)
-            m.emit([0x80,0x7c,0xc2,4,CLASS_HOST_ALL])
-            m.jump(4,miss)
-            m.bind(primitive)
-            m.emit([0x48,0x83,0xc8,1])
-        }
-        m.imm(6,NULL.bits)
-        m.emit([0x48,0x39,0xf0])
-        m.jump(if d.extra&1 == 0 { 5 } else { 4 },target)
-    } else if (op >= BIN && op < UN) || op == JFCMP {
+    let inside = b >= f.start && b < f.end
+    let target = b-std.num.min(b,f.start)
+    if (op >= BIN && op < UN) || op == JFCMP {
         let branch = op == JFCMP
         let k = if branch { d.extra } else { op-BIN }
-        if k > 19 || (branch && (k < 12 || b < f.start || b >= f.end)) || (!branch && b >= f.regs) { return 1 }
-        m.slot(true,0,if branch { a } else { b })
-        if !rhs_load(mut m,rt,f,c) { return 1 }
-        arithmetic(mut m,k,a,branch,target,miss)
-    } else if op == STEP_LOCAL || op == LOOP_LT || op == LOOP_GT {
-        let counted = op != STEP_LOCAL
-        let dec = op == LOOP_GT || (!counted && c != 0)
-        if counted {
-            if b < f.start || b >= f.end || c == a || c == (a | 0x8000_0000) || !rhs_load(mut m,rt,f,c) { return 1 }
-            check_tag(mut m,true,TAG_INT)
-            m.jump(5,miss)
-            m.emit([0x41,0x83,0xf8,1])
-            m.jump(6,poll)
+        if branch && !inside { return 1 }
+        if branch && c3 == NIL {
+            // Loose equality with null also includes document.all.
+            c.m.slot(true,RAX,a)
+            if k < 14 { c.call(NULLISH) }
+            else { let null = c.pooled(POOL_NULL); c.m.alu_load(jsjit.CMP,true,RAX,null) }
+            c.m.jump(if k&1 == 0 { NOT_EQUAL } else { EQUAL },target)
+            return 2
         }
-        m.slot(true,0,a)
-        check_tag(mut m,false,TAG_INT)
-        m.jump(5,miss)
-        m.emit([0xff,if dec { 0xc8 } else { 0xc0 }])
-        m.jump(0,miss)
-        if counted { m.emit([0x41,0xff,0xc8,0x41,0x89,0xf3]) }
-        box_int(mut m,a)
-        if counted {
-            m.emit([0x44,0x39,0xd8])
-            m.jump(if dec { 15 } else { 12 },target)
+        let x = if branch { a } else { b }
+        let y = rhs_operand(rt,f,c3)
+        if x >= f.regs || !y.known { return 1 }
+        if k == 20 && !branch && y.reg != NIL && rt.lookup != 0 {
+            // key in object
+            let miss = c.out()
+            c.m.slot(true,RAX,y.reg)
+            c.m.slot(true,RSI,x)
+            c.m.imm32(R11,LOOK_IN)
+            c.call(ASK)
+            c.m.jump(BELOW,miss)
+            c.m.test(false,RAX,RAX)
+            c.finish(NOT_EQUAL,a,0)
+            return 2
         }
-    } else if (op == JMP || op == JF || op == JT || op == JEMPTY) && b >= f.start && b < f.end {
-        let skip = m.label()
-        if op != JMP {
-            m.slot(true,0,a)
-            if op == JEMPTY {
-                m.imm(6,EMPTY.bits)
-                m.emit([0x48,0x39,0xf0])
-                m.jump(5,skip)
-            } else { branch_truth(mut m,op == JF,skip,miss) }
+        if k > 19 || k == 5 || (branch && k < 12) { return 1 }
+        c.binary(k,reg_operand(x),y,if branch { NIL } else { a },target)
+        return 2
+    }
+    match op {
+        MOV => {
+            if b >= f.regs { return 1 }
+            c.m.slot(true,RAX,b)
+            c.m.slot(false,RAX,a)
         }
-        if b < d.next {
-            m.emit([0x41,0x83,0xf8,1])
-            m.jump(6,poll)
-            m.emit([0x41,0xff,0xc8])
+        LOAD => {
+            let ix = b | (c3<<8)
+            if ix >= rt.consts.len() { return 1 }
+            c.constant(RAX,rt.consts[ix].bits)
+            c.m.slot(false,RAX,a)
         }
-        m.jump(16,target)
-        m.bind(skip)
-    } else { return 1 }
+        CLEAR => {
+            if b > 32 || b > f.regs-a { return 1 }
+            c.constant(RAX,if c3 == 0 { UNDEFINED.bits } else { EMPTY.bits })
+            for i in 0u32..b { c.m.slot(false,RAX,a+i) }
+        }
+        GET | PUT => {
+            if b >= f.regs { return 1 }
+            let site = rt.sites[f.first_site+c3]
+            if site.key.is_index() { return 1 }
+            if op == GET { c.get(rt,site,a,b) } else { c.put(rt,site,a,b) }
+            return 3
+        }
+        INDEX | SETINDEX => {
+            if b >= f.regs || c3 >= f.regs { return 1 }
+            c.element(rt,a,b,c3,op == INDEX)
+            return 3
+        }
+        DEL => {
+            if b >= f.regs || c3 >= f.regs || rt.lookup == 0 { return 1 }
+            // Only what has nothing to delete.
+            let miss = c.out()
+            c.m.slot(true,RAX,b)
+            c.m.slot(true,RSI,c3)
+            c.m.imm32(R11,LOOK_DELETE)
+            c.call(ASK)
+            c.m.jump(BELOW,miss)
+            c.constant(RAX,TRUE.bits)
+            c.m.slot(false,RAX,a)
+        }
+        CALL | BARE_CALL | INVOKE | NEW => { return if c.call_site(rt,f,d) { 2 } else { 1 } }
+        RET => {
+            c.m.slot(true,RSI,a)
+            c.m.store_imm(control(13),c.pc)
+            c.m.jump_mem(control(17))
+        }
+        TOP | SET_TOP => { return if c.top(rt,f,d,op == SET_TOP) { 3 } else { 1 } }
+        SCOPED | SET_SCOPED => {
+            if b >= 64 || c3 >= 0x1000_0000 || f.regs <= 1 { return 1 }
+            c.scoped(a,b,c3,op == SCOPED)
+            return 3
+        }
+        ENV | CLOSURE | RECORD | ARRAY | OBJECT => { return if c.literal(rt,f,d) { 3 } else { 1 } }
+        TO_ARGS => { return if c.arguments_cell(rt,f,a) { 3 } else { 1 } }
+        APPEND => {
+            // An array literal under construction.
+            if b >= f.regs { return 1 }
+            let miss = c.out()
+            c.object(a,miss)
+            c.m.cmp_byte(cell(RAX,4),CLASS_ARRAY)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.cmp_id(cell(RAX,20),INT_HI)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.load(false,RSI,cell(RAX,16))
+            c.call(EXTEND)
+            c.m.jump(BELOW,miss)
+            c.m.slot(true,RSI,b)
+            c.m.store(true,cell(RAX,0),RSI)
+            return 3
+        }
+        CLOSE_ITER => {
+            // Nothing to close once the iterator has ended.
+            let miss = c.out()
+            c.object(a,miss)
+            c.constant(RSI,TRUE.bits)
+            c.m.alu_store(jsjit.CMP,true,cell(RAX,40),RSI)
+            c.m.jump(NOT_EQUAL,miss)
+        }
+        LEAVE => {
+            let miss = c.out()
+            c.m.load(false,RAX,low(a))
+            c.inside(RAX,miss)
+            c.m.load(true,RAX,cell(RAX,16))
+            c.m.slot(false,RAX,a)
+        }
+        CHECK => {
+            let miss = c.out()
+            let empty = c.pooled(POOL_EMPTY)
+            c.m.slot(true,RAX,a)
+            c.m.alu_load(jsjit.CMP,true,RAX,empty)
+            c.m.jump(EQUAL,miss)
+        }
+        COERCIBLE => {
+            let miss = c.out()
+            let null = c.pooled(POOL_NULL)
+            c.m.slot(true,RAX,a)
+            c.m.alu_imm(jsjit.OR,true,RAX,1)
+            c.m.alu_load(jsjit.CMP,true,RAX,null)
+            c.m.jump(EQUAL,miss)
+        }
+        NAME_VALUE => {
+            if c3 != 0 { return 1 }
+            let name = rt.units[f.unit].names[b]
+            if is_unmade(name.bits) || !name.is_string() { return 1 }
+            let miss = c.out()
+            c.object(a,miss)
+            c.m.cmp_byte(cell(RAX,4),CLASS_FUNCTION)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.test_byte(cell(RAX,5),(HF_LAZY>>40).to_u8())
+            c.m.jump(EQUAL,miss)
+            c.m.imm(RSI,name.bits)
+            c.m.store(true,cell(RAX,48),RSI)
+        }
+        ARG => { if b >= 128 { return 1 }; c.argument(a,b) }
+        NEXT => {
+            if c3 > 1 || b >= f.regs { return 1 }
+            c.next_element(a,b,rt.intrinsics[rt.realm*INTRINSICS+F_ARRAY_ITERATOR_NEXT].bits,c3 == 1)
+            return 3
+        }
+        FOR_KEYS => {
+            if b >= f.regs || rt.lookup == 0 { return 1 }
+            // An ordinary object with nothing but its shape to walk, and no
+            // elements here or on Object.prototype.
+            let miss = c.out()
+            c.object(b,miss)
+            c.m.cmp_byte(cell(RAX,4),CLASS_OBJECT)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.alu_mem(jsjit.CMP,false,cell(RAX,8),0)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.alu_mem(jsjit.CMP,false,jsjit.at(RDX,rt.proto(P_OBJECT).ix()*8+8),0)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.slot(true,RAX,b)
+            c.m.imm32(RSI,LOOK_KEYS | rt.realm)
+            c.call(READ_NAMED)
+            c.m.jump(BELOW,miss)
+            c.m.load(false,RAX,low(b))
+            c.m.load(false,RAX,cell(RAX,0))
+            c.m.slot(false,RAX,a)
+        }
+        ENUM_NEXT => {
+            if !inside || c3+1 >= f.regs || rt.lookup == 0 { return 1 }
+            let miss = c.out()
+            c.m.slot(true,RAX,c3)
+            c.m.slot(true,RSI,c3+1)
+            c.call(STEP)
+            c.m.jump(BELOW,miss)
+            c.m.jump(EQUAL,target)
+            c.m.store(true,low(c3),R11)
+            c.m.slot(false,RAX,a)
+        }
+        TRY | FINALLY => {
+            if f.regs <= 1 { return 1 }
+            c.guarded = true
+            c.push_handler(op == FINALLY)
+        }
+        END_TRY => {
+            let done = c.m.label()
+            let miss = c.out()
+            c.m.alu(jsjit.XOR,false,RAX,RAX)
+            c.call(HANDLERS)
+            c.m.jump(NOT_BELOW,done)
+            c.pop_handler(true,miss)
+            c.m.bind(done)
+        }
+        EXIT => {
+            // Leave c handlers, take the scope back and go on elsewhere.
+            if !inside || f.regs <= 1 { return 1 }
+            if c.guarded {
+                let again = c.m.label()
+                let done = c.m.label()
+                let miss = c.out()
+                c.m.bind(again)
+                c.m.imm32(RAX,c3)
+                c.call(HANDLERS)
+                c.m.jump(NOT_BELOW,done)
+                c.pop_handler(false,miss)
+                c.m.jump(ALWAYS,again)
+                c.m.bind(done)
+            } else if c3 != 0 { return 1 }
+            if b < d.next { c.turn() }
+            c.m.slot(true,RAX,a)
+            c.m.slot(false,RAX,1)
+            c.m.jump(ALWAYS,target)
+        }
+        RESUME => {
+            if a+1 >= f.regs { return 1 }
+            let miss = c.out()
+            let none = c.pooled(POOL_UNDEFINED)
+            c.m.slot(true,RAX,a+1)
+            c.m.alu_load(jsjit.CMP,true,RAX,none)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.slot(true,RAX,a)
+            c.m.slot(false,RAX,0)
+        }
+        TO_KEY | TO_TEXT => {
+            if b >= f.regs { return 1 }
+            let miss = c.out()
+            c.want(b,STRING_HI,miss)
+            if op == TO_KEY {
+                c.m.load(false,RAX,low(b))
+                c.inside(RAX,miss)
+                c.m.test_byte(cell(RAX,5),(HF_ATOM>>40).to_u8())
+                c.m.jump(EQUAL,miss)
+            }
+            if a != b { c.m.slot(true,RAX,b); c.m.slot(false,RAX,a) }
+        }
+        AS_NUM => {
+            if b >= f.regs { return 1 }
+            let miss = c.out()
+            c.m.cmp_id(high(b),SPECIAL_HI)
+            c.m.jump(NOT_BELOW,miss)
+            if a != b { c.m.slot(true,RAX,b); c.m.slot(false,RAX,a) }
+        }
+        UPDATE => {
+            if b >= f.regs { return 1 }
+            c.binary(if c3 == 0 { 0 } else { 1 },reg_operand(b),fixed(Value.int(1).bits),a,0)
+        }
+        STEP_LOCAL => { c.binary(if c3 == 0 { 0 } else { 1 },reg_operand(a),fixed(Value.int(1).bits),a,0) }
+        UN => { if b >= f.regs { return 1 }; return c.unary(c3,a,b) }
+        LOOP_LT | LOOP_GT => {
+            let y = rhs_operand(rt,f,c3)
+            if !inside || !y.known || y.reg == a || !y.maybe_int() { return 1 }
+            let miss = c.out()
+            c.want(a,INT_HI,miss)
+            if y.reg != NIL { c.want(y.reg,INT_HI,miss) }
+            c.m.load(false,RAX,low(a))
+            if op == LOOP_LT { c.m.inc(false,RAX) } else { c.m.dec(false,RAX) }
+            c.m.jump(OVERFLOW,miss)
+            c.turn()
+            c.m.mov(false,R11,RAX)
+            c.store_int(a)
+            c.int_op(jsjit.CMP,R11,y)
+            c.m.jump(if op == LOOP_LT { LESS } else { GREATER },target)
+        }
+        JMP | JF | JT | JEMPTY | JNULL | JDEF => {
+            if !inside { return 1 }
+            let back = b < d.next
+            let skip = c.m.label()
+            // On when to jump; the other way round to skip a back-edge's turn.
+            let cc = ALWAYS
+            if op != JMP {
+                c.m.slot(true,RAX,a)
+                match op {
+                    JF => { c.call(TRUTH); cc = EQUAL }
+                    JT => { c.call(TRUTH); cc = NOT_EQUAL }
+                    JNULL => {
+                        let null = c.pooled(POOL_NULL)
+                        c.m.alu_imm(jsjit.OR,true,RAX,1)
+                        c.m.alu_load(jsjit.CMP,true,RAX,null)
+                        cc = EQUAL
+                    }
+                    JDEF => { let none = c.pooled(POOL_UNDEFINED); c.m.alu_load(jsjit.CMP,true,RAX,none); cc = NOT_EQUAL }
+                    _ => { let empty = c.pooled(POOL_EMPTY); c.m.alu_load(jsjit.CMP,true,RAX,empty); cc = EQUAL }
+                }
+            }
+            if back {
+                if cc != ALWAYS { c.m.hop(cc ^ 1,skip) }
+                c.turn()
+                c.m.jump(ALWAYS,target)
+            } else if b != d.next || cc != ALWAYS { c.m.jump(cc,target) }
+            c.m.bind(skip)
+        }
+        SWITCH => { return if c.switch(rt,f,a,b,d.next,c3) { 2 } else { 1 } }
+        _ => { return 1 }
+    }
     2
 }
 
+/// neg, plus, not, bitwise not, typeof, void.
+priv fn Lower.unary(mut c:Lower, k:u32, a:u32, b:u32) -> u32 {
+    match k {
+        0 => {
+            let miss = c.out()
+            let double = c.m.label()
+            let done = c.m.label()
+            c.m.slot(true,RAX,b)
+            c.tag(R10,RAX)
+            c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+            c.m.hop(BELOW,double)
+            c.m.jump(NOT_EQUAL,miss)
+            // Zero and the least int32 have no int32 for an answer.
+            c.m.int_to_double(false,XMM0,RAX)
+            c.m.test_imm(RAX,0x7fff_ffff)
+            c.m.from_double(RAX,XMM0)
+            let special = c.m.label()
+            c.m.hop(EQUAL,special)
+            c.m.load(false,RAX,low(b))
+            c.m.neg(false,RAX)
+            c.store_int(a)
+            c.m.hop(ALWAYS,done)
+            c.m.bind(double)
+            let nan = c.pooled(POOL_NAN)
+            c.m.alu_load(jsjit.CMP,true,RAX,nan)
+            let store = c.m.label()
+            c.m.hop(EQUAL,store)
+            c.m.bind(special)
+            c.m.flip_bit(true,RAX,63)
+            c.m.bind(store)
+            c.m.slot(false,RAX,a)
+            c.m.bind(done)
+        }
+        1 => {
+            let miss = c.out()
+            c.m.cmp_id(high(b),SPECIAL_HI)
+            c.m.jump(NOT_BELOW,miss)
+            if a != b { c.m.slot(true,RAX,b); c.m.slot(false,RAX,a) }
+        }
+        2 => {
+            c.m.slot(true,RAX,b)
+            c.call(TRUTH)
+            c.finish(EQUAL,a,0)
+        }
+        3 => {
+            let miss = c.out()
+            c.m.slot(true,RAX,b)
+            c.call(INT)
+            c.m.jump(BELOW,miss)
+            c.m.not(false,RAX)
+            c.store_int(a)
+        }
+        4 => {
+            let miss = c.out()
+            c.m.slot(true,RAX,b)
+            c.call(TYPEOF)
+            c.m.jump(BELOW,miss)
+            c.m.slot(false,RAX,a)
+        }
+        5 => {
+            c.constant(RAX,UNDEFINED.bits)
+            c.m.slot(false,RAX,a)
+        }
+        _ => { return 1 }
+    }
+    2
+}
+
+/// What the instruction leaves in its target, as far as the values there
+/// are now tell. A wrong guess costs a comparison, never a wrong result.
+priv fn Lower.foresee(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) {
+    let a = d.a
+    if a >= f.regs { return }
+    let v = 0u64
+    match d.op {
+        PUT | SETINDEX | JMP | JF | JT | JFCMP | JNULL | JDEF | JEMPTY | RET | SET_SCOPED | SET_TOP | STEP_LOCAL | LOOP_LT | LOOP_GT | SWITCH |
+            APPEND | CLOSE_ITER | CHECK | COERCIBLE | NAME_VALUE | EXIT | NATIVE_LOOP | NATIVE_ITER | NATIVE_MASK | LOOP_ENV => { return }
+        // An argument that has a register of its own is in it already.
+        ARG => { if a == 5+d.b { return } }
+        MOV => { if d.b < f.regs { v = c.guess[d.b] } }
+        LOAD => { let ix = d.b | (d.c<<8); if ix < rt.consts.len() { v = rt.consts[ix].bits } }
+        GET => { if d.b < f.regs { v = guess_property(rt,Value { bits:c.guess[d.b] },rt.sites[f.first_site+d.c].key) } }
+        SCOPED => { if f.regs > 1 { v = guess_scoped(rt,c.guess[1],d.b,d.c) } }
+        TOP => {
+            if !rt.units[f.unit].bindings.is_empty() && f.regs > 1 {
+                let h = rt.units[f.unit].bindings[d.b]
+                if h.scope != 0 && !h.accessor {
+                    let level = d.c&127
+                    if h.owner != 0 {
+                        let at = if h.module != 0 { h.module } else { rt.global().ix() }
+                        if rt.shape_of(at) == h.owner { v = rt.heap[rt.slot_at(at,h.owner,h.slot)] }
+                    } else if level == 0 {
+                        let at = rt.realms[rt.realm].lexical.ix()
+                        if rt.shape_of(at) == h.scope { v = rt.heap[rt.slot_at(at,h.scope,h.slot)] }
+                    } else { v = guess_scoped(rt,c.guess[1],level-1,h.slot) }
+                }
+            }
+        }
+        CLEAR => { for i in 0u32..std.num.min(d.b,f.regs-a) { c.guess[a+i] = 0 } }
+        _ => {}
+    }
+    c.guess[a] = v
+}
+
 pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0) -> Baseline {
-    let m = jsjit.X64.new()
     // Prototypes, intrinsics and the lexical scope below are the realm's.
     if rt.realm != rt.units[f.unit].realm { return Baseline {} }
-    if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.regs >= 0x1000_0000 { return Baseline {} }
-    m.reserve_plan((f.end-f.start).to_u64())
-    for _ in f.start..f.end { let _ = m.label() }
-    let shared = m.label()
-    for _ in 0..4 { let _ = m.label() }
-    let exits: Vec<u32> = Vec.with_capacity((f.end-f.start).to_u64()*4)
+    if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.end > 0x10_0000 || f.regs >= 0x100_0000 { return Baseline {} }
+    // Cell indexes share a word with the kind of a lookup.
+    if rt.heap_limit > 0x7fff_ffff { return Baseline {} }
+    let words = (f.end-f.start).to_u64()
+    let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile }
+    c.m.reserve_plan(words)
+    for _ in f.start..f.end { let _ = c.m.label() }
+    c.shared = c.m.label()
+    for _ in 0..4 { let _ = c.m.label() }
+    c.routines = c.m.label()
+    for _ in 1u32..ROUTINES { let _ = c.m.label() }
+    c.pool = c.m.label()
+    for _ in 1..POOL.len() { let _ = c.m.label() }
+    c.guess = Vec.filled(f.regs.to_u64(),0u64)
+    // The activation that made this function hot holds typical values.
+    if !rt.frames.is_empty() {
+        let frame = rt.frames[rt.frames.len()-1]
+        if frame.func == function_id && frame.base.to_u64()+f.regs.to_u64() <= rt.stack.len() {
+            let known = if frame.pc <= f.start+f.prefix.to_u32() { std.num.min(5+f.prefix.to_u32(),f.regs) } else { f.regs }
+            for i in 0u32..known { c.guess[i] = rt.stack[frame.base+i].bits }
+        }
+    }
     let pc = f.start
-    let calls = false
     let count = 0u32
+    // Calls enter here, after the arguments they have copied.
+    let entry = f.start+f.prefix.to_u32()
     while pc < f.end {
         if rt.code[pc]&128 != 0 && f.end-pc < 4 { return Baseline {} }
         let d = decode_base(rt,pc)
-        if d.op == CALL || d.op == BARE_CALL || d.op == INVOKE || d.op == NEW { calls = true }
-        m.bind(pc-f.start)
-        // Count the executing function even after native-to-native jumps.
-        m.emit([0x49,0xff,0x81])
-        m.word(352+function_id*32)
-        let miss = m.label()
-        let poll = m.label()
-        let reason = lower_base(mut m,rt,f,pc,d,miss,poll)
-        if reason <= 1 { cold_exit(mut m,pc,shared+reason.to_u32()) }
-        if m.used(miss) { exits.push(miss); exits.push(pc); exits.push(shared+reason.to_u32()) }
-        if m.used(poll) { exits.push(poll); exits.push(pc); exits.push(shared+4) }
-        pc = d.next
-        // SWITCH exits through the normal hash probe. Its table is
-        // data, not bytecode: skip the pairs and leave them unbound.
+        let after = d.next
+        // The cases of a SWITCH are data, not bytecode: their labels stay unbound.
         if d.op == SWITCH {
-            let end = pc.to_u64()+2*(d.c.to_u64()+1)
+            let end = after.to_u64()+2*(d.c.to_u64()+1)
             if end > f.end { return Baseline {} }
-            pc = end.to_u32()
+            after = end.to_u32()
         }
+        c.pc = pc
+        c.next = d.next
+        c.miss = NIL
+        c.poll = NIL
+        c.m.bind(pc-f.start)
+        // The driver's profile subtracts exits from this word and divides
+        // by it, so with profiling on it counts bytecodes, not blocks.
+        if profile { c.count() } else if pc == entry { c.count() }
+        let reason = c.instruction(rt,f,d)
+        if reason <= 1 {
+            c.m.imm32(RAX,pc)
+            c.m.jump(ALWAYS,c.shared+1)
+            reason = 1
+        }
+        if c.miss != NIL { c.exits.push(c.miss); c.exits.push(pc); c.exits.push(reason) }
+        if c.poll != NIL { c.exits.push(c.poll); c.exits.push(pc); c.exits.push(4) }
+        c.foresee(rt,f,d)
+        pc = after
         count += 1
     }
-    // Guard failures branch out of line. The hot path falls through.
-    let at = 0u64
-    while at < exits.len() {
-        m.bind(exits[at])
-        cold_exit(mut m,exits[at+1],exits[at+2])
-        at += 3
+    c.slow_paths()
+    // Exits name the instruction and leave through one of five endings.
+    let i = 0u64
+    while i < c.exits.len() {
+        if c.m.used(c.exits[i]) {
+            c.m.bind(c.exits[i])
+            c.m.imm32(RAX,c.exits[i+1])
+            c.m.jump(ALWAYS,c.shared+c.exits[i+2])
+        }
+        i += 3
     }
-    for reason in 0u32..5 {
-        if !m.used(shared+reason) { continue }
-        m.bind(shared+reason)
-        m.emit([0x48,0xc1,0xe0,32,0x4c,0x09,0xc0])
-        if reason != 0 { m.emit([0x48,0x0d]); m.word(reason<<24) }
-        if profile { m.stamp(288) }
-        m.bytes.push(0xc3)
+    for reason in 1u32..5 {
+        if !c.m.used(c.shared+reason) { continue }
+        c.m.bind(c.shared+reason)
+        c.m.shift(jsjit.SHL,true,RAX,32)
+        c.m.alu(jsjit.OR,true,RAX,R8)
+        c.m.alu_imm(jsjit.OR,true,RAX,reason<<24)
+        if profile { c.m.stamp(288) }
+        c.m.ret()
     }
-    if !m.resolve() { return Baseline {} }
-    Baseline { asm64:move m, instructions:count, calls, start:f.start }
+    c.write_routines(rt)
+    for n in 0u32..POOL.len().to_u32() {
+        if c.m.used(c.pool+n) { c.m.bind(c.pool+n); c.m.quad(POOL[n]) }
+    }
+    if !c.m.resolve() { return Baseline { far:c.m.far, asm64:std.mem.replace(mut c.m,jsjit.X64.new()) } }
+    Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:count, calls:c.calls, start:f.start }
 }
 
 test "baseline labels identify decoded instructions, not wide operands" {
@@ -685,236 +3023,4 @@ test "baseline labels identify decoded instructions, not wide operands" {
     } catch { Throw { v } => false }
     assert ok
     }
-}
-
-/// The R11 index saved here is the checked iterator cursor word. Do
-/// not advance it until the final element and hole checks have passed.
-priv fn next_array(mut m:jsjit.X64, dst:u32, state:u32, expected:u64, miss:u32) {
-    m.slot(true,0,state)
-    check_tag(mut m,false,TAG_OBJECT)
-    m.jump(5,miss)
-    m.emit([0x89,0xc0])
-    heap_add(mut m,4,miss)
-    m.imm(6,expected)
-    m.emit([0x48,0x39,0x34,0xc2])
-    m.jump(5,miss)
-    // state+3: iterator object
-    m.emit([0x48,0xff,0xc8])
-    bounded(mut m,miss)
-    m.emit([0x48,0x8b,0x04,0xc2])
-    check_tag(mut m,false,TAG_OBJECT)
-    m.jump(5,miss)
-    m.emit([0x89,0xc0])
-    bounded(mut m,miss)
-    m.emit([0x80,0x7c,0xc2,4,CLASS_STATE])
-    m.jump(5,miss)
-    heap_add(mut m,2,miss)
-    m.emit([0x48,0x83,0x3c,0xc2,1])
-    m.jump(5,miss)
-    heap_add(mut m,3,miss)
-    m.emit([0x48,0x83,0x3c,0xc2,3])
-    m.jump(5,miss)
-    m.emit([0x48,0xff,0xc8])
-    bounded(mut m,miss)
-    m.emit([0x49,0x89,0xc3,0x48,0x8b,0x34,0xc2])
-    check_tag(mut m,true,TAG_INT)
-    m.jump(5,miss)
-    m.emit([0x81,0xfe,0xff,0xff,0xff,0x7f])
-    m.jump(3,miss)
-    m.emit([0x48,0xff,0xc8])
-    bounded(mut m,miss)
-    m.emit([0x48,0x8b,0x04,0xc2])
-    check_tag(mut m,false,TAG_OBJECT)
-    m.jump(5,miss)
-    m.emit([0x89,0xc0])
-    bounded(mut m,miss)
-    m.emit([0x80,0x7c,0xc2,4,CLASS_ARRAY])
-    m.jump(5,miss)
-    dense_element(mut m,dst,true,miss)
-    m.emit([0x4a,0xff,0x04,0xda])
-}
-
-/// Pending handlers in the control slice. A side exit publishes it
-/// before any interpreter operation, including GC and exception handling.
-pub fn baseline_publish_handler(mut rt:Runtime, entry:u64, pending:u64, env:u64) {
-    let d = decode_base(rt,(pending-1).to_u32())
-    let owner = entry+(pending>>32)-1
-    rt.handlers.push(Handler { frame:owner.to_u32(), pc:d.b, env:Value {bits:env}, dst:rt.frames[owner].base+d.a, cleanup:d.op == FINALLY })
-}
-
-
-/// Stage ordinary calls in volatile registers. In particular don't
-/// touch INVOKE's scratch window until the last callee guard succeeds.
-priv fn native_site(mut m:jsjit.X64,rt:Runtime,f:Func,pc:u32,d:BaselineOp,miss:u32) -> u8 {
-    if d.a > 255 || d.next >= f.end { return 1 }
-    let window = d.b
-    let argc = d.c
-    let parameter = 0u32
-    if d.op == INVOKE {
-        let s = rt.sites[f.first_site+d.c]
-        window = s.scratch.to_u32()
-        parameter = s.parameter.to_u32()
-        argc = if parameter == 0 { 0 } else { 1 }
-        if parameter == 0 { parameter = 255 }
-        else if parameter > f.regs { return 1 }
-        if d.b >= f.regs { return 1 }
-        m.slot(true,6,d.b)
-        check_tag(mut m,true,TAG_OBJECT)
-        m.jump(5,miss)
-        m.emit([0x89,0xf0])
-        bounded(mut m,miss)
-        property_index(mut m,rt,s,true,miss)
-        m.emit([0x48,0x8b,0x04,0xc2])
-    } else {
-        if window > 255 || window+1 >= f.regs { return 1 }
-        m.slot(true,0,window)
-        if d.op == BARE_CALL { m.imm(6,UNDEFINED.bits) }
-        else { m.slot(true,6,window+1) }
-    }
-    if argc > 255 || window+2+argc > f.regs { return 1 }
-    let tail = f.strict && tail_return(rt.code,d.next,d.a)
-    m.emit([0x41,0xc7,0x41,64])
-    m.word(if d.op == NEW { 2 } else if tail { 1 } else { 0 })
-    m.emit([0x41,0xba])
-    m.word(window | (d.a<<8) | (argc<<16) | (parameter<<24))
-    m.emit([0x41,0xbb])
-    m.word(d.next)
-    m.emit([0x41,0xc7,0x41,104])
-    m.word(pc)
-    m.emit([0x41,0xff,0xa1])
-    m.word(128)
-    2
-}
-
-
-/// Resolve the same scope/owner pair as top_slot. Never embed the
-/// address of a spill list; it may move without changing shape.
-priv fn global_read(mut m:jsjit.X64,rt:Runtime,f:Func,d:BaselineOp,miss:u32) -> bool {
-    if rt.units[f.unit].bindings.is_empty() || d.c&127 != 0 { return false }
-    let h = rt.units[f.unit].bindings[d.b]
-    if h.scope == 0 || h.accessor || h.module != 0 { return false }
-    m.bytes.push(0xb8)
-    m.word(rt.realms[rt.realm].lexical.ix())
-    bounded(mut m,miss)
-    m.emit([0x81,0x3c,0xc2])
-    m.word(h.scope)
-    m.jump(5,miss)
-    let shape = h.scope
-    if h.owner != 0 {
-        m.emit([0x41,0x8b,0x41,56])
-        bounded(mut m,miss)
-        m.emit([0x81,0x3c,0xc2])
-        m.word(h.owner)
-        m.jump(5,miss)
-        shape = h.owner
-    }
-    let slots = rt.shapes[shape].inline_slots.to_u32()
-    if h.slot < slots {
-        heap_add(mut m,2+rt.shapes[shape].hidden.to_u32()+h.slot,miss)
-    } else {
-        heap_add(mut m,1,miss)
-        m.emit([0x8b,0x44,0xc2,4])
-        heap_add(mut m,1+h.slot-slots,miss)
-    }
-    m.imm(6,EMPTY.bits)
-    m.emit([0x48,0x39,0x34,0xc2])
-    m.jump(4,miss)
-    transfer_slot(mut m,d.a,true)
-    true
-}
-
-/// Reserve a complete ordinary record or a dense literal in the already
-/// handed-out bump range. The checked exclusive end dominates every store.
-priv fn literal_cell(mut m:jsjit.X64,rt:Runtime,f:Func,d:BaselineOp,miss:u32) -> bool {
-    let array = d.op == ARRAY
-    let function = d.op == CLOSURE
-    let scope = d.op == ENV
-    let name = EMPTY_STRING
-    let shape = d.b
-    if array {
-        shape = find_transition(rt,rt.proto(P_ARRAY).ix()|0x8000_0000,0,(4<<16)|(1<<8)|CLASS_ARRAY.to_u32())
-    } else if function {
-        let callee = rt.funcs[d.b]
-        let ast = rt.units[callee.unit].tree.funcs[callee.index]
-        let proto = rt.proto(function_proto(ast))
-        shape = find_transition(rt,proto.ix()|0x8000_0000,0,(8<<16)|(6<<8)|CLASS_FUNCTION.to_u32())
-        if ast.name != NIL {
-            name = rt.units[callee.unit].names[ast.name]
-            if is_unmade(name.bits) { return false }
-        }
-        if f.regs <= 1 { return false }
-    }
-    if shape == 0 { return false }
-    let words = rt.shapes[shape].words.to_u32()
-    let count = if array { d.b } else { rt.shapes[shape].count }
-    if words > 24 || count > 16 { return false }
-    if !scope && !function && (d.c >= f.regs || count > f.regs-d.c) { return false }
-    if d.op == RECORD && (count+2 > words || rt.shapes[shape].class != CLASS_OBJECT) { return false }
-    let size = words + (if array && count > 0 { (count|1)+1 } else { 0 })
-    m.emit([0x41,0x8b,0x81])
-    m.word(144)
-    m.emit([0x4c,0x8d,0x50,size.to_u8(),0x4d,0x3b,0x91])
-    m.word(152)
-    m.jump(7,miss)
-    m.emit([0x49,0x39,0xca])
-    m.jump(7,miss)
-    m.emit([0x4d,0x89,0x91])
-    m.word(144)
-    m.imm(6,head(rt.shapes[shape].class,shape,words) | (if function { HF_LAZY } else { 0 }))
-    m.emit([0x48,0x89,0x34,0xc2])
-    if array && count > 0 {
-        m.emit([0x48,0x8d,0x70,words.to_u8()])
-    } else { m.emit([0x31,0xf6]) }
-    m.emit([0x48,0x89,0x74,0xc2,8])
-    for i in 2u32..size {
-        if function {
-            if i == 2 { m.imm(6,Value.raw(d.b.to_u64()).bits) }
-            else if i == 3 { m.slot(true,6,1) }
-            else if i == 6 { m.imm(6,name.bits) }
-            else { m.imm(6,UNDEFINED.bits) }
-        } else if scope {
-            if i == 2 { m.slot(true,6,d.a) }
-            else if i == 4 { m.imm(6,Value.raw((d.c&127).to_u64()).bits) }
-            else if i >= ENV_FIRST && i-ENV_FIRST < count && d.c&128 != 0 &&
-                rt.tables[rt.shapes[shape].table].props[i-ENV_FIRST].flags & ENUMERABLE == 0 { m.imm(6,EMPTY.bits) }
-            else { m.imm(6,UNDEFINED.bits) }
-        } else if array && i == 2 { m.imm(6,Value.int(count.to_i32()).bits) }
-        else if array && i == words { m.imm(6,(count|1).to_u64()|(KIND_LIST.to_u64()<<32)) }
-        else if array && i >= words+1 {
-            if i-words-1 < count { m.slot(true,6,d.c+i-words-1) } else { m.imm(6,EMPTY.bits) }
-        } else if !array && i-2 < count { m.slot(true,6,d.c+i-2) }
-        else { m.imm(6,UNDEFINED.bits) }
-        m.emit([0x48,0x89,0xb4,0xc2])
-        m.word(i*8)
-    }
-    m.imm(6,TAG_OBJECT<<48)
-    m.emit([0x48,0x09,0xf0])
-    m.slot(false,0,d.a)
-    true
-}
-
-/// Branch on ToBoolean without calling user code. Leave doubles and
-/// other tags to the shared interpreter arm.
-priv fn branch_truth(mut m:jsjit.X64, truth:bool, target:u32, miss:u32) {
-    let integer = m.label()
-    let special = m.label()
-    let truth_flags = m.label()
-    check_tag(mut m,false,TAG_INT)
-    m.jump(4,integer)
-    check_tag(mut m,false,TAG_SPECIAL)
-    m.jump(4,special)
-    check_tag(mut m,false,TAG_OBJECT)
-    m.jump(5,miss)
-    m.emit([0x89,0xc0])
-    bounded(mut m,miss)
-    m.emit([0x80,0x7c,0xc2,4,CLASS_HOST_ALL])
-    m.jump(16,truth_flags)
-    m.bind(special)
-    m.emit([0x83,0xf0,3])
-    // Zero iff true; invert the sense used by the integer case.
-    m.emit([0x0f,0x94,0xc0,0x0f,0xb6,0xc0])
-    m.bind(integer)
-    m.emit([0x85,0xc0])
-    m.bind(truth_flags)
-    m.jump(if truth { 5 } else { 4 },target)
 }

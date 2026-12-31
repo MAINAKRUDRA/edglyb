@@ -1,33 +1,146 @@
-"""Check fixed encoder sequences against the checked-in clang table.
-Use --refresh only when reviewing an encoder change, on Linux x86-64.
+"""The assembler's forms against clang, on Linux x86-64.
+
+    python3 bench/js/encodings.py            check: clang must reproduce the table
+    python3 bench/js/encodings.py --refresh  rewrite the table and its Blood test
+
+FORMS pairs a call of pkg/jsjit/x64.blood with the instruction it stands
+for. clang assembles each one; the bytes go to pkg/jsjit/x64.tsv and to
+pkg/jsjit/x64_forms_tests.blood, which makes every call and compares.
+The last check keeps raw bytes out of the compiler: baseline.blood may
+only use the named operations.
 """
 from pathlib import Path
-import subprocess as sp,re,sys,tempfile
-base=Path('pkg/engine/js/baseline.blood').read_text()
-table=Path('pkg/jsjit/x64.tsv')
-forms=set()
-for raw in re.findall(r'm.emit\(\[([^\]]+)\]',base):
-    for alt in range(2):
-        data=re.sub(r'if [^{]+\{ (\w+) \} else \{ (\w+) \}',lambda m:m[1+alt],raw)
-        data=re.sub(r'CLASS_\w+|\(HF_\w+>>40\).to_u8\(\)|(?:size|words|b|delta).to_u8\(\)','7',data)
-        for cc in ([2,3,4,5,6,7,12,13,14,15] if '+cc' in data else [0]):
-            buf=bytes(int(x,0) for x in data.replace('0x90+cc',str(144+cc)).split(','))
-            if buf.endswith(tuple(bytes.fromhex(x) for x in ('4181fa','4805','480d','813cc2','41c74108','41c74168','41ffa1','41817970','41c74140','41ba','41bb','418b81','4d3b91','4d8991','4889b4c2','42c704d2','498981','498b81','49ff81'))):
-                buf+=bytes.fromhex('34120000')
-            if buf.hex()=="4983b9": buf+=bytes.fromhex("3412000000")
-            forms.add(buf)
-forms.update(bytes.fromhex(x) for x in ['b834120000','c3'])
+import re, subprocess as sp, sys, tempfile
+
+root = Path(__file__).resolve().parents[2]
+table = root/'pkg/jsjit/x64.tsv'
+test = root/'pkg/jsjit/x64_forms_tests.blood'
+R = 'rax rcx rdx rbx rsp rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15'.split()
+D = 'eax ecx edx ebx esp ebp esi edi'.split() + [f'r{i}d' for i in range(8, 16)]
+CC = 'o no b ae e ne be a s ns p np l ge le g'.split()
+FORMS = []
+
+def add(call, asm): FORMS.append((call, asm))
+def name(r, wide): return '%' + (R if wide else D)[r]
+def b(wide): return 'true' if wide else 'false'
+
+# Every addressing shape: none, 8 and 32 bits of displacement, the bases
+# whose encoding is special (RSP, RBP, R12, R13), and scaled indexes.
+def mem(base, disp=0, index=None, far=False):
+    text = f'({",".join(["%"+R[base]] + (["%"+R[index], "8"] if index is not None else []))})'
+    call = f'at({base},{disp})' if index is None else f'indexed{"_far" if far else ""}({base},{index},{disp})'
+    return call, (str(disp) if disp or far else '') + text, '{disp32} ' if far else ''
+MEMS = [mem(7, 24), mem(7, 256), mem(9, 0), mem(9, 336), mem(4, 24), mem(5, 0), mem(12, 0), mem(12, 200), mem(13, 0), mem(0, 28),
+        mem(2, 0, 0), mem(2, 5, 0), mem(2, 1000, 0), mem(2, 0, 10), mem(2, 8, 6), mem(2, 0, 11), mem(7, 0, 6), mem(2, 16, 0, True), mem(13, 0, 9)]
+PAIRS = [(0, 6), (6, 0), (10, 0), (0, 8), (11, 10), (1, 2)]
+SOME = [MEMS[i] for i in (0, 3, 9, 10, 13)]
+
+for w in (True, False):
+    q = 'q' if w else 'l'
+    for d, s in PAIRS:
+        add(f'm.mov({b(w)},{d},{s})', f'mov{q} {name(s,w)},{name(d,w)}')
+        add(f'm.test({b(w)},{d},{s})', f'test{q} {name(s,w)},{name(d,w)}')
+        add(f'm.mul({b(w)},{d},{s})', f'imul{q} {name(s,w)},{name(d,w)}')
+        for op, n in enumerate('add or adc sbb and sub xor cmp'.split()):
+            if n in ('adc', 'sbb'): continue
+            add(f'm.alu({op},{b(w)},{d},{s})', f'{n}{q} {name(s,w)},{name(d,w)}')
+        for cc in (2, 4, 5, 15):
+            add(f'm.move_if({cc},{b(w)},{d},{s})', f'cmov{CC[cc]}{q} {name(s,w)},{name(d,w)}')
+    for r in (0, 6, 10):
+        for c, a, f in MEMS:
+            add(f'm.load({b(w)},{r},{c})', f'{f}mov{q} {a},{name(r,w)}')
+            add(f'm.store({b(w)},{c},{r})', f'{f}mov{q} {name(r,w)},{a}')
+        for c, a, f in SOME:
+            for op, n in ((0, 'add'), (4, 'and'), (7, 'cmp')):
+                add(f'm.alu_load({op},{b(w)},{r},{c})', f'{n}{q} {a},{name(r,w)}')
+                add(f'm.alu_store({op},{b(w)},{c},{r})', f'{n}{q} {name(r,w)},{a}')
+    for r in (0, 6, 8, 11):
+        add(f'm.inc({b(w)},{r})', f'inc{q} {name(r,w)}')
+        add(f'm.dec({b(w)},{r})', f'dec{q} {name(r,w)}')
+        add(f'm.not({b(w)},{r})', f'not{q} {name(r,w)}')
+        add(f'm.neg({b(w)},{r})', f'neg{q} {name(r,w)}')
+        for op, n in ((4, 'shl'), (5, 'shr'), (7, 'sar')):
+            add(f'm.shift({op},{b(w)},{r},{31 if not w else 48})', f'{n}{q} ${31 if not w else 48},{name(r,w)}')
+            add(f'm.shift_cl({op},{b(w)},{r})', f'{n}{q} %cl,{name(r,w)}')
+        for op, n in ((0, 'add'), (1, 'or'), (4, 'and'), (5, 'sub'), (6, 'xor'), (7, 'cmp')):
+            for x in (1, 127, 128, 0x7fffffff, 0xffffff80, 0xfffffff0):
+                signed = x - (1 << 32) if x >> 31 else x
+                add(f'm.alu_imm({op},{b(w)},{r},{x})', f'{n}{q} ${signed},{name(r,w)}')
+        for x in (56, 300): add(f'm.mul_imm({b(w)},{r},0,{x})', f'imul{q} ${x},{name(0,w)},{name(r,w)}')
+    for c, a, f in SOME:
+        add(f'm.inc_mem({b(w)},{c})', f'inc{q} {a}')
+        add(f'm.dec_mem({b(w)},{c})', f'dec{q} {a}')
+        for op, n in ((0, 'add'), (7, 'cmp')):
+            for x in (0, 3, 1000): add(f'm.alu_mem({op},{b(w)},{c},{x})', f'{n}{q} ${x},{a}')
+for c, a, f in SOME:
+    add(f'm.store_imm({c},4660)', f'movl $4660,{a}')
+    add(f'm.cmp_id({c},4660)', f'cmpl $4660,{a}')
+    add(f'm.cmp_byte({c},18)', f'cmpb $18,{a}')
+    add(f'm.test_byte({c},4)', f'testb $4,{a}')
+    add(f'm.lea(10,{c})', f'leaq {a},%r10')
+    add(f'm.load_byte(6,{c})', f'movzbl {a},%esi')
+    add(f'm.jump_mem({c})', f'jmpq *{a}')
+for r in (0, 1, 6, 10, 11):
+    add(f'm.imm32({r},4660)', f'movl $4660,{name(r,False)}')
+    add(f'm.push({r})', f'pushq %{R[r]}'); add(f'm.pop({r})', f'popq %{R[r]}')
+    add(f'm.jump_reg({r})', f'jmpq *%{R[r]}')
+for r in (0, 6, 10): add(f'm.imm({r},0x1122334455667788)', f'movabsq $0x1122334455667788,%{R[r]}')
+for r in (6, 10): add(f'm.div({r})', f'divl {name(r,False)}')
+for i in range(16): add(f'm.set({i},0)', f'set{CC[i]} %al')
+add('m.zero_extend(0,0)', 'movzbl %al,%eax'); add('m.zero_extend(6,1)', 'movzbl %cl,%esi'); add('m.or_al(2)', 'orb $2,%al')
+for n, x in (('add', 0x58), ('mul', 0x59), ('sub', 0x5c), ('div', 0x5e)): add(f'm.scalar({x})', f'{n}sd %xmm1,%xmm0')
+for x in (0, 1):
+    for r in (0, 6, 10):
+        for w in (True, False):
+            add(f'm.int_to_double({b(w)},{x},{r})', f'cvtsi2sd{"q" if w else "l"} {name(r,w)},%xmm{x}')
+            add(f'm.double_to_int({b(w)},{r},{x})', f'cvttsd2si %xmm{x},{name(r,w)}')
+        add(f'm.to_double({x},{r})', f'movq %{R[r]},%xmm{x}')
+        add(f'm.from_double({r},{x})', f'movq %xmm{x},%{R[r]}')
+    for y in (0, 1): add(f'm.compare_double({y},{x})', f'ucomisd %xmm{x},%xmm{y}')
+    add(f'm.sqrt(0,{x})', f'sqrtsd %xmm{x},%xmm0')
+add('m.ret()', 'retq'); add('m.stc()', 'stc')
+for w in (True, False):
+    for r in (0, 10):
+        add(f'm.bit({b(w)},{r},30)', f'bt{"q" if w else "l"} $30,{name(r,w)}')
+        add(f'm.flip_bit({b(w)},{r},31)', f'btc{"q" if w else "l"} $31,{name(r,w)}')
+for r in (0, 6, 10): add(f'm.test_imm({r},4660)', f'testl $4660,{name(r,False)}')
+
+def assemble(forms):
+    """clang's bytes for each instruction, separated by labels."""
+    with tempfile.TemporaryDirectory() as d:
+        o = Path(d)/'o'
+        text = '\n'.join(f'f{i}: {asm}' for i, (_, asm) in enumerate(forms))
+        sp.run(['clang', '-c', '-x', 'assembler', '-', '-o', o], input=text+'\nend:\n', text=True, check=True)
+        at = {n: int(a, 16) for a, _, n in (l.split() for l in sp.check_output(['nm', o], text=True).splitlines())}
+        raw = Path(d)/'raw'
+        sp.run(['objcopy', '-O', 'binary', '-j', '.text', o, raw], check=True)
+        data = raw.read_bytes()
+    ends = [at[f'f{i}'] for i in range(len(forms))] + [at['end']]
+    return [data[ends[i]:ends[i+1]] for i in range(len(forms))]
+
+code = assemble(FORMS)
+lines = [f'{x.hex()}\t{asm}\t{call}' for x, (call, asm) in zip(code, FORMS)]
+blood = ['namespace jsjit', '', '/// Generated by bench/js/encodings.py --refresh from x64.tsv: every form', '/// of the assembler and the bytes clang gives for the same instruction.',
+         'priv fn same(mut m:X64, low:u64, high:u64, n:u64) -> bool {', '    if m.pos != n { return false }', '    for i in 0..n {',
+         '        let x = if i < 8 { low>>(8*i) } else { high>>(8*(i-8)) }', '        if m.code[i] != x.to_u8() { return false }', '    }', '    m.pos = 0', '    true', '}']
+for part in range(0, len(FORMS), 120):
+    blood += ['', f'test "clang encodings, forms {part} to {min(part+120,len(FORMS))}" {{', '    let m = X64.new()']
+    for x, (call, asm) in list(zip(code, FORMS))[part:part+120]:
+        v = int.from_bytes(x, 'little')
+        blood.append(f'    {call}; assert same(mut m,{hex(v&(2**64-1))},{hex(v>>64)},{len(x)}) // {asm}')
+    blood.append('}')
+want = '\n'.join(blood)+'\n'
 if '--refresh' in sys.argv:
-    with tempfile.TemporaryDirectory() as d,table.open('w') as out:
-        for form in sorted(forms):
-            p=Path(d)/'data'
-            p.write_bytes(form)
-            dump=sp.check_output(['objdump','-D','-b','binary','-m','i386:x86-64','--insn-width=16',p],text=True)
-            asm='; '.join(l.split('\t')[-1].strip() for l in dump.splitlines() if '\t' in l)
-            sp.run(['clang','-c','-x','assembler','-','-o',p],input=asm,text=True,check=True)
-            encoded=sp.check_output(['objdump','-d','--insn-width=16',p],text=True)
-            code=''.join(l.split('\t')[1].replace(' ','') for l in encoded.splitlines() if '\t' in l)
-            print(code,asm,sep='\t',file=out)
-expected={bytes.fromhex(l.split('\t')[0]) for l in table.read_text().splitlines()}
-assert expected==forms, [x.hex() for x in expected^forms]
-print(len(forms),'fixed forms passed')
+    table.write_text('\n'.join(lines)+'\n'); test.write_text(want)
+assert table.read_text().splitlines() == lines, 'x64.tsv differs from clang'
+assert test.read_text() == want, 'x64_forms_tests.blood is not the generated file'
+source = (root/'pkg/engine/js/baseline.blood').read_text()
+raw = [l.strip() for l in source.splitlines() if re.search(r'\bm\.(emit|word|bytes)\b', l)]
+assert not raw, ('raw bytes in the compiler', raw)
+# Every operation that emits an instruction is listed. x64_tests.blood
+# covers those that take a label or a register slot.
+ops = set(re.findall(r'^pub fn X64\.(\w+)', (root/'pkg/jsjit/x64.blood').read_text(), re.M))
+ops -= set('emit word label bind resolve new used reserve_plan stamp'.split())
+missing = ops - {re.match(r'm\.(\w+)', c)[1] for c, _ in FORMS} - {'slot', 'jump', 'hop', 'call', 'quad', 'lea_label'}
+assert not missing, ('no form listed for', missing)
+print(len(FORMS), 'forms passed')

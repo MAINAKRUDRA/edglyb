@@ -58,8 +58,11 @@ across a batch. The backing tables and cooldowns, but never executable
 addresses, can be reused on the next outer entry. Runtime.trade swaps the tier with its owner; checkpoints start
 empty. Publication is private RW then RX, never RWX. The compiler accepts
 VM-produced code, not arbitrary supplied bytecode. Register slots are
-verified against the function window, heap word accesses use unsigned
-bounds checks (or a dominating checked range). Bump allocation checks
+verified against the function window. The index of every object, string or
+scope taken from a register is checked against the heap's length before it
+is used. Words at a fixed offset inside a cell whose shape or class was
+just compared need no check of their own, nor does a cell's own list.
+Bump allocation checks
 the whole reservation before writing and updates handed at exit. Guards
 for lazy closures, scope slots, array holes and frozen stores, shape,
 prototype epoch and constructor prototype data slots precede commit.
@@ -88,6 +91,22 @@ bytes/time/instructions, 32..34 launcher and shared templates. 35 is
 the lease flag, 36/37 are profiling stamps, 38..41 functions compiled,
 entries, retirements and retired attempts. From 44 on, four words per
 function hold attempts, entries, misses and mapping index.
+
+The attempts word counts **blocks entered, not bytecodes**: one when a call
+enters the function (at the bytecode after the copied arguments, which every
+call passes) and one at each loop back-edge. A retirement rule must compare
+exits with blocks: at about 700 instructions an exit and 110 saved per
+bytecode, a function is worth keeping up to roughly two exits per block.
+With `BLOOD_JS_JIT=profile` the word counts every bytecode as it used to,
+since the profile divides by it and subtracts exits from it.
+
+Words 1/2 and 42/43, the waiting handlers: the low half of the first word
+is the TRY's position plus one (21 bits), then how many handlers of
+`rt.handlers` to drop before this one is pushed (10 bits), then whether it
+is a FINALLY. The upper half is the owner's depth; with depth zero the word
+is only a number of handlers to drop, for an END_TRY whose TRY the
+interpreter ran. Only baseline_publish_handler reads the format; the driver
+still passes any nonzero word to it, 42 first.
 Descriptors use eight words: start/regs, first_site/prefix, realm/mode,
 constructor shape, spill offset, prototype, new object header, reserved.
 
@@ -112,6 +131,45 @@ the caller PC through the trusted table. No native return address lives
 in the JS stack or frame. See bench/js/abi for annotated reference
 assembly; templates.py checks the fixed bytes against clang/objdump.
 The runtime emits and publishes code in Blood without an external tool.
+
+## What an instruction compiles to
+
+pkg/jsjit/x64.blood is the only place that knows encodings; the compiler
+uses its named operations. bench/js/encodings.py assembles every form with
+clang and generates x64.tsv and x64_forms_tests.blood from it.
+
+* The usual case is inline. Tags are compared in memory (`cmp dword
+  [rdi+slot*8+4],tag`), which takes no register and no shift.
+* Slow paths follow the function and jump back in. Longer ones are
+  routines behind the code, called with values in RAX and RSI: ToBoolean,
+  equality, conversion to double and int32, boxing, addition with ropes,
+  typeof, property lookup, extending an array, Map and Set probes. A set
+  carry flag means no and nothing changed; the instruction then leaves.
+  Constants (EMPTY, UNDEFINED, the int tag ...) sit behind the routines.
+* Each bytecode stands alone. Any of them can be entered after an exit, so
+  nothing learned about a register survives to the next one.
+* A site compiles to the shapes it has seen. The values in the activation
+  that made the function hot, followed through MOV, GET, SCOPED and TOP,
+  give guesses for sites that have seen none and for callees that are
+  built-ins; the code compares before relying on one.
+
+### Lookup table
+
+lookup.blood keeps facts about pairs of shape and key in a cell of raw words
+in the heap: offsets, addresses on prototypes with their epoch, transitions,
+own and inherited presence, and the steps of a for-in walk. Every property
+instruction falls back to it, so a site that was empty when its function was
+compiled, or has more shapes than an inline cache holds, no longer leaves
+each time: the first exit adds the entry (`learn`, called by the single-step
+dispatch) and all sites use it from then on.
+
+### What still leaves
+
+Native functions without an inline form (all of the DOM, string methods:
+their text is outside the heap), DOM getters and setters, `delete` of a
+property that exists, typed array elements (their bytes are outside the
+heap), text that has to be compared or converted, growth of a list, class
+construction, generators and async functions.
 
 ## Still needed
 

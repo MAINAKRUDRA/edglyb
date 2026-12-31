@@ -10,6 +10,9 @@ priv layer Generated(enabled: bool): jsjit.RunGenerated needs { jsjit.PageProces
     fn native(mut rt: js.Runtime, module: u32, id: u32, base: u32, argc: u32) -> bool {
         provide { Generated(enabled) } { js.invoke_native(mut rt, module, id, base, argc) }
     }
+    fn sync_network(mut h: web.Host, raw: u64, until: u64) {
+        provide { Generated(enabled) } { sync_network(mut h, raw, until) }
+    }
     fn exotic(mut rt: js.Runtime, op: u32, o: u32, key: js.Key, v: js.Value) -> bool {
         provide { Generated(enabled) } { js.invoke_exotic(mut rt, op, o, key, v) }
     }

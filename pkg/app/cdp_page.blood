@@ -342,7 +342,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     page.prepare_navigation(window)
     page.lend_sheet(mut window)
     page.host.tools.connect(out.share(), .Some(web.Relay.new(sinks.sink(), move events)))
-    page.sync_hook = .Some(web.SyncHook { run: sync_network })
+    page.sync_hook = true
     page.host.platform.pause_workers = true
     page.host.platform.model_context = config.model_context
     load_grants(mut page, open)

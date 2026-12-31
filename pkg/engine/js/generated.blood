@@ -18,6 +18,8 @@ pub shareable service RunGenerated {
     fn resident_bytes() -> Option<u64>
     /// Runs native `id` of `rt.mods[module]`, as `js.invoke_native` describes.
     fn native(mut rt: js.Runtime, module: u32, id: u32, base: u32, argc: u32) -> bool
+    /// Lets a connected controller answer for the request `raw` that a synchronous native waits for.
+    fn sync_network(mut h: web.Host, raw: u64, until: u64)
     /// Runs the platform's hook for a named or indexed property, as `js.invoke_exotic` describes.
     fn exotic(mut rt: js.Runtime, op: u32, o: u32, key: js.Key, v: js.Value) -> bool
 }
@@ -30,6 +32,7 @@ pub layer RunGenerated.Off: RunGenerated {
     fn native(mut rt: js.Runtime, module: u32, id: u32, base: u32, argc: u32) -> bool {
         provide { RunGenerated.Off } { js.invoke_native(mut rt, module, id, base, argc) }
     }
+    fn sync_network(mut h: web.Host, raw: u64, until: u64) {}
     fn exotic(mut rt: js.Runtime, op: u32, o: u32, key: js.Key, v: js.Value) -> bool {
         provide { RunGenerated.Off } { js.invoke_exotic(mut rt, op, o, key, v) }
     }

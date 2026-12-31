@@ -183,3 +183,65 @@ test "regexp Unicode buffer assertions ignore multiline and consume no character
     }
     check_match(r"\A\z\Z", "", "AzZ", [0, 3])?
 }
+
+test "regexp ordered fallback retains priority and replays captures at the winner" {
+    let a: Vec<u8> = Vec.filled(2000, 'a')
+    let caps: Vec<i64> = []
+    let s = Scratch.new()
+    for pattern in [r"(?:a|aa)+b|a+?", r"(?:a|aa)+b|a+", r"(a|aa)+b|(a+)"] {
+        let r = re(pattern, "")?
+        assert !r.frontier.is_empty()
+        assert r.exec(a.view_of(), 0, mut caps, mut s, 500000) == .Match
+        assert caps[0] == 0
+        assert caps[1] == (if pattern == r"(?:a|aa)+b|a+?" { 1 } else { 2000 })
+        if r.group_count == 2 {
+            assert caps[2] == -1 && caps[3] == -1
+            assert caps[4] == 0 && caps[5] == 2000
+        }
+    }
+}
+
+test "regexp required offsets distinguish variable widths and sticky ends" {
+    check_match(r"[0-9]{2}xyz", "", "abxyz12xyz", [5, 10])?
+    check_match(r"[0-9]+xyz", "", "abxyz123xyz", [5, 11])?
+    check_match(r".xyz$", "u", "a😀xyz", [1, 6])?
+    check_match(r".xyz$", "y", "abxyz", [])?
+}
+
+test "regexp compact matcher agrees with the machine and stops when its room or steps run out" {
+    let caps: Vec<i64> = []
+    let s = Scratch.new()
+    for pattern in [
+        r"warn|Error|debug", r"(\w+)\s*=\s*(.*)", r"^(\d{1,3}\.){3}\d{1,3}$", r"(a|ab)(c|bcd)(d*)", r"<(\w+)>.*?</\1>",
+        r"(?<!\$)\b\d+", r"(?=(a+))a*b\1", r"(z)((a+)?(b+)?(c))*", r"(?:a|b)*?c", r"((a*)*)b", r"[^,]*,(.{2,3}?)x",
+    ] {
+        let r = re(pattern, "")?
+        assert r.takes(false)
+        for text in ["", "Error: debug", "key = some value", "10.0.0.255", "abcd", "x<b>1</b><i></i>", "$$12 34", "baabac", "zaacbbbcac", "aaab", "a,b,xxabx"] {
+            let out: [i64; 20] = [-1; 20]
+            let end = r.compact(std.bytes.of_str(text), 0, false, mut out, 100000)
+            let want = search(r, std.bytes.of_str(text), 0, false, mut caps, mut s, STEPS)
+            assert end == (if want == .Match { MATCHED } else { MISSED })
+            if want == .Match { for i in 0..caps.len() { assert out[i] == caps[i] } }
+        }
+    }
+    let many: Vec<u8> = Vec.filled(400, 'a')
+    many.push('!')
+    let out: [i64; 20] = [-1; 20]
+    assert re("(?:a|ab)*$", "")?.compact(many.view_of(), 0, false, mut out, 100000) == STOPPED && out[0] == 0
+    assert re("(?:a+)+$", "")?.compact(many.view_of(), 0, false, mut out, 50) == STOPPED
+}
+
+test "regexp simulation writes out counted groups and reads code points" {
+    let s = Scratch.new()
+    let caps: Vec<i64> = []
+    for case in [("(?:ab?){2,4}c", "", "xababbababc"), ("(?:a{2}|b){1,}?$", "", "aaabaab"), (".{2}😀[é-😁]?", "u", "a😀文😀é"), ("^(?:x|y){3}", "", "xyxy")] {
+        let r = re(case.0, case.1)?
+        assert !r.frontier.is_empty()
+        let text = std.utf16.utf8_to_utf16(case.2)
+        let want = r.exec(text.view_of(), 0, mut caps, mut s, STEPS)
+        let found = caps.clone()
+        assert r.simulated(text.view_of(), 0, mut caps, mut s) == want
+        if want == .Match { assert caps.view_of().eq(found) }
+    }
+}

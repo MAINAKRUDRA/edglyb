@@ -195,8 +195,6 @@ pub linear struct Runtime {
     pub epoch: u32
     /// Address of a cell that always holds undefined: what caches of absent properties point at.
     pub absent: u32 = 0
-    /// First word of the table that compiled code looks properties up in (lookup.blood), or 0.
-    pub lookup: u32 = 0
     pub depth: u32
     /// Page realms raise a catchable RangeError before the VM runs
     /// out of stack. Reserve headroom for handlers.
@@ -342,6 +340,8 @@ pub linear struct Runtime {
     pub random: u64
     /// Set from supplied TZif bytes before running scripts. UTC unless configured.
     pub date_zone: js.date.Zone = js.date.Zone.utc()
+    /// First word of the table that compiled code looks properties up in (lookup.blood), or 0.
+    pub lookup: u32 = 0
 }
 
 // -- Arguments ------------------------------------------------------------------------------------

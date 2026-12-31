@@ -198,6 +198,13 @@ priv fn quick_native(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value needs 
             if rt.heap[this.ix()] & HF_LAZY != 0 && is_lazy_key(k) { return EMPTY }
             Value.bool(rt.find_prop(rt.shape_of(this.ix()), k) != NIL)
         }
+        Q_SAME => {
+            let y = if argc > 1 { rt.stack[at + 3] } else { UNDEFINED }
+            // Equal bits are the same value. Of others, numbers may still be, and text and BigInts are compared elsewhere.
+            if x.bits == y.bits { return TRUE }
+            if x.tag() != y.tag() && (!x.is_number() || !y.is_number()) { return FALSE }
+            if x.is_object() || x.is_bool() || x.is_nullish() || x.is_symbol() || (x.is_int() && y.is_int()) { FALSE } else { EMPTY }
+        }
         Q_FROM_CHAR_CODE => {
             if argc == 1 && x.is_int() { rt.str_unit(x.as_int().to_u32() & 0xFFFF) } else { EMPTY }
         }

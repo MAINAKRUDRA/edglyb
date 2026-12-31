@@ -95,8 +95,14 @@ priv fn look_find(rt: Runtime, shape: u32, key: u32) -> u32 {
 /// Compiled code left at this instruction. Note what would have kept it.
 /// Nothing visible to scripts happens here: no getter, trap or conversion.
 @inline(never)
-priv fn learn(mut rt: Runtime, frame: Frame, op: u32, a: u32, b: u32, c: u32) {
+priv fn learn(mut rt: Runtime, fi: u64) {
     if rt.lookup == 0 { return }
+    // The instruction as the driver decoded it when it installed the code.
+    let frame = rt.frames[fi]
+    let at = frame.pc.to_u64() * 3
+    let op = rt.tier[5][at + 2].to_u32()
+    let b = rt.tier[5][at + 1].to_u32()
+    let c = (rt.tier[5][at + 1] >> 32).to_u32()
     let base = frame.base
     match op {
         GET => { let k = rt.sites[frame.first_site + c].key; let o = rt.stack[base + b]; learn_read(mut rt, o, k) }

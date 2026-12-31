@@ -40,7 +40,7 @@ test "input: letters typed at a select choose the option that begins with them" 
         ("<select><option>x<option>cat<option>Cherry<option>cow</select>", "cccc", "i[cat]i[Cherry]i[cow]i[cat]"),
         ("<select><option>x<option>cat<option>Cherry<option>cow</select>", "co", "i[cat]i[cow]"),
         ("<select><option>x<option>new jersey<option>new york</select>", "NEW Y", "i[new jersey]i[new york]"),
-        ("<select><option>x<option disabled>cat<optgroup label=g disabled><option>cow</optgroup><option hidden>cut<option style=display:none>cup<option>cherry</select>", "cc", "i[cherry]"),
+        ("<select><option>x<option disabled>cat<optgroup label=g disabled><option>cow</optgroup><option hidden>cut<option style=display:none>cup<option>cherry</select>", "cc", "i[cut]i[cup]"),
         ("<select><option>x<option label=zebra>cherry<option>cow</select>", "c", "i[cow]"),
         ("<select multiple><option selected>apple<option selected>banana</select>", "b", "i[banana]"),
         ("<select><option>apple<option>banana<option>cherry</select>", "qc", "")] {

@@ -130,11 +130,10 @@ priv fn select_type(mut rt: js.Runtime, node: base.NodeId, typed: u32) {
     let current = HTMLSelectElement_selected_index(rt.host.doc,node).to_i64()
     let at: u64 = if current < 0 { 0 } else { current.to_u64() }
     if same { at += 1 }
-    rt.host.ensure_style()
     for _ in 0..items.len() {
         let opt = items[at % items.len()]
         at += 1
-        if option_passed(rt,opt) || !typed_label(rt.host.doc,opt).starts_with(want) { continue }
+        if option_disabled(rt.host.doc,opt) || !typed_label(rt.host.doc,opt).starts_with(want) { continue }
         let chosen = selected_items(rt.host.doc,node)
         if chosen.len() != 1 || chosen[0] != opt {
             select_only(mut rt.host.doc,node,opt)

@@ -1,15 +1,52 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Now: perf/js-tiers 45fbf03, built-ins as bytecode
+## Now: perf/js-tiers cf816c4, new driver and retirement rule
 
-**Running unattended** since 31 December, 23:06 UTC: ~/fuzz-runs/45fbf03/a, four eval workers and one page worker,
+**Running unattended** since 31 December, 23:26 UTC: ~/fuzz-runs/cf816c4/a, started by
+
+    TESTING=~/builds/blood-browser-cf816c4 EVAL_JOBS=4 STRESS_JOBS=2 tests/jsfuzz/campaign.sh \
+      ~/builds/blood-browser-cf816c4 ~/fuzz-runs/cf816c4/a 1000000000
+
+eval (4 workers): default, `exit=0`, `heat=1 exit=0`. stress (2): one of eight settings with constant or frequent
+retirement; until the testing build is there it runs the plain binary, which ignores gc= and arena=. pages (1).
+The campaigns 45fbf03/a and d8f3d3c/d are stopped; `campaign.sh` with their directory resumes them.
+
+**Build wanted:** branch `fuzz-testing`, commit 50e9be6, one commit on cf816c4: browser and jsprobe. gc=N now switches on the
+driver's own collections at exits (the first 200 of a heap, then every Nth). New planted defect 27: entry without comparing
+the generation. When it is there: `campaign.sh stop DIR`, then a new directory with TESTING= and PROBE= set to it.
+
+**The trunk's own check fails:** `blood check pkg/engine/js` refuses js.Willing in selfhost_tests.blood:13, whose
+`enter` still has the two parameters (metadata, targets) the new driver dropped. The application is not affected.
+
+### C6. A page with a few hundred functions crashes. Open, serious
+
+    (()=>{function hot(a){let s=0;for(let i=0;i<9;i++)s+=a;return s}let t=0;for(let i=0;i<200;i++)t=hot(1);const f=[];for(let i=0;i<400;i++)f.push(new Function("h","return h("+i+")"));for(const g of f)t+=g(hot);return t})()
+
+| interpreter | baseline | exit=0 | heat=1 exit=0 | 45fbf03 |
+|---|---|---|---|---|
+| 718209 | process ends | process ends | 718209 | right |
+
+blood trap: bounds_check in engine:js.tier_calls at tier_driver.blood:598: index ... out of bounds
+By reading: tier_dispatch asks tier_calls about the caller below the function it enters (line 444). The table of descriptors
+grows only when a function is compiled (tier_room), so a caller that never was, with a number past its end, reads outside.
+tier_callable, just above, does compare with TW_FUNCS. `heat=1` hides it, as every caller is compiled first.
+Found by seed 1000004298. Cases: cases/compiler/C6-many-functions-crash.js and C6b-found.js.
+
+### Still there on cf816c4
+
+C2, C3 and C5 in all three settings; at heat 64 the cases need more repetitions than they have (C5 with 200 of them: "sorted 1,2,3"
+by default). C4 is steady now: 5333 every time where the interpreter stops at 320. Apart from C2 to C6 the campaign has found
+nothing in its first 13,000 programs, and 230 of 236 probe runs were equal; the other six ran out of time in a setting
+that gives a function up at every exit, since made milder.
+
+## Before: perf/js-tiers 45fbf03, built-ins as bytecode
+
+**Stopped**, ran from 23:06 to 23:25 UTC: ~/fuzz-runs/45fbf03/a, four eval workers and one page worker,
 three tier settings each, started by
 
     EVAL_JOBS=4 tests/jsfuzz/campaign.sh ~/builds/blood-browser-45fbf03 ~/fuzz-runs/45fbf03/a 900000000
 
-It has three new kinds (callbacks, sorts, walks) with a third of the weight. ~/fuzz-runs/d8f3d3c/d goes on beside it at lower
-priority, see below. `~/fuzz-runs/look.sh DIR` prints what either has done and found. There is no testing build of
-45fbf03 (gc=, arena=, defect=) yet: the commit to port is aa9e606.
+It has three new kinds (callbacks, sorts, walks) with a third of the weight. ~/fuzz-runs/d8f3d3c/d is stopped too. `~/fuzz-runs/look.sh DIR` prints what either has done and found. 
 
 ### C5. A method called without a receiver works on an object left in the caller's frame. Open, serious
 
@@ -47,7 +84,7 @@ callbacks and methods of another window; lengths, holes, getters and prototypes 
 
 ## Before: perf/js-tiers d8f3d3c
 
-**Running unattended** since 31 December, 22:51 UTC, all in ~/fuzz-runs/d8f3d3c/d, started by
+**Stopped** at 23:25 UTC, ran since 22:51, all in ~/fuzz-runs/d8f3d3c/d, started by
 
     TESTING=~/builds/blood-browser-aa9e606-testing PROBE=~/builds/jsprobe-aa9e606-testing \
       tests/jsfuzz/campaign.sh ~/builds/blood-browser-d8f3d3c ~/fuzz-runs/d8f3d3c/d 700000000

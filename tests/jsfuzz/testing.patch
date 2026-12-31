@@ -1,21 +1,21 @@
 diff --git a/pkg/app/generated.blood b/pkg/app/generated.blood
-index 7c05690..36b2e8a 100644
+index 823ddac..c4474f7 100644
 --- a/pkg/app/generated.blood
 +++ b/pkg/app/generated.blood
-@@ -11,7 +11,7 @@ priv layer Generated(on:bool,profile:bool,knobs:jsjit.Tuning):jsjit.RunGenerated
-     fn profiling() -> bool { profile }
-     fn tuning() -> jsjit.Tuning { knobs }
-     fn generation() -> u64 { age.load(std.sync.Ordering.Relaxed) }
--    fn publish(bytes:[u8]) -> u64 { if on { arena.with { mut a => jsjit.Arena.publish(mut a,bytes) } } else { 0 } }
-+    fn publish(bytes:[u8]) -> u64 { if on { arena.with { mut a => jsjit.Arena.publish(mut a,bytes,knobs.arena) } } else { 0 } }
+@@ -10,7 +10,7 @@ priv layer Generated(move o:jsjit.CodeOwner):jsjit.RunGenerated needs { Enter, j
+     fn profiling() -> bool { o.profile }
+     fn tuning() -> jsjit.Tuning { o.tuning }
+     fn generation() -> u64 { o.age.load(std.sync.Ordering.Relaxed) }
+-    fn publish(bytes:[u8]) -> u64 { o.arena.with { mut a => jsjit.Arena.publish(mut a,bytes) } }
++    fn publish(bytes:[u8]) -> u64 { o.arena.with { mut a => jsjit.Arena.publish(mut a,bytes,o.tuning.arena) } }
      fn reset() {
-         arena.with { mut a => jsjit.Arena.reset(mut a) }
-         let _ = age.fetch_add(1u64,std.sync.Ordering.Relaxed)
+         o.arena.with { mut a => jsjit.Arena.reset(mut a) }
+         let _ = o.age.fetch_add(1u64,std.sync.Ordering.Relaxed)
 diff --git a/pkg/engine/js/baseline.blood b/pkg/engine/js/baseline.blood
-index 7999ef0..62f99a5 100644
+index b3db82e..7cfd6c1 100644
 --- a/pkg/engine/js/baseline.blood
 +++ b/pkg/engine/js/baseline.blood
-@@ -218,6 +218,8 @@ priv struct Lower {
+@@ -218,6 +218,8 @@ struct Lower {
      guess:Vec<u64> = []
      epoch:u32 = 0
      profile:bool = false
@@ -108,24 +108,30 @@ index 7999ef0..62f99a5 100644
              c.m.slot(false,RAX,a)
          }
          ENUM_NEXT => {
-@@ -3128,7 +3130,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
+@@ -3123,12 +3125,12 @@ priv fn Lower.sum_up(mut c:Lower, group:u32, first:u32, reason:u32) {
+     c.m.jump(ALWAYS,c.shared+reason)
+ }
+ 
+-pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0) -> Baseline {
++pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=0, defect:u64=0) -> Baseline {
+     // Prototypes, intrinsics and the lexical scope below are the realm's.
      if rt.realm != rt.units[f.unit].realm { return Baseline {} }
      if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.end > 0x10_0000 || f.regs >= 0x100_0000 { return Baseline {} }
      let words = (f.end-f.start).to_u64()
 -    let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile }
-+    let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile, defect:if rt.tier.is_empty() { 0u64 } else { rt.tier[0][35] } }
++    let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile, defect }
      c.m.reserve_plan(words)
      for _ in f.start..f.end { let _ = c.m.label() }
      c.shared = c.m.label()
 diff --git a/pkg/engine/js/generated.blood b/pkg/engine/js/generated.blood
-index 1e8cbec..7f0c767 100644
+index 2f0d5b0..5828c53 100644
 --- a/pkg/engine/js/generated.blood
 +++ b/pkg/engine/js/generated.blood
-@@ -41,6 +41,12 @@ pub struct Tuning {
-     pub trials: u64 = 1
+@@ -48,6 +48,12 @@ pub struct Tuning {
+     pub trials: u64 = 4
      /// Events in the interpreter before a function given up compiles again.
      pub cooldown: u64 = 65536
-+    /// Tests only. Collect at the first six exits of an activation and every
++    /// Tests only. Collect at the first 200 exits of a heap and at every
 +    /// `gc`th; begin a new generation after `arena` publications; leave out
 +    /// guard number `defect`. 0 is off.
 +    pub gc: u64 = 0
@@ -134,7 +140,7 @@ index 1e8cbec..7f0c767 100644
  }
  
  /// "name=number" words; anything else is ignored.
-@@ -56,6 +62,9 @@ pub fn Tuning.parse(text:str) -> Tuning {
+@@ -64,6 +70,9 @@ pub fn Tuning.parse(text:str) -> Tuning {
              "window" => t.window = std.num.max(n,1)
              "trials" => t.trials = n
              "cooldown" => t.cooldown = n
@@ -145,25 +151,26 @@ index 1e8cbec..7f0c767 100644
          }
      }
 diff --git a/pkg/engine/js/tier_driver.blood b/pkg/engine/js/tier_driver.blood
-index 58a48a5..2ac3fcd 100644
+index 815f5b5..75af4c5 100644
 --- a/pkg/engine/js/tier_driver.blood
 +++ b/pkg/engine/js/tier_driver.blood
-@@ -104,6 +104,14 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
+@@ -164,6 +164,15 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
          m.stamp((TW_LEFT_AT*8).to_u32())
          m.bytes.push(0xc3)
      }
-+    // 22: return into another realm. 23: call into another realm.
++    // 22: return into another realm. 23: call into another realm. The realm is
++    // compared by four bytes in each stub, and a long conditional jump follows.
 +    let wrong = jsjit.RunGenerated.tuning().defect
-+    if wrong == 23 { for i in 0..6 { m.bytes[call_at+0x8a+i] = 0x90 } }
-+    if wrong == 22 {
-+        let i = ret_at
-+        while m.bytes[i] != 0x4d || m.bytes[i+1] != 0x3b || m.bytes[i+2] != 0x51 || m.bytes[i+3] != 0x78 { i += 1 }
-+        for k in 4..10 { m.bytes[i+k] = 0x90 }
++    if wrong == 22 || wrong == 23 {
++        let i = if wrong == 22 { ret_at } else { call_at }
++        let look:[u8;4] = if wrong == 22 { [0x4d,0x3b,0x51,0x78] } else { [0x45,0x39,0x7e,0x10] }
++        while i+10 <= m.bytes.len() && !(m.bytes[i] == look[0] && m.bytes[i+1] == look[1] && m.bytes[i+2] == look[2] && m.bytes[i+3] == look[3] && m.bytes[i+4] == 0x0f) { i += 1 }
++        if i+10 <= m.bytes.len() { for k in 4..10 { m.bytes[i+k] = 0x90 } }
 +    }
      let p = jsjit.RunGenerated.publish(m.bytes)
      if p == 0 { return false }
      rt.tier[ROW_CONTROL][TW_LAUNCHER] = p
-@@ -125,7 +133,7 @@ priv fn publish_function(mut rt:Runtime, bytes:[u8]) -> u64 needs { jsjit.RunGen
+@@ -185,7 +194,7 @@ priv fn publish_function(mut rt:Runtime, bytes:[u8]) -> u64 needs { jsjit.RunGen
              }
          }
          jsjit.RunGenerated.reset()
@@ -172,59 +179,82 @@ index 58a48a5..2ac3fcd 100644
          rt.tier[ROW_CONTROL][TW_GENERATION] = jsjit.RunGenerated.generation()
          rt.tier[ROW_CONTROL][TW_FAILURES] += 1
      }
-@@ -181,6 +189,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
+@@ -242,7 +251,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
          return
      }
      let start = std.perf.now_ns()
-+    rt.tier[ROW_CONTROL][35] = jsjit.RunGenerated.tuning().defect
-     let plan = baseline_compile(rt,f,trace,n)
+-    let plan = baseline_compile(rt,f,trace,n)
++    let plan = baseline_compile(rt,f,trace,n,jsjit.RunGenerated.tuning().defect)
      let elapsed = std.perf.now_ns()-start
      rt.tier[ROW_CONTROL][TW_COMPILE_NS] += elapsed
-@@ -249,6 +258,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
+     if plan.instructions == 0 {
+@@ -307,8 +316,11 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
  priv fn tier_current(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
      let now = jsjit.RunGenerated.generation()
      if rt.tier[ROW_CONTROL][TW_GENERATION] == now { return true }
-+    if jsjit.RunGenerated.tuning().defect == 25 { rt.tier[ROW_CONTROL][TW_GENERATION] = now; return true }
-     renew_tier(mut rt,now)
++    if jsjit.RunGenerated.tuning().defect == 25 && rt.tier[ROW_CONTROL][TW_GENERATION] != 0 { rt.tier[ROW_CONTROL][TW_GENERATION] = now; return true }
+     let limits = jsjit.RunGenerated.tuning()
+     let trace = if jsjit.RunGenerated.profiling() { 1u64<<63 } else { 0u64 }
++    // Collections at exits, which jsbench asks for by the same word.
++    if limits.gc != 0 && rt.tier[ROW_CONTROL][TW_STRESS] == 0 { rt.tier[ROW_CONTROL][TW_STRESS] = 1 }
+     renew_tier(mut rt,now,(limits.exit_cost & 0xffff_ffff) | ((limits.window & 0x7fff_ffff)<<32) | trace)
      false
  }
-@@ -268,7 +278,7 @@ priv fn tier_ready(mut rt:Runtime,fi:u64,pc:u32,heat:bool) -> bool needs { jsjit
-     let n = frame.func
-     let info = rt.funcs[n]
-     if frame.flags & FRAME_RESUMED != 0 || info.async_fn || info.generator ||
--        rt.host.tools.recording_coverage || rt.realm != rt.units[info.unit].realm ||
-+        rt.host.tools.recording_coverage || (rt.realm != rt.units[info.unit].realm && jsjit.RunGenerated.tuning().defect != 26) ||
-         pc < info.start || pc >= info.end { return false }
-     if rt.tier.is_empty() { init_tier(mut rt) }
+@@ -396,6 +408,8 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+     let hot = false
      let _ = tier_current(mut rt)
-@@ -295,6 +305,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
-     let sampled = 0u64
-     let profiling = jsjit.RunGenerated.profiling()
-     let window = jsjit.RunGenerated.tuning().window
-+    let gc = jsjit.RunGenerated.tuning().gc
-     let last = 0u64
-     let stamp = 0u64
-     loop {
-@@ -339,6 +350,10 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
-             rt.tier[ROW_CONTROL] = move control
-             rt.frames.truncate(entry+rt.tier[ROW_CONTROL][TW_DEPTH])
-             rt.top = rt.tier[ROW_CONTROL][TW_TOP].to_u32()
-+            if jsjit.RunGenerated.tuning().defect == 9 && rt.tier[ROW_CONTROL][TW_HANDLER] != 0 {
-+                baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_HANDLER],rt.tier[ROW_CONTROL][TW_HANDLER_ENV])
-+                rt.tier[ROW_CONTROL][TW_HANDLER] = 0
-+            }
-             if rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] != 0 {
-                 baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_OUTER_HANDLER],rt.tier[ROW_CONTROL][TW_OUTER_ENV])
-                 rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] = 0
-@@ -369,7 +384,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
-                 rt.tier[ROW_CONTROL][base+TF_MISSES] += 1
-                 if rt.tier[ROW_CONTROL][base+TF_MISSES] >= window { judge_trial(mut rt,owner_id,base) }
-             }
--            if rt.no_gc == 0 && rt.tier[ROW_CONTROL][TW_STRESS] != 0 && (sampled < 3 || sampled%4096 == 0) { rt.collect() }
-+            if rt.no_gc == 0 && (rt.tier[ROW_CONTROL][TW_STRESS] != 0 && (sampled < 3 || sampled%4096 == 0) || gc != 0 && (sampled < 6 || sampled%gc == 0)) { rt.collect() }
-             sampled += 1
+     let (policy,stress) = settings(rt.tier[ROW_CONTROL])
++    let every = if jsjit.RunGenerated.tuning().gc == 0 { 512u64 } else { jsjit.RunGenerated.tuning().gc }
++    let wrong = jsjit.RunGenerated.tuning().defect
+     let profiling = policy>>63 != 0
+     let watched = profiling || stress
+     let cost = policy & 0xffff_ffff
+@@ -431,9 +445,10 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+             if spares { for _ in 0..std.num.min(4u64,15998u64.saturating_sub(fi)) { let spare = rt.frames[fi]; rt.frames.push(spare) } }
+             let bump = rt.bump.to_u64()
+             let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
++            let age = if wrong == 27 { rt.tier[ROW_CONTROL][TW_GENERATION] } else { jsjit.RunGenerated.generation() }
+             // Work done since the last turn may have begun a new generation or
+             // given this function up; 0 sends the turn through tier_check.
+-            let launcher = write_entry(mut rt.tier[ROW_CONTROL],pc,fi+1-entry,base,jsjit.RunGenerated.generation(),EntryWords {
++            let launcher = write_entry(mut rt.tier[ROW_CONTROL],pc,fi+1-entry,base,age,EntryWords {
+                 top:rt.top.to_u64(), limit:std.num.min(rt.max_stack.to_u64(),rt.stack.len()), handlers:rt.handlers.len()
+                 epoch:rt.epoch.to_u64(), bump, bump_end:rt.bump_end.to_u64(), realm:rt.realm.to_u64(), global:global.bits
+             })
+@@ -453,7 +468,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+             let live = entry+left.depth-1
+             if spares || live != fi { rt.frames.truncate(live+1) }
+             rt.top = left.top.to_u32()
+-            if left.handler != 0 { take_handlers(mut rt,entry) }
++            if left.handler != 0 { take_handlers(mut rt,entry,wrong == 9) }
              if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
-             if reason == 0 && rt.frames[live].flags == 0 && rt.handlers.len() == rt.frames[live].handler {
+             if watched {
+                 if profiling {
+@@ -471,7 +486,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+                     // The first 200 exits, then every 512th, in nested entries too.
+                     let count = rt.tier[ROW_CONTROL][TW_STRESS]
+                     rt.tier[ROW_CONTROL][TW_STRESS] = count+1
+-                    if count <= 200 || count%512 == 0 { rt.collect() }
++                    if count <= 200 || count%every == 0 { rt.collect() }
+                 }
+             }
+             // Native returns, calls and tail calls may have left another
+@@ -601,7 +616,14 @@ priv fn tier_calls(rt:Runtime,n:u32) -> bool {
+ /// Up to two handlers opened natively become the interpreter's, the outer
+ /// first. The outer word is only used while the inner one is.
+ @inline(never)
+-priv fn take_handlers(mut rt:Runtime,entry:u64) {
++priv fn take_handlers(mut rt:Runtime,entry:u64,reversed:bool=false) {
++    if reversed && rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] != 0 {
++        baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_HANDLER],rt.tier[ROW_CONTROL][TW_HANDLER_ENV])
++        baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_OUTER_HANDLER],rt.tier[ROW_CONTROL][TW_OUTER_ENV])
++        rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] = 0
++        rt.tier[ROW_CONTROL][TW_HANDLER] = 0
++        return
++    }
+     if rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] != 0 {
+         baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_OUTER_HANDLER],rt.tier[ROW_CONTROL][TW_OUTER_ENV])
+         rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] = 0
 diff --git a/pkg/jsjit/code.blood b/pkg/jsjit/code.blood
 index 37bd346..e7e9a25 100644
 --- a/pkg/jsjit/code.blood
@@ -258,15 +288,15 @@ index 37bd346..e7e9a25 100644
 +    a.count = 0
  }
 diff --git a/tests/test262/generated.blood b/tests/test262/generated.blood
-index 1706981..bbead44 100644
+index cf44de4..e56f564 100644
 --- a/tests/test262/generated.blood
 +++ b/tests/test262/generated.blood
-@@ -11,7 +11,7 @@ priv layer Generated(on:bool,knobs:jsjit.Tuning):jsjit.RunGenerated needs { Ente
-     fn profiling() -> bool { false }
-     fn tuning() -> jsjit.Tuning { knobs }
-     fn generation() -> u64 { age.load(std.sync.Ordering.Relaxed) }
--    fn publish(bytes:[u8]) -> u64 { if on { arena.with { mut a => jsjit.Arena.publish(mut a,bytes) } } else { 0 } }
-+    fn publish(bytes:[u8]) -> u64 { if on { arena.with { mut a => jsjit.Arena.publish(mut a,bytes,knobs.arena) } } else { 0 } }
+@@ -10,7 +10,7 @@ priv layer Generated(move o:jsjit.CodeOwner):jsjit.RunGenerated needs { Enter, j
+     fn profiling() -> bool { o.profile }
+     fn tuning() -> jsjit.Tuning { o.tuning }
+     fn generation() -> u64 { o.age.load(std.sync.Ordering.Relaxed) }
+-    fn publish(bytes:[u8]) -> u64 { o.arena.with { mut a => jsjit.Arena.publish(mut a,bytes) } }
++    fn publish(bytes:[u8]) -> u64 { o.arena.with { mut a => jsjit.Arena.publish(mut a,bytes,o.tuning.arena) } }
      fn reset() {
-         arena.with { mut a => jsjit.Arena.reset(mut a) }
-         let _ = age.fetch_add(1u64,std.sync.Ordering.Relaxed)
+         o.arena.with { mut a => jsjit.Arena.reset(mut a) }
+         let _ = o.age.fetch_add(1u64,std.sync.Ordering.Relaxed)

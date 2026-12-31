@@ -11,11 +11,64 @@ test "page options and parallel URLs" {
     }
 }
 
+test "blocked hosts mean the same as over HTTP" {
+    provide { std.sys.Host } {
+        let b = batch(.Markdown, cli.matches(page_spec(), ["example.test", "--block-hosts", "Ads.example, stats.example,", "--block", "image", "--block-hosts", "*.cdn.example"])?)?
+        assert b.job.block_hosts == ["Ads.example", "stats.example", "*.cdn.example"] && b.job.block == ["image"]
+        let r = read_request(.Markdown, r#"{"url":"example.test","block_hosts":["Ads.example","stats.example","*.cdn.example"]}"#, "")?
+        assert r.job.block_hosts == b.job.block_hosts && net_config(b.job)?.block_hosts == b.job.block_hosts
+        let plain = batch(.Markdown, cli.matches(page_spec(), ["example.test", "--block", "image"])?)?
+        assert plain.job.block_hosts.is_empty()
+    }
+}
+
 test "cookie files" {
     let r = ApiRequest { job: Job {} }
     cookies_from(mut r, "a=b\n#HttpOnly_example.com\tTRUE\t/\tTRUE\t0\tx\ty")?
     cookies_from(mut r, r#"{"c":"d"}"#)?
     assert r.job.cookies.len() == 3 && r.job.cookies[1].value == "x=y; Domain=example.com; Path=/; Secure; HttpOnly"
+}
+
+test "cookie files accept a Windows UTF-8 BOM" {
+    let r = ApiRequest { job: Job {} }
+    cookies_from(mut r, "\u{feff}a=b\r\n")?
+    cookies_from(mut r, "\u{feff}# Netscape HTTP Cookie File\r\n#HttpOnly_example.com\tTRUE\t/\tTRUE\t0\tx\ty\r\n")?
+    cookies_from(mut r, "\u{feff}#HttpOnly_example.test\tFALSE\t/\tFALSE\t0\tk\tv\r\n")?
+    cookies_from(mut r, "\u{feff}{\"c\":\"d\"}\r\n")?
+    cookies_from(mut r, "\u{feff}[{\"name\":\"e\",\"value\":\"f\"}]\r\n")?
+    assert r.job.cookies.len() == 5
+    assert r.job.cookies[0].value == "a=b; Path=/"
+    assert r.job.cookies[1].value == "x=y; Domain=example.com; Path=/; Secure; HttpOnly"
+    assert r.job.cookies[2].name == "http://example.test/" && r.job.cookies[2].value == "k=v; Path=/; HttpOnly"
+    assert r.job.cookies[3].value == "c=d; Path=/"
+    assert r.job.cookies[4].value == "e=f; Path=/"
+}
+
+test "cookie jar accepts a Windows UTF-8 BOM" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-jar")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let jar = tmp.join("jar.json")?
+        std.sys.Fs.write(jar, b"\xef\xbb\xbf[]\r\n")?
+        let b = parse_batch(.Text, ["text", "example.test", "--cookie-jar", jar.clone()])?
+        assert b.job.session_jar is .Some(list) && list.is_empty()
+        std.sys.Fs.write(jar, b"\xef\xbb\xbf{bad}")?
+        let bad_jar: Option<Batch> = try parse_batch(.Text, ["text", "example.test", "--cookie-jar", jar])
+        assert bad_jar.is_none()
+    }
+}
+
+test "only results that come from the layout warn about a page that was cut short" {
+    let cut = Output { notes: ["page did not settle", web.CUT_NOTE.clone()] }
+    let whole = Output { notes: ["page did not settle"] }
+    for what in [What.Screenshot, What.Pdf, What.Evaluate, What.Render] {
+        assert cut_short(Job { what }, cut) && !cut_short(Job { what }, whole)
+    }
+    for what in [What.Text, What.Markdown, What.Html, What.Links, What.Metadata, What.Extract, What.Tables] {
+        assert !cut_short(Job { what }, cut)
+    }
+    assert cut_short(Job { what: .Render, outputs: [.Text, .Evaluate] }, cut)
+    assert !cut_short(Job { what: .Render, outputs: [.Text, .Html] }, cut)
 }
 
 test "URL lists skip comments and empty lines and accept Windows text files" {
@@ -69,7 +122,8 @@ test "CLI publishes whole files in both modes and propagates save errors" {
         defer std.r#test.TempDir.close_quiet(move tmp)
         let path = tmp.join("result-1")?
         let pattern = tmp.join("result-{n}")?
-        let b = batch(.Screenshot, cli.matches(page_spec(), ["localhost", "-o", pattern.clone()])?)?
+        let b = batch(.Screenshot, cli.matches(page_spec(), ["localhost", "localhost:3000", "-o", pattern.clone()])?)?
+        assert b.urls.len() == 2 && !b.json
         assert !b.synced && emit(b, 1, Output { body: b"first" })? == 0
         assert std.sys.Fs.read_text(path)? == "first"
         let synced = batch(.Screenshot, cli.matches(page_spec(), ["localhost", "--sync", "-o", pattern.clone()])?)?
@@ -77,7 +131,51 @@ test "CLI publishes whole files in both modes and propagates save errors" {
         assert std.sys.Fs.read_text(path)? == "next"
         b.output = tmp.path()
         assert (try emit(b, 1, Output { body: b"bad" })).is_err()
+        let missing = emit_batch(b, 1, Output.failed(.NoSuchElement, "missing"))?
+        let write_error = emit_batch(b, 2, Output { body: b"bad" })?
+        assert write_error == 3 && std.num.max(missing, write_error) == 6
+        b.json = true
+        assert emit_batch(b, 2, Output.failed(.NoSuchElement, "missing"))? == 6
+        b.fail_http = true
+        assert emit_batch(b, 2, Output { status: 503 })? == 4
         assert std.sys.Fs.list(tmp.path())?.len() == 1
+    }
+}
+
+test "--fail refuses an HTTP error page and leaves its file alone" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("browser-fail")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = tmp.join("page-1")?
+        let pattern = tmp.join("page-{n}")?
+        let usual = batch(.Text, cli.matches(page_spec(), ["localhost", "-o", pattern.clone()])?)?
+        assert !usual.fail_http && emit(usual, 1, Output { status: 404, body: b"gone" })? == 0
+        assert std.sys.Fs.read_text(path)? == "gone"
+        let strict = batch(.Text, cli.matches(page_spec(), ["localhost", "--fail", "-o", pattern.clone()])?)?
+        assert strict.fail_http && emit(strict, 1, Output { status: 503, body: b"down" })? == 4
+        assert std.sys.Fs.read_text(path)? == "gone"
+        assert emit(strict, 1, Output { status: 399, body: b"fine" })? == 0
+        assert std.sys.Fs.read_text(path)? == "fine"
+        // Literal HTML has no status.
+        assert emit(strict, 1, Output { body: b"local" })? == 0
+        assert std.sys.Fs.read_text(path)? == "local"
+        let json = batch(.Text, cli.matches(page_spec(), ["localhost", "--fail", "--json", "-o", pattern.clone()])?)?
+        assert emit(json, 1, Output { status: 400, body: b"bad" })? == 4
+        let text = std.sys.Fs.read_text(path)?
+        assert text.contains("\"code\":\"http_status\"") && text.contains("the site answered 400") && !text.contains("\"content\"")
+    }
+}
+
+test "--fail keeps the reason of a page that failed anyway" {
+    provide { std.sys.Host, std.os.Libc } {
+        let b = parse_batch(.Text, ["text", "--fail", "localhost"])?
+        let o = Output.failed(.NoSuchElement, "nothing matches main")
+        o.status = 404
+        assert !refused_page(b, o)
+        assert emit(b, 1, move o)? == 6
+        assert refused_page(b, Output { status: 400 }) && !refused_page(b, Output { status: 200 })
+        let usual = parse_batch(.Text, ["text", "localhost"])?
+        assert !refused_page(usual, Output { status: 500 })
     }
 }
 
@@ -129,6 +227,35 @@ test "CLI passes timezone to the job" {
     provide { std.sys.Host } {
         let b = batch(.Evaluate, cli.matches(page_spec(), ["--html","<p>x","--script","1","--timezone","Asia/Tokyo"])?)?
         assert b.job.timezone == "Asia/Tokyo"
+    }
+}
+
+test "pdf text tagging is opt-in on the command line" {
+    provide { std.sys.Host } {
+        let plain = batch(.Pdf, cli.matches(page_spec(), ["example.com"])?)?
+        let tagged = batch(.Pdf, cli.matches(page_spec(), ["--tagged-pdf", "example.com"])?)?
+        assert !plain.job.tagged_pdf && tagged.job.tagged_pdf
+    }
+}
+
+test "network limits reach the job and refuse local files" {
+    provide { std.sys.Host } {
+        let open = batch(.Markdown, cli.matches(page_spec(), ["example.test", "--dark"])?)?
+        assert open.job.allow_private && open.job.allow_file && open.job.allow_origins.is_empty()
+        let public = batch(.Markdown, cli.matches(page_spec(), ["example.test", "--block-private-networks"])?)?
+        assert !public.job.allow_private && !public.job.allow_file && public.job.allow_origins.is_empty()
+        let listed = batch(.Markdown, cli.matches(page_spec(), ["example.test", "--allow-origin", "https://EXAMPLE.test:443", "--allow-origin=http://127.0.0.1:5000/"])?)?
+        assert listed.job.allow_private && !listed.job.allow_file
+        assert listed.job.allow_origins == ["https://example.test", "http://127.0.0.1:5000"]
+        // Pages of a batch get their job over a pipe.
+        let c = net_config(Job.decode(listed.job.encode())?)?
+        assert c.allow_origins == listed.job.allow_origins && !c.allow_file
+        assert !net_config(Job.decode(public.job.encode())?)?.allow_private
+        for origin in ["example.test", "https://example.test/shop", "https://example.test/?q", "https://user@example.test", "ftp://example.test", "https://a.test,https://b.test"] {
+            let m = cli.matches(page_spec(), ["example.test", "--allow-origin", origin.clone()])?
+            let parsed: Option<Batch> = try batch(.Markdown, m)
+            assert parsed.is_none()
+        }
     }
 }
 

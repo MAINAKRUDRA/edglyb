@@ -23,6 +23,7 @@ test "a late answer is a timeout, and keeps its console while there is grace" {
             let _ = Sys.close(peer)
             assert p.finished.len() == 1 && p.finished[0].ticket == 7 && p.stats.timed_out == 1
             let o = as_output(p.finished[0].end)
+            assert p.workers[0].grace == 0
             assert o.fail is .Timeout && o.message == "page deadline exceeded" && o.body.is_empty()
             if grace == 0 { assert o.console.is_none() }
             else { assert o.console is .Some(lines) && lines.len() == 1 && lines[0].text == "said" }

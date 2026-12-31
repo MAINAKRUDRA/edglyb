@@ -352,6 +352,7 @@ pub fn Pool.on_event(mut p: Pool, mut poller: std.sys.Poller, ev: std.sys.PollEv
     p.finished.push(Finished { relay:move relay,ticket: p.workers[slot].ticket, end: move end, pid: p.workers[slot].pid })
     p.workers[slot].rx = std.bytes.Bytes.new()
     p.workers[slot].state = .Idle
+    p.workers[slot].grace = 0
     p.workers[slot].idle_since = std.perf.now_ns()
     p.workers[slot].pages += 1
     // Pages leave garbage behind however careful we are: start over before it adds up.
@@ -374,7 +375,7 @@ priv fn Pool.lost(mut p: Pool, mut poller: std.sys.Poller, slot: u64) needs { st
 }
 
 priv fn signal_text(n: i32) -> str {
-    if n == (if std.os.target() is .MacOs { 10 } else { 7 }) { return "SIGBUS" }
+    if n == (if std.os.target() is .Linux { 7 } else { 10 }) { return "SIGBUS" }
     match n { 4 => "SIGILL", 6 => "SIGABRT", 8 => "SIGFPE", 9 => "SIGKILL", 11 => "SIGSEGV", 15 => "SIGTERM", _ => "signal $n" }
 }
 

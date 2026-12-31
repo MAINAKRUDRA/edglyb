@@ -191,9 +191,10 @@ priv fn unslotted(h: Host, n: base.NodeId) -> bool {
 priv fn in_skipped_slot(h:Host,n:base.NodeId) -> bool {
     if unslotted(h,n) { return true }
     let up = h.doc.at(n).parent
-    if up.is_none() || !h.doc.is_element(up,base.atom.DETAILS) || h.doc.is_element(n,base.atom.SUMMARY) { return false }
+    if up.is_none() || !h.doc.is_element(up,base.atom.DETAILS) { return false }
     let slot = css.style_id(h.view.styles,up,.DetailsContent)
-    slot < h.view.styles.pool.len() && h.view.styles.pool[slot].content_visibility_hidden
+    if slot >= h.view.styles.pool.len() || !h.view.styles.pool[slot].content_visibility_hidden { return false }
+    !h.doc.is_element(n,base.atom.SUMMARY) || text_first(h,up) != n
 }
 
 /// SVG does not lay out arbitrary character data. In particular, text in

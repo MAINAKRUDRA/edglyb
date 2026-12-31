@@ -268,3 +268,41 @@ test "tab continuations record a read without the previous tab binding" {
         assert j_num(saved,"offset",0.0) == 20.0 && j_num(saved,"limit",0.0) == 10.0
     }
 }
+
+test "fill and press leave a field in closed details alone" {
+    let c = Cdp {
+        id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
+        net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
+        trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: 0
+    }
+    c.frames.push(FrameRec { doc: 0, id: "target", loader: "first" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><input id=a value=one><details id=d><summary>More</summary><input id=b value=two></details>", "https://fill.test/")
+    let fill = std.json.Value.parse("{\"selector\":\"#b\",\"value\":\"new\"}")?
+    let press = std.json.Value.parse("{\"selector\":\"#b\",\"key\":\"x\"}")?
+    let keys = std.json.Value.parse("{\"text\":\"y\"}")?
+    let b = tool_nodes(c, mut p, fill, true)?[0]
+    let _ = p.evaluate("a.focus()")?
+    assert (try tool_action(mut c, mut p, "fill", fill, b)).is_err()
+    assert (try tool_action(mut c, mut p, "press", press, b)).is_err()
+    assert (try element_input(mut c, mut p, b, "value", keys)).is_err()
+    assert p.evaluate("a.value+' '+b.value")? == "\"one two\""
+    let _ = p.evaluate("d.open=true")?
+    tool_action(mut c, mut p, "fill", fill, b)?
+    tool_action(mut c, mut p, "press", press, b)?
+    let _ = element_input(mut c, mut p, b, "value", keys)?
+    assert p.evaluate("a.value+' '+b.value")? == "\"one newxy\""
+    // Closing when the focus leaves, or putting something into an empty field, doesn't get in the way.
+    let _ = p.evaluate("d.addEventListener('focusout',()=>{d.open=false}); b.onchange=()=>{b.value=b.value||'1'}; 0")?
+    tool_action(mut c, mut p, "fill", fill, b)?
+    assert p.evaluate("d.open+' '+b.value")? == "\"true new\""
+    let empty = std.json.Value.parse("{\"selector\":\"#b\",\"value\":\"\"}")?
+    let _ = p.evaluate("b.onchange=null; 0")?
+    tool_action(mut c, mut p, "fill", empty, b)?
+    assert p.evaluate("d.open+' '+b.value")? == "\"false \""
+    // Nor does the text go elsewhere when the field gives the focus away.
+    let _ = p.evaluate("b.blur(); b.value='new'; d.open=true; b.onfocus=()=>a.focus(); 0")?
+    assert (try tool_action(mut c, mut p, "fill", fill, b)).is_err()
+    assert p.evaluate("a.value+' '+b.value")? == "\"one new\""
+}

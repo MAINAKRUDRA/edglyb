@@ -127,3 +127,55 @@ test "a frame blur leaves a self-refocused child inactive until a different targ
     // Once the listener is removed, a different target reactivates the parent frame.
     assert p.evaluate("i.onblur=null;b.focus();[document.activeElement===f,d.activeElement===b,d.hasFocus()].join()")? == "\"true,true,true\""
 }
+
+test "input: a host inside closed details cannot delegate focus" {
+    let p = input_page("<button id=a>a</button><details id=d><summary>Shown</summary><div id=h></div></details>")?
+    defer p.close()
+    let actual = p.evaluate("""
+    let root=h.attachShadow({mode:'open',delegatesFocus:true});
+    root.innerHTML='<button autofocus>Inner</button>';
+    a.focus();h.focus();
+    let stayed=document.activeElement===a && root.activeElement===null;
+    d.open=true;h.focus();
+    stayed && document.activeElement===h && root.activeElement===root.firstChild
+    """)?
+    assert actual == "true"
+}
+
+test "input: delegation skips hidden candidates and keeps looking" {
+    let p = input_page("<div id=h></div>")?
+    defer p.close()
+    let actual = p.evaluate("""
+    let root=h.attachShadow({mode:'open',delegatesFocus:true});
+    root.innerHTML='<div style="content-visibility:hidden"><button>Hidden</button></div><button>Shown</button>';
+    h.focus();
+    root.activeElement===root.lastChild
+    """)?
+    assert actual == "true"
+}
+
+test "input: only the first direct summary of closed details admits focus" {
+    let p = input_page("<details id=d><div><summary>Nested</summary></div><summary><button id=a>Shown</button></summary><summary><button id=b>Hidden</button></summary></details>")?
+    defer p.close()
+    let actual = p.evaluate("""
+    a.focus();b.focus();
+    let stayed=document.activeElement===a;
+    d.open=true;b.focus();
+    stayed && document.activeElement===b
+    """)?
+    assert actual == "true"
+}
+
+test "input: a field slotted into closed details isn't visible and takes no focus" {
+    let p = input_page("<button id=a>a</button><div id=h><input id=b></div>")?
+    defer p.close()
+    let actual = p.evaluate("""
+    let root=h.attachShadow({mode:'open'});
+    root.innerHTML='<details><summary>More</summary><slot></slot></details>';
+    a.focus();b.focus();
+    let seen=[b.checkVisibility(),document.activeElement===b];
+    root.firstChild.open=true;b.focus();
+    seen.concat(b.checkVisibility(),document.activeElement===b).join()
+    """)?
+    assert actual == "\"false,false,true,true\""
+}

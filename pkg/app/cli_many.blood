@@ -21,6 +21,14 @@ priv fn batch_step(mut p: Pool, done: u64) -> BatchStep {
     if p.stats.spawn_failed >= 3 && count(p, .Empty) == p.config.size { .GiveUp } else { .Wait }
 }
 
+/// How long after its time is up a page of a batch may still say what went wrong, in ns. A wait for an element ends
+/// with the page's time. Without a moment to say so, it's chance which error is reported.
+priv fn last_word(job: Job) -> u64 {
+    let waits = !job.wait_selector.is_empty()
+    for a in job.actions { if a is .WaitFor { .. } { waits = true } }
+    if waits { 1_000_000_000 } else { 0 }
+}
+
 /// A sliding window bounds both process count and out-of-order results behind a slow URL.
 priv fn many(b: Batch) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
@@ -40,7 +48,7 @@ priv fn many(b: Batch) -> u8 needs { std.sys.Host, std.os.Libc, std.sys.ProcSys,
             let job = b.job.clone()
             job.url = b.urls[next].clone()
             next += 1
-            p.give(mut poller, slot, next, job.encode(), std.perf.now_ns() + job.timeout_ms * 1_000_000)
+            p.give(mut poller, slot, next, job.encode(), std.perf.now_ns() + job.timeout_ms * 1_000_000, last_word(job))
         }
         match move batch_step(mut p, done) {
             .Print(f) => {

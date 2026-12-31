@@ -14,3 +14,9 @@ test "finished pages are printed in order before giving up on new workers" {
         assert batch_step(mut p, 2) is .Wait
     }
 }
+
+test "a page of a batch that waits for an element has time to say it never came" {
+    assert last_word(Job { delay_ms: 100, wait_function: "false" }) == 0
+    assert last_word(Job { wait_selector: "b" }) > 0
+    assert last_word(Job { actions: [.Click { selector: "a" }, .WaitFor { selector: "b" }] }) > 0
+}

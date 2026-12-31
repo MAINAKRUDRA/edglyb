@@ -36,6 +36,8 @@ pub struct Worker {
     /// The caller's name for the job it has.
     pub ticket: u64 = 0
     pub deadline: u64 = 0
+    /// How long after `deadline` the job may still say why it failed, in ns.
+    pub grace: u64 = 0
     sample:Activity = Activity {}
     pub idle_since: u64 = 0
     pub started: u64 = 0
@@ -204,11 +206,13 @@ pub fn Pool.idle(p: Pool) -> Option<u64> {
     best
 }
 
-/// Gives `job` (as `Job.encode` wrote it) to the idle worker in `slot`. It's killed at `deadline`.
-pub fn Pool.give(mut p: Pool, mut poller: std.sys.Poller, slot: u64, ticket: u64, job: [u8], deadline: u64) needs { std.sys.Host, std.sys.ProcSys, Sys } {
+/// Gives `job` (as `Job.encode` wrote it) to the idle worker in `slot`. It's killed at `deadline`, or `grace` ns later. An
+/// answer that comes in between counts only if it's a failure.
+pub fn Pool.give(mut p: Pool, mut poller: std.sys.Poller, slot: u64, ticket: u64, job: [u8], deadline: u64, grace: u64 = 0) needs { std.sys.Host, std.sys.ProcSys, Sys } {
     p.workers[slot].state = .Busy
     p.workers[slot].ticket = ticket
     p.workers[slot].deadline = deadline
+    p.workers[slot].grace = grace
     p.workers[slot].tx.clear()
     p.workers[slot].tx.push_u32_le(job.len().to_u32())
     p.workers[slot].tx.push_bytes(job)
@@ -324,7 +328,9 @@ pub fn Pool.on_event(mut p: Pool, mut poller: std.sys.Poller, ev: std.sys.PollEv
     if received < 4 + size { return }
     if received > 4 + size { p.finish(mut poller, slot, .Crashed("it broke the protocol")); return }
     // Re-check at completion: a whole short job may fit between two samples.
-    if std.perf.now_ns() >= p.workers[slot].deadline {
+    let now = std.perf.now_ns()
+    let late = now >= p.workers[slot].deadline
+    if now >= p.workers[slot].deadline + p.workers[slot].grace {
         p.stats.timed_out += 1
         p.finish(mut poller, slot, .TimedOut)
         return
@@ -338,6 +344,11 @@ pub fn Pool.on_event(mut p: Pool, mut poller: std.sys.Poller, ev: std.sys.PollEv
     let meta_end = p.workers[slot].rx.len()
     let end: End = try { .Answer(Output.decode(p.workers[slot].rx.view_range(4,meta_end))?) } catch { BadFrame {} => .Crashed("its answer didn't decode") }
     if end is .Crashed(_) { p.finish(mut poller, slot, move end); return }
+    if late && end is .Answer(o) && o.ok() {
+        p.stats.timed_out += 1
+        p.finish(mut poller, slot, .TimedOut)
+        return
+    }
     let relay = std.mem.replace(mut p.workers[slot].relay,Relay {})
     release_pipe(mut relay)
     relay.transferred = 0
@@ -429,7 +440,7 @@ pub fn Pool.tick(mut p: Pool, mut poller: std.sys.Poller) needs { std.sys.Host, 
             p.end_worker(mut poller, i)
         }
         if !(p.workers[i].state is .Busy) { continue }
-        if now >= p.workers[i].deadline {
+        if now >= p.workers[i].deadline + p.workers[i].grace {
             p.stats.timed_out += 1
             p.finish(mut poller, i, .TimedOut)
             continue
@@ -454,7 +465,7 @@ pub fn Pool.pause(p: Pool) -> Option<u64> {
         let w:view Worker = p.workers[i]
         let t: u64 = match w.state {
             .Dying => 1_000_000
-            .Busy => std.num.min(50_000_000, if w.deadline > now { w.deadline - now } else { 0 })
+            .Busy => std.num.min(50_000_000, if w.deadline + w.grace > now { w.deadline + w.grace - now } else { 0 })
             .Starting => 1_000_000_000
             .Empty => if p.retry_at > now { p.retry_at - now } else { 0 }
             .Idle => continue

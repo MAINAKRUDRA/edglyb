@@ -179,7 +179,8 @@ pub fn HTMLOptionElement_selected(d: dom.Document, this: base.NodeId) -> bool {
 }
 pub fn HTMLOptionElement_set_selected(mut d: dom.Document, this: base.NodeId, value: bool) {
     let owner = option_select(d, this)
-    if !value && !option_marked(d, this) { return }
+    // A same-value assignment leaves a clean option following its selected attribute.
+    if value == option_marked(d, this) { return }
     if owner.is_some() { html_flag(mut d, owner, dom.F_CHECKED_DIRTY, false) }
     if owner.is_some() && !has_html(d, owner, "multiple") && value { select_only(mut d, owner, this) }
     else {

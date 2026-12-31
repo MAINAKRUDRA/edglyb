@@ -70,3 +70,15 @@ test "HTML: an explicitly selected placeholder wins even when it comes first" {
         J(before, s.selectedIndex, new FormData(form).get('q'), s.querySelectorAll(':checked').length)
         """, "x,1,0,y,1")?
 }
+
+test "HTML: same selectedness writes keep a clean option following its attribute" {
+    verify_page("<form><select name=q><option>A<option>B</select></form>", """
+        const form = doc.body.firstChild, s = form.firstChild, b = s.options[1];
+        b.selected = false;
+        b.defaultSelected = true;
+        const chosen = new FormData(form).get('q');
+        b.selected = true;
+        b.defaultSelected = false;
+        J(chosen, s.value, new FormData(form).get('q'), s.selectedIndex)
+        """, "B,A,A,0")?
+}

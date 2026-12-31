@@ -20,6 +20,9 @@ priv struct Glyphs {
     bytes: u64
     /// Contrast tables by level, 256 entries each, made when first used.
     curves: Vec<Vec<u8>>
+    /// Reusable pixel surface for the next render. It lives here because a further direct field on
+    /// `Cache` makes Blood 0.0.21 refuse unrelated closures in the engine.
+    spare_px: Vec<u8> = []
 }
 
 /// Forget everything past this many bytes: a page that animates its font size would fill memory.

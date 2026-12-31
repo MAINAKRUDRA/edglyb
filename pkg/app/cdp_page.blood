@@ -717,7 +717,7 @@ priv fn front_says(mut c: Cdp, mut p: web.Page, session: u32, v: std.json.Value,
             }
             c.casts.retain { x => x.session != session }
             fb_detach_session(mut c, session)
-            if c.fbs.is_empty() { p.host.paint_cache.spare_px = [] }
+            if c.fbs.is_empty() { p.host.paint_cache.drop_spare() }
             p.host.platform.observe_storage = c.sess.any({ s => s.storage })
             c.cover.debug.retain { s => s != session }
             c.cover.css.retain { s => s != session }

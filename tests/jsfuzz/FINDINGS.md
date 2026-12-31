@@ -256,7 +256,8 @@ ignores a constructor that is the Array of another realm. cases/engine/E5-specie
     f.onload=()=>{f.remove();typeof w.z}; f.srcdoc='<script>var z=1</'+'script>'
 
 interpreter: "undefined" / tier: "undefined" / Chrome 151: "number"
-Only after the frame has navigated. cases/engine/E3-removed-frame.js.
+Only after the frame has navigated. cases/engine/E3-removed-frame.js. Related, without navigation: a handler on an element made by
+the removed frame's document runs on click() in Blood and not in Chrome (seed 700007631, cases/engine/E3b-*.js).
 
 ## Differences that are not Blood's
 

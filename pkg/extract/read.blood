@@ -79,23 +79,22 @@ priv fn read_event(mut r: Reader, d: dom.Document, st: Option<view css.Styles>, 
 priv struct Plain {
     bytes: std.bytes.Bytes
     gap: bool = false
-    /// An item boundary needs a separator only if there isn't already a line break.
+    /// An item boundary needs no extra break next to a line or cell separator.
     item_break: bool = false
     lines: u64 = 0
-    tab: bool = false
 }
 
 priv fn flush_plain(mut p: Plain) {
     if p.lines > 0 {
         for _ in 0..p.lines { p.bytes.push_byte('\n') }
     } else if p.item_break {
-        end_line(mut p.bytes, 0)
-    } else if p.tab {
-        p.bytes.push_byte('\t')
-    } else if p.gap && p.bytes.len() > 0 && p.bytes.byte(p.bytes.len()-1) != '\n' { p.bytes.push_byte(' ') }
-    p.lines = 0
+        if p.bytes.len() > 0 && p.bytes.byte(p.bytes.len()-1) != '\t' { end_line(mut p.bytes, 0) }
+    } else if p.gap && p.bytes.len() > 0 {
+        let last = p.bytes.byte(p.bytes.len()-1)
+        if last != '\n' && last != '\t' { p.bytes.push_byte(' ') }
+    }
     p.item_break = false
-    p.tab = false
+    p.lines = 0
     p.gap = false
 }
 
@@ -125,11 +124,21 @@ priv fn collapse(s: str) -> str {
     p.bytes.into_str_lossy()
 }
 
+/// Use the same bounded lookbehind as innerText across inline nodes.
+priv fn plain_in_word(p: Plain) -> bool {
+    if p.gap || p.item_break || p.lines > 0 { return false }
+    let b: [u8] = p.bytes.view_of()
+    let from = if b.len() > 24 { b.len() - 24 } else { 0 }
+    while from < b.len() && b[from] & 0xC0 == 0x80 { from += 1 }
+    layout.inside_word(std.text.from_utf8_lossy(b[from..]))
+}
+
 /// An open element, for the text in it.
 @derive(Copy)
 priv struct Level {
     ws: css.WhiteSpace = .Normal
     transform: css.TextTransform = .None
+    lang: u8 = 0
     /// What stands right in it is an item of a flex box or a grid.
     items: bool = false
     /// It is a box beside its neighbours although it was inline: such an item, a float, or out of the flow.
@@ -140,6 +149,7 @@ priv struct Level {
     item_break: bool = false
     lines: u64 = 0
     from: u64 = 0
+    gap: bool = false
 }
 
 priv fn text_mode(st: Option<view css.Styles>, n: base.NodeId, fallback: Level, item: bool = false, tag: Tag = .Inline) -> Level {
@@ -150,6 +160,7 @@ priv fn text_mode(st: Option<view css.Styles>, n: base.NodeId, fallback: Level, 
             let t: view css.TextStyle = styles.texts[styles.pool[ix].text]
             level.ws = t.white_space
             level.transform = t.transform
+            level.lang = if t.transform is .Capitalize { unorm.case_language(t.lang) } else { 0 }
             let c: view css.ComputedStyle = styles.pool[ix]
             if c.display is .Contents {
                 // Without a box of its own, its children are the items.
@@ -168,6 +179,7 @@ priv fn text_mode(st: Option<view css.Styles>, n: base.NodeId, fallback: Level, 
 priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.NodeId, tags: [Tag], known: [ClassFlag], prune: bool, alt: bool, deduplicate: bool = true) -> str {
     let r = Reader { at: top, prune, deduplicate }
     let p = Plain { bytes: std.bytes.Bytes.new() }
+    let last_cell_parent = base.NO_NODE
     let levels: Vec<Level> = [Level {}]
     while read_event(mut r, d, st, tags, known) is .Some(e) {
         let n = e.n
@@ -182,6 +194,7 @@ priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.Nod
             match level.transform {
                 .Uppercase => plain_run(mut p, std.text.upper(x.text), level.ws)
                 .Lowercase => plain_run(mut p, std.text.lower(x.text), level.ws)
+                .Capitalize => plain_run(mut p, layout.capitalize(x.text, level.lang, plain_in_word(p)), level.ws)
                 _ => plain_run(mut p, x.text, level.ws)
             }
             continue
@@ -192,8 +205,8 @@ priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.Nod
         } else {
             let item = level.items
             level = Level {
-                ws: if e.tag is .Pre { .Pre } else { level.ws }, transform: level.transform,
-                item_break: p.item_break, lines: p.lines, from: p.bytes.len()
+                ws: if e.tag is .Pre { .Pre } else { level.ws }, transform: level.transform, lang: level.lang,
+                item_break: p.item_break, lines: p.lines, from: p.bytes.len(), gap: p.gap
             }
             level = text_mode(st, n, level, item, e.tag)
             levels.push(level)
@@ -205,7 +218,15 @@ priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.Nod
             }
         }
         if e.tag is .Cell {
-            if e.leave { p.tab = true }
+            // Separate visible cells, even when neither contains a text run.
+            if e.leave {
+                last_cell_parent = x.parent
+            } else if last_cell_parent.is_some() && last_cell_parent == x.parent {
+                p.item_break = false
+                p.gap = false
+                flush_plain(mut p)
+                p.bytes.push_byte('\t')
+            }
             continue
         }
         let flow = flow_of(st, n)
@@ -219,6 +240,7 @@ priv fn visible_text(d: dom.Document, st: Option<view css.Styles>, top: base.Nod
         }
         if alt && !e.leave && e.tag is .Img && !e.mute { plain_run(mut p, attr_or(d, n, base.atom.ALT), .Normal) }
         if e.leave && level.loose && !(flow is .Block) && p.bytes.len() == level.from {
+            p.gap = level.gap
             p.lines = level.lines
             p.item_break = level.item_break
         }

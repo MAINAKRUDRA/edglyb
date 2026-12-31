@@ -189,6 +189,48 @@ test "author display can reveal a hidden element and its children" {
     assert text(d, .None, Options {}) == ""
 }
 
+test "a selected price without an assigned slot stays hidden" {
+    let d = page("<x-price><template shadowrootmode=open><slot></slot></template><span slot=old><b>42</b></span><span>17</span></x-price>")
+    let s = styled(mut d, "")
+    assert text(d, .Some(s), Options {}) == "17"
+    assert text_at(d, .Some(s), Options {}, d.find(d.root, base.atom.B)) == ""
+    assert select_styled(d, .Some(s), "{\"prices\":{\"selector\":\"span\",\"all\":true}}") == "{\"prices\":[\"\",\"17\"]}"
+}
+
+test "empty cells keep the next value in its column" {
+    let d = page("<table><tr><th>SKU<th>Cost<th>Stock<tr><td>Tea<td><td>3<tr><td><td>4<td></table>")
+    let s = styled(mut d, "")
+    assert text(d, .Some(s), Options {}) == "SKU\tCost\tStock\nTea\t\t3\n\t4\t"
+    assert select_styled(d, .Some(s), "{\"rows\":{\"selector\":\"tr\",\"all\":true}}") == "{\"rows\":[\"SKU\\tCost\\tStock\",\"Tea\\t\\t3\",\"\\t4\\t\"]}"
+}
+
+test "capitalization continues across inline nodes in text and link labels" {
+    let d = page("<a href='/menu'>gre<span>en</span> tea</a>")
+    let s = styled(mut d, "a { text-transform:capitalize }")
+    assert text(d, .Some(s), Options {}) == "Green Tea"
+    assert select_styled(d, .Some(s), "{\"name\":\"a\"}") == "{\"name\":\"Green Tea\"}"
+    assert links(d, .Some(s), Options {})[0].text == "Green Tea"
+}
+
+test "capitalization respects the language of each link" {
+    let d = page("<a href='/tr' lang=tr>istanbul</a> <a href='/en'>istanbul</a>")
+    let s = styled(mut d, "a { text-transform:capitalize }")
+    assert text(d, .Some(s), Options {}) == "İstanbul Istanbul"
+    assert links(d, .Some(s), Options {})[0].text == "İstanbul"
+}
+
+test "a named slot still exposes a selected descendant" {
+    let d = page("<x-price><template shadowrootmode=open><slot name=current></slot></template><span slot=current><b>17</b></span></x-price>")
+    let s = styled(mut d, "")
+    assert text_at(d, .Some(s), Options {}, d.find(d.root, base.atom.B)) == "17"
+}
+
+test "whitespace and hidden cells do not add extra columns" {
+    let d = page("<table><tr><td>Tea </td> <td hidden>old</td> <td> 3 </td></tr></table>")
+    let s = styled(mut d, "")
+    assert text(d, .Some(s), Options {}) == "Tea\t3"
+}
+
 test "items of a flex box or a grid, and floats, stand apart in text, fields, tables and links" {
     let sheet = ".f{display:flex}.g{display:grid}.if{display:inline-flex}.ig{display:inline-grid}.l{float:left}.a{position:absolute}.c{display:contents}.b{display:inline-block;padding:0 3px}.k{white-space:pre}"
     for (body, want) in [("<div class=f><span>Releases</span><span>21</span></div>", "Releases\n21"), ("<div class=g><span>Releases</span><span>21</span></div>", "Releases\n21"),
@@ -237,4 +279,17 @@ test "explicit breaks separate flex and grid items without extra blank lines" {
             if got != want { assert "$display $body: $got" == want }
         }
     }
+}
+
+test "item breaks reset capitalization but do not displace cell tabs" {
+    let d = page("<table><tr><td>A<td><td><span class=f><i>gre<b>en</b></i><i lang=tr>istanbul</i></span><td>Z</table>")
+    let s = styled(mut d, ".f{display:inline-flex;text-transform:capitalize}")
+    assert text(d, .Some(s), Options {}) == "A\t\tGreen\nİstanbul\tZ"
+    assert select_styled(d, .Some(s), r#"{"name":".f"}"#) == r#"{"name":"Green\nİstanbul"}"#
+}
+
+test "empty floated whitespace leaves the surrounding word alone" {
+    let d = page("<div>Re<span> </span>leases</div>")
+    let s = styled(mut d, "span{float:left}")
+    assert text(d, .Some(s), Options {}) == "Releases"
 }

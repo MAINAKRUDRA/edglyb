@@ -4,6 +4,12 @@ All notable changes to Blood Browser are documented in this file.
 
 ## Unreleased
 
+### Added
+
+- `--disable-webgl-draw-time-limit` for the DevTools server: a WebGL draw is no longer cut
+  off by time, only by a fixed instruction budget, so a heavy scene gives the same pixels on
+  a slow or busy machine. The default limits are unchanged.
+
 ### Changed
 
 - Sped up case-insensitive attribute selector matching by comparing without

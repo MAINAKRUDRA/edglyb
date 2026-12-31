@@ -27,10 +27,14 @@ export function program(seed, weights = {}) {
   const total = table.reduce((n, [, w]) => n + w, 0);
   const kindOf = () => { let v = int(total); return table.find(([, w]) => (v -= w) < 0)[0]; };
 
+  // Half of the programs keep to what compiled code can do by itself, so it
+  // stays in use and the rare event hits running machine code. The others
+  // leave compiled code all the time, which exercises exits and retirement.
+  const clean = chance(1, 2);
   let serial = 0;
   const fresh = p => p + serial++;
   const small = () => String(int(12) - 3);
-  const lit = () => chance(1, 6) ? pick(odd) : chance(1, 2) ? small() : pick(edge);
+  const lit = () => clean && chance(9, 10) ? pick([small(), small(), small(), '0.5', '2.25', '1073741823', '65536', '100']) : chance(1, 6) ? pick(odd) : chance(1, 2) ? small() : pick(edge);
 
   // Every scope says what may be read, assigned and called in it. `fuel` caps
   // the work of one evaluation, so nesting loops and calls stays bounded.
@@ -39,7 +43,7 @@ export function program(seed, weights = {}) {
   const inner = (c, more) => ({ ...c, reads: [...c.reads], writes: [...c.writes], funs: [...c.funs], objs: [...c.objs],
     arrs: [...c.arrs], ctors: [...c.ctors], gens: [...c.gens], ...more });
 
-  const bin = ['+','+','+','-','-','*','*','/','%','%','|','&','^','<<','>>','>>>'];
+  const bin = clean ? ['+','+','+','-','-','*','&','|','^','<<','>>'] : ['+','+','+','-','-','*','*','/','%','%','|','&','^','<<','>>','>>>'];
   const cmp = ['<','>','<=','>=','==','!=','===','!=='];
   const props = ['x','y','z','w'];
 
@@ -57,7 +61,7 @@ export function program(seed, weights = {}) {
     const a = args(c, d, f.n);
     if (f.guard) return `${f.name}(${[String(int(9)), a].filter(Boolean).join(', ')})`;
     if (f.on) return f.on(pick, a, c);
-    switch (int(16)) {
+    switch (clean && !chance(1, 12) ? 9 : int(16)) {
       case 0: return `${f.name}.call(${pick(['undefined','null','7','"q"', ...c.objs])}${a ? ', ' + a : ''})`;
       case 1: return `${f.name}.apply(${pick(['undefined', ...c.objs])}, [${a}])`;
       case 2: return `Reflect.apply(${f.name}, ${pick(['undefined', ...c.objs])}, [${a}])`;
@@ -77,7 +81,20 @@ export function program(seed, weights = {}) {
   function E(c, d) {
     const leaf = () => c.reads.length && chance(4, 5) ? pick(c.reads) : lit();
     if (d <= 0) return leaf();
-    switch (int(28)) {
+    const k = int(28);
+    if (clean && !chance(1, 12)) {
+      if (k < 7) return `(${E(c, d-1)} ${pick(bin)} ${E(c, d-1)})`;
+      if (k < 9) return `(${E(c, d-1)} ${pick(cmp)} ${E(c, d-1)} ? ${E(c, d-1)} : ${E(c, d-1)})`;
+      if (k < 11) return leaf();
+      if (k < 16) return invoke(c, d);
+      if (k < 19 && c.objs.length) return `${pick(c.objs)}.${pick(props)}`;
+      if (k < 21 && c.arrs.length) return pick([`${pick(c.arrs)}[${c.loop ? c.loop + ' & 3' : int(4)}]`, `${pick(c.arrs)}.length`]);
+      if (k < 23 && c.writes.length) return pick([`${pick(c.writes)}++`, `(${pick(c.writes)} = ${E(c, d-1)})`]);
+      if (k < 25 && c.ctors.length) { const K = pick(c.ctors); return `new ${K.name}(${args(c, d, K.n)}).x`; }
+      if (k < 27 && c.self) return 'this.x';
+      return leaf();
+    }
+    switch (k) {
       case 0: case 1: case 2: case 3: case 4: case 5: return `(${E(c, d-1)} ${pick(bin)} ${E(c, d-1)})`;
       case 6: return `(${E(c, d-1)} ${pick(cmp)} ${E(c, d-1)})`;
       case 7: return `(${E(c, d-1)} ${pick(cmp)} ${E(c, d-1)} ? ${E(c, d-1)} : ${E(c, d-1)})`;
@@ -276,7 +293,7 @@ export function program(seed, weights = {}) {
 
   // ---- hot loops, one per kind ----
   function hot(kind) {
-    const i = fresh('i'), n = kind === 'long' ? 70000 + int(9000) : 24 + int(chance(1, 5) ? 900 : 160);
+    const i = fresh('i'), n = kind === 'long' ? 70000 + int(9000) : 24 + int(chance(1, clean ? 2 : 5) ? 900 : 160);
     const c = inner(cx, { loop: i, fuel: kind === 'long' ? 30 : 400, jumps: true });
     c.reads.push(i, i);
     if (kind === 'long') c.funs = c.funs.filter(f => !f.on && f.leaf);
@@ -441,8 +458,16 @@ for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof Rang
   if (cx.tail) top.push(cx.tail);
 
   const code = top.join('\n');
+  const cheap = `function mix(v) {
+  if (v !== v) v = 11;
+  else if (v === 0) { if (1 / v < 0) v = 7; }
+  s = (s << 5) ^ (s >>> 3) ^ v;
+  if (v !== (v | 0)) full(v);
+  return s;
+}
+function full(v) {`;
   const prelude = `var s = ${int(99)}, M = [], Z = 0;
-function mix(v) {
+${clean ? cheap : 'function mix(v) {'}
   let h;
   switch (typeof v) {
     case "number": h = v !== v ? 11 : v === 0 ? (1 / v < 0 ? 7 : 3) : (v | 0) ^ ((v % 1) * 65536 | 0) ^ (v > 4294967295 ? 5 : v < -4294967295 ? 6 : 0); break;
@@ -467,5 +492,5 @@ function show(v) { return typeof v === "number" ? (Object.is(v, -0) ? "-0" : Str
   if (later) src = `${prelude}\n(async function() {\n${code}\nfor (let t = 0; t < 6; t++) { try { mix(await ${later[0]}(t)); } catch (e) { note(e); } }\n${later.length > 1 ? `mix((await Promise.allSettled([1, 2, 3].map(${later[1]}))).map(r => r.status).join());` : ''}\nreturn ${finish};\n})()`;
   else if (chance(1, 2)) src = `${prelude}\n(function() {\n${code}\nreturn ${finish};\n})()`;
   else src = `${prelude}\n${code}\n${finish}`;
-  return { seed, kinds, src };
+  return { seed, kinds: clean ? [...kinds, 'clean'] : kinds, src };
 }

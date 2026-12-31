@@ -79,3 +79,24 @@ test "form-action: a redirect reports to its source and enforcement runs before 
         assert ok
     }
 }
+
+test "form-action: decode once per segment and preserve literal prefix boundaries" {
+    let own = "https://a.test"
+    let exact: Vec<Vec<str>> = [["https://a.test/save"]]
+    assert allows(exact, own, "https://a.test/%73av%65")?
+    assert allows([["https://a.test/s%61ve"]], own, "https://a.test/save")?
+    assert !allows(exact, own, "https://a.test/%2573ave")?
+    assert !allows(exact, own, "https://a.test/%53ave")?
+    assert !allows(exact, own, "https://a.test/save/")?
+    let prefix: Vec<Vec<str>> = [["https://a.test/%61/b/"]]
+    assert allows(prefix, own, "https://a.test/a/%62/next")?
+    assert allows(prefix, own, "https://a.test/a/b/")?
+    assert !allows(prefix, own, "https://a.test/a/b")?
+    assert !allows(prefix, own, "https://a.test/a%2Fb/next")?
+    assert !allows(prefix, own, "https://a.test/a/b%2Fnext")?
+    let escaped: Vec<Vec<str>> = [["https://a.test/a%2fb%2F"]]
+    assert allows(escaped, own, "https://a.test/a%2Fb%2f")?
+    assert !allows(escaped, own, "https://a.test/a/b/")?
+    assert !allows(escaped, own, "https://a.test/a%2Fb%2Fnext")?
+    assert !allows([["https://a.test/%FF"]], own, "https://a.test/%FE")?
+}

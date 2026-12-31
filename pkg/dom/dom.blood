@@ -483,7 +483,7 @@ pub fn Document.remove_attr_in(mut d: Document, n: base.NodeId, name: base.Atom,
         if d.nodes[n.ix].attrs[i].name == name && d.nodes[n.ix].attrs[i].ns == ns && d.nodes[n.ix].attrs[i].uri == space.uri {
             let old = std.mem.take(mut d.nodes[n.ix].attrs[i].value)
             let _ = try d.nodes[n.ix].attrs.remove(i)
-            if ns is .None { index_attr(mut d, n, name, "") }
+            if ns is .None { index_attr(mut d, n, name, "", false) }
             d.version += 1
             if name == base.atom.STYLE && ns is .None {
                 d.inline_version = d.version
@@ -495,7 +495,17 @@ pub fn Document.remove_attr_in(mut d: Document, n: base.NodeId, name: base.Atom,
     }
 }
 
-priv fn index_attr(mut d: Document, n: base.NodeId, name: base.Atom, value: str) {
+priv fn index_attr(mut d: Document, n: base.NodeId, name: base.Atom, value: str, present: bool = true) {
+    // Direct DOM clients have no web attribute hook. An empty selected
+    // attribute is present, and only clean options follow its presence.
+    if name == base.atom.SELECTED && d.is_element(n, base.atom.OPTION) {
+        let flags = d.at(n).flags
+        if flags & F_CHECKED_DIRTY == 0 && (flags & F_CHECKED != 0) != present {
+            d.nodes[n.ix].flags = if present { flags | F_CHECKED } else { flags & ~F_CHECKED }
+            d.note_state(n)
+        }
+        return
+    }
     if name == base.atom.CLASS {
         let list = cached_tokens(mut d, value)
         d.nodes[n.ix].classes = move list

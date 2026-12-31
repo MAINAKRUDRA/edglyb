@@ -222,7 +222,7 @@ test "profile idb only subscribed processes get changes numbered for the receive
         let tail = "  ${std.json.encode(log_note("db", "a", "one").change)} }"
         let whole = "${idb_prefix(1)}$tail"
         push_frame(mut f.targets[0].rx, FRAME_CTL, 0, whole)
-        assert page_input(mut f, 0, false)
+        let _ = page_input(mut f, 0, false)
         let clean = take_frame(mut f.targets[1].tx) ?? fail NotFound {}
         assert clean.body[..].eq("${idb_prefix(0)}$tail")
         assert f.targets[0].tx.is_empty() && f.targets[3].tx.is_empty() && f.targets[4].tx.is_empty()

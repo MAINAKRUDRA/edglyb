@@ -1,7 +1,7 @@
 // Integration tests for the privileged entry. Unlike engine unit tests,
 // these require Linux x64 and permission to publish executable code.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -119,6 +119,14 @@ cases.push(
   ['text', matrix(`
     const join=(a,b,c)=>a+b+c,build=n=>{let s='';for(let i=0;i<n;i++)s+='x'+cut;return s},key=(o,s)=>o['a'+s],tag=(a,b)=>\`\${a}-\${b}!\`;
     return ()=>{const out=[];const T=['','a',cut,'\u4e2d','x'.repeat(300),'\u{1F600}'];for(let r=0;r<4;r++){for(const a of T)for(const b of T)for(const c of T){const t=join(a,b,c);out.push(t.length,t===a+(b+c),t.charCodeAt(t.length-1),t.indexOf(c),tag(a,b))}const s=build(300);out.push(s.length,s.slice(-5),s===build(300),s<'xb',key({abx:3},'bx'))}return digest(out)}`)],
+  ['names of the top level', `(()=>{let g=0;const f=(n)=>{if(n<4)return 0;return Math.max(late,n)+(typeof missing==='undefined'?1:2)+parseInt('7')},w=v=>{if(v<4)return 0;late=v;return late};globalThis.late=1;
+    return ()=>{const out=[];for(let r=0;r<3;r++){for(let i=0;i<9;i++)out.push(f(i),w(i),f(i));globalThis['fresh'+(g++)]=1;out.push(f(9));const keep=globalThis.parseInt;globalThis.parseInt=()=>100;out.push(f(9));globalThis.parseInt=keep;delete globalThis.missing;out.push(f(9));globalThis.missing=1;out.push(f(9));delete globalThis.missing;globalThis.late=1}return out.join()}})()`],
+  ['instanceof', matrix(`
+    class A{}class B extends A{}class H{static [Symbol.hasInstance](x){return x===5}}function F(){}const is=(x,C)=>x instanceof C;
+    return ()=>{const out=[];const objs=()=>[new A,new B,[],{},fn,new Map,Object.create(null),Object.create(A.prototype),new F,5,null,'x',new Proxy([],{}),Object.assign(Object.create(B.prototype),{q:1}),new TypeError];
+      for(let r=0;r<4;r++)for(const C of [A,B,Array,Object,Map,H,F,Error,TypeError,Function,fn.bind(1),A.bind(1),null,{},()=>1]){for(let i=0;i<4;i++)attempt(is,[],Array);for(const o of objs())out.push(attempt(is,o,C),attempt(is,o,C));const o=new A;out.push(is(o,A));Object.setPrototypeOf(o,B.prototype);out.push(is(o,B));const d={a:1,b:2};delete d.a;out.push(is(d,Object),is(d,Object));Object.setPrototypeOf(d,null);out.push(is(d,Object));Object.setPrototypeOf(d,A.prototype);out.push(is(d,Object),is(d,A));
+        const mid=Object.create(A.prototype),low=Object.create(mid);out.push(is(low,A),is(low,A),is(low,A));Object.setPrototypeOf(mid,null);out.push(is(low,A));const old=F.prototype;out.push(is(new F,F));F.prototype={};out.push(is(Object.create(old),F),is(new F,F));F.prototype=old}
+      Object.defineProperty(Array,Symbol.hasInstance,{value:()=>true,configurable:true});out.push(is(5,Array),is({},Array));delete Array[Symbol.hasInstance];out.push(is({},Array));return digest(out)}`)],
   ['maps and sets', matrix(`
     const get=(m,k)=>m.get(k),has=(m,k)=>m.has(k),set=(m,k,v)=>m.set(k,v)===m,add=(s,k)=>s.add(k)===s,keys=()=>[...V,'k'+cut,'name','length',s1,NaN,-0,0];const s1=Symbol('s');
     return ()=>{const out=[];for(let r=0;r<4;r++){const m=new Map,s=new Set,w=new WeakMap;for(let i=0;i<6;i++){m.set(i,i);attempt(get,m,i);attempt(has,m,i);attempt(set,m,i,i+1);attempt(add,s,i);attempt(has,s,i)}

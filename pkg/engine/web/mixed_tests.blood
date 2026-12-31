@@ -137,3 +137,10 @@ test "mixed content: HTTP parent navigating an HTTPS frame does not inherit HTTP
     assert !h.io.tap.held[0].1.chain.secure_context
     assert h.io.tap.held[0].1.dest == .Frame
 }
+
+test "mixed content: plain and responsive uses have independent slots in either order" {
+    let a = "<img src='http://cdn.test/a'>"
+    let b = "<img srcset='http://cdn.test/a 1x'>"
+    assert addresses_asked("$a$b", "https://a.test/")? == ["https://cdn.test/a", "http://cdn.test/a"]
+    assert addresses_asked("$b$a", "https://a.test/")? == ["http://cdn.test/a", "https://cdn.test/a"]
+}

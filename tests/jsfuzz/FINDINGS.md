@@ -1,17 +1,23 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Next: the candidate 69e870d (origin perf/wip-cand)
+## Next: the trunk 69e870d
 
-The testing patch for it is branch `fuzz-testing`, commit 04c1b20; `blood check` passes for pkg/engine/js, pkg/jsjit, pkg/app
-and tests/test262. New planted defect 29: a text hands its native whatever lies before the arguments (C5). When the
-binaries are in ~/builds:
+`fuzz` is merged with it (4b8f230). The testing patch is `fuzz-testing`, commit 04c1b20, directly on it: `blood check` passes and
+`blood test pkg/engine/js pkg/jsjit` passes 460 of 460. New planted defect 29: a text hands its native whatever lies before
+the arguments (C5).
 
-1. `tests/jsfuzz/regress.sh PLAIN JSPROBE`. C5 should be reported as now passing and C6 no longer fail. Then take the two
-   C5 lines out of cases/known.txt and the C6 line out of traps.txt.
-2. `BROWSER=PLAIN node tests/jsfuzz/browser.mjs recheck ~/fuzz-runs/cf816c4/a/eval ~/fuzz-runs/cf816c4/b/eval`: every program
-   recorded as a difference of the tier, again. What is left has to be C2, C3 or C4.
-3. `campaign.sh stop ~/fuzz-runs/cf816c4/b`, then campaign.sh with a new directory. Six of its eleven stress settings have
-   poison=1, and jsprobe runs it in two of twelve.
+~/fuzz-runs/move-to-69e870d.sh is **waiting** (since 1 January, 12 hours at most) for blood-browser-69e870d, blood-browser-04c1b20*
+and jsprobe-04c1b20* in ~/builds. When all three are whole it stops ~/fuzz-runs/cf816c4/b and then writes to ~/fuzz-runs/69e870d:
+
+1. regress-plain.txt, regress-testing.txt: the recorded cases.
+2. recheck-*.txt: every tier difference that cf816c4/a and b recorded, again. On cf816c4 itself 12 programs differ in value:
+   four by the heap limit (C3), eight with the kind `callbacks` (C5, by all signs), and 85 in notes only (C2, C4). What is left
+   has to be C2, C3 or C4.
+3. a: the campaign, six of eleven stress settings and two of twelve jsprobe settings with poison=1. C6 is taken out of traps.txt
+   before, if the recorded cases pass, so that it would count as a finding.
+4. moved.txt: when, and with which binaries.
+
+By hand afterwards: take C5 out of cases/known.txt and commit both lists; defects.sh with the testing build.
 
 New kind for W7's short arrays: `shorts` (slice, concat, spread, at, indexOf, includes around lengths 32, 48 and 4,096).
 

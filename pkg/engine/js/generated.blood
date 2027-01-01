@@ -63,7 +63,8 @@ pub fn Tuning.parse(text:str) -> Tuning {
     for word in text.split(" ") {
         let parts = word.split("=")
         if parts.len() != 2 { continue }
-        let n = std.num.parse_u64(parts[1]) ?? continue
+        // The counters multiply and add these: more would overflow them.
+        let n = std.num.min(std.num.parse_u64(parts[1]) ?? continue,0x7fff_ffff)
         match parts[0] {
             "heat" => t.heat = std.num.max(n,1)
             "exit" => t.exit_cost = n
@@ -99,4 +100,10 @@ pub fn CodeOwner.end(move o:CodeOwner) {
     let CodeOwner { arena, age, .. } = move o
     let _ = std.sync.Mutex.into_inner(move arena)
     let _ = std.sync.Atomic.into_inner(move age)
+}
+
+test "no number in the settings is too large for the counters" {
+    let t = Tuning.parse("saves=18446744073709551615 cooldown=18446744073709551615 exit=18446744073709551615 heat=0 window=99999999999999999999 trials=2")
+    assert t.saves == 0x7fff_ffff && t.cooldown == 0x7fff_ffff && t.exit_cost == 0x7fff_ffff
+    assert t.heat == 1 && t.trials == 2 && t.window == Tuning {}.window
 }

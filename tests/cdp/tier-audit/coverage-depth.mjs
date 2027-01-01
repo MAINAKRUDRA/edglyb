@@ -1,0 +1,3 @@
+import { compare } from './dev.mjs'; const S = {};
+S['recursion 500 deep through forEach, before and while coverage records'] = async b => { const t = await b.tab(); const x = '(()=>{const tree=n=>n?{k:[tree(n-1)]}:{k:[]};const walk=(t,n)=>{let m=n;t.k.forEach(c=>{m=walk(c,n+1)});return m};const t=tree(500);try{return walk(t,0)}catch(e){return String(e)}})()'; const o = [await t.ev(x)]; await t.s('Profiler.enable'); await t.s('Profiler.startPreciseCoverage', { callCount: true, detailed: true }); o.push(await t.ev(x)); await t.s('Profiler.stopPreciseCoverage'); o.push(await t.ev(x)); return o };
+await compare(S);

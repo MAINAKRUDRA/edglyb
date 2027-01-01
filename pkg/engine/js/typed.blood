@@ -14,7 +14,7 @@ priv const WIDTHS: [u64; 12] = [1,1,1,2,2,4,4,8,8,2,4,8]
 priv fn is_big_type(kind: u32) -> bool { kind == 7 || kind == 8 }
 
 priv fn install_typed(mut rt: Runtime) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(NativeMod { f: typed_dispatch })
+    let m = rt.add_mod(NativeMod { f: typed_dispatch, direct: 16 })
     for i in 0u32..2 {
         let p = rt.proto(P_ARRAY_BUFFER + i)
         let name = if i == 0 { "ArrayBuffer" } else { "SharedArrayBuffer" }
@@ -76,11 +76,13 @@ priv fn install_typed(mut rt: Runtime) needs { jsjit.RunGenerated } {
 }
 
 priv fn typed_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { typed_native(mut rt, id, base, argc) }
+}
+
+priv fn typed_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let v = typed_call(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
-    }
 }
 
 priv fn typed_call(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {

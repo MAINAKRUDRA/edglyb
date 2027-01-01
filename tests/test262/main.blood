@@ -156,7 +156,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         if (std.sys.Env.var("BLOOD_JS_JIT") ?? "") == "baseline" {
             if !(std.os.target() is .Linux) || !(std.os.uname_arch() is .Some(.X86_64)) || jsjit.Native.permitted() != 1 { return 4 }
             let knobs = jsjit.Tuning.parse(std.sys.Env.var("BLOOD_JS_TIER") ?? "")
-            provide { Generated(true,knobs) } { run_tests()? }
+            let owner = jsjit.CodeOwner.new(knobs,false)
+            provide { Generated(move owner) } { run_tests()? }
         } else { provide { jsjit.RunGenerated.Off } { run_tests()? } }
     } }
 }

@@ -2,7 +2,7 @@ namespace js
 
 /// Operation numbers 0..31 on Map, +32 on Set, +64 on WeakMap, +96 on WeakSet.
 priv fn install_lib(mut rt: Runtime) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(NativeMod { f: collection_dispatch })
+    let m = rt.add_mod(NativeMod { f: collection_dispatch, direct: 9 })
     install_collection(mut rt, m, "Map", 0)
     install_collection(mut rt, m, "Set", 32)
     install_set_ops(mut rt, m)
@@ -46,7 +46,7 @@ priv fn install_collection(mut rt: Runtime, m: u32, name: str, offset: u32) {
     rt.install(proto, m, [
         Def { name: "clear", id: offset + 8 }
         Def { name: "size", id: offset + 9, kind: .Getter }
-        Def { name: "forEach", id: offset + 10, len: 1, safe: true }
+        Def { name: "forEach", id: offset + 10, len: 1, safe: true, text: true }
     ])
     let entries = rt.new_native(m, offset + 11, "entries", 0)
     let values = rt.new_native(m, offset + 12, "values", 0)
@@ -63,13 +63,15 @@ priv fn install_collection(mut rt: Runtime, m: u32, name: str, offset: u32) {
 }
 
 priv fn collection_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { collection_native(mut rt, id, base, argc) }
+}
+
+priv fn collection_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let result = collection_call(mut rt, id, Args { base, argc }) catch {
         Throw { v } => { return rt.threw(v) }
     }
     rt.ret = result
     true
-    }
 }
 
 priv fn add_collection_item(mut rt: Runtime, o: Value, adder: Value, item: Value, set: bool) needs { jsjit.RunGenerated } fails { Throw } {

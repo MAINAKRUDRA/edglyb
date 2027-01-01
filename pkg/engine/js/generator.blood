@@ -29,7 +29,7 @@ priv fn function_proto(f: js.ast.Func) -> u32 {
 }
 
 priv fn install_generators(mut rt: Runtime) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(NativeMod { f: generator_dispatch })
+    let m = rt.add_mod(NativeMod { f: generator_dispatch, direct: 4 })
     let ctor = rt.get(rt.proto(P_FUNCTION), js.sym.CONSTRUCTOR) ?? UNDEFINED
     for i in P_GENERATOR_FUNCTION..=P_ASYNC_GENERATOR_FUNCTION {
         let p = rt.proto(i)
@@ -56,7 +56,10 @@ priv fn install_generators(mut rt: Runtime) needs { jsjit.RunGenerated } {
 }
 
 priv fn generator_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { generator_native(mut rt, id, base, argc) }
+}
+
+priv fn generator_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let g = rt.this(a)
     let x = rt.arg(a, 0)
@@ -67,7 +70,6 @@ priv fn generator_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bo
     } catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
-    }
 }
 
 priv fn dynamic_function(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {

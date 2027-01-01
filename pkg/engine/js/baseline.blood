@@ -196,7 +196,7 @@ priv const LATER_TOP:u32 = 14
 /// For tools that attribute code to bytecodes.
 pub fn opcode_at(rt:Runtime, pc:u32) -> u32 { decode_base(rt,pc).op }
 
-priv struct Lower {
+struct Lower {
     m:jsjit.X64
     id:u32
     pc:u32 = 0
@@ -221,7 +221,7 @@ priv struct Lower {
 }
 
 /// The label for leaving at this instruction, which hasn't done anything yet.
-priv fn Lower.out(mut c:Lower) -> u32 {
+fn Lower.out(mut c:Lower) -> u32 {
     if c.miss == NIL { c.miss = c.m.label() }
     c.miss
 }
@@ -238,28 +238,28 @@ priv fn Lower.call(mut c:Lower, routine:u32) { c.m.call(c.routines+routine) }
 
 /// Jump unless the register has this tag.
 @inline
-priv fn Lower.want(mut c:Lower, slot:u32, hi:u32, other:u32) {
+fn Lower.want(mut c:Lower, slot:u32, hi:u32, other:u32) {
     c.m.cmp_id(high(slot),hi)
     c.m.jump(NOT_EQUAL,other)
 }
 
 /// EAX: the cell of an object in a register, inside the heap.
-priv fn Lower.object(mut c:Lower, slot:u32, other:u32) {
+fn Lower.object(mut c:Lower, slot:u32, other:u32) {
     c.want(slot,OBJECT_HI,other)
     c.m.load(false,RAX,low(slot))
     c.inside(RAX,other)
 }
 
 @inline
-priv fn Lower.inside(mut c:Lower, reg:u8, other:u32) {
+fn Lower.inside(mut c:Lower, reg:u8, other:u32) {
     c.m.alu(jsjit.CMP,true,reg,RCX)
     c.m.jump(NOT_BELOW,other)
 }
 
 @inline
-priv fn Lower.pooled(c:Lower, n:u32) -> jsjit.Mem { jsjit.pooled(c.pool+n) }
+fn Lower.pooled(c:Lower, n:u32) -> jsjit.Mem { jsjit.pooled(c.pool+n) }
 
-priv fn Lower.constant(mut c:Lower, reg:u8, bits:u64) {
+fn Lower.constant(mut c:Lower, reg:u8, bits:u64) {
     for i in 1u32..7 { if POOL[i] == bits { let at = c.pooled(i); c.m.load(true,reg,at); return } }
     c.m.imm(reg,bits)
 }
@@ -277,14 +277,14 @@ priv fn Lower.int_value(mut c:Lower, dst:u8, x:Operand) {
 }
 
 /// EAX is an int32: box and store it.
-priv fn Lower.store_int(mut c:Lower, dst:u32) {
+fn Lower.store_int(mut c:Lower, dst:u32) {
     let int = c.pooled(POOL_INT)
     c.m.alu_load(jsjit.OR,true,RAX,int)
     c.m.slot(false,RAX,dst)
 }
 
 /// The flags hold a comparison: branch when it is false, or store it.
-priv fn Lower.finish(mut c:Lower, cc:u8, dst:u32, target:u32) {
+fn Lower.finish(mut c:Lower, cc:u8, dst:u32, target:u32) {
     if dst == NIL { c.m.jump(cc ^ 1,target); return }
     let no = c.pooled(POOL_FALSE)
     c.m.load(true,RAX,no)
@@ -2235,9 +2235,8 @@ priv fn Lower.turn(mut c:Lower, length:u32) {
 /// What an entry or a turn of a loop adds to the attempts word: 1, so that
 /// the word counts blocks, or with this set about as many bytecodes as the
 /// code it begins has. The second is what a rule needs that weighs exits
-/// against bytecodes, as `Tuning.exit_cost` does. Which of the two it is
-/// has to be agreed with tier_driver.blood.
-priv const BLOCK_LENGTHS:bool = false
+/// against bytecodes, as judge_trial in tier_driver.blood does.
+priv const BLOCK_LENGTHS:bool = true
 
 /// Count an entry or a turn of a loop for the retirement rule.
 priv fn Lower.count(mut c:Lower, length:u32) {
@@ -2578,7 +2577,7 @@ priv fn Lower.literal(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
 }
 
 @inline
-priv fn Lower.inside_end(mut c:Lower, reg:u8, other:u32) {
+fn Lower.inside_end(mut c:Lower, reg:u8, other:u32) {
     c.m.alu(jsjit.CMP,true,reg,RCX)
     c.m.jump(ABOVE,other)
 }
@@ -2646,6 +2645,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
     // Optional accelerators carry no JS semantics without the worker.
     if op == NATIVE_LOOP || op == NATIVE_ITER || op == NATIVE_MASK || op == LOOP_ENV { return 2 }
     if a >= f.regs { return 1 }
+    if op >= SH_NATIVE { return selfhost_lower(mut c,rt,f,d) }
     let inside = b >= f.start && b < f.end
     let target = b-std.num.min(b,f.start)
     if (op >= BIN && op < UN) || op == JFCMP {

@@ -1,7 +1,7 @@
 namespace js
 
 priv fn install_lib_fundamentals(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: legacy_dispatch })
+    let m = rt.add_mod(NativeMod { f: legacy_dispatch, direct: 17 })
     rt.install(rt.proto(P_OBJECT), m, [
         Def { name: "__defineGetter__", id: 0, len: 2 }
         Def { name: "__defineSetter__", id: 1, len: 2 }
@@ -13,12 +13,14 @@ priv fn install_lib_fundamentals(mut rt: Runtime) {
 /// Annex B: stop even at a data property, and update just the indicated
 /// half of an existing accessor. Lookup observes Proxy traps in order.
 priv fn legacy_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { legacy_native(mut rt, id, base, argc) }
+}
+
+priv fn legacy_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let v = legacy_access(mut rt, id, a) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
-    }
 }
 
 priv fn legacy_access(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {
@@ -54,6 +56,7 @@ priv fn sloppy_caller(rt: Runtime, f: Value) -> Option<Value> {
     while i > 1 {
         i -= 1
         if rt.stack[rt.frames[i].base + 3] == f {
+            while i > 1 && is_selfhosted(rt, rt.frames[i - 1].func) { i -= 1 }
             let frame = rt.frames[i - 1]
             let caller = rt.funcs[frame.func]
             if caller.index == 0 || caller.strict { break }

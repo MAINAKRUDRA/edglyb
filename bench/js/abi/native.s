@@ -22,14 +22,12 @@ jae fail
 cmp BYTE PTR [rdx+rbx*8+4],18
 jne fail
 mov r13d,[rdx+rbx*8+16]
-mov r14,r13
-shl r14,3
-add r14,7
-cmp r14,[rsp+88]
+# Descriptors and targets are regions of the control slice.
+cmp r13,[r9+272]
 jae fail
-mov r14,r13
-shl r14,6
-add r14,[rsp+80]
+mov r14,[r9+264]
+lea r14,[r14+r13*8]
+lea r14,[r9+r14*8]
 cmp DWORD PTR [r14+20],0
 je fail
 mov r15d,[r9+120]
@@ -67,6 +65,12 @@ cmp DWORD PTR [r14+20],1
 je receiver
 cmp DWORD PTR [r14+20],3
 je global
+cmp DWORD PTR [r14+20],4
+jne sloppy
+# An arrow function of a module: its own `this`, when it has one, is a variable.
+movabs rsi,0xfffa000000000000
+jmp receiver
+sloppy:
 mov r15,rsi
 shr r15,48
 cmp r15d,0xfffb
@@ -86,14 +90,21 @@ cmp r15d,[r14+12]
 cmova r15d,[r14+12]
 mov r12d,[r14]
 add r12,r15
-cmp r12,[rsp+104]
+cmp r12,[r9]
 jae fail
-mov rbp,[rsp+96]
-mov rbp,[rbp+r12*8]
+mov rbp,[r9+280]
+add rbp,r12
+mov rbp,[r9+rbp*8]
 test rbp,rbp
 jz fail
 cmp DWORD PTR [r9+64],1
 jne normal
+# A built-in with text keeps its caller's frame, like the native it stands for.
+cmp DWORD PTR [r14+8],-1
+jne tail
+mov DWORD PTR [r9+64],0
+jmp normal
+tail:
 # Require a normal frame without handlers and no tail window already.
 push rbp
 mov rbp,[r9+24]

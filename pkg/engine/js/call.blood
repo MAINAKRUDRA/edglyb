@@ -17,6 +17,8 @@ pub struct Func {
     pub first_site: u32 = 0
     pub scalar: u32 = 0
     pub self_name: u32 = 0
+    /// Calls and backedges left until it is compiled (tier_driver.blood); 0 before the first.
+    pub heat: u32 = 0
     /// Of a field initializer: its value takes the field's name, being a function without one.
     pub names_value: bool = false
     /// Names the function sets on `this`: how many properties its instances will have room for.
@@ -321,7 +323,89 @@ priv fn weigh(mut rt: Runtime) needs { jsjit.RunGenerated } fails { Throw } {
     fail rt.range_error("Page memory limit exceeded")
 }
 
+/// Whether a plain call of script function `f` needs nothing but a window and a frame: it is compiled, of the
+/// running realm, runs to its end at once, and its receiver is what it will see.
+@inline
+priv fn enters_directly(rt: Runtime, f: Value, this: Value) -> bool {
+    let n = rt.hidden(f, 0).ix()
+    let info: view Func = rt.funcs[n]
+    if info.start == NIL || info.index == 0 || info.async_fn || info.generator || rt.units[info.unit].realm != rt.realm { return false }
+    match info.kind {
+        .Normal | .Method => info.strict || this.is_object() || this.is_nullish()
+        .Arrow => true
+        _ => false
+    }
+}
+
+/// `apply`, `execute` and `push_frame` in one for such a call: the most frequent way from a native into a
+/// script. The same limits, clock, roots and collections, each looked at once.
+@overflow(wrap)
+priv fn enter_directly(mut rt: Runtime, f: Value, this: Value, args: [Value], rooted_callback: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    let open = std.mem.replace(mut rt.open, false)
+    // Four for the call and four for the return.
+    rt.fuel -= 8
+    if rt.fuel <= 0 || rt.terminated || rt.out_of_memory || rt.live_bytes + rt.debt > rt.heap_limit {
+        rt.poll()?
+        rt.refuel()
+    }
+    let n = rt.hidden(f, 0).ix()
+    let top = rt.top
+    let count = args.len().to_u32()
+    let base = top + 2 + count
+    let end = base.to_u64() + rt.funcs[n].regs.to_u64()
+    let depth = rt.frames.len()
+    if rt.depth >= rt.max_depth || end > rt.max_stack.to_u64() || depth >= 16384 ||
+        (rt.recursion_guard && (rt.depth >= rt.native_limit || depth >= 16000)) {
+        fail rt.range_error("Maximum call stack size exceeded")
+    }
+    if !open { rt.no_gc += 1 }
+    let saved = rt.new_target
+    let realm = rt.realm
+    let handler = rt.handlers.len()
+    rt.depth += 1
+    rt.new_target = UNDEFINED
+    defer {
+        rt.frames.truncate(depth)
+        rt.handlers.truncate(handler)
+        rt.realm = realm
+        rt.top = top
+        rt.new_target = saved
+        rt.depth -= 1
+        if !open { rt.no_gc -= 1 }
+    }
+    rt.reserve_stack(end.to_u32())
+    let copied = std.num.min(rt.funcs[n].prefix.to_u64(), args.len())
+    {
+        // The window, then the registers a frame begins with.
+        let w = rt.stack.slice_mut(top.to_u64(), base.to_u64() + 5 + copied)
+        w[0] = f
+        w[1] = this
+        let r = 2 + args.len()
+        for i in 0..args.len() { w[2 + i] = args[i] }
+        w[r] = UNDEFINED
+        w[r + 1] = Value { bits: rt.heap[f.ix() + 3] }
+        w[r + 2] = this
+        w[r + 3] = f
+        w[r + 4] = UNDEFINED
+        for i in 0..copied { w[r + 5 + i] = args[i] }
+    }
+    rt.top = end.to_u32()
+    // A collection keeps what is below `top` and wipes the rest. All of the call is there: see `apply`.
+    if rooted_callback && rt.no_gc == rt.entry.level && (rt.gc_due || rt.full_due || rt.gc_stress) { rt.safepoint() }
+    if rt.funcs[n].kind is .Arrow { rt.stack[base + 2] = if rt.units[rt.funcs[n].unit].tree.is_module { UNDEFINED } else { rt.global() } }
+    else if this.is_nullish() && !rt.funcs[n].strict { rt.stack[base + 2] = rt.global() }
+    record_hit(mut rt, n)
+    rt.frames.push(Frame {
+        pc: rt.funcs[n].start + copied.to_u32(), base, first_site: rt.funcs[n].first_site, func: n, dst: 0, argc: count, args: top + 2
+        handler: handler.to_u32(), flags: 0, realm, new_target: UNDEFINED
+    })
+    run_frames(mut rt, depth, handler)?
+}
+
 priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Value, rooted_callback: bool = false) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    if rt.class_of(f) == CLASS_FUNCTION && target.is_undefined() && enters_directly(rt, f, this) {
+        return enter_directly(mut rt, f, this, args, rooted_callback)?
+    }
     let open = std.mem.replace(mut rt.open, false)
     // Scripts count their own steps. What a native costs can't be known, so ask the clock before one.
     if rt.class_of(f) == CLASS_FUNCTION { rt.tick()? } else { rt.poll()?; if rt.fuel <= 0 { rt.refuel() } }
@@ -382,6 +466,32 @@ pub fn Runtime.apply_here(mut rt: Runtime, f: Value, this: Value, args: [Value],
     apply(mut rt, f, this, args, target)?
 }
 
+/// A stored function pointer cannot carry the permission to run generated code, so what a native calls through
+/// one is interpreted. These modules call script, callbacks above all, and are called by name to pass it on.
+@inline(never)
+priv fn call_direct(mut rt: Runtime, module: u8, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
+    match module {
+        1 => array_native(mut rt, id, base, argc)
+        2 => builtin_native(mut rt, id, base, argc)
+        3 => class_native(mut rt, id, base, argc)
+        4 => generator_native(mut rt, id, base, argc)
+        5 => iterator_native(mut rt, id, base, argc)
+        6 => json_native(mut rt, id, base, argc)
+        7 => lib_array_native(mut rt, id, base, argc)
+        8 => lib_async_native(mut rt, id, base, argc)
+        9 => collection_native(mut rt, id, base, argc)
+        10 => helper_native(mut rt, id, base, argc)
+        11 => proxy_native(mut rt, id, base, argc)
+        12 => promise_native(mut rt, id, base, argc)
+        13 => core_native(mut rt, id, base, argc)
+        14 => rx_native(mut rt, id, base, argc)
+        15 => string_native(mut rt, id, base, argc)
+        16 => typed_native(mut rt, id, base, argc)
+        17 => legacy_native(mut rt, id, base, argc)
+        _ => false
+    }
+}
+
 /// CALL already placed the receiver and arguments, but still needs to
 /// enter a native frame. apply() has already entered one (window=false).
 /// Keep the same GC/realm and result protocol for both entry paths.
@@ -412,9 +522,11 @@ priv fn native_window(mut rt: Runtime, f: Value, base: u32, argc: u32, target: V
     rt.realm = (raw >> 40).to_u32()
     defer { rt.realm = previous }
     let dispatch = rt.mods[raw & 4095].f
+    let module = if jsjit.RunGenerated.enabled() { rt.mods[raw & 4095].direct } else { 0u8 }
     let protect = raw & (2u64 << 36) == 0
     if protect { rt.no_gc += 1 }
-    let ok = dispatch(mut rt, (raw >> 12).to_u32() & 65535, base, argc)
+    let id = (raw >> 12).to_u32() & 65535
+    let ok = if module == 0 { dispatch(mut rt, id, base, argc) } else { call_direct(mut rt, module, id, base, argc) }
     if protect { rt.no_gc -= 1 }
     if rt.worlds && (raw & 4095).to_u32() >= rt.core_mods {
         // Page state may hold a value another world stored there.

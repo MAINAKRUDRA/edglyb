@@ -6,7 +6,7 @@ priv const F_FUNCTION_CALL: u32 = 126
 priv const F_FUNCTION_APPLY: u32 = 127
 
 priv fn install_fundamentals(mut rt: Runtime) needs { jsjit.RunGenerated } {
-    let m = rt.add_mod(NativeMod { f: builtin_dispatch })
+    let m = rt.add_mod(NativeMod { f: builtin_dispatch, direct: 2 })
     let obj = rt.proto(P_OBJECT)
     let ctor = rt.new_ctor(m, 0, "Object", 1, obj)
     rt.define_global("Object", ctor)
@@ -67,11 +67,13 @@ priv fn install_fundamentals(mut rt: Runtime) needs { jsjit.RunGenerated } {
 }
 
 priv fn builtin_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
-    provide { jsjit.RunGenerated.Off } {
+    provide { jsjit.RunGenerated.Off } { builtin_native(mut rt, id, base, argc) }
+}
+
+priv fn builtin_native(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let result = builtin(mut rt, id, Args { base, argc }) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = result
     true
-    }
 }
 
 priv fn builtin(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {
@@ -429,7 +431,8 @@ priv fn function_builtin(mut rt: Runtime, id: u32, a: Args, this: Value, x: Valu
             bound
         }
         36 => {
-            if rt.class_of(this) == CLASS_FUNCTION {
+            let selfhosted = rt.class_of(this) == CLASS_FUNCTION && is_selfhosted(rt, rt.hidden(this, 0).ix())
+            if rt.class_of(this) == CLASS_FUNCTION && !selfhosted {
                 let info = rt.funcs[rt.hidden(this, 0).ix()]
                 return class_source(mut rt, info)
             }
@@ -438,7 +441,7 @@ priv fn function_builtin(mut rt: Runtime, id: u32, a: Args, this: Value, x: Valu
                 let text = rt.units[at.0].tree.source.slice(c.from.to_u64(), c.to.to_u64())
                 return rt.str_wtf8(text)
             }
-            let name = if rt.class_of(this) == CLASS_NATIVE { rt.to_utf8(rt.hidden(this, 1)) } else { "" }
+            let name = if selfhosted { rt.to_utf8(rt.hidden(this, 4)) } else if rt.class_of(this) == CLASS_NATIVE { rt.to_utf8(rt.hidden(this, 1)) } else { "" }
             for c in name.chars() {
                 if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
                     return rt.str("function () { [native code] }")

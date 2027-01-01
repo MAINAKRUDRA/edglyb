@@ -50,3 +50,17 @@ test('misspelled options cannot turn a selection into an unrestricted recording'
   fails('bench/sites/run.mjs', ['--profile', '.', '--runs', '5'], /--profile does not/);
   fails('bench/sites/split.mjs', ['--top', 'zero'], /--top integer/);
 });
+
+test('record rejects checkout destinations before loading Playwright', () => {
+  for (const dir of ['.', 'new/subdirectory', path.resolve(import.meta.dirname, '..')]) {
+    fails('bench/sites/record.mjs', ['--out', dir, '--only', 'bbc'], /Recording destination must be outside/);
+  }
+});
+
+test('a symlink parent cannot put new recordings inside the checkout', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'record-link-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const link = path.join(root, 'checkout');
+  fs.symlinkSync(import.meta.dirname, link, process.platform === 'win32' ? 'junction' : 'dir');
+  fails('bench/sites/record.mjs', ['--out', path.join(link, 'new')], /Recording destination must be outside/);
+});

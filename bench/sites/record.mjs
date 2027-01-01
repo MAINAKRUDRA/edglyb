@@ -3,7 +3,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { args, playwright, seeded, selection, sites, sleep, view } from './lib.mjs';
+import { args, here, playwright, seeded, selection, sites, sleep, view } from './lib.mjs';
+
+const checkout = fs.realpathSync(path.resolve(here, '../..'));
+
+function outsideCheckout(dir) {
+  // Check both the spelling and the real parent of a not-yet-created path.
+  function check(candidate) {
+    const rel = path.relative(checkout, candidate);
+    if (!path.isAbsolute(rel) && rel.split(path.sep)[0] !== '..')
+      throw Error('Recording destination must be outside the repository');
+  }
+  let parent = path.resolve(dir);
+  check(parent);
+  const suffix = [];
+  while (!fs.existsSync(parent)) {
+    if (path.dirname(parent) === parent) throw Error('Cannot resolve recording destination');
+    suffix.unshift(path.basename(parent));
+    parent = path.dirname(parent);
+  }
+  check(path.join(fs.realpathSync(parent), ...suffix));
+}
 
 async function capture(browser, dir, url) {
   const c = await browser.newContext({ ...view, recordHar: { path: path.join(dir, 'page.har'), content: 'attach', mode: 'full' } });
@@ -21,6 +41,7 @@ async function capture(browser, dir, url) {
 }
 
 export async function record(browser, dir, id, { url, follow }) {
+  outsideCheckout(dir);
   if (follow) {
     // The address of a page that changes every day is found first, and isn't part of the recording.
     const c = await browser.newContext(view);
@@ -57,6 +78,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (typeof o.out !== 'string' || !o.out) throw Error('--out DIR, outside the repository');
   const queue = selection(o.only, Object.keys(sites));
   for (const id of queue) if (!Object.hasOwn(sites, id)) throw Error('Unknown site: ' + id);
+  outsideCheckout(o.out);
   const browser = await playwright().chromium.launch();
   try {
     await Promise.all(Array.from({ length: 4 }, async () => {

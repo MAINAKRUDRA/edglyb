@@ -9,5 +9,6 @@
 - `kernels.py N KERNELS LABEL=BROWSER...`: instructions and cycles of a tiergap kernel in the browser.
 - `flow.sh APPDIR RUNS LABEL=BROWSER...`: the same for the reporter's application.
 - `test262.py run PROBE REPORT` and `compare OLD NEW`: the sample, and whether two binaries fail the same tests.
+- `trunk.py CHECKOUT`: this branch's sources on the trunk of the compiler tiers.
 
 Behaviour is checked in `tests/regexp`: `run.sh matrix`, `run.sh fuzz 42 100000` and `methods.mjs`.

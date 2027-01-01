@@ -6,8 +6,9 @@ driver builds just the pure regexp files and base under out/regexp.
 
 - `blood test --release --engine native pkg/engine -k regexp`: parser, matcher,
   allocation budget on warmed scratch, GC, runtime and interpreter tests.
-- `tests/regexp/run.sh matrix`: **44,129/44,129** against Node. Includes 139
-  hand-picked cases, quantifier/capture combinations, every byte in long
+- `tests/regexp/run.sh matrix`: **53,619/53,619** against Node. Includes 139
+  hand-picked cases, literals in either case around every step of their search,
+  quantifier/capture combinations, every byte in long
   scans, and all aliases from the Unicode tables. Both this and random
   mode compare syntax acceptance, match/no-match, and both offsets of
   every capture (including absent captures). Both input widths run on
@@ -25,8 +26,10 @@ driver builds just the pure regexp files and base under out/regexp.
 - `tests/regexp/run.sh fuzz 42 100000`: **200,041** cases without a trap
   or width disagreement. Includes unpaired surrogates, very deep syntax,
   huge bounds and explosive searches. 123,456 compile refusals, 5 Budget.
-  Every case of these modes also runs through the compact matcher and the
-  ordered simulation where they take the pattern, and all have to agree.
+  Every case of these modes also runs through the compact matcher, the ordered
+  simulation and the search of the pattern's form where they take the pattern.
+  The last runs with three surroundings of the text in memory and once for each
+  match and once for all of them. All have to agree.
 - `node tests/regexp/methods.mjs JSBENCH [seed] [count] [OTHER]`: generated
   calls of exec, test, match, matchAll, search, replace, replaceAll and split
   (`blood build jsbench.main -o JSBENCH`) with what they leave in lastIndex and
@@ -94,7 +97,17 @@ was made and the expression has only lastIndex, regexp_direct works on
 positions and makes the result in its final shape. The proof is one
 comparison of shapes and slots with what the realm noted the first time.
 
-There are three matchers for one program. Nearly every search ends in the
+Most patterns never need a matcher. What kind a pattern is gets settled when it
+is compiled (regexp_forms): nothing but literal units, in either case (`HEAD`);
+one class, once or repeated (`RUNS`); or a walk in which the next unit settles
+every choice (`LINE`: anchored shapes, captures between separators, alternatives
+that begin differently). Each has a search of its own over Latin-1 text. It reads
+the string where it stands among others, so a text of up to 32 units takes one
+vector look; what is around it never decides anything. `Hits` holds all matches
+of a global operation that fit at once, so match, replace, replaceAll and split
+set a search up once for up to 64 matches instead of for each.
+
+The rest have three matchers for one program. Nearly every search ends in the
 compact one (regexp_compact): no allocation, fixed room for 64 choices. When
 that room or a small linear allowance of steps runs out, or for string sets,
 named and folded back references, more than nine groups and code points in

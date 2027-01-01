@@ -47,17 +47,6 @@ priv fn fits_compact(r: Regex) -> bool {
 @inline
 pub fn Regex.takes(r: Regex, wide: bool) -> bool { r.linear && !(wide && (r.flags.unicode || r.flags.unicode_sets)) }
 
-/// Whether the pattern is nothing but text in Latin-1.
-@inline
-pub fn Regex.is_literal(r: Regex) -> bool { !r.literal_bytes.is_empty() }
-
-/// Where the text of a pattern that `is_literal` first stands from `start` on: twice the same number for nowhere.
-@inline
-pub fn Regex.find_literal(r: Regex, xs: [u8], start: u64) -> (u64, u64) {
-    let hit = if start > xs.len() { xs.len() } else { u8_literal(r, xs, start) }
-    if hit == xs.len() { (hit, hit) } else { (hit, hit + r.literal.to_u64()) }
-}
-
 /// Steps after which a search is better off remembering where it has been.
 @inline
 @overflow(wrap)
@@ -65,8 +54,15 @@ pub fn easy_steps(length: u64) -> i64 { 2000 + 8 * length.to_i64() }
 
 /// A search that needs no `Scratch`. `out` gets the starts and ends of the match and of every group, -1
 /// for a group that took no part.
-@overflow(wrap)
 pub fn Regex.compact<T: Unit>(r: Regex, xs: [T], start: u64, sticky: bool, mut out: [i64; 20], steps: i64) -> u8 {
+    let regs: [u32; 12] = [0; 12]
+    let stack: [u64; 64] = [0; 64]
+    compact_in(r, xs, start, sticky, mut out, mut regs, mut stack, steps)
+}
+
+/// The same with the arrays from outside. Searches one after the other share them, whatever is left in there.
+@overflow(wrap)
+priv fn compact_in<T: Unit>(r: Regex, xs: [T], start: u64, sticky: bool, mut out: [i64; 20], mut regs: [u32; 12], mut stack: [u64; 64], steps: i64) -> u8 {
     let size: u64 = xs.len()
     if start > size || r.minimum > size - start { return MISSED }
     if size > 0x7FFF_FFF0 { out[0] = start.to_i64(); return STOPPED }
@@ -90,8 +86,6 @@ pub fn Regex.compact<T: Unit>(r: Regex, xs: [T], start: u64, sticky: bool, mut o
     let caps: u32 = (r.group_count + 1) * 2
     let fuel: i64 = steps
     let need: u64 = 0
-    let regs: [u32; 12] = [0; 12]
-    let stack: [u64; 64] = [0; 64]
     loop {
         if !sticky {
             match r.seek {
@@ -104,7 +98,7 @@ pub fn Regex.compact<T: Unit>(r: Regex, xs: [T], start: u64, sticky: bool, mut o
                     if origin == size { return MISSED }
                 },
                 .Class => {
-                    origin = if r.byte_pair != 0 { T.either(r, xs, origin) } else { T.run(r, r.seek_class, xs, origin, size) }
+                    origin = if r.head_len > 1 { T.head(r, xs, origin) } else if r.byte_pair != 0 { T.either(r, xs, origin) } else { T.run(r, r.seek_class, xs, origin, size) }
                     if origin == size && !r.seek_end { return MISSED }
                 },
             }
@@ -442,13 +436,15 @@ priv fn restore(mut out: [i64; 20], mut regs: [u32; 12], caps: u32, f: u64) {
     if k < caps { out[k.to_u64()] = if v == NONE { -1 } else { v.to_i64() } } else { regs[(k - caps).to_u64()] = v }
 }
 
-/// `compact` over Latin-1 without a limit on steps, for callers that only want patterns it suits.
-pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, mut out: [i64; 20]) -> bool {
-    let end = r.compact(input, start, sticky, mut out, easy_steps(input.len()))
+/// The first match in the text `lo..hi` of `xs` without a limit on steps, for callers that only want patterns
+/// it suits.
+@inline(never)
+pub fn Regex.exec_linear_latin(r: Regex, xs: [u8], lo: u64, hi: u64, start: u64, mut out: [i64; 20]) -> bool {
+    let end = r.first(xs, lo, hi, start, false, mut out)
     if end != STOPPED { return end == MATCHED }
     let caps: Vec<i64> = []
     let s = Scratch.new()
-    if search(r, input, out[0].to_u64(), sticky, mut caps, mut s, STEPS) != .Match { return false }
+    if search(r, xs[lo..hi], out[0].to_u64(), false, mut caps, mut s, STEPS) != .Match { return false }
     for i in 0..caps.len() { out[i] = caps[i] }
     true
 }

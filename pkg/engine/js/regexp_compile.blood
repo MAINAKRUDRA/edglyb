@@ -106,7 +106,7 @@ priv fn generate(move t: Tree, flags: Flags) -> Regex fails { Error } {
         flags, group_count: t.groups, group_names: []
         code: [], frontier: [], regs: (t.groups + 1) * 2, loops: [], text: [], refs: [], tries: []
         bits: [], shuffle: [], wide: [], ranges: [], tables: [], canon_from: [], canon_to: []
-        seek: Seek.Every, literal_bytes: [], seek_from: 0, seek_len: 0, seek_class: 0, seek_end: true, need: EOF, lead: 0
+        seek: Seek.Every, head: [], seek_from: 0, seek_len: 0, seek_class: 0, seek_end: true, need: EOF, lead: 0
         memo: [], spots: [], live: [], slots: 0
     }
     // Classes keep the numbers of the tree's sets.
@@ -128,6 +128,7 @@ priv fn generate(move t: Tree, flags: Flags) -> Regex fails { Error } {
     r.group_names = move t.named_groups
     r.linear = fits_compact(r)
     if r.slots != 0 { r.frontier = lower_frontier(r) }
+    plan_form(mut r)
     r
 }
 
@@ -639,6 +640,7 @@ priv fn plan(mut r: Regex, t: Tree, root: u32) {
         }
     }
     plan_seek(mut r)
+    plan_head(mut r)
     plan_width(mut r)
     if anchored(t)[root.to_u64()] { r.seek = .Start }
     let best: u32 = 0
@@ -747,10 +749,6 @@ priv fn plan_seek(mut r: Regex) {
         }
         if i.op == .Match && r.group_count == 0 && units.len() <= 64 {
             r.literal = units.len().to_u32()
-            for u in units {
-                if u > 255 { r.literal_bytes.clear(); break }
-                r.literal_bytes.push(u.to_u8())
-            }
         }
         if units.is_empty() && (i.op == .Run || i.op == .RunLazy) && r.loops[i.a.to_u64()].most == INF && r.slots > 0 { r.lead = i.a + 1 }
         break
@@ -802,6 +800,57 @@ priv fn plan_seek(mut r: Regex) {
     r.ranges.push(END)
     r.seek_class = push_class(mut r, bits, if f.other { Wide { kind: 0, from: at, to: at } } else { Wide { kind: 1, from: at, to: at + 2 } })
     r.seek = .Class
+}
+
+/// The units every match begins with, for as long as there is one value under one mask.
+@overflow(wrap)
+priv fn plan_head(mut r: Regex) {
+    for pc in 0..r.code.len() {
+        let i: Inst = r.code[pc]
+        if r.head_len >= 64 { break }
+        match i.op {
+            .Save => {},
+            .Char => {
+                if i.a > 255 { break }
+                add_unit(mut r, i.a.to_u8(), 255)
+            },
+            .Pair => {
+                // A partner outside of Latin-1 doesn't occur.
+                let a: u32 = if i.a > 255 { i.b } else { i.a }
+                let b: u32 = if i.b > 255 { a } else { i.b }
+                if a > 255 || (a ^ b).popcount() > 1 { break }
+                add_unit(mut r, (a & b).to_u8(), (255 ^ a ^ b).to_u8())
+            },
+            .Text => {
+                let most: u32 = 64 - r.head_len.to_u32()
+                if i.b > most { break }
+                let low: bool = true
+                for k in i.a..i.a + i.b { low = low && r.text[k.to_u64()] < 256 }
+                if !low { break }
+                for k in i.a..i.a + i.b {
+                    add_unit(mut r, r.text[k.to_u64()].to_u8(), 255)
+                }
+            },
+            .Match => {
+                r.headed = r.group_count == 0 && r.head_len != 0
+                break
+            },
+            _ => break,
+        }
+    }
+    for k in 0..std.num.min(r.head_len, 8) {
+        r.head_word = r.head_word | (r.head[k * 2].to_u64() << (8 * k))
+        r.head_mask = r.head_mask | (r.head[k * 2 + 1].to_u64() << (8 * k))
+    }
+    if r.head_len == 0 { return }
+    let end: u64 = r.head.len() - 2
+    r.head_ends = r.head[0].to_u32() | (r.head[1].to_u32() << 8) | (r.head[end].to_u32() << 16) | (r.head[end + 1].to_u32() << 24)
+}
+
+priv fn add_unit(mut r: Regex, unit: u8, mask: u8) {
+    r.head.push(unit)
+    r.head.push(mask)
+    r.head_len += 1
 }
 
 /// Picks the character least likely to be in text among those every match has.

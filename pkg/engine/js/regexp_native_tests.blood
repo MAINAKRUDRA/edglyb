@@ -407,3 +407,28 @@ test "regexp iterators, notes and groups survive a collection at every step" {
         """, "rx.js")?
     assert rt.to_text(v)? == "k1v10,k2v26,k3v312,k14=v1;k24=v2;k34=v3,11,v1v2v3,v31521"
 }
+
+test "regexp global operations go on past what one search collects" {
+    // More matches than fit at once, without groups, with one, in UTF-16, and with matches of nothing.
+    for text in ["ab,", "ab文"] {
+        verify_script("""
+            let s='$text'.repeat(200)+'end', out=[];
+            out.push(s.match(/a/g).length, s.match(/[ab]+/g).length, s.match(/(?:a|ab)(?!b)/g).length, s.match(/(a)b/g).length);
+            out.push(s.replace(/[ab]+/g,'-').length, s.replace(/(a)(b)/g,'$$2$$1').slice(0,2), s.replace(/ab/g,()=>'').length, s.replace(/(?:)/g,'.').length);
+            out.push(s.split(/b/).length, s.split(/(b)/).length, s.split(/b/,150).length, s.split(/(b)/,151).length, s.split(/(?:)/).length);
+            out.push([...s.matchAll(/ab?/g)].length, RegExp.lastMatch, RegExp.rightContext.length);
+            s.split(/a(b)/,3);
+            out.push(RegExp.leftContext.length, RegExp.$$1);
+            out.join()
+            """, "200,200,200,200,403,ba,203,1207,201,401,150,151,603,200,ab,4,3,b")?
+    }
+}
+
+test "regexp replacements too long for a string are refused before they are made" {
+    verify_script("""
+        let part='x'.repeat(1<<26), text='a'.repeat(40), out=[];
+        for (let f of [()=>text.replace(/a/g,part), ()=>text.replace(/(a)/g,part)]) { try { f(); out.push('made') } catch (e) { out.push(e.name) } }
+        out.push('aXbXc'.replace(/X/g,'-'), RegExp.lastMatch, 'ab'.replace(/b/g,'').length, 'ab'.replace(/[ab]/g,''));
+        out.join()
+        """, "RangeError,RangeError,a-b-c,X,1,")?
+}

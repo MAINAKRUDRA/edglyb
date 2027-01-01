@@ -16,12 +16,8 @@ priv fn rx_note(mut rt: Runtime, known: u32, slot: u64, text: Value, caps: [i64;
     rt.heap[known + 15] = rx_pack_span(caps[0], caps[1]).bits
 }
 
-/// `rx_poll` for loops whose caller has just looked at the clock and the limits.
-@inline
-priv fn rx_pause(mut rt: Runtime, count: u64) fails { Throw } { if count & 255 == 255 { rx_poll(mut rt, count + 1)? } }
-
 /// The realm's notes: hidden slot 0 of its statics.
-@inline
+@inline(always)
 priv fn rx_known(rt: Runtime) -> u32 { rt.proto(REGEXP_STATICS).ix() + 2 }
 
 /// Hidden slots of the realm's statics, after what the legacy properties need: what `rx_intact` found
@@ -55,7 +51,7 @@ priv const RX_HEAD: u64 = 0xFF_FFFF_FFFF | HF_LAZY
 priv fn rx_exec_intact(mut rt: Runtime, known: u32) -> bool { rx_exec_same(rt, known) || rx_intact(mut rt, known) }
 
 /// Whether it is what `rx_inspect` found: one look at the shape and one at the slot.
-@inline
+@inline(always)
 priv fn rx_exec_same(rt: Runtime, known: u32) -> bool {
     let of = rt.heap[known.to_u64()..(known + RS_SLOTS).to_u64()]
     let p = of[RS_HOME].to_u32()
@@ -178,23 +174,64 @@ priv fn rx_slot(mut rt: Runtime, o: Value) -> u64 fails { Throw } {
 @inline
 priv fn rx_small(rt: Runtime, slot: u64) -> bool { rt.regexp_cache.programs[slot].program.group_count <= 9 }
 
+/// The first match from `start`, or only there if `sticky`, without what may take long: after STOPPED
+/// `rx_search` has to go on from `caps[0]`. For programs that are `rx_small`.
+@inline(always)
+priv fn rx_first(rt: Runtime, slot: u64, c: Chars, start: u64, sticky: bool, mut caps: [i64; 20]) -> u8 {
+    if !c.wide { return rt.regexp_cache.programs[slot].program.first(rt.latin, c.off.to_u64(), c.off.to_u64() + c.len.to_u64(), start, sticky, mut caps) }
+    if rt.regexp_cache.programs[slot].program.takes(true) {
+        return rt.regexp_cache.programs[slot].program.compact(rt.units(c), start, sticky, mut caps, js.regexp.easy_steps(c.len.to_u64()))
+    }
+    caps[0] = start.to_i64()
+    js.regexp.STOPPED
+}
+
 /// The first match from `start`, or only there if `sticky`. For programs that are `rx_small`.
-@inline
+@inline(never)
 priv fn rx_find(mut rt: Runtime, slot: u64, c: Chars, start: u64, sticky: bool, mut caps: [i64; 20]) -> bool fails { Throw } {
-    let r: view js.regexp.Regex = rt.regexp_cache.programs[slot].program
-    if r.is_literal() && !sticky && !c.wide {
-        let (a, b) = r.find_literal(rt.narrow(c), start)
-        caps[0] = a.to_i64()
-        caps[1] = b.to_i64()
-        return a != b
+    let end = rx_first(rt, slot, c, start, sticky, mut caps)
+    if end != js.regexp.STOPPED { return end == js.regexp.MATCHED }
+    rx_search(mut rt, slot, c, caps[0].to_u64(), sticky, mut caps)?
+}
+
+/// The next matches a global operation finds, in place of those in `h`. Whether there are any.
+@inline(never)
+priv fn rx_more(mut rt: Runtime, slot: u64, c: Chars, sticky: bool, mut h: js.regexp.Hits) -> bool fails { Throw } {
+    if h.done { return false }
+    if !h.hard {
+        let r: view js.regexp.Regex = rt.regexp_cache.programs[slot].program
+        if c.wide { js.regexp.each_any(r, rt.units(c), sticky, mut h) }
+        else { r.each_latin(rt.latin, c.off.to_u64(), c.off.to_u64() + c.len.to_u64(), sticky, mut h) }
+        if h.count != 0 || h.done { return h.count != 0 }
     }
-    if r.takes(c.wide) {
-        let steps = js.regexp.easy_steps(c.len.to_u64())
-        let end = if c.wide { r.compact(rt.units(c), start, sticky, mut caps, steps) } else { r.compact(rt.narrow(c), start, sticky, mut caps, steps) }
-        if end != js.regexp.STOPPED { return end == js.regexp.MATCHED }
-        return rx_search(mut rt, slot, c, caps[0].to_u64(), sticky, mut caps)?
+    // One, the hard way. The next may be easy again.
+    h.count = 0
+    h.hard = false
+    let caps: [i64; 20] = [-1; 20]
+    if h.next > c.len.to_u64() || !rx_search(mut rt, slot, c, h.next, sticky, mut caps)? {
+        h.done = true
+        return false
     }
-    rx_search(mut rt, slot, c, start, sticky, mut caps)?
+    let flags = rt.regexp_cache.programs[slot].program.flags
+    let b = caps[1].to_u64()
+    h.add(caps, if caps[0] == caps[1] { rx_advance(rt, c, b, c.wide && (flags.unicode || flags.unicode_sets)) } else { b })
+    true
+}
+
+/// Looks at the clock and the limits after every 256 matches.
+@inline
+priv fn rx_pause(mut rt: Runtime, before: u64, count: u64) fails { Throw } {
+    if before >> 8 != count >> 8 { rx_poll(mut rt, count >> 8 << 8)? }
+}
+
+/// What the legacy properties say after a global operation: match `i` of the last ones it looked at.
+priv fn rx_note_hit(mut rt: Runtime, slot: u64, text: Value, h: js.regexp.Hits, i: u64, owner: Value) {
+    let caps: [i64; 20] = [-1; 20]
+    for g in 0..rt.regexp_cache.programs[slot].program.group_count.to_u64() + 1 {
+        let (a, b) = h.span(i, g)
+        if a != NIL { caps[g * 2] = a.to_i64(); caps[g * 2 + 1] = b.to_i64() }
+    }
+    rx_note(mut rt, rx_known(rt), slot, text, caps, owner)
 }
 
 @inline(never)
@@ -320,23 +357,19 @@ priv fn rx_direct(mut rt: Runtime, id: u32, text: Value, re: Value, arg: Value) 
 priv fn rx_match_all(mut rt: Runtime, slot: u64, re: Value, last: u32, text: Value) -> Value fails { Throw } {
     let c = rt.chars(text)
     let s = Spans.new()
-    let caps: [i64; 20] = [-1; 20]
-    let seen: [i64; 20] = [-1; 20]
     rt.set_val(last, Value.int(0))
-    let flags = rt.regexp_cache.programs[slot].program.flags
-    let unicode = c.wide && (flags.unicode || flags.unicode_sets)
-    let start: u64 = 0
-    loop {
-        rx_pause(mut rt, s.count)?
-        if !rx_find(mut rt, slot, c, start, flags.sticky, mut caps)? { break }
-        seen = caps
-        let a = caps[0].to_u32()
-        let b = caps[1].to_u32()
-        s.push(a, b)
-        start = if a == b { rx_advance(rt, c, b.to_u64(), unicode) } else { b.to_u64() }
+    let sticky = rt.regexp_cache.programs[slot].program.flags.sticky
+    let h = js.regexp.Hits.new(rt.regexp_cache.programs[slot].program, 0, std.u64.MAX)
+    while rx_more(mut rt, slot, c, sticky, mut h)? {
+        for i in 0..h.count {
+            let (a, b) = h.span(i, 0)
+            s.push(a, b)
+        }
+        // The last one shows in the legacy properties, and with a full buffer there may not be another.
+        rx_note_hit(mut rt, slot, text, h, h.count - 1, rt.hidden(re, 3))
+        rx_pause(mut rt, s.count - h.count, s.count)?
     }
     if s.count == 0 { return NULL }
-    rx_note(mut rt, rx_known(rt), slot, text, seen, rt.hidden(re, 3))
     rx_pieces(mut rt, text, c, s)
 }
 
@@ -354,32 +387,30 @@ priv fn rx_divide(mut rt: Runtime, slot: u64, text: Value, limit: u32) -> Value 
         rx_note(mut rt, rx_known(rt), slot, text, caps, rt.proto(F_REGEXP))
         return rt.new_array([])
     }
-    let unicode = c.wide && (flags.unicode || flags.unicode_sets)
-    let seen: [i64; 20] = [-1; 20]
     let from: u32 = 0
-    let at: u64 = 0
     let turns: u64 = 0
-    while at < c.len.to_u64() {
-        rx_pause(mut rt, turns)?
-        turns += 1
-        if !rx_find(mut rt, slot, c, at, false, mut caps)? || caps[0] >= c.len.to_i64() { break }
-        seen = caps
-        let a = caps[0].to_u32()
-        let b = caps[1].to_u32()
-        if b == from {
-            at = rx_advance(rt, c, a.to_u64(), unicode)
-            continue
-        }
-        s.push(from, a)
-        for g in 1..groups + 1 {
+    let h = js.regexp.Hits.new(rt.regexp_cache.programs[slot].program, 0, limit.to_u64() + 1)
+    while s.count < limit.to_u64() && rx_more(mut rt, slot, c, false, mut h)? {
+        rx_pause(mut rt, turns, turns + h.count)?
+        turns += h.count
+        // The last that was looked at shows in the legacy properties.
+        let seen: u64 = h.count
+        for i in 0..h.count {
+            let (a, b) = h.span(i, 0)
+            if a >= c.len { break }
+            seen = i
+            if b == from { continue }
+            s.push(from, a)
+            for g in 1..groups + 1 {
+                if s.count >= limit.to_u64() { break }
+                let (x, y) = h.span(i, g)
+                s.push(x, if x == NIL { 0 } else { y })
+            }
+            from = b
             if s.count >= limit.to_u64() { break }
-            s.push(if caps[g * 2] < 0 { NIL } else { caps[g * 2].to_u32() }, if caps[g * 2] < 0 { 0 } else { caps[g * 2 + 1].to_u32() })
         }
-        from = b
-        at = b.to_u64()
-        if s.count >= limit.to_u64() { break }
+        if seen != h.count { rx_note_hit(mut rt, slot, text, h, seen, rt.proto(F_REGEXP)) }
     }
-    if seen[0] >= 0 { rx_note(mut rt, rx_known(rt), slot, text, seen, rt.proto(F_REGEXP)) }
     if s.count < limit.to_u64() { s.push(from, c.len) }
     rx_pieces(mut rt, text, c, s)
 }
@@ -393,37 +424,31 @@ priv fn rx_replace_text(mut rt: Runtime, slot: u64, re: Value, last: u32, text: 
     if !dollars && !c.wide && !with.wide { return rx_replace_plain(mut rt, slot, re, last, text, c, with)? }
     let global = rt.regexp_cache.programs[slot].program.flags.global
     let sticky = rt.regexp_cache.programs[slot].program.flags.sticky
-    let unicode = rt.regexp_cache.programs[slot].program.flags.unicode || rt.regexp_cache.programs[slot].program.flags.unicode_sets
-    let start: u64 = if !global && sticky { rt.val(last).ix().to_u64() } else { 0 }
-    let caps: [i64; 20] = [-1; 20]
-    let seen: [i64; 20] = [-1; 20]
     let groups = rt.regexp_cache.programs[slot].program.group_count + 1
     let out = StrBuf.new()
     let from: u32 = 0
     let count: u64 = 0
+    let h = js.regexp.Hits.new(rt.regexp_cache.programs[slot].program, if !global && sticky { rt.val(last).ix().to_u64() } else { 0 }, if global { std.u64.MAX } else { 1 })
     if global { rt.set_val(last, Value.int(0)) }
-    while start <= c.len.to_u64() {
-        rx_pause(mut rt, count)?
-        if !rx_find(mut rt, slot, c, start, sticky, mut caps)? { break }
-        seen = caps
-        count += 1
-        let a = caps[0].to_u32()
-        let b = caps[1].to_u32()
-        out.push_chars(rt, c, from, a)
-        if dollars {
-            let parts: [Value; 10] = [UNDEFINED; 10]
-            for g in 0u32..groups { parts[g] = rx_group(mut rt, text, c, caps, g) }
-            let named = rx_named(mut rt, slot, parts)
-            rx_substitute(mut rt, mut out, arg, text, a, parts[0..groups.to_u64()], named)?
-        } else { out.push_chars(rt, with, 0, with.len) }
-        if out.len() > MAX_STRING { fail rt.range_error("Invalid string length") }
-        from = b
-        if !global { break }
-        start = if a == b { rx_advance(rt, c, b.to_u64(), c.wide && unicode) } else { b.to_u64() }
+    while (global || count == 0) && rx_more(mut rt, slot, c, sticky, mut h)? {
+        for i in 0..h.count {
+            let (a, b) = h.span(i, 0)
+            out.push_chars(rt, c, from, a)
+            if dollars {
+                let parts: [Value; 10] = [UNDEFINED; 10]
+                for g in 0u32..groups { let (x, y) = h.span(i, g.to_u64()); parts[g] = rx_piece(mut rt, text, c, x, y) }
+                let named = rx_named(mut rt, slot, parts)
+                rx_substitute(mut rt, mut out, arg, text, a, parts[0..groups.to_u64()], named)?
+            } else { out.push_chars(rt, with, 0, with.len) }
+            if out.len() > MAX_STRING { fail rt.range_error("Invalid string length") }
+            from = b
+        }
+        rx_note_hit(mut rt, slot, text, h, h.count - 1, rt.hidden(re, 3))
+        rx_pause(mut rt, count, count + h.count)?
+        count += h.count
     }
-    if !global && sticky { rt.set_val(last, Value.uint(if count == 0 { 0 } else { from.to_u64() })) }
+    if !global && sticky { rt.set_val(last, Value.uint(from.to_u64())) }
     if count == 0 { return text }
-    rx_note(mut rt, rx_known(rt), slot, text, seen, rt.hidden(re, 3))
     out.push_chars(rt, c, from, c.len)
     rx_finish(mut rt, move out)?
 }
@@ -440,26 +465,22 @@ priv fn rx_replace_with(mut rt: Runtime, slot: u64, re: Value, last: u32, text: 
     let c = rt.chars(text)
     let global = rt.regexp_cache.programs[slot].program.flags.global
     let sticky = rt.regexp_cache.programs[slot].program.flags.sticky
-    let unicode = c.wide && (rt.regexp_cache.programs[slot].program.flags.unicode || rt.regexp_cache.programs[slot].program.flags.unicode_sets)
     let groups = rt.regexp_cache.programs[slot].program.group_count + 1
-    let start: u64 = if !global && sticky { rt.val(last).ix().to_u64() } else { 0 }
-    let caps: [i64; 20] = [-1; 20]
-    let seen: [i64; 20] = [-1; 20]
     let s = Spans.new()
     let count: u64 = 0
+    let h = js.regexp.Hits.new(rt.regexp_cache.programs[slot].program, if !global && sticky { rt.val(last).ix().to_u64() } else { 0 }, if global { std.u64.MAX } else { 1 })
     if global { rt.set_val(last, Value.int(0)) }
-    while start <= c.len.to_u64() {
-        rx_pause(mut rt, count)?
-        if !rx_find(mut rt, slot, c, start, sticky, mut caps)? { break }
-        seen = caps
-        count += 1
-        for g in 0..groups.to_u64() { s.push(if caps[g * 2] < 0 { NIL } else { caps[g * 2].to_u32() }, if caps[g * 2] < 0 { 0 } else { caps[g * 2 + 1].to_u32() }) }
-        if !global { break }
-        start = if caps[0] == caps[1] { rx_advance(rt, c, caps[1].to_u64(), unicode) } else { caps[1].to_u64() }
+    while (global || count == 0) && rx_more(mut rt, slot, c, sticky, mut h)? {
+        for i in 0..h.count { for g in 0..groups.to_u64() { let (a, b) = h.span(i, g); s.push(a, if a == NIL { 0 } else { b }) } }
+        if !global && sticky { rt.set_val(last, Value.uint(h.span(0, 0).1.to_u64())) }
+        rx_note_hit(mut rt, slot, text, h, h.count - 1, rt.hidden(re, 3))
+        rx_pause(mut rt, count, count + h.count)?
+        count += h.count
     }
-    if !global && sticky { rt.set_val(last, Value.uint(if count == 0 { 0 } else { seen[1].to_u64() })) }
-    if count == 0 { return text }
-    rx_note(mut rt, rx_known(rt), slot, text, seen, rt.hidden(re, 3))
+    if count == 0 {
+        if !global && sticky { rt.set_val(last, Value.int(0)) }
+        return text
+    }
     // The function may drop the program or give `re` another one.
     let names: Vec<Value> = []
     if !rt.regexp_cache.programs[slot].program.group_names.is_empty() {
@@ -505,48 +526,48 @@ priv fn rx_replace_with(mut rt: Runtime, slot: u64, re: Value, last: u32, text: 
 priv fn rx_replace_plain(mut rt: Runtime, slot: u64, re: Value, last: u32, text: Value, c: Chars, with: Chars) -> Value fails { Throw } {
     let global = rt.regexp_cache.programs[slot].program.flags.global
     let sticky = rt.regexp_cache.programs[slot].program.flags.sticky
-    let start: u64 = if !global && sticky { rt.val(last).ix().to_u64() } else { 0 }
+    let h = js.regexp.Hits.new(rt.regexp_cache.programs[slot].program, if !global && sticky { rt.val(last).ix().to_u64() } else { 0 }, if global { std.u64.MAX } else { 1 })
     if global { rt.set_val(last, Value.int(0)) }
-    let caps: [i64; 20] = [-1; 20]
-    let seen: [i64; 20] = [-1; 20]
     let begin = rt.latin.len()
     let off = c.off.to_u64()
     let size = c.len.to_u64()
+    let add = with.len.to_u64()
     let from: u64 = 0
     let count: u64 = 0
-    let paid: u64 = 0
-    while start <= size {
-        if count & 255 == 255 { rx_pause(mut rt, count) catch { e => { rt.latin.truncate(begin); fail e } } }
-        if !(rx_find(mut rt, slot, c, start, sticky, mut caps) catch { e => { rt.latin.truncate(begin); fail e } }) { break }
-        if count == 0 {
-            paid = size + with.len.to_u64() * 4
-            latin_room(mut rt, paid)
+    while (global || count == 0) && (rx_more(mut rt, slot, c, sticky, mut h) catch { e => { rt.latin.truncate(begin); fail e } }) {
+        // Room for all of these at once, and 32 more so that short pieces are one load and one store.
+        let at = rt.latin.len()
+        let most = h.span(h.count - 1, 0).1.to_u64() - from + h.count * add
+        if at - begin + most > MAX_STRING.to_u64() + size {
+            rt.latin.truncate(begin)
+            fail rt.range_error("Invalid string length")
         }
-        seen = caps
-        count += 1
-        let a = caps[0].to_u64()
-        let b = caps[1].to_u64()
-        rx_copy(mut rt, off + from, a - from)
-        rx_copy(mut rt, with.off.to_u64(), with.len.to_u64())
-        from = b
-        if !global { break }
-        start = if a == b { b + 1 } else { b }
-        let made = rt.latin.len() - begin
-        if made > MAX_STRING.to_u64() { break }
-        if made > paid {
-            rt.charge(made)
-            paid += made
+        rx_stretch(mut rt, most + 32)
+        let first = at
+        for i in 0..h.count {
+            let (a, b) = h.span(i, 0)
+            at = rx_put(mut rt, at, off + from, a.to_u64() - from)
+            at = rx_put(mut rt, at, with.off.to_u64(), add)
+            from = b.to_u64()
         }
+        rt.latin.truncate(at)
+        rt.charge(at - first)
+        rx_note_hit(mut rt, slot, text, h, h.count - 1, rt.hidden(re, 3))
+        count += h.count
+        rx_pause(mut rt, count - h.count, count) catch { e => { rt.latin.truncate(begin); fail e } }
     }
     if !global && sticky { rt.set_val(last, Value.uint(from)) }
     if count == 0 { return text }
-    rx_copy(mut rt, off + from, size - from)
-    let made = rt.latin.len() - begin
+    let at = rt.latin.len()
+    rx_stretch(mut rt, size - from + 32)
+    at = rx_put(mut rt, at, off + from, size - from)
+    rt.latin.truncate(at)
+    rt.charge(size - from)
+    let made = at - begin
     if made > MAX_STRING.to_u64() {
         rt.latin.truncate(begin)
         fail rt.range_error("Invalid string length")
     }
-    rx_note(mut rt, rx_known(rt), slot, text, seen, rt.hidden(re, 3))
     if made == 0 { return EMPTY_STRING }
     if made == 1 {
         let u = rt.latin[begin].to_u32()
@@ -556,14 +577,23 @@ priv fn rx_replace_plain(mut rt: Runtime, slot: u64, re: Value, last: u32, text:
     string_cell(mut rt, begin.to_u32(), made.to_u32(), false)
 }
 
-/// Appends a part of the realm's Latin-1 text to it. The caller charges for it.
-@inline
-priv fn rx_copy(mut rt: Runtime, from: u64, count: u64) {
-    if count == 0 { return }
+/// Makes the realm's Latin-1 text longer by something to write over and to cut. The caller charges for what
+/// is left.
+priv fn rx_stretch(mut rt: Runtime, count: u64) {
     let at = rt.latin.len()
     if at + count > rt.latin.cap() { rt.latin.reserve(std.num.max(count, at + 4096)) }
-    if count < 8 { for i in from..from + count { let b = rt.latin[i]; rt.latin.push(b) } }
-    else { std.buf.copy_within<u8>(mut rt.latin.items, at, from, count) }
+    rt.latin.resize_u8(at + count, 0)
+}
+
+/// Copies a part of the realm's Latin-1 text to `at`, where there is room for 32 units or as many as it has.
+/// Answers where it ends.
+@inline
+priv fn rx_put(mut rt: Runtime, at: u64, from: u64, count: u64) -> u64 {
+    if count <= 32 {
+        let v = std.simd.u8x32.load_slice(rt.latin, from)
+        std.simd.u8x32.store_slice(v, mut rt.latin, at)
+    } else { std.buf.copy_within<u8>(mut rt.latin.items, at, from, count) }
+    at + count
 }
 
 /// What `exec` returns: an array of the captures with `index`, `input` and `groups`.

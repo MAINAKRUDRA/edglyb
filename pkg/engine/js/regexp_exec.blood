@@ -77,7 +77,7 @@ pub fn search<T: Unit>(r: Regex, input: [T], start: u64, sticky: bool, mut caps:
     }
     // A literal search has no alternative, registers or backtracking stack.
     // Unicode lone surrogates compile to Point, never Char/Text.
-    if r.code.len() == 2 && r.group_count == 0 && budget >= 6 {
+    if r.body == 2 && r.group_count == 0 && budget >= 6 {
         let i = r.code[0]
         if i.op == .Char {
             if !sticky { at = T.find(input, at, n, i.a) }

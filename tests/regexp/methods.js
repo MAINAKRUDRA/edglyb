@@ -23,7 +23,7 @@ function cases(seed, count) {
     for (const f of 'dgimsuy') if (int(f === 'g' ? 2 : 6) === 0) flags += f;
     let text = '';
     const from = int(4) ? letters : wide;
-    for (let k = int(int(8) ? 12 : 90); k > 0; k--) text += pick(from);
+    for (let k = int(int(8) ? 12 : int(4) ? 90 : 400); k > 0; k--) text += pick(from);
     let line = source + '/' + flags + ' ' + show(text) + ' ';
     try {
       const r = new RegExp(source, flags);
@@ -100,6 +100,17 @@ function tampering() {
   const frozen = Object.freeze(/a/g);
   for (const f of [() => 'aba'.match(frozen), () => 'aba'.replace(frozen, 'x'), () => frozen.test('a'), () => 'aba'.split(frozen).length, () => 'aba'.search(frozen)]) {
     try { log.push(String(f())); } catch (e) { log.push(e.name); }
+  }
+  // Everything converts lastIndex, whether it uses it or not.
+  for (const flags of ['', 'g', 'y']) for (const source of ['a', 'A', '[ab]', '(b)?a', 'a|ab']) for (const last of [1.5, -1, '1', null, undefined, 2 ** 31, NaN, 'object']) {
+    const r = new RegExp(source, flags + 'i');
+    let calls = 0;
+    const out = [];
+    for (const f of [() => r.test('aba'), () => r.exec('aba'), () => 'aba'.match(r), () => 'aba'.replace(r, 'x'), () => 'aba'.search(r), () => 'aba'.split(r), () => flags === 'g' && [...'aba'.matchAll(r)].length]) {
+      r.lastIndex = last === 'object' ? { valueOf() { calls++; return 1; } } : last;
+      out.push(JSON.stringify(f()), typeof r.lastIndex === 'object' ? 'kept' : String(r.lastIndex));
+    }
+    log.push('last ' + source + flags + String(last) + ' ' + calls + ' ' + out.join());
   }
   const again = /(?<k>a)/g;
   log.push('aba'.replace(again, (...args) => { compile.call(again, 'b', ''); return args.at(-1).k; }));

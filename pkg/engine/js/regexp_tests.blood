@@ -245,3 +245,27 @@ test "regexp simulation writes out counted groups and reads code points" {
         if want == .Match { assert caps.view_of().eq(found) }
     }
 }
+
+test "regexp forms are chosen by shape and ignore what is around a text" {
+    for case in [
+        ("harbor", "i", FORM_HEAD), ("abc", "g", FORM_HEAD), ("é", "iu", FORM_HEAD)
+        (r"\d+", "", FORM_RUNS), (r"\s{2,3}", "", FORM_RUNS), ("[&<>\"]", "g", FORM_RUNS), (r"\w+?", "", FORM_RUNS), (".", "su", FORM_RUNS)
+        (r"^[A-Z]{2}-\d+$", "", FORM_LINE), (r"(\w+):(\d+)", "", FORM_LINE), ("warn|error", "", FORM_LINE), (r"\bid\b", "i", FORM_LINE), (r"(a)?b", "", FORM_LINE)
+        ("a|ab", "", FORM_ANY), (r"(a)\1", "", FORM_ANY), (r"\w+ing", "", FORM_ANY), ("(?=a)a", "", FORM_ANY), ("(ab){2,3}", "", FORM_ANY), ("☃", "", FORM_ANY)
+    ] {
+        let r = re(case.0, case.1)?
+        assert r.form == case.2
+    }
+    // Anchors, word edges and runs end at the text, whatever the memory holds after it.
+    for case in [(r"^b", "", -1i64), ("^c", "", 0), ("d$", "", 1), (r"\bcd\b", "", 0), (r"[a-z]+", "", 0), (r"[a-z]{3}", "", -1), ("de", "", -1), ("D", "i", 1)] {
+        let out: [i64; 20] = [-1; 20]
+        let r = re(case.0, case.1)?
+        for more in [0u64, 100] {
+            let all: Vec<u8> = ['a', 'b', 'c', 'd', 'e']
+            for _ in 0..more { all.push('f') }
+            let end = r.first(all, 2, 4, 0, false, mut out)
+            assert end == (if case.2 < 0 { MISSED } else { MATCHED })
+            if case.2 >= 0 { assert out[0] == case.2 }
+        }
+    }
+}

@@ -666,3 +666,98 @@ test "only this document's active animations take the focus tick" {
     assert page_slot(p.host, tick + 1000) == tick + FRAME_NS
     }
 }
+
+test "a blur listener that restores focus keeps its callback ahead of a later request" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<style>#x { transition: opacity 20ms }</style><button id=x>press</button>")?
+    defer p.close()
+    let _ = p.pause_time()
+    p.execute("x.focus(); x.offsetWidth; x.style.opacity = '0.5'")?
+    assert p.step_time(FRAME_NS * 6)
+    assert p.host.cssom.anims.len() == 1 && p.host.cssom.anims[0].ended
+    p.execute("""
+        var log = [];
+        x.onblur = () => {
+            x.disabled = false;
+            x.focus();
+            log.push('blur');
+            requestAnimationFrame(() => log.push('inside'));
+        };
+        x.disabled = true;
+        """)?
+    assert p.step_time(0)
+    assert p.evaluate("document.activeElement === x && log.join() === 'blur'")? == "true"
+    p.execute("requestAnimationFrame(() => log.push('outside'))")?
+    assert p.step_time(0)
+    let same = p.evaluate("log.join()")?
+    assert p.step_time(FRAME_NS)
+    assert p.evaluate("log.join()")? == "\"blur,inside,outside\""
+    assert same == "\"blur\""
+    }
+}
+
+test "a quiet frame counts jobs and listeners even without a focus change" {
+    provide { jsjit.RunGenerated.Off } {
+    // Leave work for the frame's checkpoint, not the end of an evaluate task.
+    // The slot listener is a bound native: no script body needs to run.
+    for source in ["queueMicrotask(mark)",
+                   "new MutationObserver(mark).observe(x, {childList:true}); x.append('text')",
+                   "slot.addEventListener('slotchange', x.setAttribute.bind(x, 'done', 'yes')); x.append('text')",
+                   "onerror = () => { mark(); return true }; queueMicrotask(() => { throw Error('job') })"] {
+        let p = input_page("<input id=i><div id=x></div>")?
+        defer p.close()
+        let _ = p.pause_time()
+        p.execute("""
+            i.focus();
+            var slot = document.createElement('slot'), mark = () => x.setAttribute('done','yes');
+            x.attachShadow({mode:'open'}).append(slot)
+            """)?
+        assert p.step_time(FRAME_NS * 3)
+        p.execute("i.title = 'changed'")?
+        let ix = p.host.view.scripts.realm
+        enter_heap(mut p, ix)
+        let result = run(mut p.runtimes[ix], "$source; 1")
+        leave_heap(mut p, ix)
+        assert result == "1"
+        assert p.step_time(0)
+        assert p.evaluate("x.hasAttribute('done') && document.activeElement === i")? == "true"
+        p.execute("var called = false; requestAnimationFrame(() => called = true)")?
+        assert p.step_time(0)
+        assert p.evaluate("called")? == "false"
+        assert p.step_time(FRAME_NS)
+        assert p.evaluate("called")? == "true"
+    }
+    }
+}
+
+test "focus repair counts change and focusout even across documents" {
+    provide { jsjit.RunGenerated.Off } {
+    for name in ["change", "focusout"] {
+        let p = input_page("<input id=x><iframe id=f srcdoc='<button id=b>child</button>'></iframe>")?
+        defer p.close()
+        p.wait(.Load, 2000)?
+        let _ = p.pause_time()
+        p.type_text("#x", "a")?
+        assert p.step_time(FRAME_NS * 3)
+        p.execute("""
+            var events = [], child = f.contentDocument.getElementById('b');
+            for (const type of ["focus", "focusin"]) x.addEventListener(type, e => events.push(e.type));
+            x.addEventListener('$name', () => {
+                child.focus();
+                events.push(document.activeElement === f ? 'child' : 'miss');
+                x.disabled = false;
+                x.focus();
+                requestAnimationFrame(() => events.push('inside'))
+            }, {once:true});
+            x.disabled = true
+            """)?
+        assert p.step_time(0)
+        assert p.evaluate("document.activeElement === x && events.join()")? == "\"child,focus,focusin\""
+        p.execute("requestAnimationFrame(() => events.push('outside'))")?
+        assert p.step_time(0)
+        assert p.evaluate("events.length")? == "3"
+        assert p.step_time(FRAME_NS)
+        assert p.evaluate("events.slice(3).join()")? == "\"inside,outside\""
+    }
+    }
+}

@@ -71,9 +71,12 @@ pub struct Scheduler {
     priv frames: Map<u32,(u64,u64)> = Map.new()
     /// The tick that the last frame of a document was for: `frame_slot`.
     priv ticks: Map<u32,u64> = Map.new()
-    /// The same of the last frame that the page could notice: `page_slot`. `heard` says whether the one that runs is such.
+    /// The same of the last frame that the page could notice: `page_slot`.
     priv heard_ticks: Map<u32,u64> = Map.new()
-    priv heard: bool = true
+    /// Work a page could notice even if no script ran, as determined by run_frame.
+    priv observable: bool = true
+    /// Changes on script entry and listener delivery. Shared across heaps.
+    priv frame_activity: u64 = 0
     priv checking: bool = false
     priv turn: u64 = 0
     /// Next refresh deadline for the document currently dispatching a frame.
@@ -103,6 +106,10 @@ pub struct Scheduler {
     priv shown_idle: u64 = 0
     priv code_idle: u64 = 0
 }
+
+/// The value is a generation, not a call count: a listener can also run script.
+@inline
+pub fn Scheduler.note_activity(mut s: Scheduler) { s.frame_activity = s.frame_activity.wrapping_add(1) }
 
 priv const FRAME_NS: u64 = 16_666_667
 
@@ -433,9 +440,14 @@ priv fn next_task(mut p: Page, until: u64) -> u64 needs { jsjit.RunGenerated } {
         p.host.scheduler.frame_doc = a_doc
         p.host.scheduler.frame_due = next_refresh
         let began = now()
-        p.host.scheduler.heard = true
+        // Include the task's final job checkpoint. A listener can undo every visible
+        // change (even restore focus) after requesting a callback for the next tick.
+        let before = p.host.scheduler.frame_activity
+        p.host.scheduler.observable = true
         let _ = dispatch(mut p, .Frame { handles, stamp_ms })
-        if p.host.scheduler.heard { p.host.scheduler.heard_ticks.insert(a_doc, this_tick) }
+        if p.host.scheduler.observable || p.host.scheduler.frame_activity != before {
+            p.host.scheduler.heard_ticks.insert(a_doc, this_tick)
+        }
         let ended = now()
         rest_worker(mut p.host, a_doc, ended, ended.saturating_sub(began))
         p.host.scheduler.frame_doc = saved_doc

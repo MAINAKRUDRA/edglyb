@@ -17,7 +17,8 @@ const open = bin => chromium.launch({ executablePath: path.resolve(bin) });
 async function page(browser) {
   const p = await browser.newPage({ viewport: { width: 800, height: 600 } });
   await p.route('**', r => {
-    const f = path.join(root, decodeURIComponent(new URL(r.request().url()).pathname));
+    let f;
+    try { f = path.join(root, decodeURIComponent(new URL(r.request().url()).pathname)); } catch { return r.abort(); }
     if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) return r.fulfill({ status: 404, body: '' });
     r.fulfill({ contentType: types[path.extname(f)] ?? 'application/octet-stream', body: fs.readFileSync(f) });
   });

@@ -146,3 +146,51 @@ test "a projected element getter checks the allocation of its string" {
     assert rt.eval_script("resumed", "after.js")? == FALSE
     }
 }
+
+
+test "dense spread checks the limit after growing the output" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let run = rt.eval_script("""
+        let resumed = false;
+        const a = [1,2,3,4,5,6,7,8];
+        function spread(){const b = [...a]; resumed = b.length}
+        spread(); resumed = false; spread
+        """, "spread.js")?
+    // Leave room for the empty array but not for its elements.
+    assert rt.bump_end - rt.bump > 4
+    let _ = rt.new_list(rt.bump_end - rt.bump - 5)
+    rt.set_heap_limit(rt.live_bytes + rt.debt)
+    let result = try rt.call_open(run, UNDEFINED, [])
+    assert result.is_err() && rt.terminated
+    rt.set_heap_limit(268435456)
+    rt.set_deadline(0)
+    assert rt.eval_script("resumed", "after.js")? == FALSE
+    }
+}
+
+test "array copies respect holes, species, proxies and changed iteration" {
+    provide { jsjit.RunGenerated.Off } {
+    verify_script("""
+        const a = [1,,3], seen = [];
+        const proto = Object.create(Array.prototype, {1:{get(){seen.push('get');return 2}}});
+        const holes = a.slice().hasOwnProperty(1) || a.concat().hasOwnProperty(1);
+        Object.setPrototypeOf(a,proto);
+        const s = a.slice().join(''), c = a.concat().join(''), t = [...a].join('');
+        const p = new Proxy([4],{get(x,k){if(k===Symbol.isConcatSpreadable)seen.push('trap');return x[k]}});
+        const b = [5]; b[Symbol.isConcatSpreadable] = false;
+        const d = [].concat(p,b);
+        const typed = new Uint8Array([6]); typed[Symbol.isConcatSpreadable] = true;
+        const z = [].concat(typed)[0];
+        const high = []; high.length = 4294967295; high[4294967294] = 7;
+        const last = high.slice(-1)[0];
+        const old = Array.prototype[Symbol.iterator];
+        Array.prototype[Symbol.iterator] = function*(){yield 8};
+        const changed = [...[0]][0]; Array.prototype[Symbol.iterator] = old;
+        Object.defineProperty(Array, Symbol.species, {get(){seen.push('species');return Array}});
+        [1].slice(); [2].concat();
+        [holes,s,c,t,d[0],d[1]===b,z,last,changed,seen.join('-')].join('|')
+        """, "false|123|123|123|4|true|6|7|8|get-get-get-trap-species-species")?
+    }
+}

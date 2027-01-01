@@ -131,8 +131,6 @@ priv fn holds(rt: Runtime, o: u32, key: Key, v: Value) -> bool {
 /// Add the elements of `v` to `out`, an array that no script has seen. The caller asked `spreads_plainly`.
 priv fn spread_plainly(mut rt: Runtime, out: Value, v: Value) needs { jsjit.RunGenerated } fails { Throw } {
     let n = rt.array_len(v.ix())
-    // The clock turns as for the steps of an iterator.
-    rt.fuel -= (n / 4).to_i32()
     rt.tick()?
     if n == 0 { return }
     let at = rt.array_len(out.ix())
@@ -145,6 +143,10 @@ priv fn spread_plainly(mut rt: Runtime, out: Value, v: Value) needs { jsjit.RunG
     }
     rt.heap.copy_within(list.to_u64() + 1 + at.to_u64(), rt.elems(v.ix()).to_u64() + 1, n.to_u64())
     rt.set_array_len(out.ix(), at + n)
+    // As in append_rest, charge four units per step and check again after
+    // growing the list. The fast path copies at most 4096 elements at once.
+    rt.fuel -= 4 * (n - 1).to_i32()
+    rt.tick()?
 }
 
 /// Only a default species guarantees a fresh dense array. Never bulk

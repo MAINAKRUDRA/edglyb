@@ -108,7 +108,8 @@ test "--urls-file adds to the URLs on the command line" {
         // --cookie-jar with multiple URLs now runs sequentially (concurrency 1), sharing one jar.
         let parallel: Option<Batch> = try parse_batch(.Text, ["text", "--urls-file", path.clone(), "-j2", "--cookie-jar", "jar.json"])
         let same: Option<Batch> = try parse_batch(.Text, ["text", "--urls-file", path.clone(), "-j1", "--cookie-jar", "out2", "-o", "out{n}"])
-        assert parallel.is_none() && same.is_none()
+        let alias: Option<Batch> = try parse_batch(.Text, ["text", "--urls-file", path.clone(), "-j1", "--cookie-jar", "./out2", "-o", "out{n}"])
+        assert parallel.is_none() && same.is_none() && alias.is_none()
         let jar: Option<Batch> = try parse_batch(.Text, ["text", "--urls-file", path.clone(), "-j1", "--cookie-jar", "jar.json"])
         assert one_output.is_none() && jar.is_some()
         let j = jar ?? fail bad("jar should parse")

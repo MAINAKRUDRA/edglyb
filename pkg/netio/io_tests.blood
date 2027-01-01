@@ -284,3 +284,35 @@ test "a SOCKS target can fall back to late IPv4 on address failure but never on 
         }
     }
 }
+
+test "a plain NXDOMAIN teaches the resolver before the last name is cleared" {
+    if std.os.target() is .Windows { return }
+    provide { DnsTestHost } {
+        std.sim.Env.seed(1)
+        let io = dns_test_io()?
+        defer io.close()
+        let dns = std.sys.bind_udp(std.sys.SocketAddr.localhost(53))?
+        defer std.sys.Net.close_quiet(move dns)
+        let _ = io.conn_open(NONE, "missing.test", 80, false, NONE)
+        for _ in 0..2 {
+            let q = std.bytes.Bytes.new()
+            let _ = std.sys.Net.recv_from(dns, mut q, 512)?
+            assert std.bytes.load_u16_be(q, 10) == 1
+        }
+        std.sim.Env.advance_ns(DNS_TRY_NS)
+        io.now = std.sys.Clock.now()
+        dns_tick(mut io, 0)
+        for _ in 0..2 {
+            let q = std.bytes.Bytes.new()
+            let client = std.sys.Net.recv_from(dns, mut q, 512)?.addr
+            assert std.bytes.load_u16_be(q, 10) == 0
+            let _ = std.sys.Net.send_to(dns, client, dns_error(q.into_vec(), 3))?
+        }
+        dns_event(mut io, 0, 0)
+        assert !io.lookups[0].live
+        let _ = io.conn_open(NONE, "another.test", 80, false, NONE)
+        let q = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv_from(dns, mut q, 512)?
+        assert std.bytes.load_u16_be(q, 10) == 0
+    }
+}

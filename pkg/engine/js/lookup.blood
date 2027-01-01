@@ -202,6 +202,11 @@ priv fn learn(mut rt: Runtime, s: Step) {
             else if op == SETINDEX { learn_write(mut rt, o, k) }
             else { learn_delete(mut rt, o, k) }
         }
+        DEFINE => {
+            let o = rt.stack[s.dst]
+            let k = Key { bits: rt.stack[base + b].bits }
+            if look_key(rt, k) { learn_write(mut rt, o, k) }
+        }
         TOP | SET_TOP => {
             // Found in an earlier run of this name.
             let unit = rt.funcs[frame.func].unit

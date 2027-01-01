@@ -70,6 +70,9 @@ priv const TF_SETTLED:u64 = 0x1_0000_0000
 priv const ROW_CONTROL:u64 = 0
 priv const ROW_DECODED:u64 = 1
 priv const ROW_TRIAL_NS:u64 = 2
+/// Shared routines by realm: what they hold, then their addresses.
+priv const ROW_COMMON:u64 = 3
+priv const COMMON_WORDS:u64 = 3+ROUTINES.to_u64()
 
 /// Descriptor of a function for the call stub, eight words.
 priv const TD_WORDS:u64 = 8
@@ -104,7 +107,7 @@ pub fn init_tier(mut rt:Runtime) {
     rt.tier.push(Vec.filled<u64>(TW_FUNCTIONS,0))
     rt.tier[ROW_CONTROL][TW_FUNCS_AT] = TW_FUNCTIONS
     rt.tier[ROW_CONTROL][TW_TARGETS_AT] = TW_FUNCTIONS
-    for _ in 0..2 { rt.tier.push([]) }
+    for _ in 0..3 { rt.tier.push([]) }
 }
 
 /// Room for function `n` and all bytecode there is. Counters stay where the
@@ -152,6 +155,8 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
         // rdi = stack + 8*base; jmp [control+96]
         m.emit([0x49,0x8b,0x41,(TW_BASE*8).to_u8(),0x48,0x8d,0x3c,0xc7,0x41,0xff,0x61,(TW_TARGET*8).to_u8()])
     }
+    // Every call and return runs through these: each begins a cache line.
+    while m.bytes.len()%64 != 0 { m.bytes.push(0xcc) }
     let call_at = m.bytes.len()
     m.native_stub()
     if profile {
@@ -160,6 +165,7 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
         m.stamp((TW_LEFT_AT*8).to_u32())
         m.bytes.push(0xc3)
     }
+    while m.bytes.len()%64 != 0 { m.bytes.push(0xcc) }
     let ret_at = m.bytes.len()
     m.return_stub()
     if profile {
@@ -195,24 +201,72 @@ priv const POISON_WORDS:u64 = 8
 /// Control length; frames, Latin-1 text, wide text, links and wrappers of nodes, each an address and a length.
 priv const ENTRY_WORDS:u64 = 11
 
-/// Publish into the arena everybody shares. When it is full, begin a new
-/// generation: every heap notices, forgets its addresses and compiles
-/// what it still runs. Several refusals in a row end compilation here.
-priv fn publish_function(mut rt:Runtime, bytes:[u8]) -> u64 needs { jsjit.RunGenerated } {
+/// The stubs and the realm's routines, if they are not there yet. Code for
+/// functions jumps to them directly.
+priv fn publish_common(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
+    if rt.tier[ROW_CONTROL][TW_CALL_STUB] == 0 && !publish_stubs(mut rt) { return false }
+    let facts = routine_facts(rt)
+    if common_at(rt,facts) != NIL { return true }
+    let plan = baseline_routines(rt)
+    if plan.instructions == 0 { return false }
+    let p = jsjit.RunGenerated.publish(plan.asm64.bytes)
+    if p == 0 { return false }
+    for x in facts { rt.tier[ROW_COMMON].push(x) }
+    for r in 0u32..ROUTINES {
+        let off = plan.asm64.labels[plan.start+r]
+        rt.tier[ROW_COMMON].push(if off == NIL { 0 } else { p+off.to_u64() })
+    }
+    true
+}
+
+/// Where this realm's routines begin in their row.
+priv fn common_at(rt:Runtime, facts:[u64]) -> u32 {
+    let at = 0u64
+    while at+COMMON_WORDS <= rt.tier[ROW_COMMON].len() {
+        if rt.tier[ROW_COMMON][at] == facts[0] && rt.tier[ROW_COMMON][at+1] == facts[1] && rt.tier[ROW_COMMON][at+2] == facts[2] { return at.to_u32() }
+        at += COMMON_WORDS
+    }
+    NIL
+}
+
+/// Their addresses; empty when they are not published.
+priv fn common_routines(rt:Runtime) -> Vec<u64> {
+    let at = if rt.tier.len() <= ROW_COMMON { NIL } else { common_at(rt,routine_facts(rt)) }
+    let out:Vec<u64> = []
+    if at != NIL { for r in 0..ROUTINES.to_u64() { out.push(rt.tier[ROW_COMMON][at.to_u64()+3+r]) } }
+    out
+}
+
+/// Compile a function and publish it into the arena everybody shares. When
+/// that is full, begin a new generation: every heap notices, forgets its
+/// addresses and compiles what it still runs. Several refusals in a row end
+/// compilation here. Address 0 with instructions: no room for it.
+priv fn publish_function(mut rt:Runtime, f:Func, trace:bool, n:u32) -> (Baseline,u64) needs { jsjit.RunGenerated } {
     while rt.tier[ROW_CONTROL][TW_FAILURES] < PUBLISH_TRIES {
-        if rt.tier[ROW_CONTROL][TW_LAUNCHER] != 0 || publish_stubs(mut rt) {
-            let p = jsjit.RunGenerated.publish(bytes)
-            if p != 0 {
-                rt.tier[ROW_CONTROL][TW_FAILURES] = 0
-                return p
-            }
+        let ready = publish_common(mut rt)
+        let start = std.perf.now_ns()
+        let plan = baseline_compile(rt,f,trace,n)
+        rt.tier[ROW_CONTROL][TW_COMPILE_NS] += std.perf.now_ns()-start
+        // A chunk is never split: a larger function stays interpreted.
+        if plan.instructions == 0 || plan.asm64.bytes.len() > jsjit.ARENA_CHUNK { return (move plan,0) }
+        let at = if ready { jsjit.RunGenerated.place(plan.asm64.bytes.len()) } else { 0u64 }
+        if at != 0 && !plan.asm64.link(at) {
+            // The system put the chunks more than 2 GB apart. Once more, with
+            // copies of everything shared in the chunk of today.
+            forget_common(mut rt)
+            rt.tier[ROW_CONTROL][TW_FAILURES] += 1
+            continue
+        }
+        if at != 0 && jsjit.RunGenerated.publish(plan.asm64.bytes) == at {
+            rt.tier[ROW_CONTROL][TW_FAILURES] = 0
+            return (move plan,at)
         }
         jsjit.RunGenerated.reset()
         forget_tier(mut rt)
         rt.tier[ROW_CONTROL][TW_GENERATION] = jsjit.RunGenerated.generation()
         rt.tier[ROW_CONTROL][TW_FAILURES] += 1
     }
-    0
+    (Baseline {},0)
 }
 
 /// Drop every native address and what was counted for it. Functions that
@@ -227,6 +281,12 @@ pub fn forget_tier(mut rt:Runtime) {
     for i in TW_FUNCTIONS..rt.tier[ROW_CONTROL].len() { rt.tier[ROW_CONTROL][i] = 0 }
     for i in 0..rt.tier[ROW_TRIAL_NS].len() { rt.tier[ROW_TRIAL_NS][i] = 0 }
     rt.tier[ROW_CONTROL][TW_LAUNCHER] = 0
+    forget_common(mut rt)
+}
+
+/// The next function to compile gets new stubs and routines.
+priv fn forget_common(mut rt:Runtime) {
+    rt.tier[ROW_COMMON].clear()
     rt.tier[ROW_CONTROL][TW_CALL_STUB] = 0
     rt.tier[ROW_CONTROL][TW_RETURN_STUB] = 0
 }
@@ -265,16 +325,13 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
         if trace { refuse_trial(mut rt,n,5) }
         return
     }
-    let start = std.perf.now_ns()
-    let plan = baseline_compile(rt,f,trace,n)
-    let elapsed = std.perf.now_ns()-start
-    rt.tier[ROW_CONTROL][TW_COMPILE_NS] += elapsed
+    let start = rt.tier[ROW_CONTROL][TW_COMPILE_NS]
+    let (plan,p) = publish_function(mut rt,f,trace,n)
+    let elapsed = rt.tier[ROW_CONTROL][TW_COMPILE_NS]-start
     if plan.instructions == 0 {
         if trace { refuse_trial(mut rt,n,7) }
         return
     }
-    // A chunk is never split: a larger function stays interpreted.
-    let p = if plan.asm64.bytes.len() > jsjit.ARENA_CHUNK { 0u64 } else { publish_function(mut rt,plan.asm64.bytes) }
     if p == 0 {
         if trace { refuse_trial(mut rt,n,8) }
         return
@@ -299,14 +356,28 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     for pc in plan.blind { rt.tier[ROW_DECODED][pc.to_u64()*3+2] |= STEP_BLIND }
     let ix = rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS
     let mode = if f.kind is .Normal | .Method { if f.strict { 1u64 } else { 2u64 } }
-        else if f.kind is .Arrow { if rt.units[f.unit].tree.is_module { 4u64 } else { 3u64 } } else { 0u64 }
+        else if f.kind is .Arrow { if rt.units[f.unit].tree.is_module { 4u64 } else { 3u64 } }
+        else if f.kind is .ClassConstructor { 5u64 } else { 0u64 }
     rt.tier[ROW_CONTROL][ix+TD_START_REGS] = f.start.to_u64() | (f.regs.to_u64()<<32)
     rt.tier[ROW_CONTROL][ix+TD_SITES_PREFIX] = f.first_site.to_u64() | (f.prefix.to_u64()<<32)
     rt.tier[ROW_CONTROL][ix+TD_REALM_MODE] = rt.units[f.unit].realm.to_u64() | (mode<<32)
     rt.tier[ROW_CONTROL][ix+TD_FLAGS] = if f.ctor && !(f.kind is .DerivedConstructor) { TD_PLAIN_CTOR } else { 0 }
-    if f.ctor && f.kind is .Normal && f.slots <= 4 {
+    if f.ctor && f.kind is .Normal | .ClassConstructor {
         let fun = rt.stack[rt.frames[rt.frames.len()-1].base+3]
-        if rt.class_of(fun) != CLASS_FUNCTION || rt.heap[fun.ix()] & HF_LAZY != 0 { return }
+        if rt.class_of(fun) != CLASS_FUNCTION || rt.heap[fun.ix()] & HF_LAZY != 0 || rt.hidden(fun,0).ix() != n { return }
+        // As new_instance: a guess at the names it sets, in even words.
+        let words = (std.num.clamp(f.slots.to_u32(),4,120)+3)&0xFFFE
+        if f.kind is .ClassConstructor {
+            let fields = rt.hidden(fun,3)
+            let proto = rt.hidden(fun,2)
+            if !proto.is_object() || (fields.is_object() && rt.array_len(fields.ix()) != 0) { return }
+            let root = find_transition(rt,proto.ix()|0x8000_0000,0,(words<<16)|CLASS_OBJECT.to_u32())
+            if root == 0 { return }
+            rt.tier[ROW_CONTROL][ix+TD_CTOR_SHAPE] = 1
+            rt.tier[ROW_CONTROL][ix+TD_CTOR_PROTO] = proto.bits
+            rt.tier[ROW_CONTROL][ix+TD_CTOR_HEAD] = head(CLASS_OBJECT,root,words)
+            return
+        }
         let shape = rt.shape_of(fun.ix())
         let pos = rt.find_prop(shape,js.sym.PROTOTYPE)
         if pos == NIL || rt.shapes[shape].flags & SF_DICT != 0 { return }
@@ -317,12 +388,12 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
         if !proto.is_object() { return }
         // The root shape is marked for good and marks its prototype, so
         // this cell index cannot come to name another object.
-        let root = find_transition(rt,proto.ix()|0x8000_0000,0,(6<<16)|CLASS_OBJECT.to_u32())
+        let root = find_transition(rt,proto.ix()|0x8000_0000,0,(words<<16)|CLASS_OBJECT.to_u32())
         if root == 0 { return }
         rt.tier[ROW_CONTROL][ix+TD_CTOR_SHAPE] = shape.to_u64()
         rt.tier[ROW_CONTROL][ix+TD_CTOR_SPILL] = (prop.slot-inline_slots+1).to_u64()
         rt.tier[ROW_CONTROL][ix+TD_CTOR_PROTO] = proto.bits
-        rt.tier[ROW_CONTROL][ix+TD_CTOR_HEAD] = head(CLASS_OBJECT,root,6)
+        rt.tier[ROW_CONTROL][ix+TD_CTOR_HEAD] = head(CLASS_OBJECT,root,words)
     }
 }
 

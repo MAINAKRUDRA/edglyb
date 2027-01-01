@@ -507,6 +507,11 @@ priv fn rx_replace_plain(mut rt: Runtime, slot: u64, re: Value, last: u32, text:
     let sticky = rt.regexp_cache.programs[slot].program.flags.sticky
     let start: u64 = if !global && sticky { rt.val(last).ix().to_u64() } else { 0 }
     if global { rt.set_val(last, Value.int(0)) }
+    if global && !sticky && rt.regexp_cache.programs[slot].program.code.len() == 2 && rt.regexp_cache.programs[slot].program.code[0].op == .Run {
+        // The other instruction is the match.
+        let runs = rx_replace_run_latin(mut rt, re, slot, 0, text, c.off.to_u64(), c.len.to_u64(), with.off.to_u64(), with.len.to_u64(), 0)?
+        if !runs.is_empty() { return runs }
+    }
     let caps: [i64; 20] = [-1; 20]
     let seen: [i64; 20] = [-1; 20]
     let begin = rt.latin.len()

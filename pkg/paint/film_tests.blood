@@ -1,0 +1,126 @@
+namespace paint
+
+/// 4x4: all red for 200 ms, then a green corner for 10 ms that the next frame takes away again, then for 50 ms
+/// a blue corner with a transparent pixel. Plays twice.
+priv const CORNERS: str = "R0lGODlhBAAEAJEAAP8AAACAAAAA/////yH/C05FVFNDQVBFMi4wAwEBAAAh+QQEFAAAACwAAAAABAAEAAACCgQIECBAgAABAgUAIfkEDAEAAAAsAAAAAAIAAgAAAgNMmBQAIfkEBQUAAwAsAgACAAIAAgAAAgOcKBUAOw=="
+
+priv fn corners() -> Vec<u8> { (try std.enc.base64_decode_vec_with(std.bytes.of_str(CORNERS), .Standard, .Lenient)).ok() ?? [] }
+
+test "the clock says which frame of a GIF shows" {
+    let .Encoded(e) = probe(corners()) else { assert false; return }
+    let film = film(e)
+    assert film.moves() && film.plays == 2 && film.delays == [200, 100, 50]
+    let shown: Vec<(u32, u32)> = [(0, 0), (199, 0), (200, 1), (299, 1), (300, 2), (349, 2), (350, 0), (699, 2), (700, 2), (4_000_000_000, 2)]
+    for (ms, frame) in shown {
+        assert film.at(ms) == frame
+    }
+    // The same without an end, and without a count: once.
+    let endless = corners()
+    endless[41] = 0
+    let f = gif_film(endless)
+    assert f.plays == 0 && f.at(700) == 0 && f.at(3_500_000_250) == 1
+    let once = corners()
+    once[28] = 'X'
+    let g = gif_film(once)
+    assert g.plays == 1 && g.at(350) == 2
+}
+
+test "a GIF paints each frame over the one before, forwards and back, as an element and as a background" {
+    let pg = page(40.0,20.0)
+    let i = pg.im.add("gif",probe(corners()))
+    let b = add_box(mut pg,1,"img",rect(0.0,0.0,20.0,20.0),base.TRANSPARENT)
+    pg.t.boxes[b].kind = .Replaced
+    pg.im.by_node.insert(pg.t.boxes[b].node.ix,i)
+    let back = add_box(mut pg,1,"div",rect(20.0,0.0,20.0,20.0),base.TRANSPARENT)
+    let at = pg.t.boxes[back].style
+    pg.s.pool[at].bg_layers.push(css.BgLayer {
+        image:.Url("gif"),x:.Pct(0.0),y:.Pct(0.0),size:.Dims { w:.Len(.Px(20.0)),h:.Len(.Px(20.0)) }
+        repeat_x:.NoRepeat,repeat_y:.NoRepeat,origin:.PaddingBox,clip:.BorderBox
+    })
+    let red = rgb(255,0,0)
+    let o = Options { clip: rect(0.0,0.0,40.0,20.0) }
+    let cache = Cache.new()
+    for frame in [0u32, 0, 1, 2, 1, 2, 0, 2] {
+        pg.im.turn(mut cache,i,gif_film(corners()),frame)
+        let bm = render_with(mut cache,pg.t,pg.d,pg.s,mut pg.db,pg.im,o)
+        for x in [0u32, 20] {
+            assert pixel(bm,x + 2,2) == (if frame == 1 { rgb(0,128,0) } else { red })
+            assert pixel(bm,x + 17,17) == (if frame == 2 { rgb(0,0,255) } else { red })
+            // The transparent one.
+            assert pixel(bm,x + 12,12) == red
+        }
+    }
+}
+
+test "a GIF that was cut off shows the frames that are whole" {
+    let all = corners()
+    for n in 0..all.len() {
+        let part = all.view_of()[0..n].to_vec()
+        let frames = gif_film(part).delays.len()
+        assert frames <= 3
+        let .Encoded(e) = probe(move part) else { continue }
+        for frame in 0..frames {
+            let cache = Cache.new()
+            assert film_bitmap(mut cache,0,e,frame.to_u32(),4.0,4.0) is .Some(_)
+        }
+    }
+    assert gif_film(all.view_of()[0..all.len() - 4]).delays.len() == 2
+}
+
+test "a GIF with one frame, and every other file, doesn't move" {
+    let all = corners()
+    let single = all.view_of()[0..76].to_vec()
+    single.push_byte(0x3B)
+    for file in [move single, png_encode(raster.Bitmap { w: 1, h: 1, px: [0,0,0,255] })?] {
+        let .Encoded(e) = probe(file.clone()) else { assert false; return }
+        let f = film(e)
+        assert !f.moves() && f.at(1000) == 0 && f.last() == 0
+    }
+}
+
+test "a GIF too large to keep between pictures is still shown" {
+    let .Encoded(e) = probe(corners()) else { assert false; return }
+    e.w = 5000
+    e.h = 4000
+    let cache = Cache.new()
+    assert film_bitmap(mut cache,0,e,1,4.0,4.0) is .Some(_) && cache.decoded.is_empty()
+}
+
+/// 4x4, seven frames: every way to leave, whole and in part, with and without transparent pixels.
+priv const LEAVING: str = "R0lGODlhBAAEAJEAAP8AAACAAAAA/////yH/C05FVFNDQVBFMi4wAwEAAAAh+QQECgAAACwAAAAABAAEAAACCgQIECBAgAABAgUAIfkECAoAAAAsAAAAAAIAAgAAAgNMmBQAIfkEBAoAAAAsAgACAAIAAgAAAgOUKBUAIfkEBAoAAAAsAAAAAAQABAAAAgpMmDBhQoAAAQIFACH5BA0KAAMALAEAAQACAAIAAAID1DgVACH5BAkKAAMALAAAAAAEAAQAAAIK3Lhx48aNGyVKBQAh+QQECgAAACwDAAAAAQACAAACAgQKADs="
+
+test "a GIF frame looks the same whichever one was shown before it" {
+    let file = (try std.enc.base64_decode_vec_with(std.bytes.of_str(LEAVING), .Standard, .Lenient)).ok() ?? []
+    let film = gif_film(file)
+    // By row, worked out from the GIF89a rules. Dots are transparent.
+    let want = ["rrrrrrrrrrrrrrrr", "ggrrggrrrrrrrrrr", "..rr..rrrrbbrrbb", "ggggggggrrrrrrrr", "gggggbggrrbrrrrr", "ggggggggrrrrbbbb", "...r...r........"]
+    assert film.delays.len() == want.len()
+    for from in 0u32..7 {
+        for to in 0u32..7 {
+            let im = Images.new()
+            let ix = im.add("gif", probe(file.clone()))
+            let cache = Cache.new()
+            for frame in [from, to] {
+                im.turn(mut cache, ix, film, frame)
+                let .Encoded(e) = im.items[ix] else { assert false; return }
+                ensure_size(mut cache, im, ix, e, 4.0, 4.0)
+                let .Some(bm) = cache.decoded.get_view(ix) else { assert false; return }
+                let got: str = ""
+                for i in 0u64..16 {
+                    got.push(if bm.px[i * 4 + 3] == 0 { "." } else if bm.px[i * 4] == 255 { "r" } else if bm.px[i * 4 + 1] == 128 { "g" } else { "b" })
+                }
+                assert got == want[frame]
+            }
+        }
+    }
+}
+
+test "a GIF frame that can't be decoded leaves the one before it" {
+    let file = (try std.enc.base64_decode_vec_with(std.bytes.of_str(LEAVING), .Standard, .Lenient)).ok() ?? []
+    let film = gif_film(file)
+    // No such code size. The fourth frame would hide all before it.
+    file[film.starts[3].to_u64() + 18] = 99
+    let .Encoded(e) = probe(move file) else { assert false; return }
+    let cache = Cache.new()
+    assert film_bitmap(mut cache, 0, e, 2, 4.0, 4.0) is .Some(a) && film_bitmap(mut cache, 1, e, 3, 4.0, 4.0) is .Some(b) && a.px == b.px
+}

@@ -417,13 +417,37 @@ priv fn embedded_bytes(url: str) -> Option<Vec<u8>> {
 
 priv fn put_picture(mut h: Host, ix: u32, move p: paint.Picture) {
     let url = base.own(h.images[ix].name())
+    let moves = p is .Encoded(e) && paint.film(e).moves()
+    let now = film_clock(h)
     if h.pictures.by_url.get_view(url) is .Some(at) {
-        h.pictures.items[at.to_owned()] = move p
+        let k = at.to_owned()
+        h.pictures.items[k] = move p
+        if moves { h.pictures.began.insert(k, now) }
         return
     }
     let k = h.pictures.items.len().to_u32()
     h.pictures.items.push(move p)
+    if moves { h.pictures.began.insert(k, now) }
     h.pictures.by_url.insert(move url, k)
+}
+
+/// Milliseconds since the page began, skipped time included.
+priv fn film_clock(h: Host) -> u32 { std.num.min(h.page_now().saturating_sub(h.scheduler.epoch) / 1_000_000, 0xFFFF_FFFF).to_u32() }
+
+/// Choose the frame each animated picture shows from now on. They all begin when their file is there. An endless one has
+/// no last frame: `Finish` takes the present one.
+pub fn Host.show_films(mut h: Host, motion: Motion) {
+    let now = film_clock(h)
+    for ix in h.pictures.began.keys() {
+        let since = h.pictures.began.lookup(ix) ?? now
+        let film = if h.pictures.items[ix] is .Encoded(e) { paint.film(e) } else { continue }
+        let frame = match motion {
+            .Freeze => 0
+            .Finish if film.plays != 0 => film.last()
+            _ => film.at(now.saturating_sub(since))
+        }
+        h.pictures.turn(mut h.paint_cache, ix, film, frame)
+    }
 }
 
 /// Document.find is HTML-only. SVG roots use the SVG namespace.

@@ -58,6 +58,8 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         c.frames[frame].pending_loader = loader.clone()
         return .Some("{\"frameId\":\"$fid\",\"loaderId\":\"$loader\"}")
     }
+    // Trying a page again that couldn't be reached takes the place of the failure in the history.
+    if c.unreached == target && p.host.view.arrival is .Auto { p.host.view.arrival = .Replace }
     // Clients hear that it starts before the page may object to leaving.
     let loader = c.fresh_id()
     let form_navigation = c.form.is_some()
@@ -289,11 +291,33 @@ priv fn nav_failed(mut c: Cdp, mut p: web.Page, error: str) {
     let .Some(nav) = c.nav.clone() else { return }
     c.nav = .None
     c.opening = false
-    if error != "net::ERR_ABORTED" && !c.nav_file { c.unreached = nav.url.clone() }
     let fid = c.frames[0].id.clone()
     if nav.session != 0 { c.answer(nav.session, nav.cmd, .Ok("{\"frameId\":\"$fid\",\"loaderId\":\"${nav.loader}\",\"errorText\":${q(error)}${if c.nav_file { ",\"isDownload\":true" } else { "" }}}")) }
+    if error != "net::ERR_ABORTED" && !c.nav_file { show_unreached(mut c, mut p, nav, error); return }
     c.frames[0].loading = false
     c.emit(.Page, "Page.frameStoppedLoading", "{\"frameId\":\"$fid\"}")
+}
+
+/// The page that couldn't be reached gets a document that says so, as in Chrome: what was there before must not pass
+/// for it. The history and a reload keep the address asked for.
+priv fn show_unreached(mut c: Cdp, mut p: web.Page, nav: Nav, error: str) {
+    // A redirect can reach the same failure even when the initial URL differs.
+    if c.unreached == nav.url && p.host.view.arrival is .Auto { p.host.view.arrival = .Replace }
+    c.unreached = nav.url.clone()
+    c.failed_start(0, nav.url, nav.loader)
+    c.start_loading(0)
+    replace_document(mut c, mut p, nav.url, nav.loader)
+    p.show_unreached(unreached_page(nav.url, error))
+    c.frames[0].url = p.host.doc.url.clone()
+    c.committed(p, 0)
+}
+
+priv fn unreached_page(url: str, error: str) -> str {
+    let host = url.clone()
+    if (try std.url.parse(url)).ok() is .Some(u) && u.host != "" { host = u.host.clone() }
+    let place = host.replace("&", "&amp;").replace("<", "&lt;")
+    let (title, head) = if error.contains("ERR_CERT_") { ("Privacy error", "Your connection is not private") } else { (place.clone(), "This site can’t be reached") }
+    "<!DOCTYPE html><html lang=en><title>$title</title><body><h1>$head</h1><p>$place</p><p>${error.replace("net::", "")}</p>"
 }
 
 @derive(Copy)
@@ -322,7 +346,7 @@ pub fn Cdp.lifecycle(mut c: Cdp, frame: u32, name: str) {
 
 /// Tell clients that `frame` shows a new document.
 pub fn Cdp.committed(mut c: Cdp, p: web.Page, frame: u32) {
-    if frame == 0 { c.unreached = "" }
+    if frame == 0 && c.frames[0].url != web.REFUSED_URL { c.unreached = "" }
     // A document that comes back keeps its count.
     c.frames[frame].moves = if c.restoring && frame == 0 { p.host.view.scripts.moves } else { 0 }
     c.frames[frame].seen = Steps { commit: true }
@@ -505,7 +529,8 @@ priv fn page_wishes(mut c: Cdp, mut p: web.Page) {
         }
         if p.take_refresh(c.frames[i].doc) is .Some(r) { c.frames[i].go = .Some((web.deadline_in((r.0 * 1000.0).to_u64()), r.1.clone(), r.2.clone())) }
         if c.frames[i].go is .Some(g) && std.perf.now_ns() >= g.0 {
-            let url = g.1.clone()
+            // Script reloads name the internal error document. Retry its failed address instead.
+            let url = if i == 0 && p.host.view.arrival is .Reload && g.1 == web.REFUSED_URL && c.unreached != "" { c.unreached.clone() } else { g.1.clone() }
             let source = g.2.clone()
             c.frames[i].go = .None
             if i == 0 && c.nav is .Some(active) && active.cmd != 0 { continue }

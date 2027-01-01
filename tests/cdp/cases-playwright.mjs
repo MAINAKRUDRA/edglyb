@@ -98,6 +98,64 @@ t('navigation preserves the response streamed during pagehide', async ({ context
   }
 });
 t('goto fails when nobody listens', async ({ page, ok }) => { const e = await page.goto('http://127.0.0.1:1/').catch(e => e); ok(/ERR_CONNECTION_REFUSED|ERR_UNSAFE_PORT/.test(e.message), e.message); });
+t('a failed goto leaves nothing of the old page', async ({ page, base, eq, ok }) => {
+  await page.goto(base + '/');
+  for (let i = 0; i < 2; i++) {
+    const e = await page.goto(base + '/drop').catch(e => e); ok(/ERR_EMPTY_RESPONSE/.test(e.message), e.message);
+    eq(await page.evaluate(() => location.href), 'chrome-error://chromewebdata/');
+    eq(await page.title(), '127.0.0.1');
+    ok(/ERR_EMPTY_RESPONSE/.test(await page.textContent('body')));
+    eq(await page.evaluate(() => { try { return localStorage.length; } catch (e) { return e.name; } }), 'SecurityError');
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const { entries, currentIndex } = await cdp.send('Page.getNavigationHistory');
+  eq(entries[currentIndex].url, base + '/drop');
+  eq((await cdp.send('Page.getFrameTree')).frameTree.frame.unreachableUrl, base + '/drop');
+  await page.goBack(); eq(await page.title(), 'Home');
+  await page.goto(base + '/second'); eq(await page.title(), 'Second');
+});
+t('script reloads retry a failed page and redirected retries replace it', async ({ page, eq }) => {
+  let ready = false;
+  const site = createServer((req, res) => {
+    if (req.url === '/start') return res.writeHead(302, { location: '/retry' }).end();
+    if (req.url === '/retry' && !ready) return req.socket.destroy();
+    res.setHeader('content-type', 'text/html');
+    res.end(req.url === '/' ? '<title>Home</title>' : '<title>Recovered</title>');
+  });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  try {
+    const base = `http://127.0.0.1:${site.address().port}`;
+    const cdp = await page.context().newCDPSession(page);
+    const snapshot = () => cdp.send('Page.getNavigationHistory');
+    for (const reload of [() => location.reload(), () => history.go(0)]) {
+      ready = false;
+      await page.goto(base + '/');
+      for (let i = 0; i < 2; i++) {
+        const result = await cdp.send('Page.navigate', { url: base + '/start' });
+        eq(result.errorText, 'net::ERR_EMPTY_RESPONSE');
+        await page.waitForFunction(() => location.protocol === 'chrome-error:');
+      }
+      const before = await snapshot();
+      eq(before.entries[before.currentIndex - 1].url, base + '/');
+      ready = true;
+      await page.evaluate(reload);
+      await page.waitForFunction(() => document.title === 'Recovered');
+      const after = await snapshot();
+      eq(after.currentIndex, before.currentIndex);
+      eq(after.entries[after.currentIndex].url, base + '/retry');
+      await page.goBack();
+      eq(await page.title(), 'Home');
+    }
+  } finally { site.closeAllConnections(); site.close(); }
+});
+
+t('an aborted goto keeps the page', async ({ page, base, eq, ok }) => {
+  await page.goto(base + '/');
+  await page.route('**/second', r => r.abort('aborted'));
+  const e = await page.goto(base + '/second').catch(e => e); ok(/ERR_ABORTED/.test(e.message), e.message);
+  eq(await page.title(), 'Home'); eq(page.url(), base + '/');
+});
 t('goto times out', async ({ page, base, ok }) => { const e = await page.goto(base + '/hang', { timeout: 300 }).catch(e => e); ok(/Timeout 300ms exceeded/.test(e.message), e.message); });
 t('goto until commit and networkidle', async ({ page, base, eq }) => { await page.goto(base + '/slow?ms=50', { waitUntil: 'commit' }); await page.goto(base + '/fetcher', { waitUntil: 'networkidle' }); eq(await page.textContent('#out'), 'x,y,z'); });
 t('goto a 500 page', async ({ page, base, eq }) => { eq((await page.goto(base + '/error')).status(), 500); });

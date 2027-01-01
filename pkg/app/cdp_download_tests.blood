@@ -69,6 +69,7 @@ test "a navigation to an attachment with an HTTP error is no download" {
     nav_head(mut c, mut p, file_answer(404, ""))
     assert c.nav.is_none() && c.downloads.is_empty()
     assert c.unreached == "https://example.test/report.pdf"
+    assert c.frames[0].url == web.REFUSED_URL && p.title() == "example.test"
 }
 
 test "download save never overwrites a file of the same name" {

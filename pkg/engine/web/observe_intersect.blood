@@ -354,10 +354,8 @@ priv fn target_visible(mut h: Host, n: base.NodeId, r: base.Rect) -> bool {
     let dy = std.f32.min(r.h * 0.5, 0.5)
     for p in [(r.x + r.w * 0.5, r.y + r.h * 0.5), (r.x + dx, r.y + dy), (r.right() - dx, r.y + dy),
               (r.x + dx, r.bottom() - dy), (r.right() - dx, r.bottom() - dy)] {
-        let list = hits_at(mut h, p.0, p.1)
-        let i = list.len()
-        while i > 0 {
-            i -= 1
+        let list = hits_at(mut h, p.0, p.1, false)
+        for i in 0..list.len() {
             let hit = list[i].box
             let node = element_of(h, hit)
             if node.is_none() { continue }

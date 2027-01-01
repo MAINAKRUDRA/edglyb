@@ -27,3 +27,10 @@ test "CSP blocked siblings do not share a CSSOM style with identical text" {
     let _ = p.set_content("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"style-src 'self'\"><body></body>", "https://a.test/siblings")
     assert p.evaluate("const x=document.createElement('p'); x.style.display='none'; const c=x.cloneNode(true), y=document.createElement('p'); y.setAttribute('style',x.getAttribute('style')); document.body.append(x,c,y); [x,c,y].map(e=>getComputedStyle(e).display).join(',')")? == "\"none,block,block\""
 }
+
+test "CSP preserves CSSOM styles on adoption into a frame but not import" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"style-src 'self'\"><body><iframe></iframe></body>", "https://a.test/adopt")
+    assert p.evaluate("const f=document.querySelector('iframe').contentDocument, x=document.createElement('p'); x.style.display='none'; const c=f.importNode(x,true), z=f.adoptNode(x); f.body.append(z,c); [z,c].map(e=>f.defaultView.getComputedStyle(e).display).join(',')")? == "\"none,block\""
+}

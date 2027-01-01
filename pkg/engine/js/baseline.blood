@@ -3135,6 +3135,19 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.constant(RAX,TRUE.bits)
             c.m.slot(false,RAX,a)
         }
+        DEFINE => {
+            if b >= f.regs || c3 >= f.regs || rt.lookup == 0 { return 1 }
+            // Of an object literal, whose own properties are all plain: where
+            // nothing inherited has the name, the same as an assignment.
+            let miss = c.out()
+            c.m.slot(true,RAX,a)
+            c.m.slot(true,RSI,b)
+            c.key_cell(miss)
+            c.call(WRITE_NAMED)
+            c.m.jump(BELOW,miss)
+            c.m.slot(true,R10,c3)
+            c.m.store(true,cell(RAX,0),R10)
+        }
         CALL | BARE_CALL | INVOKE | NEW => { return if c.call_site(rt,f,d) { 2 } else { 1 } }
         RET => {
             c.m.slot(true,RSI,a)

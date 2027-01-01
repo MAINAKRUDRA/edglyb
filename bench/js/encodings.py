@@ -54,6 +54,11 @@ for w in (True, False):
             for op, n in ((0, 'add'), (4, 'and'), (7, 'cmp')):
                 add(f'm.alu_load({op},{b(w)},{r},{c})', f'{n}{q} {a},{name(r,w)}')
                 add(f'm.alu_store({op},{b(w)},{c},{r})', f'{n}{q} {name(r,w)},{a}')
+    if w:
+        for r in (0, 6, 8, 10, 11, 15):
+            for n in (0, 15, 16, 200):
+                add(f'm.slot(true,{r},{n})', f'{"" if n else "{disp8} "}movq {n*8}(%rdi),{name(r,w)}')
+                add(f'm.slot(false,{r},{n})', f'{"" if n else "{disp8} "}movq {name(r,w)},{n*8}(%rdi)')
     for r in (0, 6, 8, 11):
         add(f'm.inc({b(w)},{r})', f'inc{q} {name(r,w)}')
         add(f'm.dec({b(w)},{r})', f'dec{q} {name(r,w)}')
@@ -141,9 +146,9 @@ source = (root/'pkg/engine/js/baseline.blood').read_text()
 raw = [l.strip() for l in source.splitlines() if re.search(r'\bm\.(emit|word|bytes)\b', l)]
 assert not raw, ('raw bytes in the compiler', raw)
 # Every operation that emits an instruction is listed. x64_tests.blood
-# covers those that take a label or a register slot.
+# and x64.blood cover those that take a label or an address outside.
 ops = set(re.findall(r'^pub fn X64\.(\w+)', (root/'pkg/jsjit/x64.blood').read_text(), re.M))
-ops -= set('emit word label bind resolve new used reserve_plan stamp'.split())
-missing = ops - {re.match(r'm\.(\w+)', c)[1] for c, _ in FORMS} - {'slot', 'jump', 'hop', 'call', 'quad', 'lea_label'}
+ops -= set('emit word label bind resolve new used reserve_plan stamp keep link'.split())
+missing = ops - {re.match(r'm\.(\w+)', c)[1] for c, _ in FORMS} - {'jump', 'hop', 'call', 'call_out', 'jump_out', 'quad', 'lea_label'}
 assert not missing, ('no form listed for', missing)
 print(len(FORMS), 'forms passed')

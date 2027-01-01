@@ -237,7 +237,8 @@ pub fn X64.pop(mut m:X64, reg:u8) { if reg >= 8 { m.put(0x41 | ((0x50u64+reg.to_
 @inline
 @overflow(wrap)
 pub fn X64.slot(mut m:X64, load:bool, reg:u8, slot:u32) {
-    let x = 0x48u64 | (if load { 0x8b00 } else { 0x8900 })
+    let x = 0x48u64 | ((reg>>3)<<2).to_u64() | (if load { 0x8b00 } else { 0x8900 })
+    let reg = reg&7
     if slot < 16 { m.put(x | ((0x47+reg*8).to_u64()<<16) | ((slot*8).to_u64()<<24),4) }
     else { m.put(x | ((0x87+reg*8).to_u64()<<16) | ((slot*8).to_u64()<<24),7) }
 }

@@ -113,3 +113,19 @@ test "more custom elements than the parser makes in one turn are all made in ord
     let look = "<script>log=[log.length,log.every((n,i)=>n===i+1)]</script>"
     assert element_log(code, "$markup$look")? == "\"150,true\""
 }
+
+test "the parser constructs children even after their parent disconnected" {
+    let code = "connectedCallback(){log.push('remove');this.remove()}"
+    let body = "<script>customElements.define('x-b',class extends HTMLElement{constructor(){super();log.push('made')}connectedCallback(){log.push('connected')}})</script><x-a><x-b></x-b></x-a><script>log.push('end')</script>"
+    assert element_log(code, body)? == "\"remove,made,end\""
+}
+
+test "the parser checkpoints after connection before form association" {
+    let code = "static formAssociated=true;constructor(){super();this.attachInternals()}connectedCallback(){log.push('connected');queueMicrotask(()=>log.push('job'))}formAssociatedCallback(f){log.push(f?'form':'none')}"
+    assert element_log(code, "<form><x-a></x-a></form>")? == "\"connected,job,form\""
+}
+
+test "document writes cannot reenter custom element construction by the parser" {
+    let code = "static observedAttributes=['a'];constructor(){super();try{document.write('bad')}catch(e){log.push(e.name)}}attributeChangedCallback(){try{document.open()}catch(e){log.push(e.name)}}"
+    assert element_log(code, "<x-a a=1></x-a><script>log.push('end')</script>")? == "\"InvalidStateError,InvalidStateError,end\""
+}

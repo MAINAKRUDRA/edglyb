@@ -57,6 +57,8 @@ pub struct CustomState {
     priv defining: Set<u32> = Set.new()
     priv registries: Vec<js.Value> = []
     priv constructing: Vec<u32> = []
+    /// A parser-created custom element is being constructed or receiving its attributes.
+    priv parsing_custom: bool = false
 }
 
 /// Nodes with reactions to come.

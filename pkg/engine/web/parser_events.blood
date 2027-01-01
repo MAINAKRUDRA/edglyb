@@ -189,20 +189,25 @@ priv fn parsed_elements(mut rt: js.Runtime) {
         settle(mut rt)
         if !element_waits(mut rt.host, opens) { return }
         let name = rt.host.view.parser[0].waiting()
-        let n = custom_create(mut rt, dom.PAGE, name, base.NO_ATOM, .None, 0)
-        if !rt.terminated { settle(mut rt) }
-        if !element_waits(mut rt.host, opens) { return }
-        let attrs = rt.host.view.parser[0].take_attrs()
-        let told = web.bind.ce_enter(mut rt)
-        for a in attrs { put_attr(mut rt, n, a.name, dom.Namespace { ns: a.ns, uri: a.uri }, a.prefix, a.value) }
-        custom_run_apart(mut rt, told)
+        let n = base.NO_NODE
+        {
+            rt.host.dom.custom.parsing_custom = true
+            defer { rt.host.dom.custom.parsing_custom = false }
+            n = custom_create(mut rt, dom.PAGE, name, base.NO_ATOM, .None, 0)
+            if !rt.terminated { settle(mut rt) }
+            if !element_waits(mut rt.host, opens) { return }
+            let attrs = rt.host.view.parser[0].take_attrs()
+            let told = web.bind.ce_enter(mut rt)
+            for a in attrs { put_attr(mut rt, n, a.name, dom.Namespace { ns: a.ns, uri: a.uri }, a.prefix, a.value) }
+            custom_run_apart(mut rt, told)
+        }
         if !element_waits(mut rt.host, opens) { return }
         let (parent, before) = rt.host.view.parser[0].open_made(mut rt.host.doc, n)
         rt.host.view.scripts.due = base.NO_NODE
         if parent.is_some() {
             let mark = web.bind.ce_enter(mut rt)
             insert_node(mut rt, parent, n, before)
-            web.bind.ce_leave(mut rt, mark)
+            custom_run_apart(mut rt, mark)
         }
         // The parser fills its slots without a word: look at them when the tree is whole.
         if rt.host.doc.shadows > 0 { rt.host.view.scripts.slots = true }

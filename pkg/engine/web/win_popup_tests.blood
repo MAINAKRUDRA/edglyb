@@ -95,6 +95,8 @@ test "popups: another destination supersedes a pending first response" {
     assert p.host.view.popup_url == "https://events.test/next"
     let current = net.ReqId { raw: p.host.io.next_id }
     assert current.raw != old.raw && p.host.active == 1
+    // Seed document-local state on the initial blank without changing the Window.
+    p.host.view.domain = "events.test"
     p.host.enter(0)
     for (id, path) in [(old, "slow"), (current, "next")] {
         page_event(mut p, .Head { id, head: net.Head { url: "https://events.test/$path", status: 200, status_text: "OK", protocol: "h2", redirected: false,
@@ -103,6 +105,7 @@ test "popups: another destination supersedes a pending first response" {
         if id.raw == old.raw { assert p.evaluate("w.document.title")? == "\"\"" }
     }
     assert p.host.active == 0
+    assert frame_view(p.host, doc).domain.is_empty()
     assert p.evaluate("w.document.title + w.kept")? == "\"next7\""
     }
 }

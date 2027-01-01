@@ -489,6 +489,7 @@ pub fn Page.keep_window(mut p: Page, url: str, headers: Vec<net.Header>) -> bool
     p.host.view.creator = creator
     p.host.view.initiator = NO_SLOT
     p.host.view.referer_policy = ""
+    p.host.view.domain = ""
     p.host.view.base_node = base.NO_NODE
     p.host.view.base_before = ""
     p.host.doc.base_url = ""

@@ -374,3 +374,63 @@ test "wide property operands name the full destination, receiver and site" {
     """, "19")?
     }
 }
+
+test "text compaction follows the allocation budget but not under heap pressure" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let list = rt.new_list(2_097_151)
+    let _ = rt.root(Value.cell(list))
+    rt.collect()
+    assert rt.gc_at > 12_000_000
+    let _ = rt.eval_script("'a'.repeat(1200000)", "discard")?
+    let kept = rt.root(rt.str("after the gap"))
+    let before = rt.latin.len()
+    rt.collect()
+    assert before > 1_048_576 && rt.latin.len() == before
+    // Leave less than a quarter of the heap free. The same text now pays
+    // for a compaction, even with no new allocation since the last sweep.
+    rt.set_heap_limit(rt.live_bytes + 1_000_000)
+    rt.collect()
+    assert rt.latin.len() < before - 1_000_000
+    assert rt.to_utf8(rt.rooted(kept)) == "after the gap"
+    }
+}
+
+test "the text compaction cap covers Latin and UTF-16 together" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.gc_min = 64 * 1024 * 1024
+    rt.collect()
+    let _ = rt.str("a".repeat(2_000_000))
+    let latin = rt.root(rt.str("Latin tail"))
+    rt.collect()
+    assert rt.latin.len() >= 2_000_000
+    let _ = rt.str("雪".repeat(1_200_000))
+    let wide = rt.root(rt.str("雪の尾"))
+    rt.collect()
+    assert rt.latin.len() < 1_048_576 && rt.wide.len() < 1_048_576
+    assert rt.to_utf8(rt.rooted(latin)) == "Latin tail"
+    assert rt.to_utf8(rt.rooted(wide)) == "雪の尾"
+    }
+}
+
+test "heap pressure and GC stress reclaim text before the scaled threshold" {
+    provide { jsjit.RunGenerated.Off } {
+    for stress in [false, true] {
+        let rt = Runtime.new()?
+        defer rt.close()
+        let list = rt.new_list(2_097_151)
+        let _ = rt.root(Value.cell(list))
+        rt.collect()
+        rt.gc_stress = stress
+        if !stress { rt.set_heap_limit(rt.live_bytes + 3_000_000) }
+        let _ = rt.str("z".repeat(1_300_000))
+        let before = rt.latin.len()
+        assert before < rt.gc_at / 8 && before < rt.heap_limit / 4
+        rt.collect()
+        assert rt.latin.len() < before - 1_000_000
+    }
+    }
+}

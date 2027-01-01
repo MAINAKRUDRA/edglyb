@@ -329,3 +329,71 @@ priv fn bitset_has(b0: u64, b1: u64, b2: u64, b3: u64, ch: u8) -> bool {
     let w = if ch < 64 { b0 } else if ch < 128 { b1 } else if ch < 192 { b2 } else { b3 }
     ((w >> (ch & 63).to_u64()) & 1) != 0
 }
+
+/// Replaces every run of one class without going through a matcher for each: text with many short runs,
+/// like spaces, is where its preparation costs more than its work. EMPTY for other loops.
+@inline(never)
+priv fn rx_replace_run_latin(mut rt: Runtime, o: Value, slot: u64, run_idx: u64, text: Value, t_off: u64, t_len: u64, r_off: u64, r_len: u64, start_pos: u64) -> Value fails { Throw } {
+    let lp = rt.regexp_cache.programs[slot].program.loops[rt.regexp_cache.programs[slot].program.code[run_idx].a.to_u64()]
+    if lp.least == 0 || lp.most != 0xFFFF_FFFF || lp.points { return EMPTY }
+    let row = lp.class.to_u64() * 4
+    let b0 = rt.regexp_cache.programs[slot].program.bits[row]
+    let b1 = rt.regexp_cache.programs[slot].program.bits[row + 1]
+    let b2 = rt.regexp_cache.programs[slot].program.bits[row + 2]
+    let b3 = rt.regexp_cache.programs[slot].program.bits[row + 3]
+    let least = lp.least.to_u64()
+    let out_start = rt.latin.len()
+    let from: u64 = 0
+    let i: u64 = start_pos
+    let any = false
+    let hits: u64 = 0
+    let last_m0: i64 = -1
+    let last_m1: i64 = -1
+    while i < t_len {
+        if !bitset_has(b0, b1, b2, b3, rt.latin[t_off + i]) { i += 1; continue }
+        let m0 = i
+        i += 1
+        while i < t_len && bitset_has(b0, b1, b2, b3, rt.latin[t_off + i]) { i += 1 }
+        if i - m0 < least { continue }
+        if hits & 255 == 0 { rx_poll(mut rt, hits) catch { e => { rt.latin.truncate(out_start); fail e } } }
+        hits += 1
+        if !any {
+            any = true
+            latin_room(mut rt, t_len + r_len * 4)
+        }
+        last_m0 = m0.to_i64()
+        last_m1 = i.to_i64()
+        let prefix = m0 - from
+        if prefix > 0 {
+            let dst = rt.latin.len()
+            if dst + prefix + r_len > rt.latin.cap() { latin_room(mut rt, prefix + r_len + 64) }
+            std.buf.copy_within<u8>(mut rt.latin.items, dst, t_off + from, prefix)
+        }
+        if r_len == 1 {
+            if rt.latin.len() + 1 > rt.latin.cap() { latin_room(mut rt, 64) }
+            rt.latin.push(rt.latin[r_off])
+        } else if r_len > 0 {
+            let dst = rt.latin.len()
+            if dst + r_len > rt.latin.cap() { latin_room(mut rt, r_len + 64) }
+            std.buf.copy_within<u8>(mut rt.latin.items, dst, r_off, r_len)
+        }
+        from = i
+    }
+    if !any { return text }
+    let tail = t_len - from
+    if tail > 0 {
+        let dst = rt.latin.len()
+        if dst + tail > rt.latin.cap() { latin_room(mut rt, tail) }
+        std.buf.copy_within<u8>(mut rt.latin.items, dst, t_off + from, tail)
+    }
+    let total = rt.latin.len() - out_start
+    if total > MAX_STRING.to_u64() {
+        rt.latin.truncate(out_start)
+        fail rt.range_error("Invalid string length")
+    }
+    let last_caps: [i64; 20] = [-1; 20]
+    last_caps[0] = last_m0
+    last_caps[1] = last_m1
+    rx_statics_lazy(mut rt, 0, text, last_caps, rt.hidden(o, 3))
+    string_cell(mut rt, out_start.to_u32(), total.to_u32(), false)
+}

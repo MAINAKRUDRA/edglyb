@@ -788,6 +788,15 @@ pub fn ask_dialog(mut h: Host, kind: str, message: str, fallback: str) -> Dialog
                         .Waiting => {}
                     }
                 }
+                // A close for this window must end its modal wait. Keep the control
+                // frame for the normal loop to perform departure and cleanup.
+                if bytes.len() >= 5 && bytes[0] == FRAME_FRONT && top_index(h, window) is .Some(i) &&
+                    std.bytes.load_u32_le(bytes, 1) == h.tops[i].number {
+                    if (try std.json.decode_value_bytes(bytes[5..], 64)).ok() is .Some(v) && json_text(v, "op") is "unload" | "close_window" {
+                        h.tools.wire.push(move bytes)
+                        break
+                    }
+                }
                 answered = dialog_answer(mut h, mut d, bytes)
                 if !answered { h.tools.wire.push(move bytes) }
             }

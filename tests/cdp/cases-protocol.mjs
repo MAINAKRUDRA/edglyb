@@ -626,3 +626,20 @@ t('a worker session cannot clear the focus of its page', async ({ cdp, eq }) => 
   eq(await state(), [true,false]);
   await cdp.send('Target.closeTarget', {targetId:other.targetId});
 });
+
+t('closing either window during a dialog leaves its peer responsive', async ({ cdp, eq }) => {
+  for (const closeOpener of [true, false]) {
+    const opener = await cdp.page();
+    await opener.send('Runtime.evaluate', { expression: "window.open('about:blank');0", userGesture: true });
+    const popup = (await cdp.send('Target.getTargets')).targetInfos.find(t => t.openerId === opener.targetId);
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: popup.targetId, flatten: true });
+    const owner = closeOpener ? opener.sessionId : sessionId;
+    const peer = closeOpener ? sessionId : opener.sessionId;
+    await cdp.send('Page.enable', {}, owner);
+    cdp.send('Runtime.evaluate', { expression: "alert('hi')" }, owner).catch(() => {});
+    await cdp.wait('Page.javascriptDialogOpening', owner);
+    await cdp.send('Target.closeTarget', { targetId: closeOpener ? opener.targetId : popup.targetId });
+    eq((await cdp.send('Runtime.evaluate', { expression: '6 * 7' }, peer)).result.value, 42);
+    await cdp.send('Target.closeTarget', { targetId: closeOpener ? popup.targetId : opener.targetId });
+  }
+});

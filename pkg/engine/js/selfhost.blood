@@ -1171,6 +1171,9 @@ priv fn species_checks(mut c: Lower, rt: Runtime, object: u32) -> bool {
     selfhost_shape(mut c, proto, s)
     selfhost_same(mut c, at, ctor.bits)
     selfhost_shape(mut c, ctor.ix(), t)
+    // The slot and shape can stay the same when the accessor is replaced.
+    // Keep the pair (and therefore the getter) alive while code compares them.
+    if !c.built.contains(pair.bits) { c.built.push(pair.bits) }
     selfhost_same(mut c, species, pair.bits)
     selfhost_same(mut c, pair.ix() + 1, get.bits)
     true

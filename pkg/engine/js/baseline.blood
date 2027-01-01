@@ -12,6 +12,8 @@ pub struct Baseline {
     /// Set when the assembler could not make a jump: a mistake here, not
     /// a property of the script. The function stays interpreted.
     pub far:u32 = 0
+    /// Positions of calls of which nothing was known.
+    pub blind:Vec<u32> = []
 }
 
 // Register conventions: RDI is the frame's first register, RDX and RCX
@@ -149,12 +151,20 @@ priv const ORDER:u32 = 27
 priv const MINUS:u32 = 28
 priv const TIMES:u32 = 29
 priv const OVER:u32 = 30
-priv const ROUTINES:u32 = 31
+/// Whether the plain text of RegExp EAX is in the text RSI: zero flag if not. R11D is the cell of the legacy
+/// static properties.
+priv const SEARCH:u32 = 31
+/// Where the text RAX begins in the text RSI, to EAX; -1 if nowhere.
+priv const FIND_TEXT:u32 = 32
+/// Math.round of a double in RAX.
+priv const ROUND:u32 = 33
+priv const ROUTINES:u32 = 34
 
 /// Whether the driver hands over the text of strings: `rt.latin` and
 /// `rt.wide` as the last two slices of `RunGenerated.enter`, which puts
-/// their addresses and lengths at rsp+32 ... rsp+56. Off until it does.
-priv const TEXT_AT_HAND:bool = false
+/// their addresses and lengths at rsp+32 ... rsp+56. Every entry has them
+/// afresh, and nothing that compiled code does by itself adds text.
+priv const TEXT_AT_HAND:bool = true
 /// Above a routine's return address, or above that of a routine it calls.
 priv const TEXT_ARGS:u32 = 40
 
@@ -234,6 +244,8 @@ struct Lower {
     /// What each register may hold, from the values there are now; 0 for
     /// no idea. Only ever a guess: the code checks before relying on it.
     guess:Vec<u64> = []
+    /// Calls of which nothing was known.
+    blind:Vec<u32> = []
     epoch:u32 = 0
     /// Addresses of the routines that the realm's functions share, 0 for one
     /// that each keeps; empty when there are none.
@@ -887,7 +899,7 @@ priv fn Lower.write_pool(mut c:Lower) {
 /// Emit what is used. A routine only calls ones that come later here.
 priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
     let base = c.routines
-    for r in [NAMED,PLUS,MINUS,TIMES,OVER,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT,UNIT,ORDER,TEXT] {
+    for r in [NAMED,PLUS,MINUS,TIMES,OVER,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,ROUND,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT,UNIT,ORDER,TEXT,SEARCH,FIND_TEXT] {
         if !c.m.used(base+r) { continue }
         c.m.bind(base+r)
         match r {
@@ -934,6 +946,9 @@ priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
             UNIT => c.unit_routine()
             TEXT => c.text_routine(false)
             ORDER => c.text_routine(true)
+            SEARCH => c.m.search_stub()
+            FIND_TEXT => c.m.find_stub()
+            ROUND => c.round_routine()
             _ => c.handlers_routine()
         }
     }
@@ -2006,6 +2021,46 @@ priv fn Lower.floor_routine(mut c:Lower, down:bool) {
     c.refuse(no)
 }
 
+/// Round half up. What gives a zero with a sign is left to the built-in.
+priv fn Lower.round_routine(mut c:Lower) {
+    let no = c.m.label()
+    let some = c.m.label()
+    let whole = c.m.label()
+    let under = c.m.label()
+    c.tag(R10,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+    c.m.hop(NOT_BELOW,no)
+    c.m.to_double(XMM0,RAX)
+    c.m.double_to_int(true,R10,XMM0)
+    c.m.mov(true,R11,R10)
+    c.m.alu_imm(jsjit.SUB,true,R11,1)
+    c.m.hop(OVERFLOW,no)
+    c.m.test(true,R10,R10)
+    c.m.hop(NOT_EQUAL,some)
+    c.m.test(true,RAX,RAX)
+    c.m.hop(NEGATIVE,no)
+    c.m.bind(some)
+    c.m.int_to_double(true,XMM1,R10)
+    c.m.compare_double(XMM1,XMM0)
+    c.m.hop(NOT_ABOVE,whole)
+    c.m.mov(true,R10,R11)
+    c.m.int_to_double(true,XMM1,R10)
+    c.m.bind(whole)
+    // The rest is exact, so there is nothing to round twice.
+    c.m.scalar(0x5c)
+    c.m.imm(R11,0x3fe0_0000_0000_0000)
+    c.m.to_double(XMM1,R11)
+    c.m.compare_double(XMM0,XMM1)
+    c.m.hop(BELOW,under)
+    c.m.inc(true,R10)
+    c.m.bind(under)
+    c.m.int_to_double(true,XMM0,R10)
+    c.call(BOX)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.refuse(no)
+}
+
 /// What `remember_top` knows, for a name that wasn't known yet, or was
 /// elsewhere, when the function was compiled.
 priv fn Lower.named_routine(mut c:Lower, rt:Runtime) {
@@ -2166,16 +2221,23 @@ priv fn Lower.transfer(mut c:Lower, mode:u32, window:u32, dst:u32, argc:u32, par
     c.to_stub(c.call_stub,16)
 }
 
+/// Whether a built-in has a form in place at all.
+priv fn has_place(q:u8) -> bool {
+    match q { Q_IMUL | Q_FLOOR | Q_CEIL | Q_ABS | Q_MIN | Q_MAX | Q_IS_ARRAY | Q_HAS_OWN | Q_SAME | Q_PUSH | Q_POP | Q_RX_TEST | Q_INDEX_OF | Q_INCLUDES | Q_ROUND => true, Q_CHAR_CODE_AT | Q_CHAR_AT => TEXT_AT_HAND, _ => q >= Q_SET_ADD && q <= Q_MAP_HAS }
+}
+
 /// The built-ins that are done in place, by their number in quick.blood.
 /// `this` and the arguments are registers.
 priv fn in_place(rt:Runtime, q:u8, this:u32, n:u64) -> bool {
-    (q == Q_IMUL && n >= 2) || ((q == Q_FLOOR || q == Q_CEIL || q == Q_ABS) && n >= 1) || ((q == Q_MIN || q == Q_MAX) && n == 2) ||
+    (q == Q_IMUL && n >= 2) || ((q == Q_FLOOR || q == Q_CEIL || q == Q_ROUND || q == Q_ABS) && n >= 1) || ((q == Q_MIN || q == Q_MAX) && n == 2) ||
         (q == Q_IS_ARRAY && n >= 1) || (q == Q_HAS_OWN && n >= 1 && rt.lookup != 0 && this != NIL) || (q == Q_SAME && n >= 2) ||
         (q == Q_PUSH && n == 1 && this != NIL) || (q == Q_POP && this != NIL) ||
-        (TEXT_AT_HAND && (q == Q_CHAR_CODE_AT || q == Q_CHAR_AT) && n >= 1 && this != NIL) || (q >= Q_SET_ADD && q <= Q_MAP_HAS && this != NIL && n >= (if q == Q_MAP_SET { 2 } else { 1 }))
+        (TEXT_AT_HAND && (q == Q_CHAR_CODE_AT || q == Q_CHAR_AT) && n >= 1 && this != NIL) || (q >= Q_SET_ADD && q <= Q_MAP_HAS && this != NIL && n >= (if q == Q_MAP_SET { 2 } else { 1 })) ||
+        ((q == Q_INDEX_OF || q == Q_INCLUDES) && n == 1 && this != NIL) ||
+        (q == Q_RX_TEST && n >= 1 && this != NIL && rt.proto(I_RX_LITERAL_SHAPE).is_int() && plain_exec(rt) != NIL)
 }
 
-priv fn Lower.write_builtin(mut c:Lower, q:u8, this:u32, args:Vec<u32>, dst:u32) {
+priv fn Lower.write_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u32>, dst:u32) {
     let miss = c.out()
     if q == Q_POP { c.pop_last(this,dst,miss); return }
     let x = args[0]
@@ -2191,9 +2253,9 @@ priv fn Lower.write_builtin(mut c:Lower, q:u8, this:u32, args:Vec<u32>, dst:u32)
             c.m.mul(false,RAX,RSI)
             c.store_int(dst)
         }
-        Q_FLOOR | Q_CEIL => {
+        Q_FLOOR | Q_CEIL | Q_ROUND => {
             let done = c.m.label()
-            let slow = c.defer_to(LATER_ROUND,if q == Q_FLOOR { FLOOR } else { CEIL },reg_operand(x),reg_operand(x),dst,0,done)
+            let slow = c.defer_to(LATER_ROUND,if q == Q_FLOOR { FLOOR } else if q == Q_CEIL { CEIL } else { ROUND },reg_operand(x),reg_operand(x),dst,0,done)
             c.want(x,INT_HI,slow)
             c.m.slot(true,RAX,x)
             c.m.slot(false,RAX,dst)
@@ -2307,6 +2369,48 @@ priv fn Lower.write_builtin(mut c:Lower, q:u8, this:u32, args:Vec<u32>, dst:u32)
                 c.m.slot(false,RAX,dst)
             }
         }
+        Q_INDEX_OF | Q_INCLUDES => {
+            c.m.slot(true,RAX,x)
+            c.m.slot(true,RSI,this)
+            c.call(FIND_TEXT)
+            c.m.jump(BELOW,miss)
+            if q == Q_INDEX_OF { c.store_int(dst) }
+            else {
+                c.m.test(false,RAX,RAX)
+                c.finish(NOT_NEGATIVE,dst,0)
+            }
+        }
+        Q_RX_TEST => {
+            // While RegExp.prototype and the object itself are as they were made, test is a search and the note
+            // of where it found something. A pattern that isn't plain text leaves.
+            let p = rt.proto(P_REGEXP).ix()
+            let parent = rt.shape_of(p)
+            let slot = plain_exec(rt)
+            let inline = rt.shapes[parent].inline_slots.to_u32()
+            let shape = rt.proto(I_RX_LITERAL_SHAPE).as_int().to_u32()
+            c.object(this,miss)
+            c.m.cmp_id(cell(RAX,0),shape)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.cmp_id(cell(RAX,52),INT_HI)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.imm(R10,rt.proto(F_REGEXP).bits)
+            c.m.alu_load(jsjit.CMP,true,R10,cell(RAX,40))
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.cmp_id(word_at(p),parent)
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.imm(R10,rt.proto(F_RX_EXEC).bits)
+            if slot < inline { c.m.alu_load(jsjit.CMP,true,R10,word_at(p+2+rt.shapes[parent].hidden.to_u32()+slot)) }
+            else {
+                c.m.load(false,R11,jsjit.at(RDX,p*8+12))
+                c.m.alu_load(jsjit.CMP,true,R10,cell(R11,(1+slot-inline)*8))
+            }
+            c.m.jump(NOT_EQUAL,miss)
+            c.m.slot(true,RSI,x)
+            c.m.imm32(R11,rt.proto(REGEXP_STATICS).ix())
+            c.call(SEARCH)
+            c.m.jump(BELOW,miss)
+            c.finish(NOT_EQUAL,dst,0)
+        }
         _ => {
             // push: the element after the last, and then the new length.
             c.object(this,miss)
@@ -2323,6 +2427,17 @@ priv fn Lower.write_builtin(mut c:Lower, q:u8, this:u32, args:Vec<u32>, dst:u32)
             c.store_int(dst)
         }
     }
+}
+
+/// The slot in which RegExp.prototype has the exec that it was made with, else NIL.
+priv fn plain_exec(rt:Runtime) -> u32 {
+    let p = rt.proto(P_REGEXP)
+    if rt.heap[p.ix()] & HF_LAZY != 0 { return NIL }
+    let shape = rt.shape_of(p.ix())
+    let i = rt.find_prop(shape,js.sym.EXEC)
+    if i == NIL { return NIL }
+    let prop = rt.prop_at(shape,i)
+    if prop.flags & ACCESSOR != 0 || rt.val(rt.slot_at(p.ix(),shape,prop.slot)) != rt.proto(F_RX_EXEC) { NIL } else { prop.slot }
 }
 
 /// The last element of an ordinary array that isn't a hole; its place
@@ -2396,7 +2511,10 @@ priv fn guess_method(rt:Runtime, key:Key) -> u64 {
 
 priv fn native_quick(rt:Runtime, bits:u64) -> u8 {
     let v = Value { bits }
-    if v.is_object() && v.ix() < rt.heap.len() && rt.kind_of(v.ix()) == CLASS_NATIVE { quick_number(rt,v) } else { 0 }
+    if !v.is_object() || v.ix() >= rt.heap.len() || rt.kind_of(v.ix()) != CLASS_NATIVE { return 0 }
+    let q = quick_number(rt,v)
+    // This one depends on the realm that it is of, and only this one's is known here.
+    if q == Q_RX_TEST && rt.heap[v.ix()+2]>>40 != rt.realm.to_u64() { 0 } else { q }
 }
 
 /// CALL, BARE_CALL, INVOKE and NEW. False when there is nothing to emit.
@@ -2448,6 +2566,7 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
         for i in 0u32..argc { args.push(window+2+i) }
     }
     if argc > 255 || window+2+argc > f.regs { return false }
+    if callee == 0 && d.op != NEW { c.blind.push(c.pc) }
     let mode = if d.op == NEW { 2 } else if f.strict && tail_return(rt.code,d.next,d.a) { 1 } else { 0 }
     let q = if d.op == NEW { 0u8 } else { native_quick(rt,callee) }
     let first = callee
@@ -2470,7 +2589,7 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
                 c.expect(RAX,first,generic)
                 c.m.slot(true,RSI,inner)
                 c.expect(RSI,second,generic)
-                c.write_builtin(q,this,args,d.a)
+                c.write_builtin(rt,q,this,args,d.a)
                 return true
             }
         }
@@ -2478,7 +2597,7 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
         let receiver = if this == NIL { fixed(UNDEFINED.bits) } else { reg_operand(this) }
         let generic = c.defer_to(LATER_CALL,mode,Operand { known:true, reg:parameter, bits:argc.to_u64() },receiver,d.a,window,miss)
         c.expect(RAX,first,generic)
-        c.write_builtin(q,this,args,d.a)
+        c.write_builtin(rt,q,this,args,d.a)
         return true
     }
     if native_quick(rt,first) == Q_CALL && this != NIL && mode != 2 && (d.op == INVOKE || argc != 0) {
@@ -3609,7 +3728,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
     c.write_routines(rt)
     c.write_pool()
     if !c.m.resolve() { return Baseline { far:c.m.far, asm64:std.mem.replace(mut c.m,jsjit.X64.new()) } }
-    Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:count, calls:c.calls, start:f.start }
+    Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:count, calls:c.calls, start:f.start, blind:std.mem.replace(mut c.blind,[]) }
 }
 
 test "baseline labels identify decoded instructions, not wide operands" {

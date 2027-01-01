@@ -59,8 +59,11 @@ pub struct Unit {
     pub origin: str = ""
     /// UTF-16 offsets at 1 KiB boundaries, populated only for long stack locations.
     pub columns: Vec<u32> = []
+    /// Whether it can go when nothing reaches it, as code of `eval` and `Function` can: `LIFE_*`.
+    priv life: u8 = LIFE_KEPT
+    /// What its compiled functions take in the arenas, if it can go: see `place_function`.
+    priv parts: Vec<u32> = []
 }
-pub struct ScopeInfo { pub names: Vec<Key> }
 pub struct Realm { pub lexical: Value }
 
 priv fn unlazy_closure(mut rt: Runtime, f: Value) {

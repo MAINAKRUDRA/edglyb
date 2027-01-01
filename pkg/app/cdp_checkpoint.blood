@@ -61,6 +61,7 @@ priv fn checkpoint_command(mut c: Cdp, mut p: web.Page, session: u32, method: st
         // those records before the next sync assigns fresh script IDs.
         let units = p.runtimes[0].units.len()
         c.cover.scripts.retain { s => s.frame != 0 || s.unit < units }
+        if !c.cover.scripts.is_empty() { p.runtimes[0].keep_evaluated() }
         c.frames[0].refs = saved.refs.clone()
         c.objects = saved.objects.clone()
         c.functions = saved.functions.clone()

@@ -88,3 +88,61 @@ test "a compiled callback clears a preceding parse failure" {
     assert !rt.unparsed
     }
 }
+
+test "a cached script accessor checks the limit before resuming the interrupted expression" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let run = rt.eval_script("""
+        let resumed = false;
+        const obj = {get x(){let a=[1,2,3,4];return 1}};
+        function read(){obj.x; resumed = true}
+        read(); read(); resumed = false; read
+        """, "read.js")?
+    if rt.bump < rt.bump_end { let _ = rt.new_list(rt.bump_end - rt.bump - 1) }
+    rt.set_heap_limit(rt.live_bytes + rt.debt)
+    let result = try rt.call_open(run, UNDEFINED, [])
+    assert result.is_err() && rt.terminated
+    rt.set_heap_limit(268435456)
+    rt.set_deadline(0)
+    assert rt.eval_script("resumed", "after.js")? == FALSE
+    }
+}
+
+test "a cached script accessor respects the caller's depth limit" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let run = rt.eval_script("""
+        const obj = {get x(){let a=[1,2,3,4];return a.length}};
+        function read(){return obj.x}
+        read(); read(); read
+        """, "read.js")?
+    rt.max_depth = 1
+    assert (try rt.call_open(run, UNDEFINED, [])).is_err()
+    }
+}
+
+test "a projected element getter checks the allocation of its string" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    web.install_bindings(mut rt, false)
+    let id = rt.host.doc.create_element("div")
+    let o = web.wrap_node(mut rt, id)
+    rt.define_global("el", o)
+    let run = rt.eval_script("""
+        let resumed = false;
+        el.id = "identifier";
+        function read(){const id = el.id; resumed = id}
+        read(); read(); resumed = false; read
+        """, "id.js")?
+    if rt.bump < rt.bump_end { let _ = rt.new_list(rt.bump_end - rt.bump - 1) }
+    rt.set_heap_limit(rt.live_bytes + rt.debt)
+    let result = try rt.call_open(run, UNDEFINED, [])
+    assert result.is_err() && rt.terminated
+    rt.set_heap_limit(268435456)
+    rt.set_deadline(0)
+    assert rt.eval_script("resumed", "after.js")? == FALSE
+    }
+}

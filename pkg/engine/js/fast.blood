@@ -298,15 +298,18 @@ priv fn call_accessor(mut rt: Runtime, f: Value, o: Value, x: Value, get: bool, 
                 let v = inline_expr(mut rt, n, f, at, 0)
                 if !v.is_empty() { record_hit(mut rt, n); return v }
             }
-            if dst != NIL && rt.fuel > 1 {
+            if dst != NIL && rt.fuel > 4 && !rt.terminated && !rt.out_of_memory &&
+                rt.live_bytes + rt.debt <= rt.heap_limit && rt.depth < rt.max_depth &&
+                (!rt.recursion_guard || rt.depth < rt.native_limit) {
                 let info: view Func = rt.funcs[n]
                 let kind = info.direct & 7
                 if (kind == DIRECT_STRICT || kind == DIRECT_SLOPPY) && info.realm == rt.realm &&
                     rt.frames.len() < 15999 && at.to_u64() + info.regs.to_u64() <= rt.max_stack {
                     // The receiver is an object. PUT lends its source as the sole argument;
                     // discard the return in the callee's freed first register, not the source.
-                    rt.fuel -= 1
+                    rt.fuel -= 4
                     direct_frame(mut rt, n, f, o, dst, if get { 0 } else { 1 }, if get { dst } else { at }, NIL)
+                    rt.frames[rt.frames.len() - 1].flags = FRAME_ACCESSOR
                     return EMPTY
                 }
             }
@@ -326,11 +329,14 @@ priv fn call_accessor(mut rt: Runtime, f: Value, o: Value, x: Value, get: bool, 
     if get && o.is_object() && (rt.heap[o.ix()] >> 32).to_u8() == CLASS_TYPED_ARRAY && quick_number(rt, f) == Q_TYPED_LENGTH { return Value.uint(typed_length(rt, o)) }
     if get && raw & (NATIVE_NODE_GETTER.to_u64() << 36) != 0 &&
         !rt.worlds && rt.realm == rt.host.bindings.realm && raw >> 40 == rt.realm.to_u64() &&
-        rt.depth < rt.max_depth && rt.fuel > 4 && !rt.terminated && !rt.out_of_memory &&
+        rt.depth < rt.max_depth && (!rt.recursion_guard || rt.depth < rt.native_limit) &&
+        rt.fuel > 4 && !rt.terminated && !rt.out_of_memory &&
         rt.live_bytes + rt.debt <= rt.heap_limit {
         let v = web.node_projection(mut rt, o, rt.heap[f.ix() + 4].to_u32())
         if !v.is_empty() {
+            // Projecting an attribute can allocate a string.
             rt.fuel -= 4
+            if rt.fuel <= 0 || rt.out_of_memory || rt.live_bytes + rt.debt > rt.heap_limit { rt.poll()? }
             rt.ret = UNDEFINED
             return v
         }

@@ -1153,6 +1153,7 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGen
                 rt.top = if frame.window == NIL { base } else { frame.window }
                 rt.frames.truncate(fi)
                 if fi == entry { return v }
+                if frame.flags == FRAME_ACCESSOR { rt.tick()? }
                 rt.stack[frame.dst] = v
                 fi -= 1
                 frame = rt.frames[fi]

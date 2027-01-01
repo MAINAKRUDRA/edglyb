@@ -81,6 +81,10 @@ const cases = [
   ['new callbacks of built-ins', '()=>{const a=Array.from({length:70},(_,i)=>i);let t=0;for(let i=0;i<90;i++)a.forEach(x=>{if(x&1)t+=x});for(let i=0;i<300;i++){const f=new Function("x","i","if(x&1)return x*"+(i%5)+";return i");t+=a.map(f)[i%70]+a.reduce(new Function("p","x","if(x&1)return p+x;return p-"+(i%3)),0)}return t}'],
   ['tables grow while functions are judged', '()=>{const f=[];for(let i=0;i<700;i++)f.push(new Function("a","s","let n=0;for(let i=0;i<6;i++){n+=a.x+s.indexOf(\\"b\\")+"+i+"}return n"));const os=[{x:1},{y:1,x:2},{get x(){return 3}},Object.create({x:4}),new Proxy({x:5},{})];let t=0;for(let r=0;r<40;r++)for(let i=0;i<700;i+=1+(r%7))t=(t+f[i](os[(i+r)%5],"abc"))%1000003;return t}'],
   ['callbacks that are not compiled', '(()=>{const a=Array.from({length:70},(_,i)=>i);const fs=['+Array.from({length:240},(_,i)=>'(x,i)=>{if(x&1)n+=x*'+(i%7)+';else n-=i}').join(',')+'];let n=0,k=0;return ()=>{n=0;k=0;for(const f of fs){a.forEach(f);k++}return n+":"+k}})()'],
+  // More than a full tank of calls in each straight-line body. Polling only
+  // on the outer loop's backedge would leave almost all of them uncharged.
+  ['inline builtin fuel', `(()=>{const mul=Math.imul;function hot(x){${'x=mul(x,3);'.repeat(300)}return x}
+    return ()=>{let x=1;for(let i=0;i<80;i++)x=hot(x);return x}})()`],
   ['poll', '()=>{let x=0;for(let i=0;i<4096;i++)x+=i;return x}'],
 ];
 
@@ -229,6 +233,7 @@ async function worker(n) {
       assert.equal(fields[0], want, name);
       // Taken apart later, the text must not cost many times what it costs the interpreter.
       if (name === 'doubled text') assert.ok(+fields[2] < 8 * +fields[1], `${fields[2]} ns against ${fields[1]}`);
+      if (name === 'inline builtin fuel') assert.ok(+fields[11] >= 80, 'fuel exits: ' + fields[11]);
       if (name === 'poll') assert.ok(+fields[11] > 0);
       // Each is asked about once and handed to the native, not called from the loop 70 times.
       if (name.startsWith('callbacks that') && !/heat=[13]\b/.test(process.env.BLOOD_JS_TIER)) assert.ok(+fields[7] + +fields[8] + +fields[9] + +fields[10] < 4000, 'callbacks handed back: ' + fields.slice(6, 12));

@@ -2267,6 +2267,16 @@ priv fn in_place(rt:Runtime, q:u8, this:u32, n:u64) -> bool {
 }
 
 priv fn Lower.write_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u32>, dst:u32) {
+    // These calls bypass the call stub. Leave the polling turn to the
+    // interpreter, and charge only a completed call: a miss retries it.
+    if c.poll == NIL { c.poll = c.m.label() }
+    c.m.alu_imm(jsjit.CMP,false,R8,1)
+    c.m.jump(NOT_ABOVE,c.poll)
+    c.inline_builtin(rt,q,this,args,dst)
+    c.m.dec(false,R8)
+}
+
+priv fn Lower.inline_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u32>, dst:u32) {
     let miss = c.out()
     if q == Q_POP { c.pop_last(this,dst,miss); return }
     let x = args[0]

@@ -259,19 +259,22 @@ pub fn parse_html_document(mut rt: js.Runtime, text: str, options: html.Options)
 /// Parse a whole text as the contents of `doc`, a document without a window.
 pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html.Options) {
     let parser = html.Parser.new(options)
-    parse_chunk(mut rt, doc, mut parser, text, true)
+    parse_chunk(mut rt, doc, mut parser, text, true, false)
 }
 
 /// Pump only the inert parser for this document. Restore the page's state
 /// before returning to script, including between consecutive writes.
-priv fn parse_chunk(mut rt: js.Runtime, doc: base.NodeId, mut parser: html.Parser, text: str, finish: bool) {
+priv fn parse_chunk(mut rt: js.Runtime, doc: base.NodeId, mut parser: html.Parser, text: str, finish: bool, stream: bool) {
     let root = rt.host.doc.root
     let quirks = rt.host.doc.quirks
     let logging = rt.host.doc.log_mutations
     let version = rt.host.doc.version
     rt.host.doc.root = doc
     rt.host.doc.quirks = .No
-    rt.host.doc.log_mutations = false
+    // Only an open stream can have observers on existing insertion parents.
+    let watch = stream && rt.host.view.scripts.watch_parser
+    let first = rt.host.doc.changes.len()
+    rt.host.doc.log_mutations = watch
     let made = rt.host.doc.nodes.len()
     if rt.host.doc.more.get_view(doc.ix) is .Some(info) { rt.host.doc.quirks = info.quirks }
     parser.feed_text(mut rt.host.doc, text)
@@ -292,11 +295,23 @@ priv fn parse_chunk(mut rt: js.Runtime, doc: base.NodeId, mut parser: html.Parse
     rt.host.doc.log_mutations = logging
     // All of it is one change, of a document that nobody shows.
     rt.host.doc.version = version
-    rt.host.doc.note_state(doc)
     // Later chunks can add descendants under an already adopted root.
     for i in made..rt.host.doc.nodes.len() {
-        rt.host.doc.adopt(base.NodeId { ix: i.to_u32() }, doc)
+        let n = base.NodeId { ix: i.to_u32() }
+        let parent = rt.host.doc.at(n).parent
+        // The open parent may have moved, or be an exposed template fragment.
+        let owner = if parent.is_some() { doc_of(rt.host.doc, parent) } else { doc }
+        rt.host.doc.adopt(n, owner)
     }
+    if watch {
+        // Publish this chunk only, leaving pending page-parser edits alone.
+        let pending = std.mem.take(mut rt.host.view.scripts.parser_edits)
+        parser_edits(mut rt.host, first)
+        rt.host.doc.changes.truncate(first)
+        publish_parser_edits(mut rt)
+        rt.host.view.scripts.parser_edits = move pending
+    }
+    rt.host.doc.note_state(doc)
 }
 
 pub fn DOMParser_parse_from_string(mut rt: js.Runtime, this: Handle, text: str, kind: DOMParserSupportedType) -> base.NodeId {

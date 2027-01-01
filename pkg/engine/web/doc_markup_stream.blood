@@ -31,7 +31,7 @@ pub fn Document_open_2(mut rt: js.Runtime, this: base.NodeId, url: str, name: st
 pub fn Document_close(mut rt: js.Runtime, this: base.NodeId) needs { jsjit.RunGenerated } fails { js.Throw } {
     needs_html(mut rt, this, "close")?
     if shown(rt, this) { document_close(mut rt) } else if rt.host.view.written.remove(this.ix) is .Some(parser) {
-        parse_chunk(mut rt, this, mut parser, "", true)
+        parse_chunk(mut rt, this, mut parser, "", true, true)
     }
 }
 
@@ -49,7 +49,7 @@ priv fn write_markup(mut rt: js.Runtime, this: base.NodeId, name: str, text: str
     if shown(rt, this) { document_write(mut rt, text)?; return }
     markup_room(mut rt, text)?
     let parser = rt.host.view.written.remove(this.ix) ?? open_stream(mut rt, this)
-    parse_chunk(mut rt, this, mut parser, text, false)
+    parse_chunk(mut rt, this, mut parser, text, false, true)
     rt.host.view.written.insert(this.ix, move parser)
 }
 

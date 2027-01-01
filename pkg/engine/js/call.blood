@@ -401,6 +401,7 @@ priv fn enter_directly(mut rt: Runtime, f: Value, this: Value, args: [Value], ro
     let result = run_frames(mut rt, depth, handler)?
     // As in execute: even the final instruction may have crossed a limit.
     rt.tick()?
+    if rt.gc_due || (rt.full_due && rt.entry.level == 0) { rt.fuel = 0 }
     result
 }
 
@@ -467,7 +468,6 @@ priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Val
 pub fn Runtime.apply_here(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     apply(mut rt, f, this, args, target)?
 }
-
 
 /// CALL already placed the receiver and arguments, but still needs to
 /// enter a native frame. apply() has already entered one (window=false).

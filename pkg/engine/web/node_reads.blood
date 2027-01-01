@@ -4,7 +4,7 @@ namespace web
 
 priv const LABELS_MEMO_ID: u32 = 0x7001_0001
 
-pub fn node_projection(mut rt: js.Runtime, o: js.Value, op: u32) -> js.Value {
+pub fn node_projection(mut rt: js.Runtime, o: js.Value, op: u32) -> js.Value needs { jsjit.RunGenerated } {
     if op == 9 { return if o == rt.global() { o } else { js.EMPTY } }
     if !o.is_object() || (rt.heap[o.ix()] >> 32).to_u8() != js.CLASS_HOST { return js.EMPTY }
     let bits = rt.heap[o.ix()+2]
@@ -106,7 +106,7 @@ priv fn extract_ascii_64(rt: js.Runtime, v: js.Value, mut buf: [u8; 64]) -> i32 
 }
 
 @inline
-priv fn fast_wrap_node(mut rt: js.Runtime, n: base.NodeId) -> js.Value {
+priv fn fast_wrap_node(mut rt: js.Runtime, n: base.NodeId) -> js.Value needs { jsjit.RunGenerated } {
     if n.is_none() { return js.NULL }
     if n.ix < rt.host.bindings.nodes.len() {
         let cell = rt.host.bindings.nodes[n.ix]
@@ -144,7 +144,7 @@ priv fn is_lower_attr_plain(b: [u8]) -> bool {
     true
 }
 
-pub fn node_method(mut rt: js.Runtime, o: js.Value, op: u32, args_base: u32, argc: u32) -> js.Value {
+pub fn node_method(mut rt: js.Runtime, o: js.Value, op: u32, args_base: u32, argc: u32) -> js.Value needs { jsjit.RunGenerated } {
     if !o.is_object() || (rt.heap[o.ix()] >> 32).to_u8() != js.CLASS_HOST { return js.EMPTY }
     let bits = rt.heap[o.ix() + 2]
     let cls = (bits >> 32).to_u16() & CLASS_MASK
@@ -253,7 +253,7 @@ pub fn node_method(mut rt: js.Runtime, o: js.Value, op: u32, args_base: u32, arg
 }
 
 /// Fast indexed property read on host NodeList wrappers (`list[i]`).
-pub fn fast_host_index(mut rt: js.Runtime, obj_ix: u32, idx: u32) -> js.Value {
+pub fn fast_host_index(mut rt: js.Runtime, obj_ix: u32, idx: u32) -> js.Value needs { jsjit.RunGenerated } {
     let shape = rt.heap[obj_ix].to_u32()
     if rt.shapes[shape].flags & js.SF_INDEXES != 0 { return js.EMPTY }
     let bits = rt.heap[obj_ix + 2]

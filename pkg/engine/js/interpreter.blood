@@ -1,15 +1,21 @@
 namespace js
 
 /// Script completion, not a stringified result. A thrown JS value is the payload of Throw.
-pub fn Runtime.eval_script(mut rt: Runtime, source: str, name: str) -> Value fails { Throw } {
+pub fn Runtime.eval_script(mut rt: Runtime, source: str, name: str) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     eval_source(mut rt, source, name, false)?
 }
 
-pub fn Runtime.eval_external(mut rt: Runtime, source: str, name: str) -> Value fails { Throw } {
+pub fn Runtime.eval_external(mut rt: Runtime, source: str, name: str) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     eval_source(mut rt, source, name, true)?
 }
 
-priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> Value fails { Throw } {
+/// CDP supplies a parenthesized expression, not a persistent function object.
+pub fn Runtime.eval_call_expression(mut rt: Runtime, source: str, name: str) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    eval_source(mut rt, source, name, false, true)?
+}
+
+priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool, call_expression: bool = false) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    rt.unparsed = false
     rt.poll()?
     if source.len() > rt.heap_limit {
         rt.terminated = true
@@ -22,12 +28,15 @@ priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> 
         let v = immediate_primitive(mut rt, tree, false)?
         if !v.is_empty() { return v }
     }
+    if call_expression && reusable_wrapper(rt, tree) {
+        return run_wrapper(mut rt, move tree, name, false)?
+    }
     rt.eval_program(move tree, name, external && eligible(rt.host, source.len()))?
 }
 
 /// An unnamed primitive expression cannot capture bindings or install a
 /// function. Parse first, and still link any script visible to devtools.
-priv fn immediate_primitive(mut rt: Runtime, tree: js.ast.Program, direct: bool) -> Value fails { Throw } {
+priv fn immediate_primitive(mut rt: Runtime, tree: js.ast.Program, direct: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if tree.list(tree.body).len() != 1 || rt.host.view.debug_evals || rt.host.tools.recording_coverage
         || rt.origin_row != 0 || rt.origin_column != 0 { return EMPTY }
     let stmt = tree.nodes[tree.list(tree.body)[0]]
@@ -60,7 +69,7 @@ priv fn syntax_bytes(tree: view js.ast.Program) -> u64 {
         + tree.scopes.len() * 24 + tree.classes.len() * 44 + tree.members.len() * 16 + tree.spans.len() * 60
 }
 
-pub fn Runtime.eval_program(mut rt: Runtime, move tree: js.ast.Program, name: str, reusable: bool = false) -> Value fails { Throw } {
+pub fn Runtime.eval_program(mut rt: Runtime, move tree: js.ast.Program, name: str, reusable: bool = false) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if tree.is_module {
         return rt.run_module_program(move tree, name, false)?
     }
@@ -205,7 +214,7 @@ priv fn new_instance(mut rt: Runtime, proto: Value, f: Value, names: u32, target
 
 /// The argument window belongs to the caller. A JS call pushes only a frame and a
 /// register window; callbacks through native code start another interpreter entry.
-priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u32) fails { Throw } {
+priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u32) needs { jsjit.RunGenerated } fails { Throw } {
     let f = rt.stack[args]
     let caller_realm = rt.realm
     let number = rt.heap[f.ix() + 2].to_u32()
@@ -269,13 +278,15 @@ priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u3
     })
 }
 
-priv fn execute(mut rt: Runtime, args: u32, argc: u32, target: Value) -> Value fails { Throw } {
+priv fn execute(mut rt: Runtime, args: u32, argc: u32, target: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let depth = rt.frames.len()
     let previous = rt.realm
     defer { rt.realm = previous }
     let handler = rt.handlers.len()
     let top = rt.top
     defer {
+        // A nested script may have failed to parse, but this invocation ran.
+        rt.unparsed = false
         rt.frames.truncate(depth)
         rt.handlers.truncate(handler)
         rt.top = top
@@ -286,7 +297,11 @@ priv fn execute(mut rt: Runtime, args: u32, argc: u32, target: Value) -> Value f
     result
 }
 
-priv fn run_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails { Throw } {
+priv fn run_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    // A redirected native operation acts for its caller. Script (including
+    // callbacks and accessors) acts for the document whose heap runs it.
+    let caller = std.mem.replace(mut rt.host.nav_from, web.NO_SLOT)
+    defer { rt.host.nav_from = caller }
     if rt.no_gc == rt.entry.level { return unwind_frames(mut rt, depth, handler)? }
     let before = enter(mut rt)
     defer { leave(mut rt, before) }
@@ -295,7 +310,7 @@ priv fn run_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails { T
     result?
 }
 
-priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails { Throw } {
+priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     loop {
         let result = try dispatch(mut rt, depth)
         match result {
@@ -324,7 +339,7 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails 
 /// address arithmetic. JS integer calculations below widen before use.
 @inline(never)
 @overflow(wrap)
-priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
+priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let fi = rt.frames.len() - 1
     let frame = rt.frames[fi]
     let base = frame.base
@@ -998,7 +1013,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                                 else if q >= Q_SET_ADD && q <= Q_MAP_HAS { quick_table(mut rt, q, base + b, c)? }
                                 else if q == Q_RX_TEST || q == Q_RX_EXEC { quick_rx(mut rt, q, base + b, c)? }
                                 else if q == Q_JOIN { quick_join(mut rt, base + b, c)? }
-                                else if q == Q_REPLACE { quick_replace(mut rt, base + b, c)? }
+                                else if q == Q_REPLACE || q == Q_RX_STRING { quick_replace(mut rt, base + b, c)? }
                                 else if q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY { quick_json(mut rt, q, base + b, c)? }
                                 else { quick_native(mut rt, q, base + b, c) }
                             if !v.is_empty() { rt.stack[dst] = v; continue }
@@ -1154,11 +1169,11 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
     UNDEFINED
 }
 
-priv fn assign_property(mut rt: Runtime, o: Value, k: Key, x: Value, strict: bool) fails { Throw } {
+priv fn assign_property(mut rt: Runtime, o: Value, k: Key, x: Value, strict: bool) needs { jsjit.RunGenerated } fails { Throw } {
     if strict { rt.set(o, k, x)? } else { let _ = rt.try_set(o, k, x)? }
 }
 
-priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32) fails { Throw } {
+priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32) needs { jsjit.RunGenerated } fails { Throw } {
     let base = frame.base
     let env = rt.stack[base + 1]
     let info = rt.funcs[frame.func]
@@ -1545,7 +1560,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
 
 // A position is valid only on a directly examined ordinary named
 // property. Never carry it across a with-object or prototype callback.
-priv fn resolve_name(mut rt: Runtime, env: Value, key: Key) -> (Value, u32) fails { Throw } {
+priv fn resolve_name(mut rt: Runtime, env: Value, key: Key) -> (Value, u32) needs { jsjit.RunGenerated } fails { Throw } {
     let e = env
     while e.is_object() {
         let obj = rt.hidden(e, 1)
@@ -1571,7 +1586,7 @@ priv fn resolve_name(mut rt: Runtime, env: Value, key: Key) -> (Value, u32) fail
     (if rt.has(global, key)? { global } else { UNDEFINED }, NIL)
 }
 
-priv fn elements(mut rt: Runtime, list: Value) -> Vec<Value> fails { Throw } {
+priv fn elements(mut rt: Runtime, list: Value) -> Vec<Value> needs { jsjit.RunGenerated } fails { Throw } {
     let n = rt.length_of(list)?
     if n > rt.max_stack { fail rt.range_error("Too many arguments") }
     let args: Vec<Value> = []
@@ -1582,14 +1597,14 @@ priv fn elements(mut rt: Runtime, list: Value) -> Vec<Value> fails { Throw } {
     move args
 }
 
-priv fn key_omitted(mut rt: Runtime, list: u32, n: u32, k: Key) -> bool fails { Throw } {
+priv fn key_omitted(mut rt: Runtime, list: u32, n: u32, k: Key) -> bool needs { jsjit.RunGenerated } fails { Throw } {
     for i in 0u32..n {
         if rt.to_key(rt.list_get(list, i))? == k { return true }
     }
     false
 }
 
-priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) fails { Throw } {
+priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) needs { jsjit.RunGenerated } fails { Throw } {
     if src.is_nullish() && omit.is_undefined() { return }
     if omit.is_undefined() && src.is_object() && rt.kind_of(src.ix()) == CLASS_OBJECT && rt.kind_of(dst.ix()) == CLASS_OBJECT {
         let so = src.ix()
@@ -1685,7 +1700,7 @@ priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) fa
     }
 }
 
-priv fn enumerate(mut rt: Runtime, src: Value) -> Value fails { Throw } {
+priv fn enumerate(mut rt: Runtime, src: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let result = rt.new_array([])
     if src.is_nullish() { return result }
     let o = rt.to_object(src)?

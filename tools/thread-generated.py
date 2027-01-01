@@ -42,7 +42,7 @@ def sources():
 
 
 def providers():
-    """Matches a function that wires a layer of the service: it needs no row, and neither do its callers."""
+    """Matches the beginning of a block under a layer of the service, in masked text."""
     names = {name for p in sources() for name in
              re.findall(r'^(?:(?:pub|priv) )?layer ([\w.]+)[^\n]*?: (?:jsjit\.)?RunGenerated\b', p.read_text(), re.M)}
     return re.compile(r'provide \{[^{}]*(?<![\w])(?:' + '|'.join(map(re.escape, sorted(names))) + r')(?![\w.])')
@@ -89,83 +89,154 @@ def find(lines, line, name):
     return None
 
 
-def end_of(lines, i):
-    """Index of the last line of the top-level declaration that begins at `i`."""
-    j, sig = head(lines, i)
-    rest = ''.join(lines[i:j+1])[len(sig):]
-    if rest.count('{') and rest.count('{') == rest.count('}') and rest.rstrip().endswith('}'):
-        return j
-    return next(k for k in range(j + 1, len(lines)) if lines[k].startswith('}'))
+RAW = re.compile(r'(?<!\w)r(#*)"')
+CHAR = re.compile(r"'(?:\\.[^'\n]*|[^'\\\n])'")
 
 
-def head(lines, i):
-    """The line that opens the body, and the text of the declaration before the brace."""
-    text, depth, quoted = '', 0, False
-    for j in range(i, len(lines)):
-        base = len(text)
-        text += lines[j]
-        at = base
-        while at < len(text):
-            c = text[at]
-            if quoted:
-                if c == '\\':
-                    at += 1
-                elif c == '"':
-                    quoted = False
-            elif c == '"':
-                quoted = True
-            elif text.startswith('//', at):
-                break
-            elif c in '([':
-                depth += 1
-            elif c in ')]':
-                depth -= 1
-            elif c == '{' and depth == 0:
-                if re.search(r'\b(?:needs|fails)\s*$', text[:at]):
-                    at = text.index('}', at)
-                else:
-                    return j, text[:at]
+def masked(text):
+    """`text` with strings and comments blanked: what is left are the program's own words and braces.
+
+    Blood has `//` comments and no block comments. Strings are "..", r"..", r#".."# and blocks between
+    triple quotes; all but the raw ones hold code in `${..}`, which can hold strings again.
+    """
+    out, at, holes = list(text), 0, []
+
+    def blank(a, b):
+        for k in range(a, min(b, len(text))):
+            if out[k] != '\n':
+                out[k] = ' '
+        return b
+
+    def string(at, quote):
+        """From inside a string to behind its end, or to the code of its next `${`."""
+        start = at
+        while at < len(text) and not text.startswith(quote, at):
+            if text.startswith('${', at):
+                holes.append([quote, 1])
+                return blank(start, at + 2)
+            at += 2 if text[at] == '\\' or text.startswith('$$', at) else 1
+        return blank(start, at + len(quote))
+
+    while at < len(text):
+        c = text[at]
+        if text.startswith('//', at):
+            end = text.find('\n', at)
+            at = blank(at, len(text) if end < 0 else end)
+        elif c == 'r' and (raw := RAW.match(text, at)):
+            end = text.find('"' + raw[1], raw.end())
+            at = blank(at, len(text) if end < 0 else end + 1 + len(raw[1]))
+        elif c == "'" and (char := CHAR.match(text, at)):
+            at = blank(at, char.end())
+        elif c == '"':
+            quote = '"""' if text.startswith('"""', at) else '"'
+            at = string(blank(at, at + len(quote)), quote)
+        elif holes and c in '{}':
+            holes[-1][1] += 1 if c == '{' else -1
+            # Code of a `${..}` belongs to its string: no body and no provider begins there.
+            at = blank(at, at + 1)
+            if not holes[-1][1]:
+                at = string(at, holes.pop()[0])
+        else:
             at += 1
+    return ''.join(out)
+
+
+def closing(code, at):
+    """Index of the brace that closes the one at `at`, in masked text."""
+    depth = 0
+    for k in range(at, len(code)):
+        depth += (code[k] == '{') - (code[k] == '}')
+        if not depth:
+            return k
+    raise ValueError('no end')
+
+
+def opening(code):
+    """Index of the brace that opens the body: not one of a clause (`needs { .. }`), nor one inside parentheses."""
+    depth = at = 0
+    while at < len(code):
+        depth += (code[at] in '([') - (code[at] in ')]')
+        if code[at] == '{' and not depth:
+            if not re.search(r'\b(?:from|needs|fails)\s*$', code[:at]):
+                return at
+            at = closing(code, at)
+        at += 1
     raise ValueError('no body')
 
 
+def declaration(lines, i):
+    """The top-level declaration that begins at line `i`: how many lines are taken, their text, the same
+    masked, and where the braces of its body are. Lines behind the body may be among them."""
+    end = i + 1
+    while True:
+        # Up to a line that may begin the next one. In a block string such a line says nothing: then go on.
+        while end < len(lines) and re.match(r'[\s}/)]', lines[end]):
+            end += 1
+        text = ''.join(lines[i:end])
+        code = masked(text)
+        try:
+            at = opening(code)
+            return end - i, text, code, at, closing(code, at)
+        except ValueError:
+            if end == len(lines):
+                raise
+            end += 1
+
+
 def give_row(lines, i):
-    j, sig = head(lines, i)
-    if SERVICE in sig:
-        return False
-    rest = ''.join(lines[i:j+1])[len(sig):]
-    if re.search(r'\bneeds\s*\{', sig):
-        sig = re.sub(r'\bneeds\s*\{\s*', lambda m: m[0] + SERVICE + ', ', sig, count=1)
+    n, text, code, at, _ = declaration(lines, i)
+    if m := re.search(r'\bneeds\s*\{\s*', code[:at]):
+        new = text[:m.end()] + SERVICE + ', ' + text[m.end():]
     else:
-        m = re.search(r'\bfails\s*\{[^}]*\}\s*$', sig)
-        at = m.start() if m else len(sig)
-        sig = sig[:at].rstrip() + ' needs { ' + SERVICE + ' } ' + sig[at:]
-    lines[i:j+1] = (sig + rest).splitlines(True)
+        m = re.search(r'\bfails\s*\{[^}]*\}\s*$', code[:at])
+        end = m.start() if m else at
+        # Behind the signature's last word, which a comment may follow.
+        last = len(code[:end].rstrip())
+        gap = text[last:end].lstrip(' ') if text[last:end].strip() else ''
+        new = text[:last] + ' needs { ' + SERVICE + ' } ' + gap + text[end:]
+    lines[i:i+n] = new.splitlines(True)
     counts['row'] += 1
-    return True
 
 
 def give_provider(lines, i):
-    j, sig = head(lines, i)
-    k = end_of(lines, i)
-    if k == j:
-        body = ''.join(lines[i:j+1])[len(sig):].rstrip()
-        lines[i:j+1] = [sig + '{\n', '    ' + OFF + '\n', '   ' + body[1:-1].rstrip() + '\n', '    }\n', '}\n']
+    n, text, code, at, end = declaration(lines, i)
+    body = text[at+1:end]
+    if '\n' not in body:
+        new = text[:at] + '{\n    ' + OFF + '\n   ' + body.rstrip() + '\n    }\n' + text[end:]
     else:
-        lines.insert(k, '    }\n')
-        lines.insert(j + 1, '    ' + OFF + '\n')
+        # A comment may share a line with a brace of the body; code there moves to a line of its own.
+        first, rest = body.split('\n', 1)
+        if code[at+1:at+1+len(first)].strip():
+            first, rest = '', '    ' + first.strip() + '\n' + rest
+        tail = rest.rfind('\n') + 1
+        indent = rest[tail:]
+        if indent.strip():
+            rest, indent = rest.rstrip() + '\n', ''
+        else:
+            rest = rest[:tail]
+        new = text[:at] + '{' + first + '\n    ' + OFF + '\n' + rest + '    }\n' + indent + text[end:]
+    lines[i:i+n] = new.splitlines(True)
     counts['root'] += 1
 
 
+def spans(wired, code, at, end):
+    """The blocks of a body that run under a provider of the service: where each opens and closes, and its text."""
+    found = []
+    for m in wired.finditer(code, at, end):
+        opens = code.index('{', code.index('}', m.end()))
+        found.append((opens, closing(code, opens), m[0]))
+    return found
+
+
 def fix(places, change):
-    """`places`: path -> {(line, name)} from the graph, or {(line, None)} from a diagnostic."""
+    """`places`: path -> {(line, name)} from the graph, or {(line, column)} from a diagnostic."""
     wired = providers()
     todo = []
     for path, refs in places.items():
         lines = path.read_text().splitlines(True)
-        starts = set()
+        starts = defaultdict(list)
         for line, name in refs:
-            if name is None:
+            if isinstance(name, int):
                 i = line - 1
                 while i >= 0 and not DECL.match(lines[i]) and not re.match(r'(?:pub |priv )?(?:layer|impl|trait|service)\b', lines[i]):
                     i -= 1
@@ -173,20 +244,28 @@ def fix(places, change):
                     problem(f'{path}:{line}', 'an operation of a layer, or a trait method, reaches JavaScript: neither '
                             'can carry a row. Make it a plain function, or go through an operation of the service')
                     continue
-            else:
-                i = find(lines, line, name)
-            if i is not None:
-                starts.add(i)
+                starts[i].append(sum(map(len, lines[i:line-1])) + name - 1)
+            elif (i := find(lines, line, name)) is not None:
+                starts[i]
         before = list(lines)
         # A plain callback of a test or a probe wires its own provider, as a root does.
         plain = set(re.findall(r'\.Custom\((\w+)\)', ''.join(lines)))
         for i in sorted(starts, reverse=True):
             m = DECL.match(lines[i])
-            j, sig = head(lines, i)
-            if SERVICE in sig or wired.search(''.join(lines[i:end_of(lines, i)+1])):
+            _, _, code, at, end = declaration(lines, i)
+            if SERVICE in code[:at]:
                 continue
-            todo.append(f'{path}:{i+1}: {m[1] or m[2]}')
             root = not m[1] or m[1] == 'main' or m[1].startswith('bench_') or m[1] in plain
+            if blocks := spans(wired, code, at, end):
+                # It provides the service for some of its body. The graph does not say where it reaches JavaScript,
+                # so the compiler decides: a diagnostic names a place, and a place outside needs more.
+                if all(any(a < spot < b for a, b, _ in blocks) for spot in starts[i]):
+                    continue
+                if root and any('RunGenerated.Off' not in block for _, _, block in blocks):
+                    problem(f'{path}:{i+1}: {m[1] or m[2]}', 'reaches JavaScript outside the layer that it provides. '
+                            'Move the call inside: another provider around all of it would be a second choice of layer')
+                    continue
+            todo.append(f'{path}:{i+1}: {m[1] or m[2]}')
             give_provider(lines, i) if root else give_row(lines, i)
         if change and lines != before:
             path.write_text(''.join(lines))
@@ -237,9 +316,9 @@ def refused(out):
     places, other = defaultdict(set), []
     for msg in re.split(r'\n(?=\[)', out):
         first = msg.split('\n', 1)[0]
-        at = re.search(r' at (\S+\.blood):(\d+)', first)
+        at = re.search(r' at (\S+\.blood):(\d+):(\d+)', first)
         if 'service_wiring' in first and f'needs `{SERVICE}`' in first and at:
-            places[Path(at[1])].add((int(at[2]), None))
+            places[Path(at[1])].add((int(at[2]), int(at[3])))
         elif 'second_class_closure' in first and 'declares `needs' in first:
             problem(at[0][4:] if at else first, 'a function with a row is stored as a plain `fn`, which would lose the '
                     'permission. A native: give its module a tag in ' + str(TABLE) + '. Another hook: wire '
@@ -256,13 +335,29 @@ def generate(*args):
         problem(' '.join(['tools/idl/gen.py', *args]), run.stdout[-2000:])
 
 
+def report():
+    if problems:
+        print('\nCould not fix:')
+        for where, why in problems.items():
+            print(f'  {where}\n    {why}')
+
+
 def main():
     if sys.argv[1:] not in ([], ['--check']):
         sys.exit(__doc__)
     if sys.argv[1:]:
         missing = fix(reach(), False)
+        # The graph names callers and not places, so only the compiler can tell about a function that provides the
+        # service for part of its body.
+        code, out = blood('check', '--all-errors')
+        if code:
+            places, other = refused(out)
+            missing += [x for x in fix(places, False) if x not in missing]
+            for msg in other or ([] if missing or problems else [out]):
+                problem(msg, 'not about this service')
         print('\n'.join(missing) or 'every function that reaches JavaScript has its row')
-        sys.exit(bool(missing))
+        report()
+        sys.exit(bool(missing or problems))
     # The IDL output comes first: its rows follow tools/idl/effects.txt, which is recorded again below.
     generate()
     register_natives()
@@ -279,11 +374,8 @@ def main():
         subprocess.run([sys.executable, 'tools/idl/effects.py'], check=True)
         generate('--check')
     print(', '.join(f'{n} {what}(s) added' for what, n in counts.items()) or 'nothing to add')
-    if problems:
-        print('\nCould not fix:')
-        for where, why in problems.items():
-            print(f'  {where}\n    {why}')
-        sys.exit(1)
+    report()
+    sys.exit(bool(problems))
 
 
 if __name__ == '__main__':

@@ -28,10 +28,7 @@ bt rbp,44
 jnc no
 mov eax,[rdx+rax*8+16]
 .endif
-mov r10,rsi
-shr r10,48
-cmp r10d,0xfffc
-jne no
+# Both callers compare the string tag directly in its register slot.
 mov esi,esi
 cmp rsi,rcx
 jae no
@@ -68,11 +65,10 @@ ja no
 add rbx,[rsp+120]
 add rax,[rsp+120]
 # The first character in 16 bytes, and the bit that tells its cases apart.
+xor r11d,r11d
 shr rbp,40
 and ebp,32
 movzx ecx,BYTE PTR [rax]
-xor r11d,r11d
-test ebp,ebp
 jz plain
 mov edx,ecx
 or edx,32

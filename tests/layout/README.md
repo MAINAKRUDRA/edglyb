@@ -33,7 +33,7 @@ doesn't include paint transforms.
 ```sh
 export PLAYWRIGHT=/directory/with/playwright  # Playwright >= 1.48 (routeWebSocket)
 node tests/layout/wpt.mjs --fetch    # prepares a sparse checkout and runs the static probe
-git -C ~/.cache/layout-wpt sparse-checkout add css/support fonts
+git -C ~/.cache/layout-wpt sparse-checkout add css/support fonts common
 node tests/layout/builds.mjs /path/old /path/new ~/.cache/layout-wpt css/css-grid css/CSS2
 ```
 

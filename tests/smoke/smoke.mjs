@@ -39,6 +39,8 @@ const KINDS = Buffer.from(`<!doctype html><meta charset=windows-1250><script src
 // Pages that start a download by themselves, or when their link is clicked.
 const THANKS = { script: `<script>location.href='/file'</script>`, refresh: `<meta http-equiv=refresh content='0;url=/file'>`, type: `<script>location='/zip'</script>`,
   empty: `<script>location='/empty'</script>`, form: `<form method=post action=/file></form><script>document.forms[0].submit()</script>`,
+  popup: `<script>var w = open('/file'); w.marker = 7</script>`,
+  both: `<iframe src=/file hidden></iframe><script>onload = () => location.href = '/zip'</script>`,
   unload: `<a href=/destination>Go</a><script>addEventListener('unload', () => { void document.cookie; })</script>`,
   repeat: `<a id=file href=/file>Download</a><a id=empty href=/empty>Empty</a><a id=go href=/destination>Go</a>`,
   link: `<a href=/file>Get it</a>`, away: `<script>location='/dir/page.html'</script>` };
@@ -177,6 +179,10 @@ check('js: a text page wraps its lines whatever policy came with it', (await run
   }
   const got = await run('eval', `${base}/thankslink`, '--actions', '[{"click":"a"},{"evaluate":"document.title=\'next\'"}]', '--script', 'document.title + document.links.length');
   check('js: actions go on after a click that downloads', got.code === 0 && got.err.includes('instead of opening a download') && got.out.toString().trim() === '"next1"', got.out + got.err);
+  const popup = await run('eval', `${base}/thankspopup`, '--script', 'w.location.href + "|" + w.marker');
+  check('js: a popup keeps its blank window on a first download', popup.code === 0 && popup.out.toString().trim() === '"about:blank|7"' && popup.err.includes('instead of opening a download'), popup.out + popup.err);
+  const both = await run('text', `${base}/thanksboth`);
+  check('js: frame and top-level downloads leave the page readable', both.code === 0 && both.out.toString().trim() === 'Thank you' && both.err.includes('instead of opening a download'), both.out + both.err);
   const away = await run('eval', `${base}/thanksaway`, '--script', 'location.pathname + "|" + document.referrer + "|" + history.length');
   check('js: a page that leaves for another still does', away.out.toString().trim().startsWith(`"/dir/page.html|${base}/thanksaway|`), away.out + away.err);
   const unload = await run('text', `${base}/thanksunload`, '--actions', '[{"click":"a"}]', '--json', '--timings');

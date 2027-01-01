@@ -152,6 +152,8 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
         // rdi = stack + 8*base; jmp [control+96]
         m.emit([0x49,0x8b,0x41,(TW_BASE*8).to_u8(),0x48,0x8d,0x3c,0xc7,0x41,0xff,0x61,(TW_TARGET*8).to_u8()])
     }
+    // Every call and return runs through these: each begins a cache line.
+    while m.bytes.len()%64 != 0 { m.bytes.push(0xcc) }
     let call_at = m.bytes.len()
     m.native_stub()
     if profile {
@@ -160,6 +162,7 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
         m.stamp((TW_LEFT_AT*8).to_u32())
         m.bytes.push(0xc3)
     }
+    while m.bytes.len()%64 != 0 { m.bytes.push(0xcc) }
     let ret_at = m.bytes.len()
     m.return_stub()
     if profile {

@@ -323,6 +323,8 @@ priv fn execute(mut rt: Runtime, args: u32, argc: u32, target: Value) -> Value n
 }
 
 priv fn run_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    // One entry from the host or a resumed generator, not each bytecode call.
+    rt.host.scheduler.note_activity()
     // A redirected native operation acts for its caller. Script (including
     // callbacks and accessors) acts for the document whose heap runs it.
     let caller = std.mem.replace(mut rt.host.nav_from, web.NO_SLOT)

@@ -13,6 +13,22 @@ test "full page notes keep both layout and settle warnings once" {
     }
 }
 
+test "a page that runs out of memory says so once, past its full notes" {
+    provide { jsjit.RunGenerated.Off } {
+    let fill = "for(let i=0;i<2000;i++)k.push('x'.repeat(1e5).split(''))"
+    for run in ["$fill", "setTimeout(()=>{$fill},0)", "Promise.resolve().then(()=>{$fill})", "(async()=>{await 0;$fill})()", "try{$fill}catch(e){}"] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true, width: 800.0, height: 640.0 })
+        defer p.close()
+        p.host.o.settle_ms = 20000
+        let _ = p.set_content("<!doctype html><script>for(let i=0;i<200;i++)alert('x');const k=[];$run</script>", "https://example.test/")
+        p.wait(.Settled, 30000)?
+        let said: u64 = 0
+        for note in p.host.notes { if note == MEMORY_NOTE { said += 1 } }
+        assert said == 1
+    }
+    }
+}
+
 /// `.Settled` on a page of its own: real time it took in ms, page time jumped over in ms, whether it was cut off, and `probe`.
 priv fn finished(markup: str, probe: str) -> (u64, u64, bool, str) needs { jsjit.RunGenerated } fails { LoadError, ScriptError, std.sys.IoError } {
     let p = Page.open(net.Handle.offline()?, PageOptions { visuals: false, scripts: true, width: 800.0, height: 640.0 })

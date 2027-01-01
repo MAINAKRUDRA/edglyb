@@ -29,11 +29,25 @@ From its machine code, for a MOV of 59:
 - A call that `interpret_all` makes without a native frame is made without one here, or left to it. A page has 640 native
   frames and 16,000 of scripts: `f.call()` went through `native_window` once, which takes two, and a recursion over a
   list of 1,000 links ended in a RangeError. `depth_tests.blood` has the depth that each way of calling has to reach.
-- Whatever needs the whole runtime is out of line: `hot_call` (tail calls, getters without a frame), `hot_native`,
-  `hot_make` (cells, and the instructions that are only a call of `slow_op`), `hot_plus`, `hot_index`.
+- Whatever needs the whole runtime is out of line: `hot_call` (tail calls and short answers), `hot_native`,
+  `hot_property`, `hot_make` (cells, and the instructions that are only a call of `slow_op`, including `super` property
+  operations), `hot_plus`, `hot_index`.
 - The usual call is written out in its arm. As a function it was never inlined, and handing it the eleven values cost half
   of the call.
 - Most callbacks end in `hot_run` and never enter `interpret_all`.
+
+## Named properties
+
+A short GET or PUT on an object that doesn't hit a data slot goes to `hot_property`, not back to instruction dispatch.
+It saves the continuation before calling out. A real miss uses the same lookup and cache fill as `interpret_all`.
+An accessor hit re-reads the pair: the site's four secondary entries remember displaced accessor locations as well as
+data. Own offsets follow the receiver's current storage; a change to the watched chain invalidates prototype addresses.
+
+A native accessor still uses `call_accessor`'s rooted window or its existing short answer. An ordinary compiled getter
+or setter of this realm can instead enter a script frame like a method. GET receives the result in its destination;
+PUT lends its source as the argument and discards the return in the first register of the frame just popped.
+The loop reloads the top frame and register slice in either case: the stack may have grown, and execution may now
+be in the accessor. A lookup through `super` keeps the base distinct from the receiver and uses the general lookup.
 
 ## Things the compiler does
 

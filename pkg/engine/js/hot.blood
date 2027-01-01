@@ -30,7 +30,7 @@ priv fn direct_call(f: Func, module: bool) -> u8 {
     if f.index == 0 || f.generator || f.async_fn || f.reduction != 0 { return 0 }
     let quick = if f.leaf != 0 || f.expression.op != 0 { DIRECT_ANSWER } else { 0u8 }
     quick | match f.kind {
-        .Normal | .Method => if f.strict { DIRECT_STRICT } else { DIRECT_SLOPPY }
+        .Normal | .Method | .Getter | .Setter => if f.strict { DIRECT_STRICT } else { DIRECT_SLOPPY }
         .Arrow => if module { DIRECT_MODULE_ARROW } else { DIRECT_ARROW }
         _ => { return 0 }
     }
@@ -313,6 +313,9 @@ priv const WIDE_SET_TOP: u32 = 213
 priv const WIDE_ARRAY: u32 = 164
 priv const WIDE_ENV: u32 = 212
 priv const WIDE_TRY: u32 = 182
+priv const WIDE_SUPER_GET: u32 = 214
+priv const WIDE_SUPER_SET: u32 = 215
+priv const WIDE_SUPER_BASE: u32 = 251
 
 /// The heap word of top-level name `name` of `unit`, as `top_slot` finds it, or 0 when it has to be searched
 /// for or may not be used this way. `lexical` and `global` are cells of the realm.
@@ -401,6 +404,20 @@ priv fn hot_make(mut rt: Runtime, pc: u32, base: u32) -> u32 fails { Throw } {
     }
     rt.stack[base + a] = v
     size
+}
+
+/// Complete a short named property instruction that didn't find a data slot. On return
+/// the top frame points either past the instruction or into the function it called.
+@inline(never)
+@overflow(wrap)
+priv fn hot_property(mut rt: Runtime, pc: u32) fails { Throw } {
+    let ins = rt.code[pc]
+    let last = rt.frames.len() - 1
+    let frame = rt.frames[last]
+    rt.frames[last].pc = pc + 1
+    let o = rt.stack[frame.base + ((ins >> 16) & 255)]
+    let dst = frame.base + ((ins >> 8) & 255)
+    property_other(mut rt, frame.first_site + (ins >> 24), o, dst, ins & 255 == GET, rt.funcs[frame.func].strict, true)?
 }
 
 /// What `hot_call` did: nothing yet, pushed a frame, or put the result in its register.
@@ -894,21 +911,29 @@ priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 fails { Throw } 
                 let b = (ins >> 16) & 255
                 let c = ins >> 24
                 let o = regs[b]
-                if tags.is_object(o) {
+                let value = if tags.is_object(o) {
                     let s: view Site = rt.sites[first_site + c]
-                    if s.shapes[0] == rt.heap[o.ix()].to_u32() && s.inline_offset != 0 {
-                        regs[a] = Value { bits: rt.heap[o.ix() + s.inline_offset.to_u32()] }
-                        pc += 1
+                    let at = if s.shapes[0] == rt.heap[o.ix()].to_u32() && s.inline_offset != 0 {
+                        o.ix() + s.inline_offset.to_u32()
                     } else {
-                        let at = read_slot(rt.heap, s, o.ix(), rt.epoch)
-                        if at == 0 { return pc.to_u32() }
-                        regs[a] = Value { bits: rt.heap[at] }
-                        pc += 1
+                        let slot = read_slot(rt.heap, s, o.ix(), rt.epoch)
+                        if slot == 0 {
+                            hot_property(mut rt, pc.to_u32())?
+                            let f: view Frame = rt.frames[rt.frames.len() - 1]
+                            base = f.base
+                            first_site = f.first_site
+                            pc = f.pc.to_u64()
+                            regs = rt.stack.items.slice_mut(base.to_u64(), base.to_u64() + WINDOW)
+                            continue
+                        }
+                        slot
                     }
+                    Value { bits: rt.heap[at] }
                 } else if o.is_string() && rt.sites[first_site + c].key == js.sym.LENGTH {
-                    regs[a] = Value.uint(rt.heap[o.ix()].to_u32().to_u64())
-                    pc += 1
+                    Value.uint(rt.heap[o.ix()].to_u32().to_u64())
                 } else { return pc.to_u32() }
+                regs[a] = value
+                pc += 1
             }
             PUT => {
                 let a = (ins >> 8) & 255
@@ -922,9 +947,17 @@ priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 fails { Throw } 
                     pc += 1
                 } else {
                     let at = write_slot(mut rt.heap, rt.shapes, s, o.ix(), rt.epoch)
-                    if at == 0 { return pc.to_u32() }
-                    rt.heap[at] = regs[a].bits
-                    pc += 1
+                    if at != 0 {
+                        rt.heap[at] = regs[a].bits
+                        pc += 1
+                    } else {
+                        hot_property(mut rt, pc.to_u32())?
+                        let f: view Frame = rt.frames[rt.frames.len() - 1]
+                        base = f.base
+                        first_site = f.first_site
+                        pc = f.pc.to_u64()
+                        regs = rt.stack.items.slice_mut(base.to_u64(), base.to_u64() + WINDOW)
+                    }
                 }
             }
             INDEX => {
@@ -1051,6 +1084,7 @@ priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 fails { Throw } 
                 pc += 4
             }
             RECORD | CLOSURE | ARRAY | ENV | WIDE_RECORD | WIDE_CLOSURE | WIDE_ARRAY | WIDE_ENV |
+            SUPER_BASE | WIDE_SUPER_BASE | SUPER_GET | WIDE_SUPER_GET | SUPER_SET | WIDE_SUPER_SET |
             OBJECT | WIDE_OBJECT | SPREAD | WIDE_SPREAD | DEFINE | WIDE_DEFINE | COPY | WIDE_COPY |
             UNPACK | WIDE_UNPACK | PROTO | WIDE_PROTO | METHOD | WIDE_METHOD | ACCESS | WIDE_ACCESS |
             TO_TEXT | WIDE_TO_TEXT | DEL | WIDE_DEL | TO_ARGS | WIDE_TO_ARGS | REST | WIDE_REST |

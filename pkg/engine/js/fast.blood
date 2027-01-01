@@ -263,14 +263,14 @@ priv fn accessor_address(rt: Runtime, site: u32, o: Value) -> u32 {
     0
 }
 
-priv fn accessor_hit(mut rt: Runtime, site: u32, at: u32, o: Value, x: Value, get: bool, strict: bool) -> Value fails { Throw } {
+priv fn accessor_hit(mut rt: Runtime, site: u32, at: u32, o: Value, x: Value, get: bool, strict: bool, dst: u32 = NIL) -> Value fails { Throw } {
     let pair = rt.heap[at].to_u32()
     let f = Value { bits: rt.heap[pair + (if get { 1 } else { 2 })] }
     if f.is_undefined() {
         if !get && strict { let name = rt.key_text(rt.sites[site].key); fail rt.type_error("Cannot assign to read only property '$name' of object") }
         return UNDEFINED
     }
-    call_accessor(mut rt, f, o, x, get)?
+    call_accessor(mut rt, f, o, x, get, dst)?
 }
 
 /// The getter `f` of `o`, for a name that was found without looking.
@@ -278,18 +278,32 @@ priv fn call_getter(mut rt: Runtime, f: Value, o: Value) -> Value fails { Throw 
     if f.is_undefined() { UNDEFINED } else { call_accessor(mut rt, f, o, UNDEFINED, true)? }
 }
 
-priv fn call_accessor(mut rt: Runtime, f: Value, o: Value, x: Value, get: bool) -> Value fails { Throw } {
+/// With a destination from the hot loop, EMPTY means the accessor's frame is now on top.
+/// Other callers need an immediate result, even if the script has to reenter the interpreter.
+priv fn call_accessor(mut rt: Runtime, f: Value, o: Value, x: Value, get: bool, dst: u32 = NIL) -> Value fails { Throw } {
     if !f.is_object() || (rt.heap[f.ix()] >> 32).to_u8() != CLASS_NATIVE {
-        if get && rt.class_of(f) == CLASS_FUNCTION {
+        if rt.class_of(f) == CLASS_FUNCTION {
             // The getters of a bundle's exports only read a variable.
             let n = rt.heap[f.ix() + 2].to_u32()
             let at = rt.top
-            if rt.funcs[n].expression.op != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm && at.to_u64() + 2 <= rt.max_stack {
+            if get && rt.funcs[n].expression.op != 0 && rt.units[rt.funcs[n].unit].realm == rt.realm && at.to_u64() + 2 <= rt.max_stack {
                 rt.reserve_stack(at + 2)
                 rt.stack[at] = f
                 rt.stack[at + 1] = o
                 let v = inline_expr(mut rt, n, f, at, 0)
                 if !v.is_empty() { record_hit(mut rt, n); return v }
+            }
+            if dst != NIL && rt.fuel > 1 {
+                let info: view Func = rt.funcs[n]
+                let kind = info.direct & 7
+                if (kind == DIRECT_STRICT || kind == DIRECT_SLOPPY) && info.realm == rt.realm &&
+                    rt.frames.len() < 15999 && at.to_u64() + info.regs.to_u64() <= rt.max_stack {
+                    // The receiver is an object. PUT lends its source as the sole argument;
+                    // discard the return in the callee's freed first register, not the source.
+                    rt.fuel -= 1
+                    direct_frame(mut rt, n, f, o, dst, if get { 0 } else { 1 }, if get { dst } else { at }, NIL)
+                    return EMPTY
+                }
             }
         }
         if get { return rt.call(f, o, [])? }

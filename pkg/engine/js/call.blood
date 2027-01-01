@@ -332,7 +332,7 @@ priv fn enters_directly(rt: Runtime, f: Value, this: Value) -> bool {
     let info: view Func = rt.funcs[n]
     if info.start == NIL || info.index == 0 || info.async_fn || info.generator || rt.units[info.unit].realm != rt.realm { return false }
     match info.kind {
-        .Normal | .Method => info.strict || this.is_object() || this.is_nullish()
+        .Normal | .Method | .Getter | .Setter => info.strict || this.is_object() || this.is_nullish()
         .Arrow => true
         _ => false
     }

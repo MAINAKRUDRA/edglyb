@@ -872,34 +872,13 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     rt.sites[c].inherited == rt.heap[o.ix()].to_u32() && rt.sites[c].epoch == rt.epoch {
                     if rt.sites[c].slot >= ACCESS_SLOT { NIL } else if op == GET { rt.sites[c].holder } else { 0 }
                 } else { cached_slot(mut rt, c, o, op == GET) }
-                if slot == NIL {
-                    let at = accessor_address(rt, c, o)
-                    if op == GET && rt.sites[c].key == js.sym.LENGTH {
-                        let n = typed_length_quick(rt, at, o)
-                        if !n.is_empty() { rt.stack[dst] = n; continue }
-                    }
-                    rt.frames[fi].pc = pc
-                    let v = accessor_hit(mut rt, c, at, o, rt.stack[dst], op == GET, rt.funcs[frame.func].strict)?
-                    if op == GET { rt.stack[dst] = v }
-                } else if slot != 0 {
+                if slot != 0 && slot != NIL {
                     if op == GET { rt.stack[dst] = Value { bits: rt.heap[slot] } } else { rt.heap[slot] = rt.stack[dst].bits }
                 } else if o.is_string() && op == GET && rt.sites[c].key == js.sym.LENGTH {
                     rt.stack[dst] = Value.uint(rt.str_len(o).to_u64())
                 } else {
                     rt.frames[fi].pc = pc
-                    let k = rt.sites[c].key
-                    if op == GET {
-                        let v = rt.get(o, k)?
-                        rt.stack[dst] = v
-                    } else {
-                        let v = rt.stack[dst]
-                        let before = if rt.class_of(o) == CLASS_OBJECT { rt.shape_of(o.ix()) } else { 0 }
-                        assign_property(mut rt, o, k, v, rt.funcs[frame.func].strict)?
-                        if before != 0 && before != rt.shape_of(o.ix()) {
-                            cache_transition(mut rt, c, before, rt.shape_of(o.ix()), k)
-                        }
-                    }
-                    fill_site(mut rt, c, o, op == GET)
+                    property_other(mut rt, c, o, dst, op == GET, rt.funcs[frame.func].strict, false)?
                 }
             }
             CALL | NEW | DIRECT | BARE_CALL | INVOKE => {
@@ -1190,6 +1169,35 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
         }
     }
     UNDEFINED
+}
+
+/// GET or PUT after ruling out a data hit. The caller has published the continuation pc.
+/// Only the fast loop can resume in a new accessor frame instead of the current one.
+@inline(never)
+priv fn property_other(mut rt: Runtime, site: u32, o: Value, dst: u32, get: bool, strict: bool, hot: bool) fails { Throw } {
+    let k = rt.sites[site].key
+    let at = if o.is_object() { accessor_address(rt, site, o) } else { 0 }
+    if at != 0 {
+        if get && k == js.sym.LENGTH {
+            let n = typed_length_quick(rt, at, o)
+            if !n.is_empty() { rt.stack[dst] = n; return }
+        }
+        let v = accessor_hit(mut rt, site, at, o, rt.stack[dst], get, strict, if hot { dst } else { NIL })?
+        if get && !v.is_empty() { rt.stack[dst] = v }
+        return
+    }
+    if get {
+        let v = rt.get(o, k)?
+        rt.stack[dst] = v
+    } else {
+        let v = rt.stack[dst]
+        let before = if rt.class_of(o) == CLASS_OBJECT { rt.shape_of(o.ix()) } else { 0 }
+        assign_property(mut rt, o, k, v, strict)?
+        if before != 0 && before != rt.shape_of(o.ix()) {
+            cache_transition(mut rt, site, before, rt.shape_of(o.ix()), k)
+        }
+    }
+    fill_site(mut rt, site, o, get)
 }
 
 priv fn assign_property(mut rt: Runtime, o: Value, k: Key, x: Value, strict: bool) fails { Throw } {

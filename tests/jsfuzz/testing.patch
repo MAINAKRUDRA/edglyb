@@ -187,6 +187,48 @@ index a0d2848..9f764be 100644
              _ => {}
          }
      }
+diff --git a/pkg/engine/js/heap.blood b/pkg/engine/js/heap.blood
+index 526a734..1d084d3 100644
+--- a/pkg/engine/js/heap.blood
++++ b/pkg/engine/js/heap.blood
+@@ -441,7 +441,7 @@ priv fn drain_marks(mut rt: Runtime, mut w: Waiting) {
+         let n = rt.marks.len() - 1
+         let at = rt.marks[n]
+         rt.marks.truncate(n)
+-        if waiting { wake(mut rt, mut w, at) }
++        if waiting && planted(rt) != 46 { wake(mut rt, mut w, at) }
+         let h = rt.heap[at]
+         if !rt.private_slots.is_empty() && (h >> 32).to_u8() >= CLASS_OBJECT {
+             if rt.private_slots.lookup(at) is .Some(record) { rt.mark(record) }
+@@ -541,7 +541,7 @@ priv fn mark_ephemerons(mut rt: Runtime, mut w: Waiting) {
+                     if v.bits >= OBJECT_BITS {
+                         if is_marked(rt, key) { rt.mark_cell(v.ix()) }
+                         else if rounds < CHAIN_ROUNDS { open.push(key.ix().to_u64() | (v.ix().to_u64() << 32)) }
+-                        else { w.add(key.ix(), v.ix()) }
++                        else if planted(rt) != 47 { w.add(key.ix(), v.ix()) }
+                     }
+                 }
+                 i += 2
+@@ -551,7 +551,7 @@ priv fn mark_ephemerons(mut rt: Runtime, mut w: Waiting) {
+         let kept: u64 = 0
+         for i in 0..open.len() {
+             let e = open[i]
+-            if rt.heap[e.to_u32()] & HF_MARK != 0 { rt.mark_cell((e >> 32).to_u32()) }
++            if rt.heap[e.to_u32()] & HF_MARK != 0 && (planted(rt) != 51 || rounds < 2) { rt.mark_cell((e >> 32).to_u32()) }
+             else { open[kept] = e; kept += 1 }
+         }
+         open.truncate(kept)
+@@ -819,6 +819,10 @@ priv fn collection(mut rt: Runtime, partial: bool) {
+     if rt.live_bytes > rt.heap_limit { rt.out_of_memory = true }
+ }
+ 
++/// Tests only: the defect of the collector that `defect=` asks for. It has no tuning at hand, so the number
++/// waits in an unused word of the statistics from the first compiled function on.
++pub fn planted(rt: Runtime) -> u64 { if rt.host.jit_stats.len() > 23 { rt.host.jit_stats[23] } else { 0 } }
++
+ priv fn mark_roots(mut rt: Runtime) {
+     js.wasm.trace(mut rt)
+     for i in 0..rt.kept.len() { rt.mark(Value { bits: rt.kept.items_view()[i] }) }
 diff --git a/pkg/engine/js/lookup.blood b/pkg/engine/js/lookup.blood
 index 41b25a5..041542c 100644
 --- a/pkg/engine/js/lookup.blood
@@ -218,7 +260,7 @@ index 8ccc399..bd45e52 100644
      if op != SH_ONLY && op != SH_BEGIN && jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !given_up(rt, n.to_u32()) {
          let sort = op == SH_SORT
 diff --git a/pkg/engine/js/tier_driver.blood b/pkg/engine/js/tier_driver.blood
-index 80489c4..2a4df00 100644
+index 80489c4..4b9c1ab 100644
 --- a/pkg/engine/js/tier_driver.blood
 +++ b/pkg/engine/js/tier_driver.blood
 @@ -167,6 +167,15 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
@@ -252,9 +294,9 @@ index 80489c4..2a4df00 100644
      let start = std.perf.now_ns()
 -    let plan = baseline_compile(rt,f,trace,n)
 +    let plan = baseline_compile(rt,f,trace,n,jsjit.RunGenerated.tuning().defect)
-+    if jsjit.RunGenerated.tuning().defect == 41 {
++    if jsjit.RunGenerated.tuning().defect == 41 || (jsjit.RunGenerated.tuning().defect >= 46 && jsjit.RunGenerated.tuning().defect <= 52) {
 +        while rt.host.jit_stats.len() < 24 { rt.host.jit_stats.push(0) }
-+        rt.host.jit_stats[23] = 41
++        rt.host.jit_stats[23] = jsjit.RunGenerated.tuning().defect
 +    }
      let elapsed = std.perf.now_ns()-start
      rt.tier[ROW_CONTROL][TW_COMPILE_NS] += elapsed
@@ -313,12 +355,17 @@ index 80489c4..2a4df00 100644
              if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
              if watched {
                  if profiling {
-@@ -492,7 +513,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+@@ -488,11 +509,11 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+                     stamp = rt.tier[ROW_CONTROL][TW_LEFT_AT]
+                 }
+                 rt.frames[live].pc = at
+-                if rt.no_gc == 0 && rt.tier[ROW_CONTROL][TW_STRESS] != 0 {
++                if (rt.no_gc == 0 || rt.no_gc == rt.entry.level) && rt.tier[ROW_CONTROL][TW_STRESS] != 0 {
                      // The first 200 exits, then every 512th, in nested entries too.
                      let count = rt.tier[ROW_CONTROL][TW_STRESS]
                      rt.tier[ROW_CONTROL][TW_STRESS] = count+1
 -                    if count <= 200 || count%512 == 0 { rt.collect() }
-+                    if count <= 200 || count%every == 0 { rt.collect() }
++                    if count <= 200 || count%every == 0 { if rt.no_gc == 0 { rt.collect() } else { rt.collect_young() } }
                  }
              }
              // Native returns, calls and tail calls may have left another
@@ -346,6 +393,45 @@ index 80489c4..2a4df00 100644
 +/// Tests only: ends the process with this name in the trap.
 +@inline(never)
 +priv fn guard_was_needed(rt:Runtime) { let _ = rt.code[0xffff_ffff] }
+diff --git a/pkg/engine/web/dom_weak.blood b/pkg/engine/web/dom_weak.blood
+index bfd6a17..5aebddd 100644
+--- a/pkg/engine/web/dom_weak.blood
++++ b/pkg/engine/web/dom_weak.blood
+@@ -125,12 +125,13 @@ priv fn pin_held(mut a: Alive, rt: js.Runtime) {
+ 
+ /// Mark the wrappers of trees that live. True when that reached something new.
+ pub fn mark_trees(mut rt: js.Runtime, mut a: Alive) -> bool {
++    let late = a.started
+     if a.started {
+         if a.open.is_empty() { return false }
+         // Some may have been reached by now, and keep their trees.
+         for x in a.open {
+             let i = x.to_u32()
+-            if i < rt.host.doc.nodes.len() && rt.reached(table(rt, x >> 32)[i]) { a.pin(rt.host.doc, base.NodeId { ix: i }) }
++            if i < rt.host.doc.nodes.len() && js.planted(rt) != 48 && rt.reached(table(rt, x >> 32)[i]) { a.pin(rt.host.doc, base.NodeId { ix: i }) }
+         }
+     } else {
+         if rt.host.bindings.nodes.is_empty() && rt.host.bindings.parked.is_empty() { return false }
+@@ -145,7 +146,7 @@ pub fn mark_trees(mut rt: js.Runtime, mut a: Alive) -> bool {
+         }
+         if a.open.is_empty() { return false }
+     }
+-    pin_held(mut a, rt)
++    if js.planted(rt) != 50 || !late { pin_held(mut a, rt) }
+     let new = false
+     let kept: u64 = 0
+     for k in 0..a.open.len() {
+@@ -166,8 +167,8 @@ pub fn drop_wrappers(mut rt: js.Runtime, a: Alive) {
+     for x in a.open {
+         let w = x >> 32
+         let i = x.to_u32()
+-        if rt.reached(table(rt, w)[i]) { continue }
+-        if w < last { rt.host.bindings.parked[w].nodes[i] = NO_OBJ } else { rt.host.bindings.nodes[i] = NO_OBJ }
++        if rt.reached(table(rt, w)[i]) || js.planted(rt) == 52 { continue }
++        if w < last { if js.planted(rt) != 49 { rt.host.bindings.parked[w].nodes[i] = NO_OBJ } } else { rt.host.bindings.nodes[i] = NO_OBJ }
+     }
+ }
+ 
 diff --git a/pkg/jsjit/code.blood b/pkg/jsjit/code.blood
 index 37bd346..e7e9a25 100644
 --- a/pkg/jsjit/code.blood
@@ -391,3 +477,16 @@ index cf44de4..e56f564 100644
      fn reset() {
          o.arena.with { mut a => jsjit.Arena.reset(mut a) }
          let _ = o.age.fetch_add(1u64,std.sync.Ordering.Relaxed)
+diff --git a/tests/test262/main.blood b/tests/test262/main.blood
+index 0c1b259..4648676 100644
+--- a/tests/test262/main.blood
++++ b/tests/test262/main.blood
+@@ -206,7 +206,7 @@ priv fn harness_mod(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
+     provide { jsjit.RunGenerated.Off } {
+     if id == 3 { let e = rt.type_error("Abstract module source"); return rt.threw(e.v) }
+     if id == 2 {
+-        if rt.no_gc == 0 { rt.collect() }
++        if rt.no_gc == 0 { rt.collect() } else if rt.no_gc == rt.entry.level { rt.collect_young() }
+         rt.ret = js.UNDEFINED
+         return true
+     }

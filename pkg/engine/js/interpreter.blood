@@ -1239,7 +1239,9 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGen
                     continue
                 }
                 if frame.flags & FRAME_CONSTRUCT != 0 && !v.is_object() {
-                    // Return validation happens after leaving the constructor realm.
+                    // Return validation belongs to this instruction, not the
+                    // last call or side exit. Publish its continuation for errors.
+                    rt.frames[fi].pc = pc
                     let saved = rt.realm
                     rt.realm = frame.caller_realm
                     defer { rt.realm = saved }

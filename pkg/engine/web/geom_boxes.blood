@@ -253,18 +253,6 @@ priv fn pending_geometry(h:Host) -> bool {
         (h.view.layout_dirty || h.view.sheets_dirty || h.view.styles.version != h.doc.version)
 }
 
-priv fn finish_offset_layout(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> bool {
-    let dirty = h.view.layout_dirty
-    let t = now()
-    if !solve_requested(mut h,reason,target,clean) { return false }
-    if dirty && !h.view.layout_dirty {
-        h.work.layouts += 1
-        h.work.layout_ns += now() - t
-        phone_zoom(mut h)
-    }
-    true
-}
-
 priv fn read_offset_parent(mut h:Host,n:base.NodeId) -> base.NodeId {
     if !pending_geometry(h) { return offset_parent(mut h,n) }
     if h.view.parent != NO_SLOT { sync_frame_viewport(mut h) }
@@ -280,7 +268,7 @@ priv fn read_offset_parent(mut h:Host,n:base.NodeId) -> base.NodeId {
         if h.o.check_layout { assert offset_parent(mut h,n) == answer }
         return answer
     }
-    if !finish_offset_layout(mut h,"offset parent",n,clean) { return base.NO_NODE }
+    if !solve_requested(mut h,"offset parent",n,clean) { return base.NO_NODE }
     offset_parent(mut h,n)
 }
 
@@ -377,7 +365,7 @@ priv fn read_offset_extent(mut h:Host,n:base.NodeId,width:bool) -> i32 {
             }
             return answer
         }
-        if !finish_offset_layout(mut h,"offset size",n,clean) { return 0 }
+        if !solve_requested(mut h,"offset size",n,clean) { return 0 }
     }
     let both = offset_size(mut h,n)
     if width { both.0 } else { both.1 }

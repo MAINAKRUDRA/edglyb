@@ -26,6 +26,14 @@ priv fn detached_changes(d: dom.Document) -> bool {
     true
 }
 
+/// Count passes, not callers: discovery, animation and layout feedback
+/// can all restyle the page independently of a geometry request.
+priv fn finish_style_pass(mut h:Host, began:u64) {
+    h.view.style_pass += 1
+    h.work.styles += 1
+    h.work.style_ns += now() - began
+}
+
 /// Bring `h.view.styles` up to date.
 pub fn Host.ensure_style(mut h: Host) {
     hold_place(mut h)
@@ -101,7 +109,7 @@ pub fn Host.ensure_style(mut h: Host) {
             h.cssom.anims.is_empty() && detached_changes(h.doc)
         h.doc.changes.clear()
         h.view.styled = true
-        h.view.style_pass += 1
+        finish_style_pass(mut h,began)
         let clean = !whole && !h.view.layout_dirty && h.cssom.anims.is_empty()
         let quiet = !h.view.layout_dirty && quiet_journal && h.view.layout_fonts == h.db.version && !faces_wait(h)
         let detached = !h.view.layout_dirty && detached_journal && h.view.layout_fonts == h.db.version && !faces_wait(h)
@@ -127,9 +135,6 @@ pub fn Host.ensure_style(mut h: Host) {
         }
         if h.o.timings { h.clock.add("style motion",(now()-at)/1000) }
         h.clock.mark("style")
-        // Here and not where it is asked for: looking for images asks as well.
-        h.work.styles += 1
-        h.work.style_ns += now() - began
     }
     if !h.cssom.anims.is_empty() { sample_motion(mut h) }
 }
@@ -155,15 +160,7 @@ priv fn request_layout(mut h:Host,reason:str,target:base.NodeId) -> bool {
     let clean = !h.view.layout_dirty && h.view.styled && !h.view.sheets_dirty && h.cssom.anims.is_empty()
     phone_fit(mut h)
     h.ensure_style()
-    let t1 = now()
-    let dirty = h.view.layout_dirty
-    let there = solve_requested(mut h,reason,target,clean)
-    if dirty && !h.view.layout_dirty {
-        h.work.layouts += 1
-        h.work.layout_ns += now() - t1
-        phone_zoom(mut h)
-    }
-    there
+    solve_requested(mut h,reason,target,clean)
 }
 
 priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> bool {
@@ -171,6 +168,8 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
     if !h.view.layout_dirty { return true }
     let absent = target.is_some() && h.o.layout_mode is .Demand | .Batch && no_box(h,target)
     if absent && !h.o.check_layout { return false }
+    let began_layout = now()
+    let style_before = h.work.style_ns
     h.paint_cache.forget_scene()
     if h.view.inline_reads.candidate != layout.NONE { h.view.inline_reads = InlineReads {} }
     h.fonts_ready()
@@ -186,8 +185,9 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
                 let metrics = layout.measure_size_parents(h.view.styles,mut h.db)
                 if h.db.lacks_files() && h.load_missing_fonts() { metrics = layout.measure_size_parents(h.view.styles,mut h.db) }
                 if h.view.css.font_feedback(h.view.styles,metrics) {
+                    let began = now()
                     h.view.styles = h.view.css.style_all(mut h.doc)
-                    h.view.style_pass += 1
+                    finish_style_pass(mut h,began)
                     clean = false
                     continue
                 }
@@ -268,8 +268,9 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
                 })
             }
             if !h.view.css.feedback(move measured) { break }
+            let began = now()
             h.view.css.restyle_sized(mut h.doc,mut h.view.styles)
-            h.view.style_pass += 1
+            finish_style_pass(mut h,began)
         }
         // Layout uses NONE for the anonymous viewport. Paint indexes every box,
         // including that viewport, so point it at the initial style.
@@ -289,6 +290,10 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
     }
     h.view.layout_dirty = false
     restore_scroll(mut h)
+    // The style passes within the feedback loop have their own clock.
+    h.work.layouts += 1
+    h.work.layout_ns += now() - began_layout - (h.work.style_ns - style_before)
+    phone_zoom(mut h)
     if absent { assert target.ix >= h.view.tree.of_node.len() || h.view.tree.of_node[target.ix] == layout.NONE }
     true
 }

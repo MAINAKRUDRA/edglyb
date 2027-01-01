@@ -108,3 +108,22 @@ test "history: the walk for form state ends behind the last control, and large f
     p.execute("document.body.innerHTML = '<input type=password>'.repeat(300) + '<input value=v>'.repeat(300)")?
     assert form_controls(p.host.doc, p.host.doc.root) == std.u64.MAX && kept_controls(mut p) == 256
 }
+
+test "history: a full entry allocates no list of surplus controls" {
+    let used: Vec<u64> = []
+    for count in [MAX_FORM_STATE + 1, MAX_FORM_STATE * 16] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+        defer p.close()
+        let _ = p.set_content("<input value=v>".repeat(count.to_u64()), "https://history.test/one")
+        p.wait(.Load, 2000)?
+        // Measure only the save, replacing an equally full entry each time.
+        save_form_state(mut p.host)
+        let before = std.perf.heap_bytes()
+        save_form_state(mut p.host)
+        used.push(std.perf.heap_bytes() - before)
+        let .Some(j) = p.host.journals.get_view(0) else { assert false; return }
+        let .Some(e) = j.entry(0, j.at) else { assert false; return }
+        assert e.form.len() == MAX_FORM_STATE
+    }
+    assert used[1] == used[0]
+}

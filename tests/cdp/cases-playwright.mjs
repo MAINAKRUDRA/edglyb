@@ -291,6 +291,20 @@ t('hover tracks the emulated viewport across resizes and frames', async ({ page,
 t('drag with the mouse', async ({ page, base, eq }) => { await page.goto(base + '/mouse'); await page.mouse.move(10, 10); await page.mouse.down(); await page.mouse.move(60, 70); await page.mouse.up(); eq(await page.evaluate(() => log.filter(l => /mouse(down|up)/.test(l))), ['mousedown@10,10/0', 'mouseup@60,70/0']); });
 t('mouse wheel', async ({ page, base, ok }) => { await page.goto(base + '/tall'); await page.mouse.move(50, 50); await page.mouse.wheel(0, 200); await page.waitForFunction(() => scrollY >= 200); ok(true); });
 t('submit a form', async ({ page, base, ok }) => { await page.goto(base + '/form'); await page.fill('#name', 'Z'); await page.selectOption('#size', 'l'); await page.click('#go'); await page.waitForURL('**/submit**'); ok(page.url().includes('name=Z') && page.url().includes('size=l'), page.url()); });
+t('a form sends what attribute changes made of its fields', async ({ page, base, eq }) => {
+  await page.goto(base + '/form');
+  await page.setContent(`<form action="${base}/submit" dir="rtl"><input id="typed" name="typed" value="old" dirname="way">
+    <input type="radio" name="plan" value="free"><input type="radio" name="plan" value="pro" checked><button>Send</button></form>`);
+  await page.fill('#typed', 'new');
+  await page.evaluate(() => {
+    document.querySelector('#typed').setAttribute('type', 'hidden');
+    document.querySelector('[value=free]').setAttribute('checked', 'checked');
+  });
+  eq(await page.isChecked('[value=pro]'), false);
+  await page.click('button');
+  await page.waitForURL('**/submit**');
+  eq(new URL(page.url()).search, '?typed=new&way=rtl&plan=free');
+});
 t('focus and blur', async ({ page, base, eq }) => { await page.goto(base + '/form'); await page.focus('#name'); eq(await page.evaluate(() => document.activeElement.id), 'name'); await page.locator('#name').blur(); eq(await page.evaluate(() => document.activeElement.tagName), 'BODY'); });
 t('setInputFiles', async ({ page, base, eq }) => { await page.goto(base + '/form'); await page.setInputFiles('#file', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hey') }); eq(await page.$eval('#file', async e => [e.files[0].name, await e.files[0].text()]), ['a.txt', 'hey']); fs.writeFileSync('/tmp/cdp-up2.txt', 'disk'); await page.setInputFiles('#file', '/tmp/cdp-up2.txt'); eq(await page.$eval('#file', e => e.files[0].text()), 'disk'); });
 t('dispatchEvent', async ({ page, base, eq }) => { await page.goto(base + '/button'); await page.dispatchEvent('#b', 'click'); eq(await page.textContent('#b'), 'clicked 1'); });

@@ -665,3 +665,62 @@ test "HTML: an indeterminate checkbox matches :indeterminate and not :checked" {
     check_html(mut rt, "x.click(); !x.indeterminate && !x.matches(':indeterminate') && !x.checked")?
     check_html(mut rt, "x.checked=true; x.matches(':checked')")?
 }
+
+test "HTML: a checked attribute that a script writes takes the choice from the rest of its group" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f><input id=a type=radio name=g value=a><input id=b type=radio name=g value=b checked><input id=c type=radio name=g value=c></form><input id=o type=radio name=g checked>")
+    let _ = rt.eval_script("var now=()=>[a,b,c].filter(x=>x.checked).map(x=>x.value).join()+new FormData(f).getAll('g').join()+f.querySelectorAll(':checked').length", "html.test")?
+    check_html(mut rt, "now()==='bb1'")?
+    check_html(mut rt, "a.setAttribute('checked',''); now()==='aa1' && !b.matches(':checked') && b.defaultChecked")?
+    // The displaced radio keeps its live unchecked state until reset.
+    check_html(mut rt, "b.removeAttribute('checked'); now()==='aa1' && (b.setAttribute('checked',''), b.defaultChecked && now()==='aa1')")?
+    check_html(mut rt, "a.defaultChecked=false; a.defaultChecked=true; now()==='aa1'")?
+    check_html(mut rt, "var k=f.cloneNode(true); k.elements[0].checked && !k.elements[1].checked")?
+    check_html(mut rt, "a.defaultChecked && b.defaultChecked && (f.reset(), now()==='bb1')")?
+    // A button that a script or the user checked no longer follows its own attribute, but gives way to another.
+    check_html(mut rt, "c.checked=true; c.removeAttribute('checked'); now()==='cc1'")?
+    check_html(mut rt, "b.removeAttribute('checked'); b.setAttribute('checked',''); b.defaultChecked && now()==='cc1'")?
+    check_html(mut rt, "c.setAttribute('checked',''); now()==='cc1' && o.checked")?
+}
+
+test "HTML: a field keeps what was typed when the type attribute changes" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f><input id=x name=q value=old><input id=y name=r value=old></form>")
+    check_html(mut rt, "x.value='new'; x.setAttribute('type','hidden'); [x.value,x.defaultValue,new FormData(f).get('q')].join()==='new,new,new'")?
+    check_html(mut rt, "x.removeAttribute('type'); x.value==='new' && (x.defaultValue='later', x.value==='later')")?
+    check_html(mut rt, "x.value='7a'; x.setAttribute('type','number'); x.value==='' && (x.setAttribute('type','text'), x.value==='')")?
+    check_html(mut rt, "y.setAttribute('type','hidden'); y.value==='old' && (y.type='text', y.value='typed', y.type='hidden', y.getAttribute('value')==='typed')")?
+}
+
+test "HTML: dirname sends the direction that the field has" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f dir=rtl><input id=x name=x value=a dirname=d><textarea id=t name=t dirname=e></textarea></form>")
+    let _ = rt.eval_script("var way=k=>new FormData(f).get(k)", "html.test")?
+    check_html(mut rt, "way('d')==='rtl' && way('e')==='rtl'")?
+    check_html(mut rt, "x.dir='ltr'; way('d')==='ltr'")?
+    check_html(mut rt, "x.dir=t.dir='auto'; x.setAttribute('value','א'); x.value='abc'; t.value='א'; way('d')==='ltr' && way('e')==='rtl'")?
+}
+
+test "HTML: rewriting a displaced radio default preserves the submitted choice until reset" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f><input id=a type=radio name=g value=a><input id=b type=radio name=g value=b checked><input id=c type=radio name=g value=c></form>")
+    check_html(mut rt, "a.checked=true; b.removeAttribute('checked'); b.defaultChecked=true; a.checked && !b.checked && b.defaultChecked && new FormData(f).get('g')==='a'")?
+    check_html(mut rt, "f.reset(); b.checked && !a.checked && new FormData(f).get('g')==='b'")?
+    // A never-selected radio still follows its default.
+    check_html(mut rt, "c.defaultChecked=true; c.checked && !b.checked && new FormData(f).get('g')==='c'")?
+}
+
+test "HTML: changing input type carries the current sanitized value into submission" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f><input id=x name=q type=range max=100></form>")
+    check_html(mut rt, "x.value='80'; x.max='50'; x.value==='50'")?
+    check_html(mut rt, "x.type='hidden'; x.value==='50' && x.defaultValue==='50' && new FormData(f).get('q')==='50'")?
+    check_html(mut rt, "x.type='range'; x.max='100'; x.value='80'; x.min='90'; x.setAttribute('type','hidden'); new FormData(f).get('q')==='90'")?
+    check_html(mut rt, "x.type='range'; x.min='0'; x.value='80'; x.max='50'; x.removeAttribute('type'); x.value==='50'")?
+    check_html(mut rt, "x.type='email'; x.value='a@b, c@d'; x.multiple=true; x.getAttributeNode('type').value='hidden'; new FormData(f).get('q')==='a@b,c@d'")?
+}

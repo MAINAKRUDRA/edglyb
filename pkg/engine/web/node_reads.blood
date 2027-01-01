@@ -56,6 +56,13 @@ pub fn node_projection(mut rt: js.Runtime, o: js.Value, op: u32) -> js.Value nee
         let .Some(text) = rt.host.doc.attr(id, if op == 12 { base.atom.ID } else { base.atom.CLASS }) else { return js.EMPTY_STRING }
         return rt.str_wtf8(text)
     }
+    if op >= 17 {
+        // Strings that are kept by the atom of the name.
+        if !(rt.host.doc.nodes[id.ix].kind is .Element) { return js.EMPTY }
+        if op == 19 { return Element_local_name(mut rt, id) }
+        if op != 20 { return tag_name(mut rt, id) }
+        return match Element_namespace_uri(rt.host.doc, id) { .Some(t) => rt.str(t), .None => js.NULL }
+    }
     let target = match op {
         1 => { return js.Value.int(Node_node_type(rt.host.doc, id).to_i32()) }
         2 => { return js.Value.bool(Node_is_connected(rt.host.doc, id)) }
@@ -779,9 +786,13 @@ priv fn getter_projection(name: str) -> u32 {
         "parentElement" => 8
         "textContent" => 10
         "ownerDocument" => 16
+        "nodeName" => 17
         // Of Element, the ones before of Node.
         "id" => 12
         "className" => 13
+        "tagName" => 18
+        "localName" => 19
+        "namespaceURI" => 20
         _ => 0
     }
 }

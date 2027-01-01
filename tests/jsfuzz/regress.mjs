@@ -8,6 +8,8 @@ const [browser,probe]=process.argv.slice(2);
 if(!browser||!fs.existsSync(browser)||probe&&!fs.existsSync(probe)){console.error('usage: regress.sh BROWSER [JSPROBE]');process.exit(2);}
 const root=path.join(path.dirname(fileURLToPath(import.meta.url)),'cases');
 const LIMIT=20000,settings=[['off','0',''],['default','baseline',''],['exit=0','baseline','exit=0'],['heat=1 exit=0','baseline','heat=1 exit=0']];
+// EXTRA="poison=1 heat=1 exit=0;..." adds settings.
+for(const t of (process.env.EXTRA||'').split(';').filter(Boolean))settings.push([t,'baseline',t]);
 const home=fs.mkdtempSync(path.join(os.tmpdir(),'jsfuzz-regress-'));
 process.on('exit',()=>fs.rmSync(home,{recursive:true,force:true}));
 

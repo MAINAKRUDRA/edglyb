@@ -8,8 +8,6 @@ compiler/C3-ropes-of-short-pieces.js       answer          C3: compiled + makes 
 compiler/C3b-flatten-again.js              answer,timeout  C3: the same, flattened again for every append
 compiler/C3c-past-the-deadline.js          answer,timeout  C3: the same, and flattening does not look at the script deadline
 compiler/C4-depth-through-callbacks.js     answer          C4: recursion through a callback ends at another depth; accepted if W7 and W1 confirm that it is bounded
-compiler/C5-detached-method.js             answer          C5: a text hands its native the receiver of an earlier call (fixed on W7's branch, 3e875d8)
-compiler/C5b-detached-callback.js          answer          C5: the same with a callback the native has to call
 engine/E1-eval-code-kept.js                answer,timeout  E1: code from eval is kept for the life of the page
 engine/E1b-new-function-kept.js            answer,timeout  E1: the same for new Function
 engine/E2-new-target-other-window.js       answer          E2: a constructor of another window doesn't see new.target

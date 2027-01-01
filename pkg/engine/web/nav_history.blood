@@ -555,6 +555,7 @@ priv fn commit_travel(mut rt: js.Runtime, url: str) {
     }
     if !done { let _ = try commit_ask(mut rt, NavAsk { kind: .Traverse, url: base.own(url), same: true }, false) }
     if rt.host.view.retired { return }
+    fragment_targets(mut rt, old)
     fire_popstate(mut rt)
     hash_event(mut rt, old)
     if !taken { entry_scroll(mut rt) }
@@ -732,8 +733,10 @@ priv fn commit_ask(mut rt: js.Runtime, ask: NavAsk, taken: bool) fails { js.Thro
     }
     // `commit_travel` does the rest of a step through the history. A page that takes a new fragment over hears of
     // nothing more.
-    if ask.kind is .Traverse || !ask.hash || taken { return }
-    let _ = fragment_scroll(mut rt)
+    if ask.kind is .Traverse || !ask.hash { return }
+    fragment_targets(mut rt, old)
+    if taken { return }
+    let _ = fragment_scroll(mut rt, true)
     fire_popstate(mut rt)
     hash_event(mut rt, old)
 }
@@ -834,23 +837,69 @@ pub fn NavigationPrecommitController_redirect(mut rt: js.Runtime, this: Handle, 
 }
 /// To the fragment of the address, or the top.
 priv fn navigation_scroll(mut rt: js.Runtime) {
-    if fragment_scroll(mut rt) || at_scroll_origin(rt.host) { return }
+    if fragment_scroll(mut rt, false) || at_scroll_origin(rt.host) { return }
     let _ = Window_scroll_to_2(mut rt, 0.0, 0.0)
 }
-/// To the element or the top that the fragment of the address names. False if it names nothing here.
-priv fn fragment_scroll(mut rt: js.Runtime) -> bool {
-    let url = rt.host.doc.url.clone()
-    let at = url.find("#") ?? return false
+/// A static document can still be scrolled and focused before the first script runs.
+priv fn arrives_at_fragment(h: Host) -> bool {
+    if h.view.arrival is .Traverse | .Reload { return false }
+    h.doc.url.contains("#")
+}
+/// No result for an unknown fragment. NO_NODE denotes the top of the document.
+priv fn fragment_destination(d: dom.Document) -> Option<base.NodeId> {
+    let url = d.url.clone()
+    let at = url.find("#") ?? return .None
     let name = base.own(url[at + 1..])
-    let on = if name.is_empty() { base.NO_NODE } else { html_by_id(rt.host.doc, rt.host.doc.root, name) }
+    let on = if name.is_empty() { base.NO_NODE } else { html_by_id(d, d.root, name) }
     if on.is_none() && !name.is_empty() {
         let plain = ""
-        std.url.decode_segment(name, mut plain) catch { std.Malformed { .. } => return false }
-        on = html_by_id(rt.host.doc, rt.host.doc.root, plain)
+        std.url.decode_segment(name, mut plain) catch { std.Malformed { .. } => return .None }
+        on = html_by_id(d, d.root, plain)
         name = move plain
     }
-    if on.is_some() { let _ = try Element_scroll_into_view(mut rt, on, js.UNDEFINED); return true }
-    if !name.is_empty() && lower(name) != "top" { return false }
+    if on.is_none() && !name.is_empty() && lower(name) != "top" { return .None }
+    .Some(on)
+}
+
+/// Without page scripts there is no script turn on which to dispatch Fragment.
+/// Apply the initial position and focus without running any page handlers.
+priv fn static_fragment(mut h: Host) {
+    let on = fragment_destination(h.doc) ?? return
+    if on.is_none() { return }
+    scroll_into_view(mut h, on, .Start, .Nearest, false)
+    if focus_target(mut h, on) == on && input_focused(h).is_none() {
+        // Mirror focus_window up the frame chain without firing focus events.
+        let back = h.at
+        let target = on
+        for _ in 0..65 {
+            let old = input_focused(h)
+            if target.is_none() || !connected(h.doc, target) { break }
+            if old.is_some() { html_flag(mut h.doc, old, dom.F_FOCUS | dom.F_NO_RING, false) }
+            h.html_api.focused.insert(h.at, target)
+            html_flag(mut h.doc, target, dom.F_FOCUS, true)
+            if h.view.parent == NO_SLOT { break }
+            target = h.view.owner
+            let parent = h.view.parent
+            h.enter(parent)
+        }
+        h.enter(back)
+    }
+}
+
+/// To the element or the top that the fragment of the address names. False if it names nothing here.
+priv fn fragment_scroll(mut rt: js.Runtime, focus: bool) -> bool {
+    let on = fragment_destination(rt.host.doc) ?? return false
+    if on.is_some() {
+        // Restyle before checking focusability: :target may hide the target.
+        rt.host.ensure_style()
+        let _ = try Element_scroll_into_view(mut rt, on, js.UNDEFINED)
+        if focus {
+            // A non-focusable destination moves focus back to the viewport.
+            if focus_target(mut rt.host, on) == on { input_focus(mut rt, on) }
+            else { focus_lost(mut rt) }
+        }
+        return true
+    }
     if !at_scroll_origin(rt.host) { let _ = Window_scroll_to_2(mut rt, 0.0, 0.0) }
     true
 }

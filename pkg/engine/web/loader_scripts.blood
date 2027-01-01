@@ -357,6 +357,10 @@ priv fn script_tasks(mut p: Page) -> bool {
             // A listener opened the document again: the new one loads by itself.
             if p.host.view.scripts.opens != opens { changed = true; continue }
             load_drawings(mut p)
+            if p.host.view.scripts.opens == opens && arrives_at_fragment(p.host) {
+                if p.host.view.sandbox_scripts { static_fragment(mut p.host) }
+                else { let _ = dispatch(mut p, .Fragment) }
+            }
             if p.host.view.scripts.opens != opens { changed = true; continue }
             p.host.platform.realm.timing.load_start = elapsed_ms(p.host)
             fire(mut p, "load", base.NO_NODE)

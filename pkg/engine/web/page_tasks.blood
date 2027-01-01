@@ -18,6 +18,8 @@ pub enum Task {
     Predicate(str)
     Network(BoundEvent)
     HtmlResources
+    /// To what the fragment of the address names, once the document is whole.
+    Fragment
     /// Outermost `<svg>` elements of a document that has loaded: parser_events.blood.
     Drawings(Vec<base.NodeId>)
     /// The parser made slots: their first nodes are a change.

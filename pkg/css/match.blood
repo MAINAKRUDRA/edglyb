@@ -341,7 +341,17 @@ priv fn test_ok(d: dom.Document, n: base.NodeId, t: TestSel, scope: base.NodeId,
         }
         kw.TARGET => {
             let pos = d.url.find("#") ?? d.url.len()
-            pos < d.url.len() && el.id != base.NO_ATOM && d.atoms.text(el.id) == d.url[pos + 1..]
+            if pos >= d.url.len() || el.id == base.NO_ATOM { return false }
+            let fragment = d.url[pos + 1..]
+            // by_id can walk the tree for duplicates. Only check tree order for matching IDs.
+            let id = d.atoms.text(el.id)
+            if id == fragment { return n == d.by_id(d.root, el.id) }
+            if !fragment.contains("%") { return false }
+            let decoded = ""
+            if (try std.url.decode_segment(fragment, mut decoded)).is_err() || id != decoded { return false }
+            // A literal ID in the document takes precedence over its decoded spelling.
+            if d.atoms.find(fragment) is .Some(literal) && d.by_id(d.root, literal).is_some() { return false }
+            n == d.by_id(d.root, el.id)
         }
         kw.HOST_CONTEXT => {
             if el.shadow.is_none() { return false }

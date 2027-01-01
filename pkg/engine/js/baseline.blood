@@ -158,8 +158,9 @@ priv const ROUTINES:u32 = 31
 
 /// Whether the driver hands over the text of strings: `rt.latin` and
 /// `rt.wide` as the last two slices of `RunGenerated.enter`, which puts
-/// their addresses and lengths at rsp+32 ... rsp+56. Off until it does.
-priv const TEXT_AT_HAND:bool = false
+/// their addresses and lengths at rsp+32 ... rsp+56. Every entry has them
+/// afresh, and nothing that compiled code does by itself adds text.
+priv const TEXT_AT_HAND:bool = true
 /// Above a routine's return address, or above that of a routine it calls.
 priv const TEXT_ARGS:u32 = 40
 

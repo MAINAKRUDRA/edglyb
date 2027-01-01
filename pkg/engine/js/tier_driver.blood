@@ -177,9 +177,10 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
 
 /// The launcher of tests. Everything on the native stack from the return
 /// address up is part of the entry: control length, frames, their number, the
-/// two kinds of text, their lengths, and then words of the caller, which nothing generated may read. Code that still
-/// expects an argument there finds a bound that passes and an address that
-/// faults, instead of whatever the caller left.
+/// two kinds of text with their lengths, and then words of the caller, which
+/// nothing generated may read. Code that still expects an argument there finds
+/// a bound that passes and an address that faults, instead of whatever the
+/// caller left.
 priv fn poison_entry(mut m:jsjit.X64) {
     // movabs rsi,0xdead0000dead0000: not canonical, and large as a length.
     m.emit([0x48,0xbe,0,0,0xad,0xde,0,0,0xad,0xde])

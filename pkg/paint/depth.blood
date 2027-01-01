@@ -7,6 +7,10 @@ priv struct Spatial {
     matrix: [f32;16]
     center: f32
     preserve: bool
+    nested: bool
+    facing_parent: u32 = NONE
+    // Children on this plane come first, then separate planes behind and in front of it.
+    flat: u64 = 0
     before: u64 = 0
 }
 
@@ -72,14 +76,22 @@ priv fn plan_depth(mut sc:Scene,t:layout.Tree,st:css.Styles) {
         let y = r.y+st.resolve(s.transform_origin.1,r.h)
         let m = pivot(css.spatial_matrix(st,s.transform,r.w,r.h),x,y)
         if distance >= 0.0 { m = css.mul_3d(camera(st,sid,distance,depth_rect(sc,t,up)),m) }
-        if parent is .Some(p) && p.preserve { m = css.mul_3d(p.matrix,m) }
+        // A coplanar leaf paints in stacking order with flat siblings. Keep its
+        // transform local because the parent plane will apply its own matrix.
+        let facing_parent = NONE
+        if nested && (!keep || sc.items[ix].kids.is_empty()) && m[2] == 0.0 && m[6] == 0.0 && m[14] == 0.0 {
+            // Painting stays local, but backface visibility uses the full 3D context.
+            facing_parent = sc.layer[up]
+            nested = false
+        }
+        if nested && parent is .Some(p) { m = css.mul_3d(p.matrix,m) }
         let cx = r.x+r.w*0.5
         let cy = r.y+r.h*0.5
         let z = m[2]*cx+m[6]*cy+m[14]
         let w = m[3]*cx+m[7]*cy+m[15]
         let center = if w > 0.0 { sane(z/w) } else { -FAR }
         sc.items[ix].changes_canvas = true
-        sc.spatial.insert(ix,Spatial { matrix:m,center,preserve:keep })
+        sc.spatial.insert(ix,Spatial { matrix:m,center,preserve:keep,nested,facing_parent })
     }
     if sc.spatial.is_empty() { return }
     // A stable painter's order for non-intersecting siblings. Intersecting
@@ -87,16 +99,21 @@ priv fn plan_depth(mut sc:Scene,t:layout.Tree,st:css.Styles) {
     for ix in 1u32..sc.items.len().to_u32() {
         let .Some(group) = sc.spatial.lookup(ix) else { continue }
         if !group.preserve { continue }
+        let kids:Vec<u32> = []
         let keys:Vec<(f32,u64,u32)> = []
         let split:u64 = 0
         for child in sc.items[ix].kids {
-            let z = if sc.spatial.lookup(child) is .Some(c) { c.center } else { group.center }
-            if z < group.center { split += 1 }
-            keys.push((z,keys.len(),child))
+            // A flat wrapper breaks the 3D context even when it has no stacking item of its own.
+            if sc.spatial.lookup(child) is .Some(c) && c.nested {
+                if c.center < group.center { split += 1 }
+                keys.push((c.center,keys.len(),child))
+            } else { kids.push(child) }
         }
         keys.sort_by { a,b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { a.1.cmp(b.1) } }
-        sc.items[ix].kids = [e.2 for e in keys]
-        sc.spatial.insert(ix,Spatial { before:split,..group })
+        let flat = kids.len()
+        for e in keys { kids.push(e.2) }
+        sc.items[ix].kids = move kids
+        sc.spatial.insert(ix,Spatial { flat,before:flat+split,..group })
     }
 }
 
@@ -109,7 +126,11 @@ priv fn turned_away(v:View,ix:u32,r:base.Rect) -> bool {
     let id = v.tree.boxes[b].style
     if !hides_back(v.css,id) { return false }
     let s = style(v,b)
-    let m = if v.scene.spatial.lookup(ix) is .Some(x) { x.matrix } else if s.transform.is_empty() { return false }
+    let m = if v.scene.spatial.lookup(ix) is .Some(x) {
+        if x.facing_parent != NONE && v.scene.spatial.lookup(x.facing_parent) is .Some(parent) {
+            css.mul_3d(parent.matrix,x.matrix)
+        } else { x.matrix }
+    } else if s.transform.is_empty() { return false }
         else { css.spatial_matrix(v.css,s.transform,r.w,r.h) }
     let sub = det_3([m[0],m[4],m[12],m[1],m[5],m[13],m[3],m[7],m[15]])
     // The whole determinant, expanded along the z row.

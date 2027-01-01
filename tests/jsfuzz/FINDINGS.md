@@ -1,6 +1,11 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Now: the candidate t7, d8808a1
+## Now: the candidate 7ebedb8, d8808a1 with the fix for C7
+
+accept.sh against main: accepted, 0 differences in 14,500 + 9,500 programs, 165 ways, 1,400 graphs and 160 pages, 271 s. All 95
+recorded cases pass or are known; C7, C7b and C7c pass. The programs aimed at d8808a1 go on with it in ~/fuzz-runs/t8/a.
+
+## Before: the candidate t7, d8808a1
 
 accept.sh d8808a1 against e082f91, after a repair of its own rule (see below): accepted, 0 differences; 14,500 + 9,500 programs,
 165 ways, 1,400 graphs, 160 pages in 387 s on a busy machine. C7 is in both.
@@ -29,9 +34,9 @@ New kinds of programs in kinds-calls.mjs, each with changes of prototypes in the
 
 They count for accept.sh from now on, so its programs are others than before (HASH=1: 28fbd41c).
 
-87,062 programs at 04:19 UTC, one setting of the tier each, by seed: 64,436 against main with the tier off and 22,626, with more realms,
-frames and shared prototypes, against d8808a1 itself with the tier off. 19,225 have making, 13,018 tails, 15,412 literals, 14,660 keys
-and 10,991 mixed. Differences: 95 times C8 and nothing else of the compiler's, but for the two kinds below that the trunk has too.
+89,369 programs, one setting of the tier each, by seed: 66,003 against main with the tier off and 23,366, with more realms,
+frames and shared prototypes, against d8808a1 itself with the tier off. At 87,062 of them 19,225 had making, 13,018 tails,
+15,412 literals, 14,660 keys and 10,991 mixed. Differences: about 100 times C8 and nothing else of the compiler's, but for the two kinds below that the trunk has too.
 15,960 programs in jsprobe, where functions pass directly between realms: 21 times depth through callbacks (C4); 92 end at the
 time limit and say nothing. 1,198 scenarios of whole pages with 13,275 steps: no difference.
 

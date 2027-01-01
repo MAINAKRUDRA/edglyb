@@ -1,6 +1,45 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Now: the candidate 7ebedb8, d8808a1 with the fix for C7
+## Now: the candidate t8, cfc64450, on the trunk 7ebedb8
+
+Nothing that 7ebedb8 doesn't have. C9 is in both.
+
+### C9. A call from a function with about 245 variables loses its receiver. Open, in the interpreter, since b19d707
+
+    (0,eval)("(s=>{let "+Array.from({length:248},(_,i)=>"v"+i)+";return s.at(v0)})")("a")
+
+main and 781fa66: "a". e082f91, 7ebedb8 and cfc6445 with the tier off: TypeError, Cannot convert null or undefined. `hot_run` sees 256
+registers. A CALL whose window begins at register 255 has its receiver in register 256, which it reads as `regs[(b + 1) & 255]`, register 0
+(pkg/engine/js/hot.blood, the arm of CALL). It has to leave at b == 255. A sloppy callee in script gets `window` for `this`, with no error, and
+`regs[(window + 1) & 255] = this` and `window + 2` beside it write to registers 0 and 1. cases/compiler/C9-receiver-in-register-256.js.
+
+### Point 1, short paths of DOM reads with several worlds: no difference
+
+reads.mjs: 17,526 scenarios with 606,771 steps, each on cfc6445 with the tier off and on and on 7ebedb8. In 1,093 of them a world
+finds foreign marks, on both binaries: only where the page hands over an object without a prototype, which passes as it is (dom_world.blood
+says so). Of the first 64 scenarios 53 are like Chrome's as well. Thirteen steps written by hand, with onclick, click() inside a hot
+loop, history.state, patched prototypes and lists that change, are equal in Chrome, main, 7ebedb8 and cfc6445 in four settings.
+
+The short path does run there: `input.labels` gives one list from the second read on, as it does without worlds; 7ebedb8 gives a new one at
+each read in a page with worlds. Chrome gives the same one from the first read on. Old, and main's.
+
+### Point 2, built-ins called from what the stub left: no difference
+
+23,713 programs of the kind `built` and others, cfc6445 with the tier against 7ebedb8 without; 4,000 with the tier off on both; 5,960 in
+jsprobe with several realms (C4 twice). By hand: results into the registers of receivers and arguments, throws, the last frames
+of the stack, loops of 1 to 40 built-ins that are polled at each, endless loops and a full heap, built-ins of another realm.
+With `exit=0` the driver always takes the way that learns, so settings for this need a price: `exit=2 window=4 saves=100000`.
+In a loop of 6 million calls that is 11.6 instead of 14.9 G instructions:u, so the new way ran.
+
+By reading: 255 stands for no argument in the packed word, and is also the number of register 254 plus one. It can't meet, as INVOKE wants
+its window below 255, above all variables.
+
+### The trunk in the background
+
+31,354 programs on 7ebedb8 against main: C8, and C4 for callbacks of bound functions and proxies. Seed 20006053 ends at the heap limit
+since e082f91 with a string of 402,653,184 characters; the limit is 400 MB, and plain forms are equal.
+
+## Before: the candidate 7ebedb8, d8808a1 with the fix for C7
 
 accept.sh against main: accepted, 0 differences in 14,500 + 9,500 programs, 165 ways, 1,400 graphs and 160 pages, 271 s. All 95
 recorded cases pass or are known; C7, C7b and C7c pass. The programs aimed at d8808a1 go on with it in ~/fuzz-runs/t8/a.

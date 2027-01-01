@@ -220,3 +220,31 @@ test "scrolling the viewport changes no place, unless something is pinned to it"
     assert p.evaluate("const f = document.createElement('i'); f.id = 'f'; f.style = 'position:fixed;top:100px;left:0;width:50px;height:20px'; document.body.append(f); [hit(9,110), (scrollTo(0,600), hit(9,110)), hit(25,30)].join()")? == "\"f,f,b\""
     assert differs(mut p, 7) is .None
 }
+
+test "a press finds the nearest text of what it is on, wherever the lines of it are" {
+    let p = index_page("""
+        <p id=far>far away</p><p id=p>one <span id=s>two <i>three</i></span> four</p>
+        <div id=c style="display:contents">five <u>six</u></div><span id=q>seven<div>eight</div>nine</span>
+        <table id=t><caption>ten</caption><tr><td>eleven<td>twelve</table>
+        """)?
+    defer p.close()
+    for id in ["far", "p", "s", "c", "q", "t"] {
+        let n = p.find("#$id")?
+        for y in 0u32..14 { for x in 0u32..12 {
+            let at = base.Point { x: x.to_f32() * 13.0 - 5.0, y: y.to_f32() * 11.0 - 5.0 }
+            // All boxes of the page, as when the document itself is asked.
+            let all: Vec<u32> = []
+            for i in 0u32..p.host.view.tree.boxes.len().to_u32() { if p.host.view.tree.boxes[i].lines_from != p.host.view.tree.boxes[i].lines_to { all.push(i) } }
+            let some = lined_boxes(p.host, n)
+            for i in all {
+                if some.contains(i) { continue }
+                let b = p.host.view.tree.boxes[i]
+                for l in b.lines_from..b.lines_to { for k in p.host.view.tree.lines[l].from..p.host.view.tree.lines[l].to {
+                    let text = p.host.view.tree.boxes[p.host.view.tree.frags[k].box].node
+                    assert text.is_none() || !p.host.doc.is_inclusive_ancestor(n, text)
+                } }
+            }
+            assert place_at(mut p.host, n, at) is .Some(_)
+        } }
+    }
+}

@@ -145,7 +145,8 @@ export async function check(b,sc,sides){
   if(/crashed|closed/.test(r.compiled)&&!/crashed|closed/.test(r.interpreter)&&fs.existsSync('/usr/bin/strace')){
     const dir=fs.mkdtempSync('/tmp/jsfuzz-trap-'),exe=dir+'/browser',log=dir+'/log';
     fs.writeFileSync(exe,`#!/bin/sh\nexec strace -f -q -e trace=write -e signal=none -s 400 -o ${log} ${process.env.TIERED||process.env.BROWSER} "$@"\n`,{mode:0o755});
-    try{
+    // Some come only now and then, as they depend on when a function compiles.
+    for(let k=0;k<6&&!r.trapText;k++)try{
       const env={...process.env,BLOOD_JS_JIT:'baseline',BLOOD_JS_TIER:b.plan},t=await chromium.launch({executablePath:exe,headless:true,env,args:b.cache?['--enable-back-forward-cache']:[]});
       await run(t,sc);await t.close().catch(()=>{});
       r.trapText=/blood trap: [^"]*/.exec(fs.readFileSync(log,'latin1'))?.[0];

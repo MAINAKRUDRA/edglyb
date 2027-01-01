@@ -127,3 +127,20 @@ test "labels after raw bytes and words survive the first cursor write" {
     assert std.bytes.load_u32_le(m.bytes,2) == 0x12345678
     assert m.bytes[6] == 0xe9 && std.bytes.load_u32_le(m.bytes,7) == 0xffff_fffb
 }
+
+test "retrying a resolution never treats a displacement as a label number" {
+    let m = X64.new()
+    let a = m.label()
+    let b = m.label()
+    m.jump(ALWAYS,a)
+    m.ret()
+    m.bind(a)
+    m.call(b)
+    assert !m.resolve() && m.far == 7
+    m.bind(b)
+    assert m.resolve()
+    assert std.bytes.load_u32_le(m.bytes,1) == 1
+    assert std.bytes.load_u32_le(m.bytes,7) == 0
+    assert m.resolve()
+    assert std.bytes.load_u32_le(m.bytes,1) == 1
+}

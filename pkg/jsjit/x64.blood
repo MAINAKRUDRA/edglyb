@@ -13,7 +13,7 @@ pub struct X64 {
     priv pos: u64 = 0
     pub labels: Vec<u32> = []
     priv referenced: Vec<bool> = []
-    priv patches: Vec<u32> = []
+    priv patches: Vec<Patch32> = []
     // Eight-bit displacements: position and label, in pairs.
     priv shorts: Vec<u32> = []
     /// Jumps and calls out of this buffer: position and address, in pairs.
@@ -21,6 +21,10 @@ pub struct X64 {
     /// When `resolve` fails: the position of the jump it couldn't make.
     pub far: u32 = 0
 }
+
+// A failed resolution can be retried after binding another label. Keep
+// its identity separate from the displacement that replaces it in code.
+priv struct Patch32 { pos:u32, label:u32 }
 
 pub const RAX:u8 = 0
 pub const RCX:u8 = 1
@@ -181,8 +185,8 @@ priv fn X64.form_mem(mut m:X64, prefix:u8, wide:bool, escape:bool, code:u8, reg:
 @inline
 priv fn X64.reference(mut m:X64, id:u32) {
     m.referenced[id] = true
-    m.patches.push(m.pos.to_u32())
-    m.put32(id)
+    m.patches.push(Patch32 { pos:m.pos.to_u32(), label:id })
+    m.put32(0)
 }
 
 // -- Moves
@@ -454,8 +458,10 @@ pub fn X64.stc(mut m:X64) { m.put(0xf9,1) }
 pub fn X64.resolve(mut m:X64) -> bool {
     if m.code.is_empty() { m.grow() }
     if m.pos >= 0x8000_0000 { return false }
-    for p in m.patches {
-        let id = std.bytes.load_u32_le(m.code,p.to_u64())
+    m.far = 0
+    for patch in m.patches {
+        let p = patch.pos
+        let id = patch.label
         if id >= m.labels.len() || m.labels[id] == 0xffff_ffff { m.far = p; return false }
         m.code.put_u32_le(p.to_u64(),m.labels[id]-p-4)
     }

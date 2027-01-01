@@ -115,3 +115,30 @@ priv fn grow_float(mut d:dom.Document, side:base.NodeId) needs { std.test.Assert
     assert t.try_restyle(d,s,mut db,Map.new(),o,[])
     assert t.same_result(run(d,s,mut db,Map.new(),o))
 }
+
+test "a shifted block can lose a fractional pixel between cancelling heights" {
+    let d = dom.Document.new()
+    let root = d.create_element("div")
+    d.append(d.root,root)
+    let spacer = d.create_element("div")
+    d.append(root,spacer)
+    d.set_attr(spacer,base.atom.STYLE,"height:1px")
+    let block = d.create_element("div")
+    d.append(root,block)
+    for style in ["height:262144px","height:10px;margin-top:-262144px"] {
+        let n = d.create_element("div")
+        d.append(block,n)
+        d.set_attr(n,base.atom.STYLE,style)
+    }
+    let e = css.Engine.new(css.Media {})
+    let db = fonts.FontDb.new()
+    let o = Options { viewport:base.Size { w:300.0,h:200.0 },retain:true }
+    d.log_mutations = true
+    let s = e.style_all(mut d)
+    let t = run(d,s,mut db,Map.new(),o)
+    d.changes.clear()
+    d.set_attr(spacer,base.atom.STYLE,"height:1.015625px")
+    e.restyle(mut d,mut s)
+    assert t.try_restyle(d,s,mut db,Map.new(),o,[])
+    assert t.same_result(run(d,s,mut db,Map.new(),o))
+}

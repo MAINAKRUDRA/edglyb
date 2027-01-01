@@ -16,6 +16,7 @@ priv const FLOW_COARSE:u8 = 3
 @inline
 priv fn grain(v:f32) -> u8 {
     if v.is_nan() { return FLOW_COARSE }
+    if v.abs() > 65536.0 { return FLOW_HERE }
     let a = v * 64.0
     if a == a.floor() { return FLOW_COARSE }
     let b = v * 256.0
@@ -32,19 +33,25 @@ priv fn grain_of(c:Ctx,b:u32) -> u8 {
     let x:view LBox = c.t.boxes[b]
     let g = std.num.min(grain(x.h),std.num.min(edge_grain(x.padding,x.margin),std.num.min(grain(x.border.t),grain(x.border.b))))
     g = std.num.min(g,grain(c.w[b].ry))
+    if x.first != NONE && c.has(x.first,W_MARKER_OUT) { return FLOW_HERE }
     if c.has(b,W_INLINE) {
         for i in x.lines_from..x.lines_to {
             let l = c.t.lines[i]
+            // Leave room on even the fine grid for y + baseline - ascent.
+            if l.baseline.abs() > 16384.0 { return FLOW_HERE }
             g = std.num.min(g,std.num.min(grain(l.y),std.num.min(grain(l.h),grain(l.baseline))))
             for j in l.from..l.to {
                 let f = c.t.frags[j]
+                if f.ascent.abs() > 16384.0 { return FLOW_HERE }
                 g = std.num.min(g,std.num.min(grain(f.y),std.num.min(grain(f.h),grain(f.ascent))))
             }
             if g == FLOW_HERE { return g }
         }
-        // Atoms and blocks among the lines.
+        // A nested inline or atomic box can have intermediate baseline
+        // shifts not visible in its final fragment. Keep those only in place.
         let q = c.ifcs[c.w[b].ifc]
-        if q.has_boxes { for i in q.from..q.to { if c.items[i].k is .Atom | .Float | .Oof | .Block { g = std.num.min(g,child_grain(c,c.items[i].box)) } } }
+        if q.has_boxes || q.head != NONE { return FLOW_HERE }
+        for i in q.from..q.to { if c.items[i].k is .Open { return FLOW_HERE } }
         return g
     }
     let at = x.first
@@ -56,6 +63,7 @@ priv fn grain_of(c:Ctx,b:u32) -> u8 {
 }
 
 priv fn child_grain(c:Ctx,b:u32) -> u8 {
+    if c.has(b,W_LEGEND | W_MARKER_OUT) { return FLOW_HERE }
     if c.has(b,W_OOF) { return grain(c.w[b].sy) }
     let x:view LBox = c.t.boxes[b]
     let g = std.num.min(grain(x.y),grain(x.h))
@@ -69,7 +77,7 @@ priv fn child_grain(c:Ctx,b:u32) -> u8 {
 priv fn keep_flow(mut c:Ctx,f:Bfc,up:Cont,b:u32,x:f32,top:f32,y:f32,pos:f32,neg:f32,placed:u32) {
     if b >= c.notes.len() || c.quirks || c.start != 0 || f.placed != placed || !f.pend.is_empty() || f.low > f.least ||
         f.standard || f.remaining != NONE || !(c.tx(b).mode is .HorizontalTb) { return }
-    c.notes[b] = Note { flow:grain_of(c,b),x,cw:up.w,ph:up.ph,top,y,pos,neg,least:f.least,end:f.y,end_pos:f.pos,end_neg:f.neg,
+    c.notes[b] = Note { flow:grain_of(c,b),x,cw:up.w,ph:up.ph,top,y,pos,neg,least:f.least,peak:f.peak,end:f.y,end_pos:f.pos,end_neg:f.neg,
         alone:f.floats.is_empty(),outstanding:f.skip < f.floats.len(),..c.notes[b] }
 }
 
@@ -83,9 +91,11 @@ priv fn pass_over(mut c:Ctx,mut f:Bfc,mut up:Cont,b:u32,x:f32,w:f32) -> bool {
     if k.x != x || k.cw != up.w || !same(k.ph,up.ph) || k.pos != f.pos || k.neg != f.neg { return false }
     let d = f.y - k.y
     if d != 0.0 {
+        // Translating by d increases every magnitude by at most |d|.
+        // Carry the bound forward even when an ancestor is laid out anew.
         let most = reach(g)
-        if std.num.min(grain(f.y),grain(k.y)) < g || std.num.min(grain(f.pos),grain(f.neg)) < g ||
-            f.y.abs() > most || k.y.abs() > most || k.end.abs() > most || (k.end + d).abs() > most || (k.least + d).abs() > most { return false }
+        if g == FLOW_HERE || std.num.min(grain(f.y),grain(k.y)) < g || std.num.min(grain(f.pos),grain(f.neg)) < g ||
+            k.peak + d.abs() > most || k.least.abs() + d.abs() > most { return false }
     }
     if f.low > k.least + d { return false }
     c.w[b].flags &= ~W_Y_DONE
@@ -95,12 +105,14 @@ priv fn pass_over(mut c:Ctx,mut f:Bfc,mut up:Cont,b:u32,x:f32,w:f32) -> bool {
     f.pos = k.end_pos
     f.neg = k.end_neg
     f.discard_tail = false
+    let peak = k.peak + d.abs()
+    f.peak = fmax(f.peak,peak)
     f.least = fmin(f.least,k.least + d)
     if !up.resolved {
         up.resolved = true
         up.top = k.top + d
     }
-    c.notes[b] = Note { top:k.top + d,y:k.y + d,least:k.least + d,end:k.end + d,..k }
+    c.notes[b] = Note { peak,top:k.top + d,y:k.y + d,least:k.least + d,end:k.end + d,..k }
     c.t.passed += 1
     true
 }

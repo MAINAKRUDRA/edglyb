@@ -247,6 +247,8 @@ priv struct Note {
     neg: f32 = 0.0
     /// The highest place that anything in it looked at.
     least: f32 = 0.0
+    /// Bound on absolute vertical coordinates throughout this flow, including nested blocks.
+    peak: f32 = 0.0
     end: f32 = 0.0
     end_pos: f32 = 0.0
     end_neg: f32 = 0.0

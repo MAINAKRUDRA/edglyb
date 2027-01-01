@@ -146,6 +146,25 @@ test "resumed solves give the boxes of a cold layout" (seed:u64) {
     e.set_sheets([css.parse_sheet(if seed % 8 == 5 { "$MIXED$LINES" } else { base.own(MIXED) },"")])
     let db = fonts.FontDb.new()
     let o = Options { viewport:base.Size { w:311.25,h:200.0 },retain:true,cache_prefix:true }
+    // Exercise intermediate coordinates hidden by a later negative margin.
+    // Some peaks take several modest steps and some are above the origin.
+    let spacer = base.NO_NODE
+    if seed % 4 == 2 {
+        spacer = d.create_element("div")
+        d.append(root,spacer)
+        d.set_attr(spacer,base.atom.STYLE,"height:1px")
+        let block = d.create_element("div")
+        d.append(root,block)
+        let r = seed
+        let height = [32768u64,65536,131072,262144,524288][draw(mut r,5)]
+        let count = 1 + draw(mut r,5)
+        for j in 0..count*2 {
+            let n = d.create_element("div")
+            d.append(block,n)
+            let tall = (j < count) == (seed % 8 == 2)
+            d.set_attr(n,base.atom.STYLE,if tall { "height:${height}px" } else { "height:1px;margin-top:-${height}px" })
+        }
+    }
     // In half the documents, vary an earlier float independently of a
     // nested clear. Its probe and the final collapsed top can be far apart.
     let side = base.NO_NODE
@@ -222,6 +241,9 @@ test "resumed solves give the boxes of a cold layout" (seed:u64) {
     let s = e.style_all(mut d)
     let t = run(d,s,mut db,Map.new(),o)
     for i in 0..40 {
+        if spacer.is_some() {
+            d.set_attr(spacer,base.atom.STYLE,["height:1.015625px","height:2px","height:0.25px","height:17.046875px"][i % 4])
+        }
         if side.is_some() && i % 3 == 0 {
             let edge = if i % 2 == 0 { "left" } else { "right" }
             d.set_attr(side,base.atom.STYLE,"float:$edge;width:20px;height:${(rng >> 32) % 120}px")

@@ -667,6 +667,22 @@ pub fn Host.prepare_pictures(mut h: Host, clip: base.Rect) {
     h.clock.mark("image map")
 }
 
+/// Could the transformed box of `n` show in the page clip?
+priv fn shown_place(h: Host, n: base.NodeId, clip: base.Rect) -> bool {
+    let b = h.view.tree.of_node[n.ix]
+    let r = map_bounds(box_matrix(h,b,layout.NONE),base.Rect { x: 0.0, y: 0.0, w: h.view.tree.boxes[b].w, h: h.view.tree.boxes[b].h })
+    if !r.offset(h.view.scroll.x,h.view.scroll.y).intersect(clip).is_empty() { return true }
+    // Affine bounds cannot rule out a plane projected by an ancestor's
+    // perspective. Leave clipping to the painter in spatial contexts.
+    let at = b
+    while at != layout.NONE {
+        let id = h.view.tree.boxes[at].style
+        if id < h.view.styles.pool.len() && css.spatial(h.view.styles.pool[id].transform) { return true }
+        at = h.view.tree.boxes[at].parent
+    }
+    false
+}
+
 /// Paint the frames of the current document that show in `clip`, each into a picture of its own.
 priv fn paint_frames(mut h: Host, clip: base.Rect) {
     if h.view.frames.is_empty() { return }
@@ -674,7 +690,7 @@ priv fn paint_frames(mut h: Host, clip: base.Rect) {
     let todo: Vec<(u32, u32)> = []
     h.view.frames.for_each { node, d =>
         if h.content_box(base.NodeId { ix: node }) is .Some(r) {
-            if !r.intersect(clip).is_empty() { todo.push((node, d)) }
+            if !r.intersect(clip).is_empty() || shown_place(h,base.NodeId { ix: node },clip) { todo.push((node, d)) }
         }
     }
     let me = h.at

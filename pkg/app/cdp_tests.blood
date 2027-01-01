@@ -150,6 +150,19 @@ test "interception patterns match as Chrome's do" {
     assert glob("", "") && !glob("", "a") && glob("**", "")
 }
 
+test "a client's cookie has to be one that a page can send" {
+    let u = "\"url\":\"http://a.test/\""
+    for bad in ["{\"name\":\"a=b\",$u}", "{\"name\":\"a;b\",$u}", "{\"name\":\"a\",\"value\":\"1;2\",$u}", "{\"name\":\"a\",\"value\":\"1\\n2\",$u}", "{\"name\":\"\",$u}"
+        "{\"name\":\"a\",\"path\":\"b\",$u}", "{\"name\":\"__Host-a\",$u}", "{\"name\":\"__Secure-a\",$u}", "{\"name\":\"a\",\"domain\":\"..a.test\"}"
+        "{\"name\":\"__Host-a\",\"domain\":\".a.test\",\"secure\":true}", "{\"name\":\"\",\"value\":\"__Host-a\",$u}"] {
+        assert !net.cookie_well_formed(cookie_of(std.json.Value.parse(bad)?)?)
+    }
+    for good in ["{\"name\":\"a\",\"value\":\"b=c\",$u}", "{\"name\":\"\",\"value\":\"v\",$u}", "{\"name\":\"a\",\"domain\":\"com\"}", "{\"name\":\"a\",\"domain\":\".127.0.0.1\"}"
+        "{\"name\":\"__Host-a\",\"url\":\"https://a.test/x/y\"}", "{\"name\":\"__Secure-a\",\"url\":\"https://a.test/\",\"secure\":false}"] {
+        assert net.cookie_well_formed(cookie_of(std.json.Value.parse(good)?)?)
+    }
+}
+
 test "cookies keep their meaning through DevTools JSON" {
     let c = cookie_of(std.json.Value.parse("{\"name\":\"a\",\"value\":\"1\",\"url\":\"https://shop.test/cart/x\"}")?)?
     assert c.domain == "shop.test" && c.host_only && c.secure && c.path == "/cart"

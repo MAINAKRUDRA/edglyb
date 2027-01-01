@@ -101,7 +101,7 @@ that the call stub found it is half (`exit_price`). When `window`
 exits' worth have come together it is judged, and given up if they cost more
 than its native bytecodes since the last judgement saved, at `saves` each, and
 the calls it took natively, at `calls` each. Half of what is left over counts for
-the next window, up to the price of eight, so that a loop may have a bad phase. A function given up
+the next window, up to the price of 32, so that a loop may have a bad phase. A function given up
 compiles again at once, with the sites as the interpreter has filled them, and then after 8 and 64 times
 `heat` events, `trials` times in all, before a cooldown. One thing else compiles a function again, out of the same trials: a call of which
 nothing was known when it was compiled (`Baseline.blind`) leaves for a built-in that has a form in place

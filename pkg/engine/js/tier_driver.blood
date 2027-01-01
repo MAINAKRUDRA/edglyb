@@ -411,6 +411,12 @@ priv fn target_word(c:[u64],pc:u32) -> u64 {
     c[c[TW_TARGETS_AT]+pc.to_u64()]
 }
 
+/// Room for a frame that the call stub may take; it writes every field. A
+/// constant, not a copy of the frame on top: that one was written a moment ago
+/// in pieces of 4 and 8 bytes, and a wide load has to wait for all of them.
+/// Nothing may read one: NIL is outside of every table.
+priv const SPARE:Frame = Frame { args:NIL, handler:NIL, pc:NIL, base:NIL, func:NIL, dst:NIL, argc:0, flags:0, realm:NIL, new_target:UNDEFINED, first_site:NIL }
+
 /// The driver. It moves between generated code and the interpreter until
 /// the activation at `entry` returns; its caller has seen a target for the
 /// top frame.
@@ -453,7 +459,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
             // return to. None is a root until committed, and nothing
             // collects or calls back during the borrow.
             let spares = calls || (fi > entry && tier_calls(rt,rt.frames[fi-1].func))
-            if spares { for _ in 0..std.num.min(4u64,15998u64.saturating_sub(fi)) { let spare = rt.frames[fi]; rt.frames.push(spare) } }
+            if spares { for _ in 0..std.num.min(4u64,15998u64.saturating_sub(fi)) { rt.frames.push(SPARE) } }
             let bump = rt.bump.to_u64()
             let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
             // Work done since the last turn may have begun a new generation or
@@ -802,9 +808,9 @@ priv fn judge_trial(mut rt:Runtime,n:u32) needs { jsjit.RunGenerated } {
     else {
         close_window(mut rt,counter)
         // Half of what is left over counts for the next window, as calls, up to
-        // the price of eight: a loop that fills a table at the start of each
+        // the price of 32: a loop that fills a table at the start of each
         // call leaves a thousand times there and not once in the rest.
-        let kept = std.num.min((saved-spent)/2,8*limits.window*limits.exit_cost)
+        let kept = std.num.min((saved-spent)/2,32*limits.window*limits.exit_cost)
         rt.tier[ROW_CONTROL][counter+TF_ENTRIES] = kept/std.num.max(limits.call_saves,1)
         rt.tier[ROW_CONTROL][counter+TF_TRIALS] |= TF_SETTLED
     }

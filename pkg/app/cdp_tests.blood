@@ -25,6 +25,41 @@ test "Chrome's command line is understood, and unknown flags are let through" {
     assert wants_cdp(["serve", "--cdp"]) && wants_cdp(["--remote-debugging-pipe"]) && !wants_cdp(["serve"]) && !wants_cdp(["screenshot", "http://x/"])
 }
 
+test "strict request interception is opt-in for the CDP server and launchers" {
+    assert !cdp_config(["serve", "--cdp"], "")?.page.strict_interception
+    assert cdp_config(["serve", "--cdp", "--strict-request-interception"], "")?.page.strict_interception
+    let pipe = cdp_config(["--remote-debugging-pipe", "--strict-request-interception"], "")?
+    assert std.json.decode<CdpPageConfig>(std.json.encode(pipe.page))?.strict_interception
+    assert (try cdp_config(["serve", "--webdriver", "--strict-request-interception"], "")).is_err()
+}
+
+test "strict interception skips pauses that expire while preparing a Fetch event" {
+    let c = runtime_test_cdp()
+    c.sess.push(PageSess { ix: 1, sid: "" })
+    let p = web.Page.open(net.Handle.offline()?, web.PageOptions { visuals: false })
+    defer p.close()
+    let events = p.host.io.rx.sink()
+    defer events.release()
+    p.host.io.tap.strict_interception = true
+    let _ = fetch_command(mut c, mut p, 1, 1, "Fetch.enable", std.json.Value.parse("{}")?)?
+
+    // With only Fetch listening, the first cookie lookup happens while building
+    // the pause itself. No cookie reply arrives, so both drained starts expire.
+    let a = p.host.io.start(net.Request { url: "https://example.test/a" })
+    let b = p.host.io.start(net.Request { url: "https://example.test/b", credentials: .Omit })
+    net_notes(mut c, mut p)
+    for expected in [a, b] {
+        assert p.host.backlog.any({ e => e is .Failed { id, kind: .Timeout, .. } && id == expected })
+        assert c.net.reqs.get_view(expected.raw) is .Some(r) && r.paused == ""
+    }
+    assert !std.text.from_utf8_lossy(c.tx).contains("Fetch.requestPaused")
+
+    let _ = p.host.io.start(net.Request { url: "https://example.test/live", credentials: .Omit })
+    net_notes(mut c, mut p)
+    let text = std.text.from_utf8_lossy(c.tx)
+    assert text.contains("Fetch.requestPaused") && text.contains("https://example.test/live")
+}
+
 test "CDP page memory defaults to 768 MiB and accepts explicit budgets from 256 to 1536 MiB" {
     assert cdp_config(["serve", "--cdp"], "")?.page.memory_limit == 768 * 1_048_576
     for mb in [256u64, 767, 768, 1024, 1536] {

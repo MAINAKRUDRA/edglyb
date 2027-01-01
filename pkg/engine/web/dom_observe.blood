@@ -44,6 +44,7 @@ pub struct MutationRecord {
 const REC_CHILDREN: u8 = 0
 const REC_ATTR: u8 = 1
 const REC_TEXT: u8 = 2
+priv const REC_ANY: u8 = 3
 
 pub fn MutationObserver_new(mut rt: js.Runtime, callback: js.Value) -> Handle {
     rt.host.dom.observers += 1
@@ -119,9 +120,21 @@ pub fn MutationObserver_take_records(mut rt: js.Runtime, this: Handle) -> Vec<Ha
 @derive(Copy)
 priv struct Interested { observer: Handle, old: bool }
 
+/// Whether a registration could be for this kind of change at `target` or, for REC_ANY, go on below a node that leaves. A tool that
+/// watches one attribute of the document shouldn't cost every change a walk to the root. Of many it isn't worth asking.
+priv fn may_want(s: DomState, target: base.NodeId, kind: u8) -> bool {
+    if s.watched.len() > 8 { return true }
+    for w in s.watched {
+        if !w.subtree && (w.on != target || kind == REC_ANY) { continue }
+        if match kind { REC_CHILDREN => w.children, REC_ATTR => w.attributes, REC_TEXT => w.text, _ => true } { return true }
+    }
+    false
+}
+
 /// The observers that want to hear of a change at `target`, each once.
 priv fn interested(h: Host, target: base.NodeId, kind: u8, name: base.Atom, plain: bool) -> Vec<Interested> {
     let out: Vec<Interested> = []
+    if !may_want(h.dom, target, kind) { return out }
     let at = target
     while at.is_some() {
         if h.doc.nodes[at.ix].flags & dom.F_WATCHED != 0 {
@@ -200,6 +213,7 @@ priv fn record_text(mut rt: js.Runtime, target: base.NodeId) {
 /// `n` leaves `parent`: whoever watched the subtree goes on watching it until the microtask.
 priv fn transient_watches(mut rt: js.Runtime, n: base.NodeId, parent: base.NodeId) {
     let made: Vec<Watch> = []
+    if !may_want(rt.host.dom, parent, REC_ANY) { return }
     let at = parent
     while at.is_some() {
         if rt.host.doc.nodes[at.ix].flags & dom.F_WATCHED != 0 {

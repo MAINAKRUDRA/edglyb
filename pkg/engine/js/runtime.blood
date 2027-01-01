@@ -732,6 +732,11 @@ pub fn Runtime.node_getter(mut rt: Runtime, m: u32, id: u32, name: str, op: u32)
     native_cell(mut rt, m, id, 0, NATIVE_NODE_GETTER, n, [Value.raw(op.to_u64())])
 }
 
+pub fn Runtime.node_setter(mut rt: Runtime, m: u32, id: u32, name: str, op: u32) -> Value {
+    let n = rt.str(name)
+    native_cell(mut rt, m, id, 1, NATIVE_NODE_GETTER, n, [Value.raw(op.to_u64())])
+}
+
 /// Hot DOM method with a zero-copy fast path; falls back to the usual WebIDL callback on any guard miss.
 pub fn Runtime.node_method(mut rt: Runtime, m: u32, id: u32, name: str, len: u32, op: u32) -> Value {
     let n = rt.str(name)
@@ -873,7 +878,12 @@ pub fn Runtime.new_private_name(mut rt: Runtime, description: Value) -> Key {
 ///   EXOTIC_KEYS    push the names to `rt.keys`
 /// To throw, set `rt.exc`; it is EMPTY otherwise.
 @derive(Copy)
-pub struct ExoticMod { pub f: fn(mut Runtime, u32, u32, Key, Value) -> bool }
+pub struct ExoticMod {
+    pub f: fn(mut Runtime, u32, u32, Key, Value) -> bool
+    /// The natives that change a tree, called without their frame: the receiver, which one, two arguments and how many there
+    /// are. A value and not a name, because a change can run script, and then everything here would depend on everything.
+    pub change: fn(mut Runtime, Value, u32, Value, Value, u32) -> Value
+}
 
 pub const EXOTIC_GET: u32 = 0
 pub const EXOTIC_DEFINE: u32 = 1
@@ -883,6 +893,7 @@ pub const EXOTIC_KEYS: u32 = 3
 pub const EXOTIC_SET: u32 = 4
 
 priv fn no_exotic(mut _rt: Runtime, _op: u32, _o: u32, _key: Key, _v: Value) -> bool { false }
+priv fn no_change(mut rt: Runtime, o: Value, op: u32, x: Value, y: Value, argc: u32) -> Value { EMPTY }
 
 pub fn Runtime.exotic(mut rt: Runtime, op: u32, o: u32, key: Key, v: Value) -> bool fails { Throw } {
     rt.exc = EMPTY

@@ -121,7 +121,7 @@ pub fn Document.insert_new(mut d: Document, parent: base.NodeId, n: base.NodeId,
         d.version += 1
         d.shape += 1
         if d.nodes[n.ix].kind is .Element { d.elements += 1 }
-        if d.log_mutations { d.changes.push(.Children { target: parent, added: [n], removed: [], prev, next: base.NO_NODE }); changed_at(mut d, parent, PLACE_CHILDREN) }
+        if d.log_mutations { if logs(mut d) { d.changes.push(.Children { target: parent, added: [n], removed: [], prev, next: base.NO_NODE }) }; changed_at(mut d, parent, PLACE_CHILDREN) }
         return
     }
     let prev = d.nodes[before.ix].prev
@@ -135,7 +135,7 @@ pub fn Document.insert_new(mut d: Document, parent: base.NodeId, n: base.NodeId,
     d.version += 1
     d.shape += 1
     if d.nodes[n.ix].kind is .Element { d.elements += 1 }
-    if d.log_mutations { d.changes.push(.Children { target: parent, added: [n], removed: [], prev, next: before }); changed_at(mut d, parent, PLACE_CHILDREN) }
+    if d.log_mutations { if logs(mut d) { d.changes.push(.Children { target: parent, added: [n], removed: [], prev, next: before }) }; changed_at(mut d, parent, PLACE_CHILDREN) }
 }
 
 /// Registry of an element, document or shadow root. Template contents

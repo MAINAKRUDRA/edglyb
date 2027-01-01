@@ -1,0 +1,230 @@
+/// The natives that build and change a page, without the frame of a native and the conversions of WebIDL.
+///
+/// Each looks first at everything that could throw, run script or need the general rules, and says "not me" before
+/// it has changed anything; the usual binding then runs as if nobody had asked. What is left to do is the same
+/// function of the tree that the binding calls.
+namespace web
+
+/// What a string that scripts give as a name means to the tree, by the cell of the string. Strings don't change,
+/// and a collection, which may give the cell to another one, forgets all of them.
+@derive(Copy)
+pub struct NameMemo {
+    cell: u32 = 0
+    atom: base.Atom = base.NO_ATOM
+}
+
+priv const NAMES_KEPT: u64 = 128
+
+/// A name as it is in the tree, in HTML and elsewhere: a small letter, then those, digits, `-` and `_`.
+@derive(Copy)
+priv enum Name { Atom(base.Atom), Unused, Other }
+
+@inline
+priv fn given_name(mut rt: js.Runtime, v: js.Value, make: bool) -> Name {
+    if !v.is_string() { return .Other }
+    let at = (v.ix() >> 1).to_u64() & (NAMES_KEPT - 1)
+    if at < rt.host.dom.given.len() && rt.host.dom.given[at].cell == v.ix() { return .Atom(rt.host.dom.given[at].atom) }
+    new_name(mut rt, v, make)
+}
+
+@inline(never)
+priv fn new_name(mut rt: js.Runtime, v: js.Value, make: bool) -> Name {
+    if rt.str_len(v) > 64 { return .Other }
+    let c = rt.chars(v)
+    if c.wide || c.len == 0 { return .Other }
+    let b = rt.narrow(c)
+    if b[0] < 'a' || b[0] > 'z' { return .Other }
+    for x in b { if !((x >= 'a' && x <= 'z') || (x >= '0' && x <= '9') || x == '-' || x == '_') { return .Other } }
+    let text = rt.to_utf8(v)
+    // A question about a name that nothing has doesn't make the table of names longer.
+    let atom = if make { rt.host.doc.atoms.intern(text) } else {
+        let .Some(a) = rt.host.doc.atoms.find(text) else { return .Unused }
+        a
+    }
+    if rt.host.dom.given.is_empty() { rt.host.dom.given = Vec.filled(NAMES_KEPT, NameMemo {}) }
+    rt.host.dom.given[(v.ix() >> 1).to_u64() & (NAMES_KEPT - 1)] = NameMemo { cell: v.ix(), atom }
+    .Atom(atom)
+}
+
+/// After a collection.
+pub fn forget_names(mut rt: js.Runtime) { rt.host.dom.given.clear() }
+
+/// Added to the number of a setter, to tell it from a method.
+pub const NODE_STORE: u32 = 64
+
+/// Whether the bindings at hand are those of the realm that runs, after fetching them if need be.
+@inline(always)
+pub fn at_home(mut rt: js.Runtime) -> bool {
+    if rt.realm == rt.host.bindings.realm { return true }
+    sync_world(mut rt)
+    rt.realm == rt.host.bindings.realm
+}
+
+/// The node behind a wrapper of the world that runs, or none.
+@inline
+priv fn own_node(rt: js.Runtime, v: js.Value, lo: u16, hi: u16) -> base.NodeId {
+    if !v.is_object() || (rt.heap[v.ix()] >> 32).to_u8() != js.CLASS_HOST { return base.NO_NODE }
+    let bits = rt.heap[v.ix() + 2]
+    let cls = (bits >> 32).to_u16() & CLASS_MASK
+    if cls < lo || cls > hi || bits >> WORLD_SHIFT != rt.host.bindings.world.to_u64() || bits.to_u32().to_u64() >= rt.host.doc.nodes.len() { return base.NO_NODE }
+    base.NodeId { ix: bits.to_u32() }
+}
+
+@inline
+priv fn is_short_text(rt: js.Runtime, v: js.Value) -> bool { v.is_int() || (v.is_string() && rt.str_len(v) < 262_144) }
+
+priv fn short_text(mut rt: js.Runtime, v: js.Value) -> str { if v.is_int() { "${v.as_int()}" } else { rt.to_utf8(v) } }
+
+/// The place of the attribute of this name without a prefix.
+@inline
+priv fn plain_attr(d: dom.Document, n: base.NodeId, name: base.Atom) -> u64 {
+    let attrs: [dom.Attr] = d.nodes[n.ix].attrs
+    for i in 0..attrs.len() { if attrs[i].name == name && attrs[i].prefix == base.NO_ATOM { return i } }
+    attrs.len()
+}
+
+/// Whether `node` can go into `parent` before `child` (`NO_NODE` for the end) without an error and without a blur.
+priv fn goes_quietly(h: Host, parent: base.NodeId, node: base.NodeId, child: base.NodeId) -> bool {
+    if !(h.doc.nodes[parent.ix].kind is .Element | .Fragment) { return false }
+    if !(h.doc.nodes[node.ix].kind is .Element | .Text | .Comment) { return false }
+    if child.is_some() && h.doc.nodes[child.ix].parent != parent { return false }
+    let n: view dom.Node = h.doc.nodes[node.ix]
+    if n.first.is_none() && n.shadow.is_none() && n.content.is_none() {
+        if node == parent { return false }
+    } else if host_including_ancestor(h.doc, node, parent) { return false }
+    leaves_quietly(h, node)
+}
+
+/// Whether taking `node` from its place moves the focus.
+@inline
+priv fn leaves_quietly(h: Host, node: base.NodeId) -> bool {
+    if h.doc.nodes[node.ix].parent.is_none() { return true }
+    let focused = input_focused(h)
+    focused.is_none() || !host_including_ancestor(h.doc, node, focused)
+}
+
+/// Method `op` of a wrapper: see `method_projection`. EMPTY leaves it to the binding, with nothing done.
+pub fn node_method(mut rt: js.Runtime, o: js.Value, op: u32, args: u32, argc: u32) -> js.Value needs { jsjit.RunGenerated } {
+    let x = if argc > 0 { rt.stack[args] } else { return js.EMPTY }
+    match op {
+        1 | 11 => {
+            let n = own_node(rt, o, CLS_ELEMENT, CLS_ELEMENT_END)
+            if n.is_none() { return js.EMPTY }
+            let name = match given_name(mut rt, x, false) { .Atom(a) => a, .Unused => base.NO_ATOM, .Other => return js.EMPTY }
+            let i = plain_attr(rt.host.doc, n, name)
+            let found = name != base.NO_ATOM && i < rt.host.doc.nodes[n.ix].attrs.len()
+            if op == 11 { return js.Value.bool(found) }
+            if !found { return js.NULL }
+            rt.str_wtf8(rt.host.doc.nodes[n.ix].attrs[i].value)
+        }
+        3 | 4 => node_query(mut rt, o, op, x)
+        5 => {
+            let n = own_node(rt, o, CLS_DOCUMENT, CLS_DOCUMENT_END)
+            if n != dom.PAGE || (argc > 1 && !rt.stack[args + 1].is_undefined()) || rt.host.dom.custom.active() ||
+                !rt.host.doc.registries.is_empty() || !rt.host.doc.is_html(n) { return js.EMPTY }
+            let .Atom(name) = given_name(mut rt, x, true) else { return js.EMPTY }
+            let made = make_element(mut rt, n, name, dom.Namespace { ns: .Html }, base.NO_ATOM)
+            wrap_node(mut rt, made)
+        }
+        6 => {
+            let n = own_node(rt, o, CLS_DOCUMENT, CLS_DOCUMENT_END)
+            if n.is_none() || !is_short_text(rt, x) { return js.EMPTY }
+            let text = short_text(mut rt, x)
+            let made = new_text(mut rt, text, n)
+            wrap_node(mut rt, made)
+        }
+        _ => {
+            let change = rt.exotic_mod.change
+            change(mut rt, o, op, x, if argc > 1 { rt.stack[args + 1] } else { js.UNDEFINED }, argc)
+        }
+    }
+}
+
+/// Those that change a tree or an element, which other parts of a page hear of. With `NODE_STORE` it is a setter.
+pub fn node_change(mut rt: js.Runtime, o: js.Value, op: u32, x: js.Value, y: js.Value, argc: u32) -> js.Value {
+    if rt.host.dom.custom.active() { return js.EMPTY }
+    provide { jsjit.RunGenerated.Off } {
+    if op >= NODE_STORE { return if node_store(mut rt, o, op - NODE_STORE, x) { js.UNDEFINED } else { js.EMPTY } }
+    if op == 2 || op == 10 {
+        let n = own_node(rt, o, CLS_ELEMENT, CLS_ELEMENT_END)
+        if n.is_none() || (op == 2 && (argc < 2 || !rt.host.view.csp.is_empty() || !is_short_text(rt, y))) { return js.EMPTY }
+        let name = match given_name(mut rt, x, op == 2) { .Atom(a) => a, .Unused => return js.UNDEFINED, .Other => return js.EMPTY }
+        if op == 2 {
+            let value = short_text(mut rt, y)
+            write_named(mut rt, n, name, move value)
+        } else {
+            let i = plain_attr(rt.host.doc, n, name)
+            if i < rt.host.doc.nodes[n.ix].attrs.len() { drop_attr_at(mut rt, n, i) }
+        }
+        return js.UNDEFINED
+    }
+    let parent = own_node(rt, o, CLS_NODE, CLS_NODE_END)
+    let node = own_node(rt, x, CLS_NODE, CLS_NODE_END)
+    if parent.is_none() || node.is_none() { return js.EMPTY }
+    if op == 9 {
+        if rt.host.doc.nodes[node.ix].parent != parent || !leaves_quietly(rt.host, node) { return js.EMPTY }
+        enter_change(mut rt)
+        remove_node(mut rt, node)
+        leave_change(mut rt)
+        return x
+    }
+    let before = base.NO_NODE
+    if op == 8 {
+        if argc < 2 { return js.EMPTY }
+        if !y.is_null() {
+            before = own_node(rt, y, CLS_NODE, CLS_NODE_END)
+            if before.is_none() { return js.EMPTY }
+        }
+    }
+    if !goes_quietly(rt.host, parent, node, before) { return js.EMPTY }
+    if before == node { before = rt.host.doc.nodes[node.ix].next }
+    enter_change(mut rt)
+    insert_node(mut rt, parent, node, before)
+    leave_change(mut rt)
+    x
+    }
+}
+
+/// A script that comes into the page runs before the call returns: below a native, as from the binding.
+@inline
+priv fn enter_change(mut rt: js.Runtime) { rt.depth += 1; rt.no_gc += 1 }
+@inline
+priv fn leave_change(mut rt: js.Runtime) { rt.depth -= 1; rt.no_gc -= 1 }
+
+/// Give the attribute of this name, which has no prefix, a value: what setAttribute does after its checks.
+priv fn write_named(mut rt: js.Runtime, n: base.NodeId, name: base.Atom, move value: str) {
+    if !attrs_watched(rt) && rt.host.doc.shadows == 0 && name != base.atom.OPEN {
+        if rt.host.doc.set_attr_plain_owned(n, name, move value) {
+            event_attribute_changed(mut rt, n, name)
+            rt.host.attr_changed(n, name)
+            queue_images(mut rt)
+        }
+        return
+    }
+    let i = plain_attr(rt.host.doc, n, name)
+    if i < rt.host.doc.nodes[n.ix].attrs.len() { return write_attr_at_owned(mut rt, n, i, move value) }
+    put_attr_owned(mut rt, n, name, dom.Namespace { ns: .None }, base.NO_ATOM, move value)
+}
+
+/// Setter `op` of a wrapper: see `setter_projection`. False leaves it to the binding, with nothing done.
+priv fn node_store(mut rt: js.Runtime, o: js.Value, op: u32, v: js.Value) -> bool needs { jsjit.RunGenerated } {
+    if !is_short_text(rt, v) || rt.host.observe { return false }
+    if op == 12 || op == 13 {
+        let n = own_node(rt, o, CLS_ELEMENT, CLS_ELEMENT_END)
+        if n.is_none() { return false }
+        let text = short_text(mut rt, v)
+        write_named(mut rt, n, if op == 12 { base.atom.ID } else { base.atom.CLASS }, move text)
+        return true
+    }
+    let n = own_node(rt, o, CLS_NODE, CLS_NODE_END)
+    if n.is_none() { return false }
+    let k = rt.host.doc.nodes[n.ix].kind
+    if !(k is .Text) && !(op == 10 && k is .Element) { return false }
+    // The focus is inside what goes.
+    if k is .Element && rt.host.doc.nodes[n.ix].first.is_some() && input_focused(rt.host).is_some() { return false }
+    let text = short_text(mut rt, v)
+    enter_change(mut rt)
+    if k is .Text { set_data(mut rt, n, text) } else { set_text_content(mut rt, n, text) }
+    leave_change(mut rt)
+    true
+}

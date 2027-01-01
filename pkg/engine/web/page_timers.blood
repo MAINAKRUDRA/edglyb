@@ -116,6 +116,7 @@ pub fn document_write(mut rt: js.Runtime, text: str) needs { jsjit.RunGenerated 
     if rt.host.view.scripts.write_depth >= 16 { fail rt.range_error("document.write nesting limit") }
     rt.host.view.scripts.write_depth += 1
     defer { rt.host.view.scripts.write_depth -= 1 }
+    rt.host.doc.log_resume()
     let first = rt.host.doc.changes.len()
     let made = rt.host.doc.nodes.len()
     let step = rt.host.view.parser[0].write(mut rt.host.doc, text)

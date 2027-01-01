@@ -567,6 +567,7 @@ priv fn mark_ephemerons(mut rt: Runtime, mut w: Waiting) {
         if !web.mark_trees(mut rt, mut trees) { break }
     }
     web.drop_wrappers(mut rt, trees)
+    web.forget_names(mut rt)
     for k in 0..rt.weak.len() {
         let o = rt.weak[k]
         let t = rt.val(o + 2)

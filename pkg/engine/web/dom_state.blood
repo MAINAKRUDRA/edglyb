@@ -12,6 +12,8 @@ pub struct DomState {
     /// Strings scripts ask for again and again, by atom: names as they are and in upper case.
     priv names: Vec<js.Value> = []
     priv upper: Vec<js.Value> = []
+    /// Names that scripts gave, by the cell of the string: node_calls.blood.
+    priv given: Vec<NameMemo> = []
 
     /// Mutation observers (dom_observe.blood): registrations, and what waits for the microtask.
     priv watched: Vec<Watch> = []

@@ -552,7 +552,7 @@ priv fn hot_native(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u3
         let v = quick_call(mut rt, q, window, argc)?
         if !v.is_empty() { rt.stack[dst] = v; return CALL_ANSWERED }
     } else {
-        if (raw & (NATIVE_NODE_METHOD.to_u64() << 36)) != 0 && !rt.worlds && rt.realm == rt.host.bindings.realm &&
+        if (raw & (NATIVE_NODE_METHOD.to_u64() << 36)) != 0 && web.at_home(mut rt) &&
             (raw >> 40) == rt.realm.to_u64() && rt.depth < rt.max_depth && (!rt.recursion_guard || rt.depth < rt.native_limit) &&
             rt.fuel > 4 && !rt.terminated && !rt.out_of_memory && rt.live_bytes + rt.debt <= rt.heap_limit {
             let v = web.node_method(mut rt, this, rt.heap[f.ix() + 4].to_u32(), window + 2, argc)
@@ -603,7 +603,7 @@ priv fn hot_index(mut rt: Runtime, obj: Value, key: Value) -> Value needs { jsji
     if obj.is_object() {
         let class = (rt.heap[obj.ix()] >> 32).to_u8()
         if key.is_int() {
-            if class == CLASS_HOST && key.as_int() >= 0 && !rt.worlds && rt.realm == rt.host.bindings.realm {
+            if class == CLASS_HOST && key.as_int() >= 0 && web.at_home(mut rt) {
                 let v = web.fast_host_index(mut rt, obj.ix(), key.ix())
                 if !v.is_empty() { return v }
             }

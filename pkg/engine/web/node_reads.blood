@@ -6,10 +6,15 @@ priv const LABELS_MEMO_ID: u32 = 0x7001_0001
 
 pub fn node_projection(mut rt: js.Runtime, o: js.Value, op: u32) -> js.Value needs { jsjit.RunGenerated } {
     if op == 9 { return if o == rt.global() { o } else { js.EMPTY } }
+    if op == 15 {
+        if o != rt.global() { return js.EMPTY }
+        let root = rt.host.doc.root
+        return fast_wrap_node(mut rt, root)
+    }
     if !o.is_object() || (rt.heap[o.ix()] >> 32).to_u8() != js.CLASS_HOST { return js.EMPTY }
     let bits = rt.heap[o.ix()+2]
     let cls = (bits >> 32).to_u16() & CLASS_MASK
-    if cls < CLS_NODE || cls > CLS_NODE_END { return js.EMPTY }
+    if cls < CLS_NODE || cls > CLS_NODE_END || bits >> WORLD_SHIFT != rt.host.bindings.world.to_u64() { return js.EMPTY }
     let id = base.NodeId { ix: bits.to_u32() }
     if id.ix >= rt.host.doc.nodes.len() { return js.EMPTY }
     if op == 10 {
@@ -150,81 +155,18 @@ priv fn is_lower_attr_plain(b: [u8]) -> bool {
     true
 }
 
-pub fn node_method(mut rt: js.Runtime, o: js.Value, op: u32, args_base: u32, argc: u32) -> js.Value needs { jsjit.RunGenerated } {
+/// `getElementById`, and `querySelector` of an id.
+priv fn node_query(mut rt: js.Runtime, o: js.Value, op: u32, x: js.Value) -> js.Value needs { jsjit.RunGenerated } {
     if !o.is_object() || (rt.heap[o.ix()] >> 32).to_u8() != js.CLASS_HOST { return js.EMPTY }
     let bits = rt.heap[o.ix() + 2]
     let cls = (bits >> 32).to_u16() & CLASS_MASK
     let id = base.NodeId { ix: bits.to_u32() }
-    if id.ix >= rt.host.doc.nodes.len() { return js.EMPTY }
-    if op == 1 {
-        // Element.getAttribute(name)
-        if cls < CLS_ELEMENT || cls > CLS_ELEMENT_END || argc < 1 { return js.EMPTY }
-        let arg0 = rt.stack[args_base]
-        let buf: [u8; 64] = [0; 64]
-        let n = extract_ascii_64(rt, arg0, mut buf)
-        if n <= 0 { return js.EMPTY }
-        let name_b: [u8] = buf[..n.to_u64()]
-        for c in name_b { if (c >= 'A' && c <= 'Z') || c == ':' { return js.EMPTY } }
-        let attrs_len = rt.host.doc.nodes[id.ix].attrs.len()
-        if attrs_len == 0 { return js.NULL }
-        if attrs_len <= 12 {
-            for i in 0..attrs_len {
-                if rt.host.doc.nodes[id.ix].attrs[i].prefix == base.NO_ATOM {
-                    let a = rt.host.doc.nodes[id.ix].attrs[i].name
-                    if bytes_eq(std.bytes.of_str(rt.host.doc.atoms.text(a)), name_b) {
-                        return rt.str_wtf8(rt.host.doc.nodes[id.ix].attrs[i].value)
-                    }
-                }
-            }
-            return js.NULL
-        }
-        let s_name = std.text.from_utf8_slice(name_b) catch { _ => return js.EMPTY }
-        if rt.host.doc.atoms.find(s_name) is .Some(a) {
-            for i in 0..attrs_len {
-                if rt.host.doc.nodes[id.ix].attrs[i].name == a && rt.host.doc.nodes[id.ix].attrs[i].prefix == base.NO_ATOM {
-                    return rt.str_wtf8(rt.host.doc.nodes[id.ix].attrs[i].value)
-                }
-            }
-        }
-        return js.NULL
-    }
-    if op == 2 {
-        // Element.setAttribute(name, value) for ordinary custom/data-* updates without watchers/CE.
-        if cls < CLS_ELEMENT || cls > CLS_ELEMENT_END || argc < 2 { return js.EMPTY }
-        if attrs_watched(rt) || rt.host.doc.shadows != 0 || rt.host.doc.log_mutations || rt.host.dom.custom.active() || !(rt.host.doc.nodes[id.ix].ns is .Html) || rt.host.doc.nodes[id.ix].name == base.atom.META { return js.EMPTY }
-        let arg0 = rt.stack[args_base]
-        let arg1 = rt.stack[args_base + 1]
-        let nbuf: [u8; 64] = [0; 64]
-        let nlen = extract_ascii_64(rt, arg0, mut nbuf)
-        if nlen <= 0 { return js.EMPTY }
-        let name_b: [u8] = nbuf[..nlen.to_u64()]
-        if !is_lower_attr_plain(name_b) { return js.EMPTY }
-        // Only take the ultra-fast direct update for non-special attributes (e.g. data-* or non-known non-on*).
-        let is_data = nlen >= 5 && name_b[0] == 'd' && name_b[1] == 'a' && name_b[2] == 't' && name_b[3] == 'a' && name_b[4] == '-'
-        if !is_data { return js.EMPTY }
-        let vbuf: [u8; 64] = [0; 64]
-        let vlen = extract_ascii_64(rt, arg1, mut vbuf)
-        if vlen < 0 { return js.EMPTY }
-        let attrs_len = rt.host.doc.nodes[id.ix].attrs.len()
-        for i in 0..attrs_len {
-            if rt.host.doc.nodes[id.ix].attrs[i].prefix == base.NO_ATOM {
-                let a = rt.host.doc.nodes[id.ix].attrs[i].name
-                if bytes_eq(std.bytes.of_str(rt.host.doc.atoms.text(a)), name_b) {
-                    if !(rt.host.doc.nodes[id.ix].attrs[i].ns is .None) { return js.EMPTY }
-                    let val_s = std.text.from_utf8_slice(vbuf[..vlen.to_u64()]) catch { _ => return js.EMPTY }
-                    rt.host.doc.nodes[id.ix].attrs[i].value = move val_s
-                    rt.host.doc.version += 1
-                    return js.UNDEFINED
-                }
-            }
-        }
-        return js.EMPTY
-    }
+    if id.ix >= rt.host.doc.nodes.len() || bits >> WORLD_SHIFT != rt.host.bindings.world.to_u64() { return js.EMPTY }
     if op == 3 {
         // Document.getElementById(id)
-        if cls < CLS_DOCUMENT || cls > CLS_DOCUMENT_END || argc < 1 { return js.EMPTY }
+        if cls < CLS_DOCUMENT || cls > CLS_DOCUMENT_END { return js.EMPTY }
         let buf: [u8; 64] = [0; 64]
-        let n = extract_ascii_64(rt, rt.stack[args_base], mut buf)
+        let n = extract_ascii_64(rt, x, mut buf)
         if n < 0 { return js.EMPTY }
         if n == 0 { return js.NULL }
         let s = std.text.from_utf8_slice(buf[..n.to_u64()]) catch { _ => return js.EMPTY }
@@ -234,11 +176,11 @@ pub fn node_method(mut rt: js.Runtime, o: js.Value, op: u32, args_base: u32, arg
     }
     if op == 4 {
         // Document/Element.querySelector("#id")
-        if !((cls >= CLS_DOCUMENT && cls <= CLS_DOCUMENT_END) || (cls >= CLS_ELEMENT && cls <= CLS_ELEMENT_END)) || argc < 1 { return js.EMPTY }
+        if !((cls >= CLS_DOCUMENT && cls <= CLS_DOCUMENT_END) || (cls >= CLS_ELEMENT && cls <= CLS_ELEMENT_END)) { return js.EMPTY }
         let quirks = rt.host.doc.quirks is .Yes
         if quirks && !rt.host.doc.nodes.is_empty() && rt.host.doc.nodes[0].flags & dom.F_UPPER_ID != 0 { return js.EMPTY }
         let buf: [u8; 64] = [0; 64]
-        let n = extract_ascii_64(rt, rt.stack[args_base], mut buf)
+        let n = extract_ascii_64(rt, x, mut buf)
         if n < 2 || buf[0] != '#' { return js.EMPTY }
         let tail: [u8] = buf[1..n.to_u64()]
         if !is_ascii_id_plain(tail) { return js.EMPTY }
@@ -264,7 +206,7 @@ pub fn fast_host_index(mut rt: js.Runtime, obj_ix: u32, idx: u32) -> js.Value ne
     if rt.shapes[shape].flags & js.SF_INDEXES != 0 { return js.EMPTY }
     let bits = rt.heap[obj_ix + 2]
     let cls = (bits >> 32).to_u16() & CLASS_MASK
-    if cls != CLS_NODE_LIST { return js.EMPTY }
+    if cls != CLS_NODE_LIST || bits >> WORLD_SHIFT != rt.host.bindings.world.to_u64() { return js.EMPTY }
     let ix = bits.to_u32().to_u64()
     if ix >= rt.host.slots.node_list.at.len() { return js.EMPTY }
     let kind = rt.host.slots.node_list.at[ix].f.kind
@@ -844,12 +786,17 @@ priv fn getter_projection(name: str) -> u32 {
 
 priv fn method_projection(cls: u16, name: str) -> u32 {
     if cls == web.CLS_ELEMENT {
-        if name == "getAttribute" { return 1 }
-        if name == "setAttribute" { return 2 }
-        if name == "querySelector" { return 4 }
+        match name { "getAttribute" => 1, "setAttribute" => 2, "querySelector" => 4, "removeAttribute" => 10, "hasAttribute" => 11, _ => 0 }
     } else if cls == web.CLS_DOCUMENT {
-        if name == "getElementById" { return 3 }
-        if name == "querySelector" { return 4 }
-    }
-    0
+        match name { "getElementById" => 3, "querySelector" => 4, "createElement" => 5, "createTextNode" => 6, _ => 0 }
+    } else if cls == web.CLS_NODE {
+        match name { "appendChild" => 7, "insertBefore" => 8, "removeChild" => 9, _ => 0 }
+    } else { 0 }
+}
+
+/// Numbered like the getters of the same names.
+priv fn setter_projection(cls: u16, name: str) -> u32 {
+    if cls == web.CLS_NODE { match name { "textContent" => 10, "nodeValue" => 14, _ => 0 } }
+    else if cls == web.CLS_ELEMENT { match name { "id" => 12, "className" => 13, _ => 0 } }
+    else { 0 }
 }

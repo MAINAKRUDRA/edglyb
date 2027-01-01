@@ -366,9 +366,15 @@ pub fn Document.create_attr(mut d: Document, name: base.Atom, space: Namespace, 
 /// Something no other change shows, such as `:defined`, is different: styles must be done again.
 pub fn Document.note_state(mut d: Document, n: base.NodeId, looks: bool = false) {
     d.version += 1
-    if d.log_mutations { d.changes.push(.State { target: n, looks }); changed_at(mut d, n, PLACE_STATE) }
+    if d.log_mutations { if logs(mut d) { d.changes.push(.State { target: n, looks }) }; changed_at(mut d, n, PLACE_STATE) }
 }
-pub fn Document.log_restyle(mut d: Document) { d.changes.clear() }
+pub fn Document.log_restyle(mut d: Document) {
+    d.changes.clear()
+    d.log_over = false
+}
+
+/// The parser reads back what it did in the log, whatever came before.
+pub fn Document.log_resume(mut d: Document) { if d.log_over || d.changes.len() > LOG_KEPT { d.log_restyle() } }
 
 /// Take all children of `n` out at once and give them in order. One change is recorded.
 pub fn Document.take_children(mut d: Document, n: base.NodeId) -> Vec<base.NodeId> {
@@ -389,7 +395,7 @@ pub fn Document.take_children(mut d: Document, n: base.NodeId) -> Vec<base.NodeI
     d.nodes[n.ix].kids = 0
     d.version += 1
     d.shape += 1
-    if d.log_mutations { d.changes.push(.Children { target: n, added: [], removed: out.clone(), prev: base.NO_NODE, next: base.NO_NODE }); changed_at(mut d, n, PLACE_CHILDREN) }
+    if d.log_mutations { if logs(mut d) { d.changes.push(.Children { target: n, added: [], removed: out.clone(), prev: base.NO_NODE, next: base.NO_NODE }) }; changed_at(mut d, n, PLACE_CHILDREN) }
     out
 }
 

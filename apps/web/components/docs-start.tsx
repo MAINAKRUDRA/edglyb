@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { examples } from '@/lib/examples';
 import { highlight } from '@/lib/highlight';
 
@@ -9,7 +8,7 @@ export async function DocsStart() {
   return (
     <div className="docs-start not-prose">
       <figure className="shiki"><div dangerouslySetInnerHTML={{ __html: await highlight(first.code, first.lang, 'window') }} /></figure>
-      <div className="drop" aria-hidden="true" dangerouslySetInnerHTML={{ __html: readFileSync('public/art/drop.svg', 'utf8') }} />
+      <div className="drop" aria-hidden="true"><img src="/brand/edglyb-icon.png" alt="" width={160} height={160} /></div>
     </div>
   );
 }

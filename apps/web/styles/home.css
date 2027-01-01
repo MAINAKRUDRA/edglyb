@@ -249,3 +249,13 @@ html:not(.js) :is(.copy, [role=tablist]) { display: none; }
 .lost { min-height: 100svh; display: grid; align-content: center; justify-items: center; text-align: center; padding: 24px; }
 .lost h1 { margin-top: 40px; }
 .lost .buttons { margin-top: 28px; justify-content: center; }
+
+.edglyb-desktop-notice { margin: 2rem auto; padding: 1.5rem; max-width: 960px; border: 1px solid #727782; border-radius: 12px; background: #17191e; color: #eef0f4; }
+.edglyb-desktop-notice h2 { font-size: 1.3rem; margin: 0 0 .7rem; }
+.edglyb-desktop-notice p { color: #bec4ce; line-height: 1.7; margin-bottom: 1rem; }
+.edglyb-desktop-notice a { color: #eef0f4; text-decoration: underline; }
+
+.edglyb-footer-word { display: block; width: 100%; text-align: center; font-family: var(--sans); font-size: clamp(36px, 12vw, 160px); letter-spacing: -.06em; line-height: 1.2; color: #aeb7c5; }
+.edglyb-desktop-notice { width: calc(100% - 32px); }
+.hero h1 { overflow-wrap: anywhere; }
+.close .fill img { width: 180px; border-radius: 20px; }

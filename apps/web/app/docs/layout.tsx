@@ -1,5 +1,4 @@
 import { DocsLayout } from 'fumadocs-ui/layouts/notebook';
-import { ContextBadge } from '@/components/badge';
 import { DocsBrand } from '@/components/docs-brand';
 import { Provider } from '@/components/provider';
 import { site } from '@/lib/site';
@@ -18,7 +17,6 @@ export default function Layout({ children }: LayoutProps<'/docs'>) {
       >
         {children}
       </DocsLayout>
-      <ContextBadge />
     </Provider>
   );
 }

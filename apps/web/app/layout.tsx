@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(site.url),
   title: { default: site.title, template: `%s · ${site.name}` },
   description: site.description,
-  icons: '/brand/context-dev-app-icon.svg',
+  icons: '/brand/edglyb-icon.png',
 };
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 

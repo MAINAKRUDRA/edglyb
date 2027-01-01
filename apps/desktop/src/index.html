@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Edglyb — Business workspace</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header>
+      <div class="tabbar">
+        <a class="wordmark" href="#" aria-label="Edglyb home"
+          ><img src="../assets/icon.png" alt="" width="32" height="32" /><span
+            >edglyb</span
+          ></a
+        >
+        <div id="tabs" role="tablist" aria-label="Browser tabs"></div>
+        <button
+          id="new-tab"
+          class="icon"
+          title="New tab (Ctrl+T)"
+          aria-label="New tab"
+        >
+          +</button
+        ><span class="edition">WORKSPACE</span>
+      </div>
+      <form id="navigation">
+        <button
+          type="button"
+          id="back"
+          class="icon"
+          title="Back"
+          aria-label="Back"
+        >
+          ←</button
+        ><button
+          type="button"
+          id="forward"
+          class="icon"
+          title="Forward"
+          aria-label="Forward"
+        >
+          →</button
+        ><button
+          type="button"
+          id="reload"
+          class="icon"
+          title="Reload"
+          aria-label="Reload"
+        >
+          ↻
+        </button>
+        <div class="address-wrap">
+          <span id="connection" title="Connection">◇</span
+          ><input
+            id="address"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Search or enter a web address"
+            placeholder="Search or enter a web address"
+          /><kbd>Ctrl L</kbd>
+        </div>
+        <button
+          type="button"
+          id="bookmark"
+          class="icon"
+          title="Bookmark this page (Ctrl+D)"
+          aria-label="Bookmark this page"
+        >
+          ☆</button
+        ><button type="button" id="open-assistant" class="assistant-button">
+          ✧ <span>AI workspace</span>
+        </button>
+      </form>
+    </header>
+    <nav class="rail" aria-label="Workspace tools">
+      <button data-panel="" title="New workspace" aria-label="New workspace">
+        ⌂
+      </button>
+      <div class="rail-rule"></div>
+      <button data-panel="bookmarks" title="Bookmarks" aria-label="Bookmarks">
+        ☆</button
+      ><button data-panel="history" title="History" aria-label="History">
+        ◷</button
+      ><button data-panel="downloads" title="Downloads" aria-label="Downloads">
+        ↓</button
+      ><button
+        data-panel="automation"
+        title="AI and automation"
+        aria-label="AI and automation"
+      >
+        ✧
+      </button>
+      <div class="rail-spacer"></div>
+      <button data-panel="settings" title="Settings" aria-label="Settings">
+        ⚙︎</button
+      ><span class="avatar" title="Local workspace">E</span>
+    </nav>
+    <main id="start">
+      <section class="welcome">
+        <div class="eyebrow">
+          <span class="status-dot"></span> YOUR SPACE TO MOVE BUSINESS FORWARD
+        </div>
+        <h1>Less friction.<br /><span>More forward.</span></h1>
+        <p>
+          Your research, your tools, your next big idea.<br />A focused
+          workspace for the work that matters.
+        </p>
+        <form id="hero-search">
+          <span>⌕</span
+          ><input
+            aria-label="Search the web"
+            placeholder="Where will your work take you?"
+          /><button aria-label="Search">↗︎</button>
+        </form>
+        <div class="search-note">
+          Search the web · <span id="engine-name">Google</span>
+        </div>
+      </section>
+      <section class="shortcuts">
+        <div class="section-heading">
+          <h2>Your everyday essentials</h2>
+          <span>GO FROM IDEA TO ACTION</span>
+        </div>
+        <div class="quick-grid">
+          <button data-url="https://mail.google.com">
+            <span class="app-tile">M</span><strong>Email</strong
+            ><small>Stay connected</small></button
+          ><button data-url="https://calendar.google.com">
+            <span class="app-tile">31</span><strong>Calendar</strong
+            ><small>Make time count</small></button
+          ><button data-url="https://drive.google.com">
+            <span class="app-tile">△</span><strong>Documents</strong
+            ><small>Keep work moving</small></button
+          ><button data-url="https://www.notion.so">
+            <span class="app-tile">N</span><strong>Notion</strong
+            ><small>Organize your ideas</small></button
+          ><button data-url="https://www.linkedin.com">
+            <span class="app-tile">in</span><strong>LinkedIn</strong
+            ><small>Build connections</small></button
+          ><button data-url="https://github.com">
+            <span class="app-tile">⌘</span><strong>GitHub</strong
+            ><small>Build something</small>
+          </button>
+        </div>
+      </section>
+      <section class="bottom-grid">
+        <button id="research-card" class="feature-card">
+          <div class="card-top">
+            <span>✧</span><span class="pill">LOCAL AI</span>
+          </div>
+          <h2>A clearer view.<br />A smarter next step.</h2>
+          <p>
+            Turn a page into a business brief, or collect research from multiple
+            sources.
+          </p>
+          <span class="card-link">Open AI workspace <b>↗︎</b></span>
+        </button>
+        <div class="saved-card">
+          <div class="section-heading">
+            <h2>Saved for your next move</h2>
+            <button id="all-bookmarks">View all ↗︎</button>
+          </div>
+          <div id="saved-sites"></div>
+        </div>
+      </section>
+      <div class="brand-footer">
+        EDGLYB <span>EDGE AI LAB</span
+        ><small>Custom AI. Intelligent Automation.</small>
+      </div>
+    </main>
+    <section id="page-error" hidden>
+      <span>↻</span>
+      <h1>Let’s get you back on track.</h1>
+      <p id="error-message"></p>
+      <button id="retry" class="primary">Try again</button>
+    </section>
+    <aside id="panel" hidden>
+      <div class="panel-heading">
+        <div>
+          <span class="eyebrow">EDGLYB WORKSPACE</span>
+          <h2 id="panel-title"></h2>
+        </div>
+        <button id="close-panel" class="icon" aria-label="Close panel">
+          ×
+        </button>
+      </div>
+      <div id="panel-body"></div>
+    </aside>
+    <footer class="statusbar">
+      <span><span class="status-dot"></span> LOCAL WORKSPACE</span
+      ><span id="status">Ready when you are</span
+      ><span>EDGLYB <span id="version">0.1.0</span></span>
+    </footer>
+    <div id="toast" role="status" hidden></div>
+    <script src="renderer.js"></script>
+  </body>
+</html>

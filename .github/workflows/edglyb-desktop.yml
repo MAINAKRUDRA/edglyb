@@ -1,0 +1,76 @@
+name: Edglyb Desktop
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['apps/desktop/**', '.github/workflows/edglyb-desktop.yml']
+  push:
+    branches: ['feat/edglyb-desktop', 'main', 'bench/layout-sites-tools']
+    paths: ['apps/desktop/**', '.github/workflows/edglyb-desktop.yml']
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: Electron integration smoke test
+        run: xvfb-run --auto-servernum npm run test:smoke
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: edglyb-test-screenshots
+          path: apps/desktop/test-results/*.png
+  package:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verify packaged Linux runtime
+        if: runner.os == 'Linux'
+        run: npm run test:package
+        env:
+          EDGLYB_TEST_BINARY: ${{ github.workspace }}/apps/desktop/dist/linux-unpacked/edglyb-desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: edglyb-preview-${{ matrix.os }}
+          path: |
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.AppImage
+          if-no-files-found: error
+      - name: Publish Windows installer
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feat/edglyb-desktop'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0 dist/Edglyb-Browser-Setup-0.1.0.exe \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Edglyb Browser 0.1.0 for Windows" \
+            --notes "Windows desktop browser preview with Google search, tabs, bookmarks, downloads, local AI summaries, and research exports. Installer is unsigned; Windows may display a publisher warning."

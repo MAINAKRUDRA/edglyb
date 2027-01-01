@@ -1,0 +1,165 @@
+const { _electron: electron } = require("playwright-core");
+const { mkdtemp, rm, mkdir, readFile } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const path = require("node:path");
+const http = require("node:http");
+const assert = require("node:assert/strict");
+(async () => {
+  const profile = await mkdtemp(path.join(tmpdir(), "edglyb-test-"));
+  const server = http.createServer((req, res) => {
+    if (req.url === "/download") {
+      res.writeHead(200, {
+        "Content-Type": "text/plain",
+        "Content-Disposition": 'attachment; filename="report.txt"',
+      });
+      return res.end("Business report");
+    }
+    res.setHeader("Content-Type", "text/html");
+    res.end(
+      '<!doctype html><title>Research fixture</title><h1>Quarterly business report</h1><p>Revenue grew 12 percent.</p><a href="/next">Next</a>',
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  let app;
+  try {
+    app = await electron.launch({
+      executablePath: process.env.EDGLYB_TEST_BINARY || undefined,
+      args: [
+        ...(process.env.EDGLYB_TEST_BINARY ? [] : ["."]),
+        ...(process.env.EDGLYB_HEADLESS ? ["--ozone-platform=headless", "--disable-gpu"] : []),
+        ...(process.env.EDGLYB_TEST_NO_SANDBOX ? ["--no-sandbox"] : []),
+      ],
+      env: { ...process.env, EDGLYB_TEST_PROFILE: profile },
+      timeout: 30000,
+    });
+    const page = await app.firstWindow();
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setSize(1440, 940),
+    );
+    await page.waitForSelector("h1");
+    const command = (action, payload) =>
+      page.evaluate(
+        async ([action, payload]) => {
+          const r = await window.edglyb.command(action, payload);
+          if (!r.ok) throw new Error(r.error);
+          return r.value;
+        },
+        [action, payload],
+      );
+    assert.equal((await command("state")).tabs.length, 1);
+    await mkdir("test-results", { recursive: true });
+    await page.screenshot({ path: "test-results/workspace.png" });
+    await page.getByLabel("Search or enter a web address").fill(url);
+    await page.getByLabel("Search or enter a web address").press("Enter");
+    await page.waitForFunction(() =>
+      document.querySelector("#tabs").textContent.includes("Research fixture"),
+    );
+    assert.match(await command("text"), /Quarterly business report/);
+    const isolation = await app.evaluate(({ webContents }) => {
+      const guest = webContents
+        .getAllWebContents()
+        .find((w) => w.getURL().startsWith("http://127.0.0.1"));
+      return guest.executeJavaScript(
+        "({node:typeof require,bridge:typeof window.edglyb})",
+      );
+    });
+    assert.deepEqual(isolation, { node: "undefined", bridge: "undefined" });
+    await command("bookmark");
+    assert.equal((await command("state")).bookmarks.length, 1);
+    await command("new");
+    assert.equal((await command("state")).tabs.length, 2);
+    await command("close", (await command("state")).active);
+    assert.equal((await command("state")).tabs.length, 1);
+    await command("navigate", url + "/next");
+    await page.waitForFunction(() =>
+      document.querySelector("#address").value.endsWith("/next"),
+    );
+    await command("back");
+    await page.waitForFunction(
+      () => !document.querySelector("#address").value.endsWith("/next"),
+    );
+    await command("panel", "automation");
+    await page
+      .getByRole("button", { name: "Extract visible page text" })
+      .click();
+    await page.waitForFunction(() =>
+      document.querySelector("#task-output")?.textContent.includes("Quarterly"),
+    );
+    await command("settings", {
+      search: "bing",
+      restore: true,
+      model: "llama3.2:3b",
+    });
+    const rejected = await page.evaluate(() =>
+      window.edglyb.command("navigate", "javascript:alert(1)"),
+    );
+    assert.equal(rejected.ok, false);
+    // Native dialogs are stubbed only in the test process; exercise real captures/exports/downloads.
+    await app.evaluate(({ dialog }, dir) => {
+      dialog.showSaveDialog = async (_win, options) => ({
+        canceled: false,
+        filePath: dir + "/" + options.defaultPath,
+      });
+    }, profile);
+    assert.equal(await command("screenshot"), "Screenshot saved.");
+    assert.equal(
+      (await readFile(path.join(profile, "edglyb-capture.png")))
+        .subarray(1, 4)
+        .toString(),
+      "PNG",
+    );
+    await command("export", "# Research\nBusiness fixture");
+    assert.match(
+      await readFile(path.join(profile, "edglyb-research.md"), "utf8"),
+      /Business fixture/,
+    );
+    await app.evaluate(({ session }, dir) => {
+      session
+        .fromPartition("persist:edglyb-web")
+        .on("will-download", (_e, item) =>
+          item.setSavePath(dir + "/report.txt"),
+        );
+    }, profile);
+    await command("navigate", url + "/download");
+    await page.waitForFunction(async () =>
+      (await window.edglyb.command("state")).value.downloads.some(
+        (d) => d.status === "completed",
+      ),
+    );
+    let report;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      try { report = await readFile(path.join(profile, "report.txt"), "utf8"); break; }
+      catch (error) { if (error.code !== "ENOENT") throw error; await new Promise((resolve) => setTimeout(resolve, 100)); }
+    }
+    assert.equal(report, "Business report");
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 0 });
+    });
+    assert.match(await command("summary"), /cancelled/);
+    await command("clear-history");
+    assert.equal((await command("state")).history.length, 0);
+    await page.screenshot({ path: "test-results/research.png" });
+    await app.close();
+    app = null;
+    const persisted = JSON.parse(
+      require("node:fs").readFileSync(
+        path.join(profile, "workspace.json"),
+        "utf8",
+      ),
+    );
+    assert.equal(persisted.bookmarks.length, 1);
+    assert.equal(persisted.settings.search, "bing");
+    assert.equal(persisted.tabs.length, 1);
+    console.log(
+      "PASS: workspace, navigation, back, tabs, isolation, bookmarks, extraction, settings, unsafe URLs, history, persistence, PNG export, Markdown export, download, AI cancellation",
+    );
+  } finally {
+    if (app) await app.close();
+    server.close();
+    await rm(profile, { recursive: true, force: true });
+  }
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

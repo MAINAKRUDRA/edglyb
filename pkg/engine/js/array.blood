@@ -13,8 +13,8 @@ priv fn install_array(mut rt: Runtime) {
     rt.install(p, m, [
         Def { name: "toString", id: 5 }, Def { name: "join", id: 6, len: 1 }
         Def { name: "push", id: 7, len: 1 }, Def { name: "pop", id: 8 }
-        Def { name: "slice", id: 9, len: 2 }, Def { name: "at", id: 10, len: 1 }
-        Def { name: "indexOf", id: 11, len: 1 }, Def { name: "includes", id: 12, len: 1 }
+        Def { name: "slice", id: 9, len: 2, text: true }, Def { name: "at", id: 10, len: 1, text: true }
+        Def { name: "indexOf", id: 11, len: 1, text: true }, Def { name: "includes", id: 12, len: 1, text: true }
         Def { name: "lastIndexOf", id: 13, len: 1 }, Def { name: "fill", id: 14, len: 1 }
         Def { name: "concat", id: 15, len: 1 }, Def { name: "reverse", id: 16 }
         Def { name: "shift", id: 17 }, Def { name: "unshift", id: 18, len: 1 }

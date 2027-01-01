@@ -85,6 +85,7 @@ pub fn scroll_to(mut h: Host, s: Scroller, to: base.Point) -> bool {
             let b = h.view.tree.of_node[n.ix]
             h.view.tree.boxes[b].scroll_x = x
             h.view.tree.boxes[b].scroll_y = y
+            box_scrolled(mut h, b)
         }
     }
     h.view.tree.repin(h.view.scroll)
@@ -129,6 +130,7 @@ priv fn put_back(mut h: Host) {
         let b = h.view.tree.of_node[n.ix]
         h.view.tree.boxes[b].scroll_x = p.x
         h.view.tree.boxes[b].scroll_y = p.y
+        box_scrolled(mut h, b)
     }
     h.view.tree.repin(h.view.scroll)
 }

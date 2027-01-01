@@ -135,7 +135,12 @@ priv fn can_fold(h: Host, start: u64) -> bool {
     // Wrapper tables grow even if the wrappers themselves have since been
     // collected. Snapshots and cursors can retain nodes without wrapping them.
     let s: view Slots = h.slots
-    h.documents() == 1 && h.bindings.nodes.len() <= start && h.bindings.parked.is_empty() &&
+    // A debugger can create an isolated world without ever reading this
+    // subtree. Check every world's wrapper high-water mark, not its existence.
+    for world in h.bindings.parked {
+        if world.nodes.len() > start { return false }
+    }
+    h.documents() == 1 && h.bindings.nodes.len() <= start &&
         !h.observe && h.dom.watched.is_empty() && !h.dom.custom.active() && h.doc.shadows == 0 &&
         h.view.styles.of_node.len() <= start && h.view.tree.of_node.len() <= start &&
         s.node_list.at.is_empty() && s.x_path_result.at.is_empty() && s.abstract_range.at.is_empty() &&

@@ -18,6 +18,7 @@
 	cmp DWORD PTR [r12+20],3
 	je 2f
 	cmp DWORD PTR [r12+20],4
+	ja fail # a class, which only NEW may call
 	jne 1f
 	# An arrow function of a module: its own `this`, when it has one, is a variable.
 	movabs rsi,0xfffa000000000000
@@ -102,14 +103,27 @@ commit\special:
 .if \special
 	cmp DWORD PTR [r9+64],2
 	jne initialized
-	# All guards complete. Allocate as new_cell for a six-word object.
+	# All guards complete. Allocate as new_cell does. The header says how many
+	# words: an even number, at least six.
 	push rax
+	push rcx
+	movq xmm0,rsi
+	punpcklqdq xmm0,xmm0
+	movzx ecx,WORD PTR [r12+54]
 	mov rax,[r9+144]
-	add QWORD PTR [r9+144],6
-	mov [rdx+rax*8+16],rsi
-	mov [rdx+rax*8+24],rsi
-	mov [rdx+rax*8+32],rsi
-	mov [rdx+rax*8+40],rsi
+	add [r9+144],rcx
+	movups [rdx+rax*8+16],xmm0
+	movups [rdx+rax*8+32],xmm0
+	cmp ecx,6
+	je filled
+	lea rsi,[rdx+rax*8]
+more:
+	movups [rsi+rcx*8-16],xmm0
+	sub ecx,2
+	cmp ecx,6
+	ja more
+filled:
+	pop rcx
 	mov QWORD PTR [rdx+rax*8+8],0
 	mov rsi,[r12+48]
 	mov [rdx+rax*8],rsi
@@ -224,12 +238,18 @@ special:
 	je construct
 	THIS received
 construct:
-	# NEW: an ordinary constructor with a guarded own data prototype.
-	# Reload the spill pointer (it can move independently of the shape).
-	cmp DWORD PTR [r12+20],0
-	je fail
 	cmp QWORD PTR [r12+24],0
 	je fail
+	cmp DWORD PTR [r12+20],5
+	jne 1f
+	# NEW of a class without fields. The prototype in its cell is its own and
+	# stays, so it also says which evaluation of the class this is.
+	mov r11,[rdx+rbx*8+32]
+	cmp r11,[r12+40]
+	jne fail
+	jmp room
+1:	# An ordinary constructor with a guarded own data prototype.
+	# Reload the spill pointer (it can move independently of the shape).
 	mov r11d,[rdx+rbx*8]
 	cmp r11,[r12+24]
 	jne fail
@@ -240,8 +260,9 @@ construct:
 	mov r11,[rdx+r11*8]
 	cmp r11,[r12+40]
 	jne fail
-	mov r11,[r9+144]
-	add r11,6
+room:
+	movzx r11d,WORD PTR [r12+54]
+	add r11,[r9+144]
 	cmp r11,[r9+152]
 	ja fail
 	cmp r11,rcx

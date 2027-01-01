@@ -585,6 +585,7 @@ priv fn hollow(mut p: Page, d: u32) needs { jsjit.RunGenerated } {
     } }
     if d < p.host.platform.parked.len() { p.host.platform.parked[d] = WindowState {} }
     let _ = p.host.scheduler.ticks.remove(d)
+    let _ = p.host.scheduler.heard_ticks.remove(d)
     let _ = p.host.html_api.focused.remove(d)
     p.host.html_api.decodes.retain { w => w.doc != d }
     p.host.html_api.popovers.retain { w => w.doc != d }

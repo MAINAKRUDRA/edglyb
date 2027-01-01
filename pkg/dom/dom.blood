@@ -173,6 +173,8 @@ pub struct Document {
     /// Source of the last selectedcontent clone, to avoid replacing children
     /// on unrelated mutations. The byte limit bounds script-driven expansion.
     pub has_selected_content: bool = false
+    /// Once an HTML `<title>` was made, in the tree or not. Without one nobody has to walk a page in search of it.
+    priv has_title: bool = false
     pub selected_sources: Map<u32, base.NodeId> = Map.new()
     pub clone_bytes: u64 = 16777216
     /// Atoms that a `name` or `id` attribute has had. A name that isn't here belongs to no element, which spares the
@@ -206,6 +208,7 @@ pub fn Document.at(d: Document, n: base.NodeId) -> view Node { d.nodes[n.ix] }
 
 priv fn add(mut d: Document, move n: Node) -> base.NodeId {
     let id = base.NodeId { ix: d.nodes.len().to_u32() }
+    if n.kind is .Element && n.ns is .Html && n.name == base.atom.TITLE { d.has_title = true }
     d.nodes.push(move n)
     id
 }
@@ -538,6 +541,9 @@ pub fn Document.next_skipping(d: Document, n: base.NodeId, top: base.NodeId) -> 
 pub fn Document.is_element(d: Document, n: base.NodeId, name: base.Atom) -> bool {
     d.nodes[n.ix].kind is .Element && d.nodes[n.ix].name == name && d.nodes[n.ix].ns is .Html
 }
+
+/// The `<title>` that gives the tree under `top` its title. Clients ask for it after every task.
+pub fn Document.title_of(d: Document, top: base.NodeId) -> base.NodeId { if d.has_title { d.find(top, base.atom.TITLE) } else { base.NO_NODE } }
 
 /// The first element called `name` under `top`, in document order.
 pub fn Document.find(d: Document, top: base.NodeId, name: base.Atom) -> base.NodeId {

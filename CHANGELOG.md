@@ -6,6 +6,9 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- When a derived constructor's return is invalid, `Error.stack` keeps the
+  constructor frame and points to the `return` statement or, if execution
+  falls through, the closing brace, even across `finally`.
 - A popup keeps its `Window` for its first same-origin page, so properties, listeners and timers the opener set right after `window.open` are no longer lost.
 
 ### Changed

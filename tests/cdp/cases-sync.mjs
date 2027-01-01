@@ -123,6 +123,8 @@ t('reloading the answer to a form sends it again, but not behind a redirect',asy
   await page.goto(base+'/frames');
   eq(await asked('/headers',()=>submit(page.frames()[1],'/headers')),[sent]);
   eq(await asked('/headers',()=>page.frames()[1].evaluate(()=>{location.reload()})),[sent]);
+  eq(await asked('/second',()=>submit(page.frames()[1],'/redirect')),['GET']);
+  eq(await asked('/second',()=>page.frames()[1].evaluate(()=>{location.reload()})),['GET']);
 });
 t('window.stop exists in child frames and releases the parent',async({page,base,eq})=>{
   await page.route('**/child-stop',r=>r.fulfill({contentType:'text/html',body:'<script>setTimeout(()=>window.stop(),50)</script><link rel="stylesheet" href="/blocked.css">'}));

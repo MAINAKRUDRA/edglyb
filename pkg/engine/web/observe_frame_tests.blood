@@ -461,12 +461,13 @@ test "frames: throwing SyntaxError text still holds jobs until all error listene
 }
 
 /// Let the page go on for `ns`.
-priv fn pass_time(mut p: Page, ns: u64) {
+priv fn pass_time(mut p: Page, ns: u64) needs { jsjit.RunGenerated } {
     let end = now() + ns
     while now() < end { let _ = p.pump(end) }
 }
 
 test "a frame that only looks after focus takes no tick from the page's callbacks" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<input id=i><p id=x>text</p>")?
     defer p.close()
     p.execute("i.focus(); var stamps = []; requestAnimationFrame(t => stamps.push(t))")?
@@ -489,9 +490,11 @@ test "a frame that only looks after focus takes no tick from the page's callback
     // A callback takes the tick from both.
     let tick = p.host.scheduler.heard_ticks.lookup(doc) ?? 0
     assert tick >= own && page_slot(p.host, tick + 1000) == tick + FRAME_NS && frame_slot(p.host, tick + 1000) == tick + FRAME_NS
+    }
 }
 
 test "a frame that something of the page hears takes the tick from its callbacks" {
+    provide { jsjit.RunGenerated.Off } {
     for source in ["new IntersectionObserver(() => {}).observe(x)", "new ResizeObserver(() => {}).observe(x)",
                    "x.animate([{ opacity: 0 }, { opacity: 1 }], 5000)", "document.body.style.height = '5000px'; scrollTo(0, 50)",
                    "new PerformanceObserver(() => {}).observe({ type: 'paint' })"] {
@@ -508,9 +511,11 @@ test "a frame that something of the page hears takes the tick from its callbacks
         assert tick > before && p.host.scheduler.heard_ticks.lookup(doc) == .Some(tick)
         assert page_slot(p.host, tick + 1000) == tick + FRAME_NS
     }
+    }
 }
 
 test "after a pause the first callback comes at once, and ten in a chain take nine ticks" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<style>#x { opacity: 0; transition: opacity 400ms linear } #x.on { opacity: 1 }</style><p id=x>text</p>")?
     defer p.close()
     for _i in 0..5 {
@@ -532,9 +537,11 @@ test "after a pause the first callback comes at once, and ten in a chain take ni
         assert p.evaluate("Math.abs(Math.abs(shown[9] - shown[1]) - (stamps[9] - stamps[1]) / 400) < 0.03")? == "true"
         p.execute("x.getAnimations().forEach(a => a.finish())")?
     }
+    }
 }
 
 test "a page that asks for no frame gets none" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<p id=x>text</p>")?
     defer p.close()
     pass_time(mut p, FRAME_NS * 3)
@@ -545,11 +552,12 @@ test "a page that asks for no frame gets none" {
     pass_time(mut p, FRAME_NS * 6)
     assert p.host.scheduler.ticks.lookup(doc) == last
     for a in p.host.scheduler.alarms { assert !(a.kind is .Animation) }
+    }
 }
 
 /// Freeze between ticks so the engine's frame and a subsequent callback request
 /// cannot straddle a refresh boundary just because the test machine was busy.
-priv fn focus_tick_free(mut p: Page) -> bool fails { LoadError, ScriptError } {
+priv fn focus_tick_free(mut p: Page) -> bool needs { jsjit.RunGenerated } fails { LoadError, ScriptError } {
     let doc = p.host.at
     let before = p.host.scheduler.ticks.lookup(doc) ?? 0
     p.execute("x.append('more')")?
@@ -562,6 +570,7 @@ priv fn focus_tick_free(mut p: Page) -> bool fails { LoadError, ScriptError } {
 }
 
 test "a finished transition leaves the focus tick free" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<style>#x { opacity: 0; transition: opacity 20ms } #x.on { opacity: 1 }</style><input id=i><p id=x>text</p>")?
     defer p.close()
     let _ = p.pause_time()
@@ -570,9 +579,11 @@ test "a finished transition leaves the focus tick free" {
     assert p.evaluate("ends")? == "1"
     assert p.host.cssom.anims.len() == 1 && p.host.cssom.anims[0].ended
     assert focus_tick_free(mut p)?
+    }
 }
 
 test "a cancelled animation leaves the focus tick free after cancel is delivered" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<input id=i><p id=x>text</p>")?
     defer p.close()
     let _ = p.pause_time()
@@ -585,9 +596,11 @@ test "a cancelled animation leaves the focus tick free after cancel is delivered
     assert p.step_time(FRAME_NS * 3)
     assert p.host.cssom.anims.len() == 1
     assert focus_tick_free(mut p)?
+    }
 }
 
 test "a frame that starts a transition takes its tick before any style read" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<style>#x { opacity: 0; transition: opacity 5s } #x.on { opacity: 1 }</style><input id=i><p id=x>text</p>")?
     defer p.close()
     let _ = p.pause_time()
@@ -601,9 +614,11 @@ test "a frame that starts a transition takes its tick before any style read" {
     assert p.evaluate("called")? == "false"
     assert p.step_time(FRAME_NS)
     assert p.evaluate("called")? == "true"
+    }
 }
 
 test "pending and running animations keep their ticks through end events and callbacks" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<style>@keyframes k { to { left: 9px } } #x { transition: opacity 20ms }</style><input id=i><p id=x>text</p>")?
     defer p.close()
     let _ = p.pause_time()
@@ -625,9 +640,11 @@ test "pending and running animations keep their ticks through end events and cal
     assert p.step_time(FRAME_NS)
     assert p.evaluate("log.slice(1,4).sort().join()")? == "\"animationend,finish,transitionend\""
     assert p.evaluate("log[4]")? == "\"second\""
+    }
 }
 
 test "only this document's active animations take the focus tick" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<input id=i><p id=x>text</p><iframe id=f srcdoc='<p id=y>inner</p>'></iframe>")?
     defer p.close()
     p.wait(.Load, 2000)?
@@ -647,4 +664,5 @@ test "only this document's active animations take the focus tick" {
     assert p.step_time(0)
     let tick = p.host.scheduler.ticks.lookup(p.host.at) ?? 0
     assert page_slot(p.host, tick + 1000) == tick + FRAME_NS
+    }
 }

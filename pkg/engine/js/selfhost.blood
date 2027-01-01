@@ -72,21 +72,21 @@ priv const TIM_SORT: str = r#"
                 m = force;
             }
             if (runs > 0) {
-                const depth = deep(base[runs - 1], length[runs - 1], m, n);
-                while (runs > 1 && border[runs - 2] > depth) {
+                const depth = deep($at(base, runs - 1), $at(length, runs - 1), m, n);
+                while (runs > 1 && $at(border, runs - 2) > depth) {
                     win = merge(compare, a, base, length, border, runs, runs - 2, win);
                     runs--;
                 }
-                border[runs - 1] = depth;
+                $put(border, runs - 1, depth);
             }
-            base[runs] = low; length[runs] = m; border[runs] = 0;
+            $put(base, runs, low); $put(length, runs, m); $put(border, runs, 0);
             runs++;
             low += m;
         }
         while (runs > 1) {
             if (!$going(compare)) { leave(compare, a, n, runs, win, shift, rest, low, base, length, border); return; }
             let i = runs - 2;
-            if (i > 0 && length[i - 1] < length[i + 1]) i--;
+            if (i > 0 && $at(length, i - 1) < $at(length, i + 1)) i--;
             win = merge(compare, a, base, length, border, runs, i, win);
             runs--;
         }
@@ -94,8 +94,8 @@ priv const TIM_SORT: str = r#"
     // The comparator isn't compiled after all. The native goes on from here.
     function leave(compare, a, n, runs, win, shift, rest, low, base, length, border) {
         const state = $list(9);
-        state[0] = n; state[1] = runs; state[2] = win; state[3] = shift; state[4] = rest; state[5] = low;
-        state[6] = base; state[7] = length; state[8] = border;
+        $put(state, 0, n); $put(state, 1, runs); $put(state, 2, win); $put(state, 3, shift); $put(state, 4, rest); $put(state, 5, low);
+        $put(state, 6, base); $put(state, 7, length); $put(state, 8, border);
         $finish(compare, a, state);
     }
     function deep(start, len, next, n) {
@@ -110,24 +110,24 @@ priv const TIM_SORT: str = r#"
     function count(compare, a, low, high) {
         if (low + 1 === high) return 1;
         let at = low + 2;
-        if ($number($call(compare, void 0, a[low + 1], a[low])) < 0) {
-            while (at < high && $number($call(compare, void 0, a[at], a[at - 1])) < 0) at++;
-            for (let l = low, r = at - 1; l < r; l++) { const v = a[l]; a[l] = a[r]; a[r] = v; r--; }
+        if ($number($call(compare, void 0, $at(a, low + 1), $at(a, low))) < 0) {
+            while (at < high && $number($call(compare, void 0, $at(a, at), $at(a, at - 1))) < 0) at++;
+            for (let l = low, r = at - 1; l < r; l++) { const v = $at(a, l); $put(a, l, $at(a, r)); $put(a, r, v); r--; }
         } else {
-            while (at < high && !($number($call(compare, void 0, a[at], a[at - 1])) < 0)) at++;
+            while (at < high && !($number($call(compare, void 0, $at(a, at), $at(a, at - 1))) < 0)) at++;
         }
         return at - low;
     }
     function insert(compare, a, low, start, high) {
         for (let i = start === low ? start + 1 : start; i < high; i++) {
-            const pivot = a[i];
+            const pivot = $at(a, i);
             let l = low, r = i;
             while (l < r) {
                 const mid = l + (r - l >> 1);
-                if ($number($call(compare, void 0, pivot, a[mid])) < 0) r = mid; else l = mid + 1;
+                if ($number($call(compare, void 0, pivot, $at(a, mid))) < 0) r = mid; else l = mid + 1;
             }
-            for (let k = i; k > l; k--) a[k] = a[k - 1];
-            a[l] = pivot;
+            $shift(a, l, i);
+            $put(a, l, pivot);
         }
     }
     function before(compare, x, key, left) {
@@ -137,9 +137,9 @@ priv const TIM_SORT: str = r#"
     }
     function gallop(compare, a, key, base, len, hint, left) {
         let last = 0, offset = 1;
-        if (before(compare, a[base + hint], key, left)) {
+        if (before(compare, $at(a, base + hint), key, left)) {
             const most = len - hint;
-            while (offset < most && before(compare, a[base + hint + offset], key, left)) {
+            while (offset < most && before(compare, $at(a, base + hint + offset), key, left)) {
                 last = offset;
                 offset = offset * 2 + 1;
                 if (offset > most) offset = most;
@@ -149,7 +149,7 @@ priv const TIM_SORT: str = r#"
             last += hint + 1;
         } else {
             const most = hint + 1;
-            while (offset < most && !before(compare, a[base + hint - offset], key, left)) {
+            while (offset < most && !before(compare, $at(a, base + hint - offset), key, left)) {
                 last = offset;
                 offset = offset * 2 + 1;
                 if (offset > most) offset = most;
@@ -161,103 +161,122 @@ priv const TIM_SORT: str = r#"
         }
         while (last < offset) {
             const mid = last + (offset - last >> 1);
-            if (before(compare, a[base + mid], key, left)) last = mid + 1; else offset = mid;
+            if (before(compare, $at(a, base + mid), key, left)) last = mid + 1; else offset = mid;
         }
         return offset;
     }
     function merge(compare, a, bases, lengths, borders, runs, at, win) {
-        let from = bases[at], la = lengths[at], lb = lengths[at + 1];
-        const base = bases[at + 1];
-        lengths[at] = la + lb;
-        borders[at] = borders[at + 1];
-        for (let k = at + 1; k < runs - 1; k++) { bases[k] = bases[k + 1]; lengths[k] = lengths[k + 1]; borders[k] = borders[k + 1]; }
-        const skip = gallop(compare, a, a[base], from, la, 0, false);
+        let from = $at(bases, at), la = $at(lengths, at), lb = $at(lengths, at + 1);
+        const base = $at(bases, at + 1);
+        $put(lengths, at, la + lb);
+        $put(borders, at, $at(borders, at + 1));
+        for (let k = at + 1; k < runs - 1; k++) { $put(bases, k, $at(bases, k + 1)); $put(lengths, k, $at(lengths, k + 1)); $put(borders, k, $at(borders, k + 1)); }
+        const skip = gallop(compare, a, $at(a, base), from, la, 0, false);
         from += skip;
         la -= skip;
         if (la === 0) return win;
-        lb = gallop(compare, a, a[from + la - 1], base, lb, lb - 1, true);
+        lb = gallop(compare, a, $at(a, from + la - 1), base, lb, lb - 1, true);
         if (lb === 0) return win;
         if (la <= lb) return rising(compare, a, from, la, base, lb, win);
         return falling(compare, a, from, la, base, lb, win);
     }
     function piece(a, from, n) {
         const out = $list(n);
-        for (let i = 0; i < n; i++) out[i] = a[from + i];
+        for (let i = 0; i < n; i++) $put(out, i, $at(a, from + i));
         return out;
     }
     function rising(compare, a, from, la, base, lb, win) {
         const temp = piece(a, from, la);
         let dest = from, i = 0, j = base, wins = 0, losses = 0, galloping = false, again = false;
-        a[dest] = a[j];
+        $put(a, dest, $at(a, j));
         dest++; j++; lb--;
         while (lb > 0 && la > 1) {
             if (!galloping) {
-                if ($number($call(compare, void 0, a[j], temp[i])) < 0) { a[dest] = a[j]; j++; lb--; losses++; wins = 0; }
-                else { a[dest] = temp[i]; i++; la--; wins++; losses = 0; }
-                dest++;
-                if (lb > 0 && la > 1 && (wins >= win || losses >= win)) { galloping = true; again = true; win++; }
+                let x = $at(temp, i), y = $at(a, j);
+                while (true) {
+                    if ($number($call(compare, void 0, y, x)) < 0) {
+                        $put(a, dest, y); dest++; j++; lb--; losses++; wins = 0;
+                        if (lb === 0 || losses >= win) break;
+                        y = $at(a, j);
+                    } else {
+                        $put(a, dest, x); dest++; i++; la--; wins++; losses = 0;
+                        if (la <= 1 || wins >= win) break;
+                        x = $at(temp, i);
+                    }
+                }
+                if (lb > 0 && la > 1) { galloping = true; again = true; win++; }
                 continue;
             }
             if (!again && wins < 7 && losses < 7) { win++; galloping = false; wins = 0; losses = 0; continue; }
             again = false;
             win = win > 2 ? win - 1 : 1;
-            wins = gallop(compare, temp, a[j], i, la, 0, false);
-            for (let k = 0; k < wins; k++) a[dest + k] = temp[i + k];
+            wins = gallop(compare, temp, $at(a, j), i, la, 0, false);
+            for (let k = 0; k < wins; k++) $put(a, dest + k, $at(temp, i + k));
             dest += wins; i += wins; la -= wins;
             if (la <= 1) break;
-            a[dest] = a[j];
+            $put(a, dest, $at(a, j));
             dest++; j++; lb--;
             if (lb === 0) break;
-            losses = gallop(compare, a, temp[i], j, lb, 0, true);
-            for (let k = 0; k < losses; k++) a[dest + k] = a[j + k];
+            losses = gallop(compare, a, $at(temp, i), j, lb, 0, true);
+            for (let k = 0; k < losses; k++) $put(a, dest + k, $at(a, j + k));
             dest += losses; j += losses; lb -= losses;
             if (lb === 0) break;
-            a[dest] = temp[i];
+            $put(a, dest, $at(temp, i));
             dest++; i++; la--;
         }
-        if (lb === 0 || la === 0) { for (let k = 0; k < la; k++) a[dest + k] = temp[i + k]; }
+        if (lb === 0 || la === 0) { for (let k = 0; k < la; k++) $put(a, dest + k, $at(temp, i + k)); }
         else {
-            for (let k = 0; k < lb; k++) a[dest + k] = a[j + k];
-            a[dest + lb] = temp[i];
+            for (let k = 0; k < lb; k++) $put(a, dest + k, $at(a, j + k));
+            $put(a, dest + lb, $at(temp, i));
         }
         return win;
     }
     function falling(compare, a, from, la, base, lb, win) {
         const temp = piece(a, base, lb);
         let dest = base + lb - 1, i = from + la - 1, j = lb, wins = 0, losses = 0, galloping = false, again = false;
-        a[dest] = a[i];
+        $put(a, dest, $at(a, i));
         la--;
         while (la > 0 && lb > 1) {
             if (!galloping) {
-                dest--;
-                if ($number($call(compare, void 0, temp[j - 1], a[i - 1])) < 0) { i--; a[dest] = a[i]; la--; wins++; losses = 0; }
-                else { j--; a[dest] = temp[j]; lb--; losses++; wins = 0; }
-                if (la > 0 && lb > 1 && (wins >= win || losses >= win)) { galloping = true; again = true; win++; }
+                let x = $at(a, i - 1), y = $at(temp, j - 1);
+                while (true) {
+                    dest--;
+                    if ($number($call(compare, void 0, y, x)) < 0) {
+                        $put(a, dest, x); i--; la--; wins++; losses = 0;
+                        if (la === 0 || wins >= win) break;
+                        x = $at(a, i - 1);
+                    } else {
+                        $put(a, dest, y); j--; lb--; losses++; wins = 0;
+                        if (lb <= 1 || losses >= win) break;
+                        y = $at(temp, j - 1);
+                    }
+                }
+                if (la > 0 && lb > 1) { galloping = true; again = true; win++; }
                 continue;
             }
             if (!again && wins < 7 && losses < 7) { win++; galloping = false; wins = 0; losses = 0; continue; }
             again = false;
             win = win > 2 ? win - 1 : 1;
-            wins = la - gallop(compare, a, temp[j - 1], from, la, la - 1, false);
-            for (let k = 0; k < wins; k++) { dest--; i--; a[dest] = a[i]; }
+            wins = la - gallop(compare, a, $at(temp, j - 1), from, la, la - 1, false);
+            for (let k = 0; k < wins; k++) { dest--; i--; $put(a, dest, $at(a, i)); }
             la -= wins;
             if (la === 0) break;
             dest--; j--;
-            a[dest] = temp[j];
+            $put(a, dest, $at(temp, j));
             lb--;
             if (lb === 1) break;
-            losses = lb - gallop(compare, temp, a[i - 1], 0, lb, lb - 1, true);
-            for (let k = 0; k < losses; k++) { dest--; j--; a[dest] = temp[j]; }
+            losses = lb - gallop(compare, temp, $at(a, i - 1), 0, lb, lb - 1, true);
+            for (let k = 0; k < losses; k++) { dest--; j--; $put(a, dest, $at(temp, j)); }
             lb -= losses;
             if (lb <= 1) break;
             dest--; i--;
-            a[dest] = a[i];
+            $put(a, dest, $at(a, i));
             la--;
         }
-        if (la === 0 || lb === 0) { for (let k = 0; k < lb; k++) { dest--; j--; a[dest] = temp[j]; } }
+        if (la === 0 || lb === 0) { for (let k = 0; k < lb; k++) { dest--; j--; $put(a, dest, $at(temp, j)); } }
         else {
-            for (let k = 0; k < la; k++) { dest--; i--; a[dest] = a[i]; }
-            a[dest - 1] = temp[j - 1];
+            for (let k = 0; k < la; k++) { dest--; i--; $put(a, dest, $at(a, i)); }
+            $put(a, dest - 1, $at(temp, j - 1));
         }
         return win;
     }"#
@@ -582,6 +601,11 @@ priv const SH_BEGIN: u32 = 164
 priv const SH_ONLY: u32 = 165
 priv const SH_PLAIN: u32 = 166
 priv const SH_INT: u32 = 167
+/// A list of the text's own: nothing else has it, so it is an array without holes or anything out of the ordinary.
+priv const SH_AT: u32 = 168
+priv const SH_PUT: u32 = 169
+/// Move the elements from one place up to another by one.
+priv const SH_SHIFT: u32 = 170
 
 /// Whether function `n` has its text here.
 @inline
@@ -785,6 +809,15 @@ priv fn selfhost_op(mut rt: Runtime, frame: Frame, op: u32, x: Value, b: u32, c:
         SH_GOING => Value.bool(selfhost_suits(rt, o))
         SH_PLAIN => Value.bool(plain_species(rt, o))
         SH_INT => Value.bool(o.is_int())
+        SH_AT => rt.list_get(rt.elems(o.ix()), rt.stack[base + c].ix())
+        SH_PUT => { rt.list_set(rt.elems(o.ix()), rt.stack[base + c].ix(), x); x }
+        SH_SHIFT => {
+            let list = rt.elems(o.ix())
+            let low = rt.stack[base + c].ix()
+            let k = x.ix()
+            while k > low { rt.list_set(list, k, rt.list_get(list, k - 1)); k -= 1 }
+            x
+        }
         SH_FINISH => { finish_sort(mut rt, o, rt.stack[base + c], x)?; x }
         SH_STORE => {
             let a = rt.stack[base + c]
@@ -881,7 +914,10 @@ priv fn selfhost_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
     if name == "$$create" { b.emit(SH_CREATE, regs[2], regs[0], regs[1]); return }
     if name == "$$finish" { b.emit(SH_FINISH, regs[2], regs[0], regs[1]); return }
     if name == "$$store" { b.emit(SH_STORE, regs[2], regs[0], regs[1]); return }
+    if name == "$$put" { b.emit(SH_PUT, regs[2], regs[0], regs[1]); return }
+    if name == "$$shift" { b.emit(SH_SHIFT, regs[2], regs[0], regs[1]); return }
     let op = match name {
+        "$$at" => SH_AT
         "$$sort" => SH_SORT
         "$$begin" => SH_BEGIN
         "$$native_only" => SH_ONLY
@@ -940,6 +976,17 @@ priv fn selfhost_published(mut c: Lower, callback: u32) {
 priv fn selfhost_constant(mut c: Lower, dst: u32, bits: u64) {
     c.constant(RAX, bits)
     c.m.slot(false, RAX, dst)
+}
+
+/// RAX: the cell before the element that register `at` says, of a list of the text's own in register `list`.
+priv fn selfhost_cell(mut c: Lower, list: u32, at: u32) {
+    let miss = c.out()
+    c.m.load(false, RAX, low(list))
+    c.m.load(false, RAX, cell(RAX, 8))
+    c.m.load(false, RSI, low(at))
+    c.m.alu_load(jsjit.CMP, false, RSI, cell(RAX, 0))
+    c.m.jump(NOT_BELOW, miss)
+    c.m.alu(jsjit.ADD, true, RAX, RSI)
 }
 
 /// The usual case of each instruction, guarded; the rest leaves for `selfhost_op`. The answer is the
@@ -1018,6 +1065,30 @@ priv fn selfhost_lower(mut c: Lower, rt: Runtime, f: Func, d: BaselineOp) -> u32
             c.m.alu_load(jsjit.ADD, true, RAX, jsjit.at(RSP, 16))
             c.m.load(false, RAX, jsjit.at(RAX, 0xffff_ffe4))
             c.store_int(a)
+        }
+        SH_AT | SH_PUT => {
+            selfhost_cell(mut c, d.b, d.c)
+            if d.op == SH_AT { c.m.load(true, RSI, cell(RAX, 8)); c.m.slot(false, RSI, a) }
+            else { c.m.slot(true, RSI, a); c.m.store(true, cell(RAX, 8), RSI) }
+            return 3
+        }
+        SH_SHIFT => {
+            // A is the last place, C the first.
+            let next = c.m.label()
+            let done = c.m.label()
+            selfhost_cell(mut c, d.b, a)
+            c.m.load(false, R10, low(a))
+            c.m.load(false, R11, low(d.c))
+            c.m.bind(next)
+            c.m.alu(jsjit.CMP, false, R10, R11)
+            c.m.hop(NOT_GREATER, done)
+            c.m.load(true, RSI, cell(RAX, 0))
+            c.m.store(true, cell(RAX, 8), RSI)
+            c.m.dec(true, RAX)
+            c.m.dec(false, R10)
+            c.m.hop(ALWAYS, next)
+            c.m.bind(done)
+            return 3
         }
         // A hole can stand for an inherited element, so it leaves too.
         SH_ELEMENT => {

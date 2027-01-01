@@ -157,24 +157,25 @@ The constants TW_*, TF_* and TD_* in tier_driver.blood name them.
 | 39 | the policy that every entry reads: cost of an exit, window, profiling |
 | 41 | native bytecodes of closed windows |
 
-`turns` is the one place that enters. It runs the instruction of an exit (from
-the decoded operands, by the functions the interpreter's arms use) and goes in
-again for as long as the same activation comes out, without validating again: a
-new generation, a function given up or coverage recording show as a missing
-target. Everything else goes back to the loop of `tier_dispatch`: returns,
-calls of script, other activations, handlers, a full window, a position without
-code. An exit that `turns` has met and not counted is handed over whole
-(STEP_PACKET). Two things make the common ones short:
+The inner loop of `tier_dispatch` is the one place that enters. It runs the
+instruction of an exit (from the decoded operands, by the functions the
+interpreter's arms use) and goes in again, without validating again: a new
+generation, a function given up or coverage recording show as a missing target.
+The same activation with the same stack is the usual case and is booked in
+place; `take_exit` books the others: other activations, handlers, a
+full window. What makes the common ones short:
 
 * `write_again` writes only the words that can have changed since
   `write_entry`; it compares depth, stack top and realm with the control words,
   because nested entries write them too.
 * Exit reason 5: the call stub found a built-in. It leaves callee, receiver,
-  window and next position in the control words, so `turns` calls it without
+  window and next position in the control words, so the loop calls it without
   decoding or looking up anything. It counts as unsupported/call in the
   statistics and is charged half of `exit`. Constructors, `call`, `apply` and
   built-ins that run from text take the ordinary way, and so do the first ones
   of a window, because that way learns what lets later code do them in place.
+* When the fuel is used up the driver polls itself (`poll_here`), as the
+  interpreter does every 256 units, and goes on at the same instruction.
 
 What neither covers runs one instruction of the dispatch loop. Counters are
 moved to the page's statistics when Blood.getJitStats asks, for every

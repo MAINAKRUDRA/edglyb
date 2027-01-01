@@ -1,12 +1,10 @@
 namespace js
 
-/// What tier_step answers when it is not the pc to go on at.
+/// What a step_ function answers when it is not the pc to go on at.
 /// Nothing was done: the interpreter goes on with the instruction.
 priv const STEP_OTHER: u32 = 0xffff_ffff
 /// Done, and another activation is on top.
 priv const STEP_FRAME: u32 = 0xffff_fffe
-/// From `turns` only: an exit that the general loop has to take.
-priv const STEP_PACKET: u32 = 0xffff_fffd
 
 /// Operands of the instruction generated code left at, as they were decoded
 /// when it was compiled. Registers are places in the stack.
@@ -24,22 +22,6 @@ priv fn step_at(row:[u64],pc:u32,fi:u64,base:u32,learn:bool) -> Step {
     let words = row[at..at+3]
     Step { fi, base, ins:words[0].to_u32(), op:words[2].to_u32(), dst:base+(words[0]>>32).to_u32()
         b:words[1].to_u32(), c:(words[1]>>32).to_u32(), next:(words[2]>>32).to_u32(), learn }
-}
-
-/// Run one instruction and say where to go on, by the functions that the
-/// interpreter's own arms call. What it leaves to the interpreter are jumps
-/// and loops that poll, returns with handlers, suspension and throws.
-@inline(always)
-priv fn tier_step(mut rt:Runtime, s:Step) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
-    match s.op {
-        GET | PUT => step_property(mut rt,s)?
-        CALL | BARE_CALL | INVOKE | NEW => step_call(mut rt,s)?
-        UN => step_unary(mut rt,s)?
-        INDEX | SETINDEX => step_index(mut rt,s)?
-        EXIT | TRY | FINALLY | END_TRY => step_block(mut rt,s)
-        TOP | SET_TOP => step_top(mut rt,s)?
-        _ => if (s.op >= BIN && s.op < UN) || s.op == JFCMP { step_binary(mut rt,s)? } else { step_rest(mut rt,s)? }
-    }
 }
 
 /// Operations of the interpreter's slow path, and those that allocate.

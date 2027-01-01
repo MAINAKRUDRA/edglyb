@@ -9,18 +9,24 @@ pub struct SyncHook { pub run: fn(mut Host, u64, u64) -> () }
 pub struct SyncPolicy {
     pub id: str
     pub agent: str
-    pub auth: bool
     pub blocked: Vec<str>
     pub extra: Vec<net.Header>
     pub sessions: Vec<SyncClient> = []
-    pub patterns: Vec<(str, str, bool)> = []
+}
+
+pub struct FetchPattern { pub url: str, pub kind: str, pub response: bool }
+
+pub struct FetchPolicy {
+    pub enabled: bool = false
+    pub auth: bool = false
+    pub patterns: Vec<FetchPattern> = []
 }
 
 pub struct SyncClient {
     pub ix: u32
     pub sid: str
     pub doc: u32
-    pub fetch: bool
+    pub fetch: FetchPolicy
     pub network: bool
     /// Hears of every worker's requests: the WebDriver side's own session.
     pub all: bool = false

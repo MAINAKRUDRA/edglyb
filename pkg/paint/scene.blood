@@ -370,7 +370,7 @@ priv fn measure_ink(tree: layout.Tree, doc: dom.Document, st: css.Styles, mut sc
             node.is_some() && node.ix < doc.nodes.len() && doc.nodes[node.ix].ns is .Svg && doc.nodes[node.ix].name == base.atom.SVG {
             let e = tree.boxes[b]
             let area = rect(r.x+e.border.l+e.padding.l,r.y+e.border.t+e.padding.t,r.w-e.border.l-e.border.r-e.padding.l-e.padding.r,r.h-e.border.t-e.border.b-e.padding.t-e.padding.b)
-            inner = inner.union(svg_ink(doc,st,node,area))
+            inner = inner.union(svg_ink(doc,st,node,area,tree.page))
         }
         let own = if boxed { own_ink(s, r) } else { EMPTY }
         sc.ink[b] = sc.ink[b].union(own).union(inner)

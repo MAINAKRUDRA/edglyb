@@ -493,7 +493,18 @@ priv fn paint_lines(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32) {
         // Tall inline boxes can stick out of their line; half a screen of slack is plenty for text
         // and `ink` has already dealt with the block as a whole.
         let slack = 400.0 + line.h
-        if oy + line.y - slack > p.cull.bottom() || oy + line.y + line.h + slack < p.cull.y { continue }
+        if oy + line.y - slack > p.cull.bottom() || oy + line.y + line.h + slack < p.cull.y {
+            // Inline SVG ink can reach back into view from a distant line.
+            let reaches = false
+            for f in line.from..line.to {
+                let x = v.tree.frags[f].box
+                if v.tree.boxes[x].kind is .Replaced && v.scene.layer[x] == mine && sees(p,v.scene.ink[x]) {
+                    reaches = true
+                    break
+                }
+            }
+            if !reaches { continue }
+        }
         let shortened = elide(mut p, mut db, v, b, line, ox, oy)
         for f in line.from..line.to {
             if v.scene.layer[v.tree.frags[f].box] == mine { paint_frag(mut p, mut db, v, f, l, b, ox, oy) }

@@ -350,17 +350,17 @@ priv fn svg_clip_viewport(mut p: Painter, g: Svg, n: base.NodeId, area: base.Rec
     let to = area
     if open && node_style(g,n) is .Some(s) {
         if s.overflow_x is .Visible && s.overflow_y is .Visible { return }
-        to = clip_axes(s,rect(area.x-SVG_REACH,area.y-SVG_REACH,area.w+2.0*SVG_REACH,area.h+2.0*SVG_REACH),area)
+        to = clip_axes(s,grow(area,SVG_REACH).union(p.cull),area)
     }
     clip_rect(mut p,to)
 }
 
-/// Stands for "anywhere on the page".
+/// Extra slack for transformed content outside the page.
 priv const SVG_REACH: f32 = 1_000_000.0
 
 /// What an inline `<svg>` with visible overflow may paint, at least `area`. Exact enough for plain shapes,
 /// like those of icons. Anything else counts as reaching everywhere.
-priv fn svg_ink(d: dom.Document, st: css.Styles, root: base.NodeId, area: base.Rect) -> base.Rect {
+priv fn svg_ink(d: dom.Document, st: css.Styles, root: base.NodeId, area: base.Rect, page: base.Size) -> base.Rect {
     let images = Images { by_url: Map.new(), items: [] }
     let g = Svg { d, root, css: .Some(st), images }
     if area.is_empty() || !svg_overflows(g,root) { return area }
@@ -368,7 +368,9 @@ priv fn svg_ink(d: dom.Document, st: css.Styles, root: base.NodeId, area: base.R
     if src.is_empty() { return area }
     let out = area
     let budget: u32 = 256
-    let whole = rect(area.x-SVG_REACH,area.y-SVG_REACH,area.w+2.0*SVG_REACH,area.h+2.0*SVG_REACH)
+    // Scene bounds are reused across viewport clips. Include the page even
+    // when the SVG itself is more than SVG_REACH away from the origin.
+    let whole = grow(area,SVG_REACH).union(rect(0.0,0.0,page.w,page.h))
     let m = aspect(src,area,attr(d,root,"preserveAspectRatio"))
     if !shapes_ink(g,root,Pen { size: base.Size { w: src.w, h: src.h } },m,0,mut budget,mut out) { out = whole }
     if node_style(g,root) is .Some(s) { clip_axes(s,out,area) } else { area }
@@ -406,7 +408,10 @@ priv fn shapes_ink(g: Svg, n: base.NodeId, old: Pen, at: base.Affine, depth: u32
         if !url_fragment(svg_property(g,n,prop,name)).is_empty() { return false }
     }
     // A miter join may reach further than half the width of the line.
-    let line = if a.stroke.a > 0 || a.paint_stroke.is_some() { a.width*4.0*max2(1.0,scale_of(t)) } else { 0.0 }
+    // Bound the stretch on each output axis, even under shear or
+    // non-uniform scaling where the determinant can be tiny.
+    let stretch = max2(abs1(t.a)+abs1(t.c),abs1(t.b)+abs1(t.d))
+    let line = if a.stroke.a > 0 || a.paint_stroke.is_some() { a.width*4.0*max2(1.0,stretch) } else { 0.0 }
     out = out.union(grow(map_rect(t,path_bounds(q)),line+1.0))
     true
 }

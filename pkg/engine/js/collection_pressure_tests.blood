@@ -1,6 +1,7 @@
 namespace js
 
 test "a suspended native can pin old garbage, but cannot poison later tasks after a full collection" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     rt.collect()
@@ -18,9 +19,11 @@ test "a suspended native can pin old garbage, but cannot poison later tasks afte
     assert rt.terminated && !rt.out_of_memory && rt.live_bytes <= rt.heap_limit
     rt.set_deadline(0)
     assert rt.eval_script("6*7","later")? == Value.int(42)
+    }
 }
 
 test "a rooted allocation over the budget still prevents later page script execution" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     rt.collect()
@@ -36,9 +39,11 @@ test "a rooted allocation over the budget still prevents later page script execu
     assert rt.out_of_memory && rt.live_bytes > rt.heap_limit
     rt.set_deadline(0)
     assert (try rt.eval_script("6*7","blocked")).is_err() && rt.terminated
+    }
 }
 
 test "partial collections under a large CDP heap limit do not ratchet gc_at or skip follow-up full GC" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     // Match initialize_realm for CDP-controlled pages (2 GiB JS limit > 768 MiB PAGE_LIMIT).
@@ -60,9 +65,11 @@ test "partial collections under a large CDP heap limit do not ratchet gc_at or s
     rt.safepoint()
     assert !rt.full_due
     assert rt.live_bytes < baseline_live + 1_000_000
+    }
 }
 
 test "partial collections preserve a pending full_due request until a full collection runs" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     rt.collect()
@@ -78,9 +85,11 @@ test "partial collections preserve a pending full_due request until a full colle
     rt.safepoint()
     assert !rt.full_due
     assert rt.gc_count > before_count
+    }
 }
 
 test "alloc_slow reuses earlier retired runs beyond the last 8 instead of growing the heap" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     rt.collect()
@@ -100,4 +109,5 @@ test "alloc_slow reuses earlier retired runs beyond the last 8 instead of growin
     // the last 8 retired runs are ~200 words each.
     let _ = rt.new_array_sized(3000)
     assert rt.heap.len() == heap_before
+    }
 }

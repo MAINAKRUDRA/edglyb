@@ -62,5 +62,40 @@ priv fn entry_guards() -> u8 needs { jsjit.RunGenerated, std.sys.Stdio } fails {
         }
         if !result { bad += 1 }
     }
+    // Fill one GET with both an inherited pair and a displaced own pair
+    // before compiling it. A watched slot is not necessarily a data address.
+    let host = web.Host.offline()?
+    let rt = js.Runtime.with_host(move host)
+    defer rt.close()
+    let ok = try {
+        let warm = rt.eval_script("""
+            const a = {get x(){return 17}};
+            const b = Object.create({get x(){return 31}});
+            function read(o){return o.x}
+            function warm(){read(a);return read(b)}
+            warm
+            """, "pairs.js")?
+        let _ = plain(mut rt, warm)?
+        let read = rt.eval_script("read", "pairs.js")?
+        let a = rt.eval_script("a", "pairs.js")?
+        let b = rt.eval_script("b", "pairs.js")?
+        let n = rt.heap[read.ix()+2].to_u32()
+        let site = rt.funcs[n].first_site
+        if rt.sites[site].accessors == 0 { return 2 }
+        for i in 0..100 {
+            let which = if i % 2 == 0 { a } else { b }
+            let want = if i % 2 == 0 { 17 } else { 31 }
+            if rt.call_open(read, js.UNDEFINED, [which])? != js.Value.int(want) { return 3 }
+        }
+        let before = js.tier_attempts(rt)
+        let v = rt.call_open(read, js.UNDEFINED, [a])?
+        let compiled = js.tier_attempts(rt) > before
+        std.sys.Stdio.write_out("displaced accessor: compiled=$compiled\n")?
+        compiled && v == js.Value.int(17)
+    } catch {
+        js.Throw { v } => { std.sys.Stdio.eprintln(rt.format_uncaught(v)); false }
+        _ => ?
+    }
+    if !ok { bad += 1 }
     if bad == 0 { 0 } else { 1 }
 }

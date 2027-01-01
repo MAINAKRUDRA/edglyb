@@ -16,3 +16,21 @@ test "cookieStore.set and delete ASCII-lowercase domain before matching" {
     assert gone_note.starts_with("example.test ")
     }
 }
+
+test "cookieStore rejects a public suffix after domain folding" {
+    provide { jsjit.RunGenerated.Off } {
+        let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+        defer p.close()
+        let _ = p.set_content("<p>local", "https://sub.example.co.uk/")
+        assert p.evaluate("""
+            (async () => {
+                for (const domain of ['CO.UK', 'co.uk']) {
+                    try { await cookieStore.set({name:'x',value:'1',domain}); return false }
+                    catch (e) { if (!(e instanceof TypeError)) return false }
+                }
+                await cookieStore.set({name:'x',value:'1',domain:'EXAMPLE.CO.UK'})
+                return true
+            })()
+            """)? == "true"
+    }
+}

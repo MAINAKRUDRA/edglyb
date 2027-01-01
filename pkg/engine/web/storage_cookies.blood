@@ -89,6 +89,8 @@ priv fn write_cookie(mut rt: js.Runtime, c: CookieInit, gone: bool) -> js.Value 
         if low.starts_with("__host-") { fail rt.type_error("Cookies with \"__Host-\" prefix cannot have a domain") }
         let host = lower(location_field(rt.host.doc.url, "hostname"))
         if host != low_d && !host.ends_with(".$low_d") || odd_cookie_text(low_d) { fail rt.type_error("Cookie domain must domain-match current host") }
+        // The jar cannot store a public suffix for a different host.
+        if host != low_d && net.suffix(low_d) == 0 { fail rt.type_error("Cookie domain cannot be a public suffix") }
         domain = move low_d
         line.push("; Domain=$domain")
     }

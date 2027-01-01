@@ -43,18 +43,20 @@ export function part(symbol, dso) {
 }
 
 export function split(file) {
-  const lines = execFileSync('perf', ['script', '-i', file, '-F', 'comm,period,ip,sym,dso', '-G'], { maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n');
+  const lines = execFileSync('perf', ['script', '-i', file, '-F', 'comm,period,ip,sym,dso', '-G'], { maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).split('\n');
   const parts = new Map(), names = new Map();
-  let all = 0;
+  let all = 0, samples = 0;
   for (const l of lines) {
     const m = l.match(/^\s*(.+?)\s+(\d+)\s+([0-9a-f]+)\s+(.*?)\s+\(([^()]*(?:\([^()]*\))?[^()]*)\)\s*$/);
-    if (!m) continue;
+    if (!l.trim()) continue;
+    if (!m) throw Error('Unparsed perf sample in ' + file);
+    samples++;
     const n = +m[2], [p, name] = part(m[4], m[5]);
     all += n; parts.set(p, (parts.get(p) ?? 0) + n);
     const key = p + '\t' + name; names.set(key, (names.get(key) ?? 0) + n);
   }
   if (!all) throw Error('No samples in ' + file);
-  return { all, parts, names };
+  return { all, samples, parts, names };
 }
 
 if (main) {
@@ -62,11 +64,11 @@ if (main) {
   const rows = o._.map(f => [path.basename(f, '.data'), split(f)]), order = new Map();
   for (const [, r] of rows) for (const [p, n] of r.parts) order.set(p, (order.get(p) ?? 0) + n / r.all);
   const cols = [...order].sort((a, b) => b[1] - a[1]).map(x => x[0]);
-  console.log('| Page | Gcycles | ' + cols.join(' | ') + ' |\n|---|' + '---:|'.repeat(cols.length + 1));
-  for (const [id, r] of rows) console.log(`| ${id} | ${(r.all / 1e9).toFixed(2)} | ` + cols.map(c => ((r.parts.get(c) ?? 0) / r.all * 100).toFixed(1)).join(' | ') + ' |');
+  console.log('| Page | Samples | Gcycles | ' + cols.join(' | ') + ' |\n|---|' + '---:|'.repeat(cols.length + 2));
+  for (const [id, r] of rows) console.log(`| ${id} | ${r.samples} | ${(r.all / 1e9).toFixed(2)} | ` + cols.map(c => ((r.parts.get(c) ?? 0) / r.all * 100).toFixed(1)).join(' | ') + ' |');
   for (const c of o.parts ? o.parts.split(',') : cols.slice(0, 3)) {
     const sum = new Map();
     for (const [, r] of rows) for (const [k, n] of r.names) if (k.startsWith(c + '\t')) { const f = k.split('\t')[1]; sum.set(f, (sum.get(f) ?? 0) + n / r.all / rows.length * 100); }
-    console.log(`\n${c}: ` + [...sum].sort((a, b) => b[1] - a[1]).slice(0, top).map(([f, n]) => `${f} ${n.toFixed(2)}`).join(', '));
+    console.log(`\n${c} (${rows.length} profiles): ` + [...sum].sort((a, b) => b[1] - a[1]).slice(0, top).map(([f, n]) => `${f} ${n.toFixed(2)}`).join(', '));
   }
 }

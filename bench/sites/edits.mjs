@@ -12,7 +12,12 @@ const ids = recordings(o), browsers = browserOptions(o.browser), { chromium } = 
 function measure(n) {
   const all = [...document.body.querySelectorAll('*')].filter(e => e.offsetParent && e.childElementCount === 0 && e.textContent.trim().length > 2 && !/^(script|style|svg|path|option|select|textarea)$/.test(e.localName));
   const pick = i => all[(i * 7919 + 13) % all.length], read = () => document.documentElement.scrollHeight, out = {};
-  const median = xs => xs.sort((a, b) => a - b)[xs.length >> 1];
+  const median = xs => {
+    if (!xs.every(Number.isFinite)) throw Error('Incomplete timing');
+    xs.sort((a, b) => a - b);
+    const i = xs.length >> 1;
+    return xs.length % 2 ? xs[i] : (xs[i - 1] + xs[i]) / 2;
+  };
   const kinds = {
     color: (e, i) => { e.style.color = i % 2 ? 'red' : 'blue'; },
     width: (e, i) => { e.style.width = 40 + i + 'px'; },
@@ -39,7 +44,7 @@ async function benchmark(dir, id, [label, bin]) {
   try {
     const page = await open(browser, dir, true);
     const r = await page.evaluate(measure, n);
-    console.log(id.padEnd(10), label.padEnd(9), Object.entries(r).map(([k, v]) => `${k} ${v.toFixed(0)}`).join('  '));
+    console.log(id.padEnd(10), label.padEnd(9), 'batches', n, 'whole-samples', 5, Object.entries(r).map(([k, v]) => `${k} ${v.toFixed(0)}`).join('  '));
   } catch (e) { console.log(id, label, e.message.split('\n')[0]); process.exitCode = 1; }
   finally { await shut(browser); }
 }

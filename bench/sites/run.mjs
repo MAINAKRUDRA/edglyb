@@ -51,7 +51,7 @@ function counted(b, tag, record) {
         return {};
       }
       const c = {};
-      for (const l of fs.readFileSync(at + 'out', 'utf8').split('\n')) { const f = l.split(','); if (f.length > 3) c[f[2]] = +f[0]; }
+      for (const l of fs.readFileSync(at + 'out', 'utf8').split('\n')) { const f = l.split(','); if (f.length > 3 && f[0].trim()) c[f[2]] = +f[0]; }
       for (const key of ['instructions:u', 'cycles:u', 'task-clock']) {
         if (!Number.isFinite(c[key])) throw Error('Missing perf counter: ' + key);
       }
@@ -87,6 +87,7 @@ async function load(id, b, tag, record) {
     } catch (e) {
       // Busy pages can legitimately hit the measurement limit.
       if (e.name !== 'TimeoutError') throw e;
+      row.idleTimedOut = true;
     }
     await perf.off();
     const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(x => [x.name, x.value]));
@@ -122,10 +123,19 @@ try {
       }
     }
     for (const b of browsers) {
-      const at = (k, scale = 1) => median(all[b.label].map(r => r[k] == null ? null : r[k] * scale)), n = (v, d = 0) => v == null ? '-' : v.toFixed(d), last = all[b.label].at(-1);
-      console.log([id.padEnd(10), b.label.padEnd(9), 'load', n(at('load')), 'idle', n(at('idle')), 'cpu', n(at('cpu')), 'Ginstr', n(at('instructions') / 1e9, 2), 'Gcyc', n(at('cycles') / 1e9, 2),
-        '| script', n(at('ScriptDuration', 1e3)), 'layout', n(at('LayoutDuration', 1e3)), 'x' + n(at('LayoutCount')), 'style', n(at('RecalcStyleDuration', 1e3)), 'x' + n(at('RecalcStyleCount')), 'task', n(at('TaskDuration', 1e3)),
-        '| text', n(at('text')), 'elements', n(at('elements')), 'errors', last.errors?.length ?? '-', last.errors?.[0]?.split('\n')[0].slice(0, 120) ?? ''].join(' '));
+      const rows = all[b.label], last = rows.at(-1);
+      const at = (key, scale = 1, digits = 0) => {
+        const values = rows.map(r => r[key]);
+        const value = median(values);
+        return value === null ? `-(${values.filter(Number.isFinite).length}/${runs})` : (value * scale).toFixed(digits);
+      };
+      console.log([id.padEnd(10), b.label.padEnd(9), 'runs', rows.length, 'load', at('load'), 'idle', at('idle'),
+        'idle-timeouts', rows.filter(r => r.idleTimedOut).length, 'cpu', at('cpu'),
+        'Ginstr', at('instructions', 1e-9, 2), 'Gcyc', at('cycles', 1e-9, 2),
+        '| script', at('ScriptDuration', 1e3), 'layout', at('LayoutDuration', 1e3), 'x' + at('LayoutCount'),
+        'style', at('RecalcStyleDuration', 1e3), 'x' + at('RecalcStyleCount'), 'task', at('TaskDuration', 1e3),
+        '| text', at('text'), 'elements', at('elements'), 'last-run errors', last.errors.length,
+        last.errors[0]?.split('\n')[0].slice(0, 120) ?? ''].join(' '));
     }
     if (o.out) fs.writeFileSync(o.out, JSON.stringify(results));
   }

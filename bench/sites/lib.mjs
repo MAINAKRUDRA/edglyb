@@ -86,7 +86,9 @@ export function seeded() {
 export const view = { viewport: { width: 1280, height: 720 }, serviceWorkers: 'block', locale: 'en-US', timezoneId: 'UTC' };
 
 export const median = xs => {
-  const s = xs.filter(x => x != null && !Number.isNaN(x)).sort((a, b) => a - b), n = s.length;
+  // A censored observation is not a short run. Do not select only successes.
+  if (!xs.length || !xs.every(Number.isFinite)) return null;
+  const s = [...xs].sort((a, b) => a - b), n = s.length;
   return n ? (s[(n - 1) >> 1] + s[n >> 1]) / 2 : null;
 };
 

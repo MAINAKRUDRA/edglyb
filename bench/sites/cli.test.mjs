@@ -64,3 +64,17 @@ test('a symlink parent cannot put new recordings inside the checkout', t => {
   fs.symlinkSync(import.meta.dirname, link, process.platform === 'win32' ? 'junction' : 'dir');
   fails('bench/sites/record.mjs', ['--out', path.join(link, 'new')], /Recording destination must be outside/);
 });
+
+test('profile ratios disclose samples and reject partial parsing', { skip: process.platform !== 'linux' }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'profile-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const perf = path.join(root, 'perf'), env = { PATH: root };
+  fs.writeFileSync(perf, '#!/bin/sh\necho "exe 100 1234 symbol (binary)"\n', { mode: 0o755 });
+  const result = spawnSync(process.execPath, ['split.mjs', 'stub.data'], {
+    env: { ...process.env, ...env }, cwd: import.meta.dirname, encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /stub \| 1 \|/);
+  fs.appendFileSync(perf, 'echo "broken sample"\n');
+  fails('bench/sites/split.mjs', ['stub.data'], /Unparsed perf sample/, env);
+});

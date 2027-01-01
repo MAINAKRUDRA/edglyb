@@ -390,7 +390,7 @@ pub fn adopt_tree(mut rt: js.Runtime, n: base.NodeId, owner: base.NodeId) {
         if old == target { continue }
         let at = root
         while at.is_some() {
-            rt.host.doc.nodes[at.ix].owner = target
+            rt.host.doc.link_owner(at, target)
             let f = rt.host.doc.nodes[at.ix].content
             if f.is_some() && template_content(rt.host, f) {
                 let inert = inert_document(mut rt, target)

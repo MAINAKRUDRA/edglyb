@@ -86,7 +86,8 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool needs { jsjit.RunG
         entropy.push_bytes(rt.host.io.seed)
         entropy.push_u32_le(rt.host.at)
         entropy.push_u64_le(std.perf.now_ns())
-        rt.random = std.bytes.load_u64_le(std.hash.blake3(entropy),0)
+        let seed = std.bytes.load_u64_le(std.hash.blake3(entropy),0)
+        rt.seed_random(seed)
     }
     if rt.host.platform.realm.worker_ix < rt.host.platform.workers.len() && rt.host.platform.workers[rt.host.platform.realm.worker_ix].stopped { return false }
     if fresh && rt.host.platform.realm.worker_cls != 0 {
@@ -118,7 +119,7 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool needs { jsjit.RunG
     rt.set_deadline(budget)
     tick(mut rt.host, false)
     // Styles follow single changes only while they are recorded.
-    if !rt.host.doc.log_mutations { rt.host.doc.log_mutations = true; rt.host.doc.changes.clear() }
+    if !rt.host.doc.log_mutations { rt.host.doc.log_mutations = true; rt.host.doc.log_restyle() }
     rt.no_gc += 1
     let evaluation = rt.host.task is .Evaluate(_)
     let predicate = rt.host.task is .Predicate(_)

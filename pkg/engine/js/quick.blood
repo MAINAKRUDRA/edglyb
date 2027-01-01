@@ -57,6 +57,15 @@ priv const Q_SAME: u8 = 47
 priv const Q_POP: u8 = 48
 priv const Q_INDEX_OF: u8 = 49
 priv const Q_ROUND: u8 = 50
+/// Of Math, those that only `math_leaf` knows, and then those with an instruction.
+priv const Q_LEAF: u8 = 51
+priv const Q_TRUNC: u8 = 52
+priv const Q_FROUND: u8 = 53
+priv const Q_CLZ: u8 = 54
+priv const Q_RANDOM: u8 = 55
+/// padStart and padEnd
+priv const Q_PAD: u8 = 56
+priv const Q_FIXED: u8 = 57
 
 /// `rt.quick` has a place for the first 128 functions of the first 32 modules.
 priv const QUICK_SIZE: u64 = 4096
@@ -90,6 +99,11 @@ priv fn find_quick(mut rt: Runtime) needs { jsjit.RunGenerated } {
         let f = rt.get(item.0, rt.key(item.1)) ?? UNDEFINED
         note_quick(mut rt, f, item.2)
     }
+    for name in ["acos", "acosh", "asin", "asinh", "atan", "atanh", "cbrt", "cos", "cosh", "exp", "expm1", "f16round", "log", "log1p", "log2", "log10",
+        "sign", "sin", "sinh", "tan", "tanh", "atan2", "pow", "hypot"] { note_quick(mut rt, rt.get(math, rt.key(name)) ?? UNDEFINED, Q_LEAF) }
+    for pair in [("trunc", Q_TRUNC), ("fround", Q_FROUND), ("clz32", Q_CLZ), ("random", Q_RANDOM)] { note_quick(mut rt, rt.get(math, rt.key(pair.0)) ?? UNDEFINED, pair.1) }
+    for name in ["padStart", "padEnd"] { note_quick(mut rt, rt.get(text, rt.key(name)) ?? UNDEFINED, Q_PAD) }
+    note_quick(mut rt, rt.get(rt.proto(P_NUMBER), rt.key("toFixed")) ?? UNDEFINED, Q_FIXED)
     note_quick(mut rt, rt.proto(F_FUNCTION_CALL), Q_CALL)
     if (try rt.get_own(rt.proto(F_ARRAY).ix(), js.sym.AT_SPECIES)) is .Ok(.Some(d)) {
         note_quick(mut rt, d.get, Q_ARRAY_SPECIES)
@@ -239,7 +253,20 @@ priv fn quick_native(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value needs 
                 let v = x.as_int()
                 if v >= 0 { return rt.str_uint(v.to_u64()) }
             }
-            EMPTY
+            if x.is_number() { rt.str(js.num.to_text(x.as_num())) } else { EMPTY }
+        }
+        Q_LEAF | Q_TRUNC | Q_FROUND | Q_CLZ => {
+            let n = (rt.heap[rt.stack[at].ix() + 2] >> 12).to_u32() & 65535
+            if !x.is_number() { return EMPTY }
+            if n != 29 && n != 31 && n != 32 { return Value.num(math_leaf(n, x.as_num(), 0.0)) }
+            if argc < 2 || (n == 32 && argc != 2) || !rt.stack[at + 3].is_number() { return EMPTY }
+            Value.num(math_leaf(n, x.as_num(), rt.stack[at + 3].as_num()))
+        }
+        Q_RANDOM => Value.num(next_random(mut rt))
+        Q_PAD => quick_pad(mut rt, (rt.heap[rt.stack[at].ix() + 2] >> 12) & 65535 == 20, this, x, if argc > 1 { rt.stack[at + 3] } else { UNDEFINED })
+        Q_FIXED => {
+            if !this.is_number() || !(argc == 0 || (x.is_int() && x.as_int() >= 0 && x.as_int() <= 9)) { return EMPTY }
+            quick_fixed(mut rt, this.as_num(), if argc == 0 { 0 } else { x.as_int().to_u64() })
         }
         _ => EMPTY
     }
@@ -352,4 +379,45 @@ priv fn quick_json(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value needs { 
     }
     if !res.is_empty() { rt.fuel -= 4; rt.ret = UNDEFINED }
     res
+}
+
+/// padStart or padEnd of Latin-1 text to a length of a line or so.
+priv fn quick_pad(mut rt: Runtime, start: bool, text: Value, to: Value, fill: Value) -> Value {
+    if !text.is_string() || rt.heap[text.ix()] & (HF_WIDE | HF_ROPE) != 0 || !to.is_int() { return EMPTY }
+    let len = rt.str_len(text).to_i32()
+    let total = to.as_int()
+    if total <= len { return text }
+    if total > 256 { return EMPTY }
+    let with = if fill.is_undefined() { rt.str_unit(32) } else { fill }
+    if !with.is_string() || rt.heap[with.ix()] & (HF_WIDE | HF_ROPE) != 0 { return EMPTY }
+    let size = rt.str_len(with).to_u64()
+    if size == 0 { return text }
+    let from = rt.heap[with.ix() + 1].to_u32().to_u64()
+    if total == 1 { return rt.str_unit(rt.latin[from].to_u32()) }
+    let own = rt.heap[text.ix() + 1].to_u32().to_u64()
+    let off = rt.latin.len().to_u32()
+    latin_room(mut rt, total.to_u64())
+    if !start { for i in 0..len.to_u64() { let b = rt.latin[own + i]; rt.latin.push(b) } }
+    for i in 0..(total - len).to_u64() { let b = rt.latin[from + i % size]; rt.latin.push(b) }
+    if start { for i in 0..len.to_u64() { let b = rt.latin[own + i]; rt.latin.push(b) } }
+    string_cell(mut rt, off, total.to_u32(), false)
+}
+
+/// toFixed with up to 9 digits, written from the end.
+priv fn quick_fixed(mut rt: Runtime, x: f64, digits: u64) -> Value {
+    let a = x.abs()
+    if !(a < 4194304.0) { return rt.str(js.num.to_fixed(x, digits)) }
+    let (whole, units) = js.num.fixed_parts(a, digits)
+    let out: [u8; 24] = [0; 24]
+    let at: u64 = 24
+    for _ in 0..digits { at -= 1; out[at] = '0' + (units % 10).to_u8(); units = units / 10 }
+    if digits > 0 { at -= 1; out[at] = '.' }
+    loop {
+        at -= 1
+        out[at] = '0' + (whole % 10).to_u8()
+        whole = whole / 10
+        if whole == 0 { break }
+    }
+    if x < 0.0 { at -= 1; out[at] = '-' }
+    rt.str_latin1(out[at..24])
 }

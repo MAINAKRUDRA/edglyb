@@ -137,7 +137,7 @@ pub fn set_text_content(mut rt: js.Runtime, n: base.NodeId, s: str) needs { jsji
 
 pub fn new_text(mut rt: js.Runtime, s: str, owner: base.NodeId) -> base.NodeId {
     let t = rt.host.doc.create_text(s)
-    rt.host.doc.nodes[t.ix].owner = owner
+    rt.host.doc.link_owner(t, owner)
     t
 }
 
@@ -387,7 +387,7 @@ pub fn Node_remove_child(mut rt: js.Runtime, this: base.NodeId, value: js.Value)
 priv fn nodes_to_node(mut rt: js.Runtime, list: Vec<NodeOrText>, owner: base.NodeId) -> base.NodeId needs { jsjit.RunGenerated } fails { js.Throw } {
     if list.len() == 1 { return one_node(mut rt, list[0], owner) }
     let f = rt.host.doc.create_fragment()
-    rt.host.doc.nodes[f.ix].owner = owner
+    rt.host.doc.link_owner(f, owner)
     for i in 0..list.len() {
         let n = one_node(mut rt, list[i], owner)
         pre_insert(mut rt, f, n, base.NO_NODE)?
@@ -531,7 +531,7 @@ pub fn split_text(mut rt: js.Runtime, n: base.NodeId, offset: u32) -> base.NodeI
     let rest = units_slice(rt.host.doc.nodes[n.ix].text, offset, len)
     let owner = rt.host.doc.nodes[n.ix].owner
     let made = if rt.host.doc.nodes[n.ix].kind is .CData { rt.host.doc.create_cdata(rest) } else { rt.host.doc.create_text(rest) }
-    rt.host.doc.nodes[made.ix].owner = owner
+    rt.host.doc.link_owner(made, owner)
     let parent = rt.host.doc.nodes[n.ix].parent
     if parent.is_some() {
         insert_node(mut rt, parent, made, rt.host.doc.nodes[n.ix].next)

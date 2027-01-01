@@ -5,6 +5,7 @@ pub shareable extern service Code {
     fn copy(addr:u64, @ptr bytes:[u8], size:u64) -> u64 = "memcpy"
     fn protect(addr:u64, size:u64, prot:i32) -> i32 = "mprotect"
     fn release(addr:u64, size:u64) -> i32 = "munmap"
+    fn leaf() -> u64 = "bb_leaf_address"
     @indirect fn run(fp:u64, mut regs:[u64], mut heap:[u64], fuel:u64) -> u64
 }
 

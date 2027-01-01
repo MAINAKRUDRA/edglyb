@@ -194,7 +194,7 @@ priv enum Take { Delete, Extract, Clone }
 priv fn take_range(mut rt: js.Runtime, s: Bound, e: Bound, how: Take, depth: u32) -> base.NodeId needs { jsjit.RunGenerated } fails { js.Throw } {
     let owner = doc_of(rt.host.doc, s.node)
     let out = rt.host.doc.create_fragment()
-    rt.host.doc.nodes[out.ix].owner = owner
+    rt.host.doc.link_owner(out, owner)
     if s == e { return out }
     if depth > 4096 { fail rt.range_error("The range is too deep") }
     if s.node == e.node && has_data(rt.host.doc.nodes[s.node.ix].kind) {

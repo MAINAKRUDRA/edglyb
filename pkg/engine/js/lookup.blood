@@ -54,6 +54,43 @@ priv const LOOK_SET_NAME: u32 = 0xA000_0000
 /// or setter, say. Compiled code never asks for these.
 priv const LOOK_NO_READ: u32 = 0xB000_0000
 priv const LOOK_NO_WRITE: u32 = 0xC000_0000
+/// The name is a getter of nodes that compiled code can do itself: word 1 is where the accessor is, word 2 the cell of the
+/// built-in, which has to be in it still, and above that what it gives, `NODE_*`.
+priv const LOOK_NODE: u32 = 0xD000_0000
+
+/// One of the words of dom/links.blood, and what to make of it: a number, or the object of the node it names.
+priv const NODE_PART: u32 = 7
+/// Null when it isn't an element.
+priv const NODE_ELEMENT: u32 = 8
+/// Null when it is the node itself, as a document owns itself.
+priv const NODE_OTHER: u32 = 16
+
+/// The names of those getters, for sites to ask by.
+priv fn is_node_name(rt: Runtime, k: Key) -> bool {
+    if !k.is_string() || rt.heap[k.ix()] & (HF_WIDE | HF_ROPE) != 0 { return false }
+    let n = rt.heap[k.ix()].to_u32()
+    if n < 8 || n > 15 { return false }
+    let at = rt.heap[k.ix() + 1].to_u32().to_u64()
+    let name: [u8] = rt.latin[at..at + n.to_u64()]
+    for x in ["nodeType", "firstChild", "lastChild", "nextSibling", "previousSibling", "parentNode", "parentElement", "ownerDocument"] {
+        if name.eq(std.bytes.of_str(x)) { return true }
+    }
+    false
+}
+
+priv fn learn_node(mut rt: Runtime, o: Value, k: Key, at: u32) {
+    if rt.kind_of(o.ix()) != CLASS_HOST { return }
+    let f = Value { bits: rt.heap[rt.heap[at].to_u32() + 1] }
+    if rt.class_of(f) != CLASS_NATIVE { return }
+    let raw = rt.heap[f.ix() + 2]
+    if raw & (NATIVE_NODE_GETTER.to_u64() << 36) == 0 || raw >> 40 != rt.realm.to_u64() { return }
+    let what = match rt.heap[f.ix() + 4].to_u32() {
+        1 => dom.LINK_KIND, 3 => dom.LINK_FIRST, 4 => dom.LINK_LAST, 5 => dom.LINK_NEXT, 6 => dom.LINK_PREV, 7 => dom.LINK_PARENT
+        8 => dom.LINK_PARENT | NODE_ELEMENT.to_u64(), 16 => dom.LINK_OWNER | NODE_OTHER.to_u64()
+        _ => return
+    }
+    look_put(mut rt, rt.shape_of(o.ix()) | LOOK_NODE, k.ix(), LOOK_FIXED | at, f.ix().to_u64() | (what << 32))
+}
 
 priv const LOOK_SPILL: u32 = 0x8000_0000
 priv const LOOK_FIXED: u32 = 0x4000_0000
@@ -73,13 +110,15 @@ priv fn look_hash(shape: u32, key: u32) -> u32 { (((shape * LOOK_MIX) ^ key) * L
 
 /// Index of the first entry's first word.
 priv fn make_lookup(mut rt: Runtime) {
-    let words = LOOK_ENTRIES * 4
+    // The state of Math.random follows the entries, and a word that makes the cell even.
+    let words = LOOK_ENTRIES * 4 + 2
     let at = rt.alloc(words + 2)
     rt.heap[at] = head(KIND_RAW, words + 1, 0)
     for i in at + 1..at + words + 2 { rt.heap[i] = 0 }
     // The constants are roots.
     rt.consts.push(Value.cell(at))
     rt.lookup = at + 2
+    rt.heap[random_cell(rt)] = rt.random
 }
 
 @overflow(wrap)
@@ -309,6 +348,7 @@ priv fn learn_object(mut rt: Runtime, o: Value, k: Key) -> bool {
     // Some lengths and names aren't in the shape.
     if is_lazy_key(k) && rt.kind_of(o.ix()) != CLASS_OBJECT { return false }
     let chain = look_chain(mut rt, rt.shapes[shape].proto, k)
+    if chain.known && chain.found && chain.flags & ACCESSOR != 0 { learn_node(mut rt, o, k, chain.address) }
     if !chain.known || chain.flags & ACCESSOR != 0 { return false }
     note_dictionary(mut rt, shape, false)
     look_put(mut rt, shape, k.ix(), LOOK_FIXED | (if chain.found { chain.address } else { rt.absent }), 0)

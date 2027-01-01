@@ -39,7 +39,7 @@ pub const F_WATCHED: u32 = 0x4_0000
 /// A new document node beside the page's own.
 pub fn Document.create_document(mut d: Document, move info: DocInfo, flags: u32) -> base.NodeId {
     let id = add(mut d, Node { kind: .Document, flags })
-    d.nodes[id.ix].owner = id
+    d.link_owner(id, id)
     d.more.insert(id.ix, move info)
     id
 }
@@ -79,8 +79,8 @@ priv fn reindex_id(mut d: Document, n: base.NodeId, id: base.Atom) {
     if was == id { return }
     if was != base.NO_ATOM {
         let next = d.nodes[n.ix].id_next
-        let at = d.id_heads[was.ix]
-        if at == n { d.id_heads[was.ix] = next } else {
+        let at = d.id_head(was)
+        if at == n { set_id_head(mut d, was, next) } else {
             while at.is_some() && d.nodes[at.ix].id_next != n { at = d.nodes[at.ix].id_next }
             if at.is_some() { d.nodes[at.ix].id_next = next }
         }
@@ -88,28 +88,22 @@ priv fn reindex_id(mut d: Document, n: base.NodeId, id: base.Atom) {
     }
     d.nodes[n.ix].id = id
     if id == base.NO_ATOM { return }
-    let need = id.ix.to_u64() + 1
-    if d.id_heads.len() < need {
-        d.id_heads.reserve(need - d.id_heads.len())
-        while d.id_heads.len() < need { d.id_heads.push(base.NO_NODE) }
-    }
-    d.nodes[n.ix].id_next = d.id_heads[id.ix]
-    d.id_heads[id.ix] = n
+    d.nodes[n.ix].id_next = d.id_head(id)
+    set_id_head(mut d, id, n)
 }
 
 /// The index covers the whole arena, including detached elements and other trees.
 pub fn Document.has_duplicate_id(d: Document, id: base.Atom) -> bool {
-    if id.ix >= d.id_heads.len() { return false }
-    let head = d.id_heads[id.ix]
+    let head = d.id_head(id)
     head.is_some() && d.nodes[head.ix].id_next.is_some()
 }
 
 /// The first element in tree order with this id in the tree whose top is `root` (not in shadow trees
 /// below it). Costs no walk of the document unless many elements share the id.
 pub fn Document.by_id(d: Document, root: base.NodeId, id: base.Atom) -> base.NodeId {
-    if id == base.NO_ATOM || id.ix >= d.id_heads.len() { return base.NO_NODE }
+    if id == base.NO_ATOM { return base.NO_NODE }
     let best = base.NO_NODE
-    let at = d.id_heads[id.ix]
+    let at = d.id_head(id)
     let steps = 0u32
     while at.is_some() {
         steps += 1
@@ -122,8 +116,8 @@ pub fn Document.by_id(d: Document, root: base.NodeId, id: base.Atom) -> base.Nod
 
 /// Whether more than one node has `id`, in any tree.
 pub fn Document.id_shared(d: Document, id: base.Atom) -> bool {
-    if id == base.NO_ATOM || id.ix >= d.id_heads.len() || d.id_heads[id.ix].is_none() { return false }
-    d.nodes[d.id_heads[id.ix].ix].id_next.is_some()
+    if id == base.NO_ATOM || d.id_head(id).is_none() { return false }
+    d.nodes[d.id_head(id).ix].id_next.is_some()
 }
 
 priv fn first_by_walk(d: Document, root: base.NodeId, id: base.Atom) -> base.NodeId {
@@ -255,10 +249,10 @@ pub fn Document.clone_tree(mut d: Document, n: base.NodeId, owner: base.NodeId) 
 /// Append a node nobody has seen yet: no change is recorded.
 priv fn link_last(mut d: Document, parent: base.NodeId, n: base.NodeId) {
     let prev = d.nodes[parent.ix].last
-    d.nodes[n.ix].parent = parent
-    d.nodes[n.ix].prev = prev
-    if prev.is_some() { d.nodes[prev.ix].next = n } else { d.nodes[parent.ix].first = n }
-    d.nodes[parent.ix].last = n
+    d.link_parent(n, parent)
+    d.link_prev(n, prev)
+    if prev.is_some() { d.link_next(prev, n) } else { d.link_first(parent, n) }
+    d.link_last(parent, n)
     d.nodes[parent.ix].kids += 1
 }
 
@@ -345,7 +339,7 @@ pub fn Document.adopt(mut d: Document, n: base.NodeId, owner: base.NodeId) {
     while (try work.pop()).ok() is .Some(top) {
         let at = top
         while at.is_some() {
-            d.nodes[at.ix].owner = owner
+            d.link_owner(at, owner)
             if d.nodes[at.ix].shadow.is_some() { work.push(d.nodes[at.ix].shadow) }
             let content = d.nodes[at.ix].content
             if content.is_some() {
@@ -366,9 +360,15 @@ pub fn Document.create_attr(mut d: Document, name: base.Atom, space: Namespace, 
 /// Something no other change shows, such as `:defined`, is different: styles must be done again.
 pub fn Document.note_state(mut d: Document, n: base.NodeId, looks: bool = false) {
     d.version += 1
-    if d.log_mutations { d.changes.push(.State { target: n, looks }); changed_at(mut d, n, PLACE_STATE) }
+    if d.log_mutations { if logs(mut d) { d.changes.push(.State { target: n, looks }) }; changed_at(mut d, n, PLACE_STATE) }
 }
-pub fn Document.log_restyle(mut d: Document) { d.changes.clear() }
+pub fn Document.log_restyle(mut d: Document) {
+    d.changes.clear()
+    d.log_over = false
+}
+
+/// The parser reads back what it did in the log, whatever came before.
+pub fn Document.log_resume(mut d: Document) { if d.log_over || d.changes.len() > LOG_KEPT { d.log_restyle() } }
 
 /// Take all children of `n` out at once and give them in order. One change is recorded.
 pub fn Document.take_children(mut d: Document, n: base.NodeId) -> Vec<base.NodeId> {
@@ -377,19 +377,19 @@ pub fn Document.take_children(mut d: Document, n: base.NodeId) -> Vec<base.NodeI
     if at.is_none() { return out }
     while at.is_some() {
         let next = d.nodes[at.ix].next
-        d.nodes[at.ix].parent = base.NO_NODE
-        d.nodes[at.ix].prev = base.NO_NODE
-        d.nodes[at.ix].next = base.NO_NODE
+        d.link_parent(at, base.NO_NODE)
+        d.link_prev(at, base.NO_NODE)
+        d.link_next(at, base.NO_NODE)
         if d.nodes[at.ix].kind is .Element { d.elements += 1 }
         out.push(at)
         at = next
     }
-    d.nodes[n.ix].first = base.NO_NODE
-    d.nodes[n.ix].last = base.NO_NODE
+    d.link_first(n, base.NO_NODE)
+    d.link_last(n, base.NO_NODE)
     d.nodes[n.ix].kids = 0
     d.version += 1
     d.shape += 1
-    if d.log_mutations { d.changes.push(.Children { target: n, added: [], removed: out.clone(), prev: base.NO_NODE, next: base.NO_NODE }); changed_at(mut d, n, PLACE_CHILDREN) }
+    if d.log_mutations { if logs(mut d) { d.changes.push(.Children { target: n, added: [], removed: out.clone(), prev: base.NO_NODE, next: base.NO_NODE }) }; changed_at(mut d, n, PLACE_CHILDREN) }
     out
 }
 

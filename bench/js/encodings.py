@@ -95,6 +95,11 @@ for r in (6, 10): add(f'm.div({r})', f'divl {name(r,False)}')
 for i in range(16): add(f'm.set({i},0)', f'set{CC[i]} %al')
 for r, n in ((0, 'al'), (1, 'cl')): add(f'm.imm8({r},77)', f'movb $77,%{n}')
 add('m.zero_extend(0,0)', 'movzbl %al,%eax'); add('m.zero_extend(6,1)', 'movzbl %cl,%esi'); add('m.or_al(2)', 'orb $2,%al')
+for r in (0, 10): add(f'm.call_reg({r})', f'call *{name(r,True)}')
+for d, s in PAIRS: add(f'm.leading_zeros({d},{s})', f'lzcntl {name(s,False)},{name(d,False)}')
+add('m.to_single()', 'cvtsd2ss %xmm0,%xmm0')
+add('m.from_single()', 'cvtss2sd %xmm0,%xmm0')
+add('m.truncate()', 'roundsd $3,%xmm0,%xmm0')
 for n, x in (('add', 0x58), ('mul', 0x59), ('sub', 0x5c), ('div', 0x5e)): add(f'm.scalar({x})', f'{n}sd %xmm1,%xmm0')
 for x in (0, 1):
     for r in (0, 6, 10):

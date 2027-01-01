@@ -121,7 +121,9 @@ prototype epoch and constructor prototype data slots precede commit.
 Entry receives full stack (RDI, RSI), heap (RDX, RCX), fuel R8, mutable
 control R9 (length at rsp+8) and the frame suffix above the return floor
 (rsp+16/+24), then the text of strings: `rt.latin` (rsp+32/+40) and
-`rt.wide` (rsp+48/+56). All lengths are elements. Text cannot move while
+`rt.wide` (rsp+48/+56), then `doc.links` (rsp+64/+72) and the wrappers of the
+world that runs by node (rsp+80/+88), both empty while the bindings at hand
+are another world's. All lengths are elements. Text cannot move while
 compiled code runs: it makes ropes, which are cells, and never text. What
 a built-in or the collector does happens in the driver, and the way back is
 another entry, which takes the addresses anew, in a nested `tier_dispatch`
@@ -263,7 +265,7 @@ it, so error stacks keep the caller. Instructions from 144 on are its own and ar
 
 ## Checks against a changed entry
 
-Compiled code may read the native stack up to the length of wide text at rsp+56 (one word further inside a routine) and
+Compiled code may read the native stack up to the number of wrappers at rsp+88 (one word further inside a routine) and
 nothing above. `poison=1` in BLOOD_JS_TIER makes the launcher copy the arguments below eight words that are no
 addresses, so code that still expects an argument there faults. Both differential harnesses set it, and fail if no
 compiled code ran.
@@ -279,3 +281,19 @@ code for resumed activations. Before optimizing, measure dispatch
 bypasses separately and add deoptimization maps and explicit safepoints
 against this same frame/stack representation. Stage 2a's historical
 census and limitations are in JS-STAGE2A.md.
+
+## Nodes and leaf calls
+
+`node.firstChild` and the seven other getters that say where a node is, and `nodeType`, are read in place. `learn_node` in
+lookup.blood notes for a shape and a name which word of `dom.Document.links` answers, the epoch, and the cell of the getter,
+which has to be in the accessor still. The object of the node found comes from the wrappers; one that no script has seen is
+made by the built-in. Only functions of dom/links.blood write where a node is, to the node and to `links`.
+
+`math_leaf` (math.blood) is called from compiled code without leaving it, through its address: `@c_fn("bb_leaf")` in each
+program, found by pkg/jsjit/leaf.c. It gets a number and two doubles and may neither allocate nor look at anything else.
+It is the interpreter's own arithmetic, so both give the same bits.
+
+A page owns as many vectors as the compiler's analysis takes. One more, even unused, in `dom.Document` makes `blood check`
+refuse 35 unrelated functions with `second_class_closure`; that is why the heads of the lists of ids are in `links` too.
+And a native that can run script must not be called by name from the interpreter: with `ExoticMod.change` a value, a check
+takes 65 seconds, and by name it took more than ten minutes and 24 GB.

@@ -289,6 +289,7 @@ priv fn end_input(mut h: Host) {
 pub fn Host.parse_more(mut h: Host) {
     while !h.view.parser.is_empty() && h.view.scripts.blocking == NO_SLOT && h.view.scripts.due.is_none() {
         let start = now()
+        h.doc.log_resume()
         let first = h.doc.changes.len()
         let made = h.doc.nodes.len()
         let step = h.view.parser[0].run(mut h.doc)

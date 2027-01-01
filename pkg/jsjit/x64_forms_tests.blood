@@ -1212,6 +1212,17 @@ test "clang encodings, forms 1080 to 1200" {
     m.zero_extend(0,0); assert same(mut m,0xc0b60f,0x0,3) // movzbl %al,%eax
     m.zero_extend(6,1); assert same(mut m,0xf1b60f,0x0,3) // movzbl %cl,%esi
     m.or_al(2); assert same(mut m,0x20c,0x0,2) // orb $2,%al
+    m.call_reg(0); assert same(mut m,0xd0ff,0x0,2) // call *%rax
+    m.call_reg(10); assert same(mut m,0xd2ff41,0x0,3) // call *%r10
+    m.leading_zeros(0,6); assert same(mut m,0xc6bd0ff3,0x0,4) // lzcntl %esi,%eax
+    m.leading_zeros(6,0); assert same(mut m,0xf0bd0ff3,0x0,4) // lzcntl %eax,%esi
+    m.leading_zeros(10,0); assert same(mut m,0xd0bd0f44f3,0x0,5) // lzcntl %eax,%r10d
+    m.leading_zeros(0,8); assert same(mut m,0xc0bd0f41f3,0x0,5) // lzcntl %r8d,%eax
+    m.leading_zeros(11,10); assert same(mut m,0xdabd0f45f3,0x0,5) // lzcntl %r10d,%r11d
+    m.leading_zeros(1,2); assert same(mut m,0xcabd0ff3,0x0,4) // lzcntl %edx,%ecx
+    m.to_single(); assert same(mut m,0xc05a0ff2,0x0,4) // cvtsd2ss %xmm0,%xmm0
+    m.from_single(); assert same(mut m,0xc05a0ff3,0x0,4) // cvtss2sd %xmm0,%xmm0
+    m.truncate(); assert same(mut m,0x3c00b3a0f66,0x0,6) // roundsd $3,%xmm0,%xmm0
     m.scalar(88); assert same(mut m,0xc1580ff2,0x0,4) // addsd %xmm1,%xmm0
     m.scalar(89); assert same(mut m,0xc1590ff2,0x0,4) // mulsd %xmm1,%xmm0
     m.scalar(92); assert same(mut m,0xc15c0ff2,0x0,4) // subsd %xmm1,%xmm0
@@ -1239,6 +1250,10 @@ test "clang encodings, forms 1080 to 1200" {
     m.sqrt(0,0); assert same(mut m,0xc0510ff2,0x0,4) // sqrtsd %xmm0,%xmm0
     m.clear_double(0); assert same(mut m,0xc0570f,0x0,3) // xorps %xmm0,%xmm0
     m.int_to_double(true,1,0); assert same(mut m,0xc82a0f48f2,0x0,5) // cvtsi2sdq %rax,%xmm1
+}
+
+test "clang encodings, forms 1200 to 1235" {
+    let m = X64.new()
     m.double_to_int(true,0,1); assert same(mut m,0xc12c0f48f2,0x0,5) // cvttsd2si %xmm1,%rax
     m.int_to_double(false,1,0); assert same(mut m,0xc82a0ff2,0x0,4) // cvtsi2sdl %eax,%xmm1
     m.double_to_int(false,0,1); assert same(mut m,0xc12c0ff2,0x0,4) // cvttsd2si %xmm1,%eax
@@ -1250,10 +1265,6 @@ test "clang encodings, forms 1080 to 1200" {
     m.double_to_int(false,6,1); assert same(mut m,0xf12c0ff2,0x0,4) // cvttsd2si %xmm1,%esi
     m.to_double(1,6); assert same(mut m,0xce6e0f4866,0x0,5) // movq %rsi,%xmm1
     m.from_double(6,1); assert same(mut m,0xce7e0f4866,0x0,5) // movq %xmm1,%rsi
-}
-
-test "clang encodings, forms 1200 to 1224" {
-    let m = X64.new()
     m.int_to_double(true,1,10); assert same(mut m,0xca2a0f49f2,0x0,5) // cvtsi2sdq %r10,%xmm1
     m.double_to_int(true,10,1); assert same(mut m,0xd12c0f4cf2,0x0,5) // cvttsd2si %xmm1,%r10
     m.int_to_double(false,1,10); assert same(mut m,0xca2a0f41f2,0x0,5) // cvtsi2sdl %r10d,%xmm1

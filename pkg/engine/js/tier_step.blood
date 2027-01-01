@@ -278,7 +278,7 @@ priv fn step_index(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fa
         let k = rt.key_of(place)
         if !k.is_index() { place = Value { bits:k.bits }; rt.stack[base+c] = place }
     }
-    if read && place.is_int() && place.as_int() >= 0 && rt.class_of(list) == CLASS_HOST && !rt.worlds && rt.realm == rt.host.bindings.realm {
+    if read && place.is_int() && place.as_int() >= 0 && rt.class_of(list) == CLASS_HOST && web.at_home(mut rt) {
         let v = web.fast_host_index(mut rt,list.ix(),place.ix())
         if !v.is_empty() { rt.stack[dst] = v; return next }
     }
@@ -314,7 +314,7 @@ priv fn step_top(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fail
 /// A method of a DOM node, without a native frame. EMPTY for the ordinary way.
 @inline(never)
 priv fn node_call(mut rt:Runtime,f:Value,window:u32,argc:u32) -> Value needs { jsjit.RunGenerated } {
-    if rt.worlds || rt.realm != rt.host.bindings.realm || (rt.heap[f.ix()+2]>>40) != rt.realm.to_u64() ||
+    if !web.at_home(mut rt) || (rt.heap[f.ix()+2]>>40) != rt.realm.to_u64() ||
         rt.depth >= rt.max_depth || (rt.recursion_guard && rt.depth >= rt.native_limit) ||
         rt.fuel <= 4 || rt.terminated || rt.out_of_memory || rt.live_bytes+rt.debt > rt.heap_limit { return EMPTY }
     let v = web.node_method(mut rt,rt.stack[window+1],rt.heap[f.ix()+4].to_u32(),window+2,argc)

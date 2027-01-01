@@ -67,7 +67,7 @@ pub fn Document_create_element_ns(mut rt: js.Runtime, this: base.NodeId, ns: Opt
 }
 
 priv fn owned_by(mut rt: js.Runtime, n: base.NodeId, owner: base.NodeId) -> base.NodeId {
-    rt.host.doc.nodes[n.ix].owner = owner
+    rt.host.doc.link_owner(n, owner)
     n
 }
 

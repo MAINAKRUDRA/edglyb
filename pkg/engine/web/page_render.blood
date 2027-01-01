@@ -45,7 +45,7 @@ pub fn Host.ensure_style(mut h: Host) {
                 if h.view.inert_end != version { h.view.inert_start = version }
                 h.view.inert_end = h.doc.version
             }
-            h.doc.changes.clear()
+            h.doc.log_restyle()
             if !h.view.layout_dirty && h.view.tree.version == version {
                 while h.view.tree.of_node.len() < h.doc.nodes.len() { h.view.tree.of_node.push(layout.NONE) }
                 h.view.tree.version = h.doc.version
@@ -96,7 +96,7 @@ pub fn Host.ensure_style(mut h: Host) {
         // connected. Do not mark the published tree dirty for them.
         let detached_journal = logged && h.view.styled && !whole && !h.view.sheets_dirty &&
             h.cssom.anims.is_empty() && detached_changes(h.doc)
-        h.doc.changes.clear()
+        h.doc.log_restyle()
         h.view.styled = true
         h.view.style_pass += 1
         let clean = !whole && !h.view.layout_dirty && h.cssom.anims.is_empty()

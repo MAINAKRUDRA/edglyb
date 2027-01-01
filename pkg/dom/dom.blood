@@ -42,6 +42,7 @@ pub struct Node {
     /// Local name of an element, name of a doctype, target of a processing instruction.
     pub name: base.Atom = base.NO_ATOM
     pub prefix: base.Atom = base.NO_ATOM
+    /// Where it is. Only links.blood writes these and `owner`.
     pub parent: base.NodeId = base.NO_NODE
     pub first: base.NodeId = base.NO_NODE
     pub last: base.NodeId = base.NO_NODE
@@ -113,6 +114,20 @@ pub const PLACE_STATE: u32 = 0xfffffffd
 /// More places than this in one turn aren't kept: the list is just full then.
 pub const MAX_PLACES: u64 = 4096
 
+/// A style pass reads at most this many changes; with more it starts from nothing.
+pub const LOG_KEPT: u64 = 4096
+
+/// Whether to write a change down. Whoever reads the log compares its length with the steps of `version`, so an empty
+/// one says by itself that it isn't the whole story.
+@inline
+priv fn logs(mut d: Document) -> bool {
+    if d.log_over { return false }
+    if d.changes.len() <= LOG_KEPT { return true }
+    d.log_restyle()
+    d.log_over = true
+    false
+}
+
 priv fn changed_at(mut d: Document, node: base.NodeId, part: u32) {
     if !d.watch_places || d.places.len() >= MAX_PLACES { return }
     // A loop that writes one place many times in a row.
@@ -125,6 +140,8 @@ pub struct Document {
     /// Keyed by node index, with the document version on entry as the rank.
     pub top_layer: Map<u32,u64> = Map.new()
     pub nodes: Vec<Node>
+    /// Of each node, where it is; of each atom, the first element with that `id`, in no order and in the tree or not: links.blood.
+    pub links: Vec<u32> = []
     pub atoms: base.Atoms
     pub root: base.NodeId
     pub quirks: Quirks = .No
@@ -155,11 +172,11 @@ pub struct Document {
     pub inline_target: base.NodeId = base.NO_NODE
     pub log_mutations: bool = false
     pub changes: Vec<Change> = []
+    /// So much changed since styles were made that they will be made anew: nothing more is written down until then.
+    priv log_over: bool = false
     /// While `watch_places`: where changes were made, though styles may have read and cleared the log since. The reader empties it.
     pub watch_places: bool = false
     pub places: Vec<Place> = []
-    /// By atom: the first element with that `id`, in no order and in the tree or not.
-    priv id_heads: Vec<base.NodeId> = []
     /// Documents scripts made, by the index of their node.
     pub more: Map<u32, DocInfo> = Map.new()
     /// A table can separate a control from the parser's form element pointer.
@@ -197,7 +214,7 @@ priv const CLASS_CACHE_SLOTS: u64 = 64
 /// An HTML document with only its document node.
 pub fn Document.new() -> Document {
     let d = Document { nodes: Vec.with_capacity(256), atoms: base.Atoms.new(), root: base.NodeId { ix: 0 } }
-    d.nodes.push(Node { kind: .Document })
+    let _ = add(mut d, Node { kind: .Document })
     d
 }
 
@@ -206,6 +223,7 @@ pub fn Document.at(d: Document, n: base.NodeId) -> view Node { d.nodes[n.ix] }
 
 priv fn add(mut d: Document, move n: Node) -> base.NodeId {
     let id = base.NodeId { ix: d.nodes.len().to_u32() }
+    put_links(mut d, id, n)
     d.nodes.push(move n)
     id
 }
@@ -272,16 +290,16 @@ priv fn unlink(mut d: Document, n: base.NodeId) {
     if d.nodes[parent.ix].name == base.atom.STYLE { d.style_edits += 1 }
     let prev = d.nodes[n.ix].prev
     let next = d.nodes[n.ix].next
-    if prev.is_some() { d.nodes[prev.ix].next = next } else { d.nodes[parent.ix].first = next }
-    if next.is_some() { d.nodes[next.ix].prev = prev } else { d.nodes[parent.ix].last = prev }
+    if prev.is_some() { d.link_next(prev, next) } else { d.link_first(parent, next) }
+    if next.is_some() { d.link_prev(next, prev) } else { d.link_last(parent, prev) }
     d.nodes[parent.ix].kids -= 1
-    d.nodes[n.ix].parent = base.NO_NODE
-    d.nodes[n.ix].prev = base.NO_NODE
-    d.nodes[n.ix].next = base.NO_NODE
+    d.link_parent(n, base.NO_NODE)
+    d.link_prev(n, base.NO_NODE)
+    d.link_next(n, base.NO_NODE)
     d.version += 1
     d.shape += 1
     if d.nodes[n.ix].kind is .Element { d.elements += 1 }
-    if d.log_mutations { d.changes.push(.Children { target: parent, added: [], removed: [n], prev, next }); changed_at(mut d, parent, PLACE_CHILDREN) }
+    if d.log_mutations { if logs(mut d) { d.changes.push(.Children { target: parent, added: [], removed: [n], prev, next }) }; changed_at(mut d, parent, PLACE_CHILDREN) }
 }
 
 /// Take `n` out of its parent. Its own children stay with it. No effect when it has no parent.
@@ -302,16 +320,16 @@ pub fn Document.insert(mut d: Document, parent: base.NodeId, n: base.NodeId, bef
     unlink(mut d, n)
     let prev = if before.is_some() { d.nodes[before.ix].prev } else { d.nodes[parent.ix].last }
     if d.nodes[parent.ix].name == base.atom.STYLE { d.style_edits += 1 }
-    d.nodes[n.ix].parent = parent
-    d.nodes[n.ix].prev = prev
-    d.nodes[n.ix].next = before
-    if prev.is_some() { d.nodes[prev.ix].next = n } else { d.nodes[parent.ix].first = n }
-    if before.is_some() { d.nodes[before.ix].prev = n } else { d.nodes[parent.ix].last = n }
+    d.link_parent(n, parent)
+    d.link_prev(n, prev)
+    d.link_next(n, before)
+    if prev.is_some() { d.link_next(prev, n) } else { d.link_first(parent, n) }
+    if before.is_some() { d.link_prev(before, n) } else { d.link_last(parent, n) }
     d.nodes[parent.ix].kids += 1
     d.version += 1
     d.shape += 1
     if d.nodes[n.ix].kind is .Element { d.elements += 1 }
-    if d.log_mutations { d.changes.push(.Children { target: parent, added: [n], removed: [], prev, next: before }); changed_at(mut d, parent, PLACE_CHILDREN) }
+    if d.log_mutations { if logs(mut d) { d.changes.push(.Children { target: parent, added: [n], removed: [], prev, next: before }) }; changed_at(mut d, parent, PLACE_CHILDREN) }
 }
 
 pub fn Document.append(mut d: Document, parent: base.NodeId, n: base.NodeId) { d.insert(parent, n, base.NO_NODE) }
@@ -321,7 +339,7 @@ pub fn Document.set_text(mut d: Document, n: base.NodeId, text: str) {
     let up = d.nodes[n.ix].parent
     if up.is_some() && d.nodes[up.ix].name == base.atom.STYLE { d.style_edits += 1 }
     d.version += 1
-    if d.log_mutations { d.changes.push(.Text { target: n, old: move old }); changed_at(mut d, n, PLACE_TEXT) }
+    if d.log_mutations { if logs(mut d) { d.changes.push(.Text { target: n, old: move old }) }; changed_at(mut d, n, PLACE_TEXT) }
 }
 
 /// The value of an attribute with no namespace.
@@ -439,7 +457,7 @@ pub fn Document.set_attr_in_owned(mut d: Document, n: base.NodeId, name: base.At
         d.inline_version = d.version
         d.inline_target = n
     }
-    if d.log_mutations { d.changes.push(.Attr { target: n, name, ns, old: move old }); changed_at(mut d, n, name.ix) }
+    if d.log_mutations { if logs(mut d) { d.changes.push(.Attr { target: n, name, ns, old: move old }) }; changed_at(mut d, n, name.ix) }
 }
 
 /// Fast path for `Element.setAttribute` with an unprefixed name: single attribute scan, moves `value`.
@@ -470,7 +488,7 @@ pub fn Document.set_attr_plain_owned(mut d: Document, n: base.NodeId, name: base
         d.inline_version = d.version
         d.inline_target = n
     }
-    if d.log_mutations { d.changes.push(.Attr { target: n, name, ns, old: move old }); changed_at(mut d, n, name.ix) }
+    if d.log_mutations { if logs(mut d) { d.changes.push(.Attr { target: n, name, ns, old: move old }) }; changed_at(mut d, n, name.ix) }
     plain
 }
 
@@ -491,7 +509,7 @@ pub fn Document.remove_attr_in(mut d: Document, n: base.NodeId, name: base.Atom,
                 d.inline_version = d.version
                 d.inline_target = n
             }
-            if d.log_mutations { d.changes.push(.Attr { target: n, name, ns, old: .Some(move old) }); changed_at(mut d, n, name.ix) }
+            if d.log_mutations { if logs(mut d) { d.changes.push(.Attr { target: n, name, ns, old: .Some(move old) }) }; changed_at(mut d, n, name.ix) }
             return
         }
     }

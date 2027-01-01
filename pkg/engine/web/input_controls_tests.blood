@@ -36,13 +36,15 @@ test "input: letters typed at a select choose the option that begins with them" 
     defer p.close()
     let _ = p.evaluate(typed_select())?
     for (markup, keys, want) in [("<select><option>apple<option>banana<option>cherry</select>", "c", "i[cherry]"),
-        ("<select size=3><option>apple<option>banana<option>cherry</select>", "c", "i[cherry]"),
+        ("<select size=3><option>apple<option>banana<option>cherry</select>", "c", "[cherry]"),
+        ("<select size=3><option>cat<option>cow</select>", "cc", "[cow][cat]"),
+        ("<select multiple size=1><option selected>x<option>cat</select>", "c", "i[cat]"),
         ("<select><option>x<option>cat<option>Cherry<option>cow</select>", "cccc", "i[cat]i[Cherry]i[cow]i[cat]"),
         ("<select><option>x<option>cat<option>Cherry<option>cow</select>", "co", "i[cat]i[cow]"),
         ("<select><option>x<option>new jersey<option>new york</select>", "NEW Y", "i[new jersey]i[new york]"),
         ("<select><option>x<option disabled>cat<optgroup label=g disabled><option>cow</optgroup><option hidden>cut<option style=display:none>cup<option>cherry</select>", "cc", "i[cut]i[cup]"),
         ("<select><option>x<option label=zebra>cherry<option>cow</select>", "c", "i[cow]"),
-        ("<select multiple><option selected>apple<option selected>banana</select>", "b", "i[banana]"),
+        ("<select multiple><option selected>apple<option selected>banana</select>", "b", "[banana]"),
         ("<select><option>apple<option>banana<option>cherry</select>", "qc", "")] {
         let _ = p.evaluate("show('$markup')")?
         for ch in keys.chars() {

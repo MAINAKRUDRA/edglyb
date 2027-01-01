@@ -137,7 +137,12 @@ priv fn select_type(mut rt: js.Runtime, node: base.NodeId, typed: u32) {
         let chosen = selected_items(rt.host.doc,node)
         if chosen.len() != 1 || chosen[0] != opt {
             select_only(mut rt.host.doc,node,opt)
-            input_changed(mut rt,node)
+            // Chromium fires only change for listbox typeahead. An explicit size of one
+            // keeps both events, even on a multiple select.
+            let size = web.bind.integer(ha(rt.host.doc, node, "size")) ?? 0
+            if size > 1 || size <= 0 && has_html(rt.host.doc, node, "multiple") {
+                let _ = fire_event(mut rt, node_target(rt.host.doc, node), "change", true, false, false)
+            } else { input_changed(mut rt,node) }
         }
         return
     }

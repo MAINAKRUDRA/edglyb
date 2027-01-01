@@ -90,6 +90,11 @@ jobs:
         timeout-minutes: 50
         run: |
           export PATH="$HOME/.blood/bin:$PATH"
+          # Blood 0.0.21 inlines a small function of one package into another only at link time, so the Linux
+          # programs are linked with ThinLTO: 14% fewer cycles for an application under Playwright and 7% on
+          # public pages, for the same build time and peak memory (bench/pgo/README.md). macOS and the Windows
+          # cross-build have not been measured and stay as they were.
+          if [[ "$RUNNER_OS" == Linux ]]; then export BLOOD_LTO=thin; fi
           time ./install.sh build --prefix "$RUNNER_TEMP/stage"
           echo "PROGRAM=$RUNNER_TEMP/stage/bin/blood-browser" >>"$GITHUB_ENV"
       - name: Ad-hoc signature (macOS)

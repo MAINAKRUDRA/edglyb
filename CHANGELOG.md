@@ -6,6 +6,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Linux release programs are now linked with ThinLTO, which lets small functions be inlined across
+  packages: a React application under Playwright takes 14% fewer CPU cycles and public pages 7% fewer.
 - Sped up case-insensitive attribute selector matching by comparing without
   allocating lower-case copies of the element and selector values.
 - Reduced script memory use by allocating property-key and top-level name

@@ -4,7 +4,8 @@
 // the height of the page; printed are medians in microseconds, and the time of a layout from nothing.
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, playwright, shell, sites, view } from './lib.mjs';
+import { args, playwright, shell, sites } from './lib.mjs';
+import { open, shut } from './replay.mjs';
 
 const o = args(), n = +(o.n ?? 60), { chromium } = playwright();
 const ids = o.only ? o.only.split(',') : Object.keys(sites).filter(id => fs.existsSync(path.join(o.rec, id, 'still.html')));
@@ -38,12 +39,9 @@ for (const id of ids) for (const text of [].concat(o.browser)) {
   const [label, bin] = [text.slice(0, text.indexOf('=')), text.slice(text.indexOf('=') + 1)];
   const browser = await chromium.launch({ executablePath: bin === 'chromium' ? shell(chromium) : path.resolve(bin) });
   try {
-    const page = await browser.newPage(view);
-    await page.route('**', r => r.request().url() === 'https://still.test/'
-      ? r.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(path.join(o.rec, id, 'still.html')) }) : r.abort());
-    await page.goto('https://still.test/');
+    const page = await open(browser, path.join(path.resolve(o.rec), id), true);
     const r = await page.evaluate(measure, n);
     console.log(id.padEnd(10), label.padEnd(9), Object.entries(r).map(([k, v]) => `${k} ${v.toFixed(0)}`).join('  '));
-  } catch (e) { console.log(id, label, e.message.split('\n')[0]); }
-  await browser.close();
+  } catch (e) { console.log(id, label, e.message.split('\n')[0]); process.exitCode = 1; }
+  finally { await shut(browser); }
 }

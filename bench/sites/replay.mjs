@@ -9,8 +9,13 @@ export async function open(browser, dir, still) {
   if (!still) await context.addInitScript(seeded);
   await context.routeFromHAR(path.join(dir, 'page.har'), { notFound: 'abort' });
   const page = await context.newPage(), file = path.join(dir, 'still.html');
-  if (still) await context.route(u => u.href.split('#')[0] === url.split('#')[0], r => r.request().isNavigationRequest() && r.request().frame() === page.mainFrame()
-    ? r.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(file) }) : r.fallback());
+  if (still) {
+    const main = new URL(url).href.split('#')[0];
+    await context.route(u => u.href.split('#')[0] === main, r => {
+      if (!r.request().isNavigationRequest() || r.request().frame() !== page.mainFrame()) return r.fallback();
+      return r.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(file) });
+    });
+  }
   await page.goto(url, { waitUntil: 'load', timeout: 60000 });
   await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
   await sleep(still ? 300 : 2000);

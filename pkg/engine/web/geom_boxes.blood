@@ -331,7 +331,6 @@ priv struct RowReads {
     fonts:u64 = 0
     scale:f32 = 0.0
     viewport:base.Size = base.Size { w:0.0, h:0.0 }
-    sizes:Vec<(base.NodeId,f32)> = []
 }
 
 priv fn local_height(mut h:Host,n:base.NodeId,id:u32) -> Option<f32> {
@@ -342,7 +341,9 @@ priv fn local_height(mut h:Host,n:base.NodeId,id:u32) -> Option<f32> {
     let cache: view RowReads = h.view.row_reads
     if cache.version == h.doc.version && cache.pass == h.view.style_pass &&
         cache.fonts == h.db.version && cache.scale == h.o.scale && cache.viewport == h.view.size {
-        for item in cache.sizes { if item.0 == n { return .Some(item.1) } }
+        let kept: view Vec<u32> = h.view.hits.heights
+        let i: u64 = 0
+        while i + 1 < kept.len() { if kept[i] == n.ix { return .Some(std.f32.from_bits(kept[i + 1])) }; i += 2 }
     }
     let sizes:Vec<(base.NodeId,f32)> = []
     let limit = box_limit(h)
@@ -350,8 +351,11 @@ priv fn local_height(mut h:Host,n:base.NodeId,id:u32) -> Option<f32> {
     // Shaping can request a new system fallback even with a stable
     // index. Never expose or cache heights from that provisional solve.
     if h.db.has_pending_fonts() || h.view.layout_fonts != h.db.version { return .None }
+    let flat:Vec<u32> = Vec.with_capacity(sizes.len() * 2)
+    for item in sizes { flat.push(item.0.ix); flat.push(std.f32.to_bits(item.1)) }
+    h.view.hits.heights = move flat
     h.view.row_reads = RowReads { version:h.doc.version, pass:h.view.style_pass, fonts:h.db.version,
-        scale:h.o.scale, viewport:h.view.size, sizes:move sizes }
+        scale:h.o.scale, viewport:h.view.size }
     .Some(answer)
 }
 

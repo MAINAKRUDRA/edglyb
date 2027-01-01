@@ -280,6 +280,7 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
         note_once(mut h, CUT_NOTE)
     }
     h.view.layout_dirty = false
+    h.view.solves += 1
     restore_scroll(mut h)
     if absent { assert target.ix >= h.view.tree.of_node.len() || h.view.tree.of_node[target.ix] == layout.NONE }
     true
@@ -383,10 +384,11 @@ priv fn style_images(mut h: Host) -> bool {
     if h.view.style_images_at == h.view.style_pass { return false }
     h.view.style_images_at = h.view.style_pass
     let urls: Vec<str> = []
-    let seen: Set<u32> = Set.new()
+    let seen: Vec<bool> = Vec.filled(h.view.styles.pool.len(), false)
     for i in 0..h.view.styles.of_node.len() {
         let s = h.view.styles.of_node[i]
-        if s != css.NO_STYLE && css.rendered_style(h.view.styles, s) && seen.insert(s) {
+        if s < seen.len() && !seen[s] && css.rendered_style(h.view.styles, s) {
+            seen[s] = true
             let style: view css.ComputedStyle = h.view.styles.pool[s]
             image_urls(style,mut urls)
             if s < h.view.styles.resolved.len() && h.view.styles.resolved[s].props.get_view(css.prop.BORDER_IMAGE_SOURCE) is .Some(.Url(url)) {

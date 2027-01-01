@@ -1,29 +1,31 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Next: the trunk 69e870d
+## Now: the trunk 69e870d
 
-`fuzz` is merged with it (4b8f230). The testing patch is `fuzz-testing`, commit 04c1b20, directly on it: `blood check` passes and
-`blood test pkg/engine/js pkg/jsjit` passes 460 of 460. New planted defect 29: a text hands its native whatever lies before
-the arguments (C5).
+**Running unattended** since 1 January: ~/fuzz-runs/69e870d/a on ~/builds/blood-browser-69e870d, started by
 
-~/fuzz-runs/move-to-69e870d.sh is **waiting** (since 1 January, 12 hours at most) for blood-browser-69e870d, blood-browser-04c1b20*
-and jsprobe-04c1b20* in ~/builds. When all three are whole it stops ~/fuzz-runs/cf816c4/b and then writes to ~/fuzz-runs/69e870d:
+    TESTING=~/builds/blood-browser-69e870d EVAL_JOBS=3 STRESS_JOBS=3 tests/jsfuzz/campaign.sh \
+      ~/builds/blood-browser-69e870d ~/fuzz-runs/69e870d/a 1300000000
 
-1. regress-plain.txt, regress-testing.txt: the recorded cases.
-2. recheck-*.txt: every tier difference that cf816c4/a and b recorded, again. On cf816c4 itself 12 programs differ in value:
-   four by the heap limit (C3), eight with the kind `callbacks` (C5, by all signs), and 85 in notes only (C2, C4). What is left
-   has to be C2, C3 or C4.
-3. a: the campaign, six of eleven stress settings and two of twelve jsprobe settings with poison=1. C6 is taken out of traps.txt
-   before, if the recorded cases pass, so that it would count as a finding.
-4. moved.txt: when, and with which binaries.
+eval (3 workers), stress (3) and pages (1). Until the testing build is there stress runs the plain binary: retirement and poison=1
+(six of eleven settings) are real, gc= and arena= are ignored. ~/fuzz-runs/take-testing.sh waits up to 12 hours for
+blood-browser-04c1b20* and jsprobe-04c1b20* in ~/builds, runs the recorded cases on them (69e870d/regress-testing.txt), gives them to
+the stress part, adds jsprobe and writes 69e870d/testing.txt. ~/fuzz-runs/cf816c4/b is stopped.
 
-By hand afterwards: take C5 out of cases/known.txt and commit both lists; defects.sh with the testing build.
+What the move showed:
+
+- regress.sh: cases 80, failing 0, also with poison=1 at three heats and retirement settings. C5 is off cases/known.txt and
+  C6 off traps.txt, so either would count as new.
+- recheck of the 100 tier differences that cf816c4/a and b recorded: eight of `callbacks` (C5) and three traps (C6) are gone.
+  Left are four programs that reach the heap limit only in the tier (C3) and 85 that differ in notes only (C2 and C4).
+- The testing patch is `fuzz-testing`, commit 04c1b20, directly on the trunk: blood check passes, blood test of
+  pkg/engine/js and pkg/jsjit 460 of 460. To do with its build: defects.sh, with the new defect 29 (C5 put back).
 
 New kind for W7's short arrays: `shorts` (slice, concat, spread, at, indexOf, includes around lengths 32, 48 and 4,096).
 
 ## Now: perf/js-tiers cf816c4, new driver and retirement rule
 
-**Running unattended** since 1 January, 00:10 UTC: ~/fuzz-runs/cf816c4/b, started by
+**Stopped**, ran from 1 January, 00:10 UTC: ~/fuzz-runs/cf816c4/b, started by
 
     TESTING=~/builds/blood-browser-50e9be6-testing PROBE=~/builds/jsprobe-50e9be6-testing EVAL_JOBS=3 STRESS_JOBS=3 \
       tests/jsfuzz/campaign.sh ~/builds/blood-browser-cf816c4 ~/fuzz-runs/cf816c4/b 1100000000

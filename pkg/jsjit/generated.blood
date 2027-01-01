@@ -1,9 +1,11 @@
 namespace jsjit
 
-/// Only the compiler may mint an entry, and only for a live executable
-/// mapping of its own code. No public constructor from a page-supplied word.
+/// A slot in a particular generation, not a native pointer. Only a
+/// successful publication can mint one. There is no constructor from a word.
+@derive(Copy)
 pub struct GeneratedEntry {
-    priv address: u64
+    priv generation: u64
+    priv offset: u64
 }
 
 pub shareable extern service GeneratedABI {
@@ -12,6 +14,60 @@ pub shareable extern service GeneratedABI {
     /// travel as a hidden argument through every function of the engine.
     fn allow(on: i32) = "bb_generated_allow"
     fn allowed() -> i32 = "bb_generated_allowed"
+    fn take(mut words: [u64]) -> i32 = "bb_process_take"
+    fn put(words: [u64]) = "bb_process_put"
+    fn map(size: u64) -> u64 = "bb_code_map"
+    fn writable(at: u64, size: u64) -> i32 = "bb_code_writable"
+    fn copy(at: u64, bytes: [u8]) = "bb_code_copy"
+    fn executable(at: u64, size: u64) -> i32 = "bb_code_executable"
+    fn release(at: u64, size: u64) -> i32 = "bb_code_release"
+}
+
+pub layer Code.Live: Code needs { GeneratedABI } {
+    fn map(size: u64) -> u64 { GeneratedABI.map(size) }
+    fn writable(at: u64, size: u64) -> bool { GeneratedABI.writable(at, size) == 1 }
+    fn copy(at: u64, bytes: [u8]) { GeneratedABI.copy(at, bytes) }
+    fn executable(at: u64, size: u64) -> bool { GeneratedABI.executable(at, size) == 1 }
+    fn release(at: u64, size: u64) -> bool { GeneratedABI.release(at, size) == 1 }
+}
+
+/// The lock stays held until put_arena, including during an indirect call.
+/// process.c stores generation, used, count and the chunk addresses.
+priv fn take_arena() -> Option<Arena> needs { GeneratedABI } {
+    let w: [u64; 35] = [0; 35]
+    if GeneratedABI.take(mut w) != 1 { return .None }
+    let a = Arena { generation: w[0], used: w[1] }
+    for i in 0..w[2] { a.chunks.push(w[3+i]) }
+    .Some(move a)
+}
+
+priv fn put_arena(a: Arena) needs { GeneratedABI } {
+    let w: [u64; 35] = [0; 35]
+    w[0] = a.generation
+    w[1] = a.used
+    w[2] = a.chunks.len()
+    for i in 0..a.chunks.len() { w[3+i] = a.chunks[i] }
+    GeneratedABI.put(w)
+}
+
+/// Only trusted compiler output with the entry ABI belongs here. Neither
+/// publication nor reset is an operation on the engine's permission.
+pub fn publish(bytes: [u8]) -> Option<GeneratedEntry> needs { GeneratedABI, Code } {
+    if GeneratedABI.allowed() != 1 { return .None }
+    let .Some(a) = take_arena() else { return .None }
+    let address = Arena.publish(mut a, bytes)
+    put_arena(a)
+    if address == 0 { return .None }
+    let i = a.chunks.len() - 1
+    .Some(GeneratedEntry { generation: a.generation, offset: i * ARENA_CHUNK + (address - a.chunks[i]) })
+}
+
+/// False on contention, a failed release (retry reset), or generation exhaustion.
+pub fn reset() -> bool needs { GeneratedABI, Code } {
+    let .Some(a) = take_arena() else { return false }
+    let ok = Arena.reset(mut a)
+    put_arena(a)
+    ok
 }
 
 /// What a page's own process does for the engine. Wired only by a root with
@@ -28,8 +84,14 @@ pub shareable service PageProcess {
 
 pub layer PageProcess.Live: PageProcess needs { GeneratedABI } {
     fn enter(code: GeneratedEntry) -> Option<u64> {
-        if code.address == 0 || GeneratedABI.allowed() != 1 { return .None }
-        .Some(GeneratedABI.enter(code.address))
+        if GeneratedABI.allowed() != 1 { return .None }
+        let .Some(a) = take_arena() else { return .None }
+        defer put_arena(a)
+        let i = code.offset / ARENA_CHUNK
+        let at = code.offset % ARENA_CHUNK
+        if a.generation == 0 || code.generation != a.generation || a.used > ARENA_CHUNK ||
+            i >= a.chunks.len() || at % 16 != 0 || (i+1 == a.chunks.len() && at >= a.used) { return .None }
+        .Some(GeneratedABI.enter(a.chunks[i] + at))
     }
     fn resident_bytes() -> Option<u64> { std.perf.rss_bytes() }
 }

@@ -1,5 +1,36 @@
 namespace web
 
+test "a display exit starts child transitions and cancels longer CSS effects at the end" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, """
+        <!doctype html><style>
+        #a { transition:display 600ms linear allow-discrete }
+        #a.off { display:none }
+        #b { transition:opacity 2s linear }
+        #a.off #b { opacity:0 }
+        @keyframes pulse { from { transform:translateX(0px) } to { transform:translateX(10px) } }
+        #c { animation:pulse 10s linear infinite }
+        </style><div id=a><div id=b>child</div><div id=c>running</div></div>
+        """)
+    let _ = run(mut rt, """
+        var log=[], running=c.getAnimations()[0];
+        for (const t of ['animationcancel','transitioncancel','transitionend'])
+            a.addEventListener(t,e=>log.push(e.target.id+':'+e.type));
+        a.offsetWidth
+        """)
+    run_frame(mut rt, [], 100.0)
+    run_frame(mut rt, [], 200.0)
+    assert run(mut rt, "a.className='off'; [a.offsetWidth>0,b.getAnimations().length,c.getAnimations().length].join()") == "true,1,1"
+    run_frame(mut rt, [], 300.0)
+    run_frame(mut rt, [], 400.0)
+    assert run(mut rt, "getComputedStyle(a).display") == "block"
+    run_frame(mut rt, [], 1200.0)
+    run_frame(mut rt, [], 1300.0)
+    assert run(mut rt, "[a.offsetWidth,b.getAnimations().length,c.getAnimations().length,running.playState].join()") == "0,0,0,idle"
+    assert run(mut rt, "log.sort().join()") == "a:transitionend,b:transitioncancel,c:animationcancel"
+}
+
 test "an allow-discrete display exit keeps the box until the fade ends" {
     let rt = js.Runtime.new()?
     defer rt.close()

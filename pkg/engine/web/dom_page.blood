@@ -68,7 +68,7 @@ priv fn title_element(d: dom.Document, doc: base.NodeId) -> base.NodeId {
         while c.is_some() && !(d.nodes[c.ix].ns is .Svg && d.nodes[c.ix].name == base.atom.TITLE) { c = d.nodes[c.ix].next }
         return c
     }
-    d.find(doc, base.atom.TITLE)
+    d.title_of(doc)
 }
 
 /// The text children of `n` joined.

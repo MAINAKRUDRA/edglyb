@@ -6,6 +6,9 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Made the first layout of a page run once, by loading the fonts its text uses
+  before solving it, and made a continued layout pass over blocks that did not
+  change. A small change to a large page costs up to eight times less.
 - Linux release programs are now linked with ThinLTO, which lets small functions be inlined across
   packages: a React application under Playwright takes 14% fewer CPU cycles and public pages 7% fewer.
 - Sped up regular expressions: most patterns need no matcher any more, `test`
@@ -48,6 +51,11 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- A `::before` that appears or goes in front of a first letter no longer leaves
+  the old letter behind, and every upright word of vertical text gets its line
+  height, not only the first.
+- `Performance.getMetrics` counts every style pass in `RecalcStyleCount` and
+  `RecalcStyleDuration`.
 - PowerShell tab completion lists the commands again. It reads the sections of the new
   command-line help.
 - `Page.addScriptToEvaluateOnNewDocument` with `runImmediately` and a `worldName`

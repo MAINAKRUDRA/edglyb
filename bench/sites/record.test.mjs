@@ -1,0 +1,36 @@
+// PLAYWRIGHT=/dir/with/node_modules node --test bench/sites/record.test.mjs
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { playwright } from './lib.mjs';
+import { record } from './record.mjs';
+
+test('only a completed recording replaces the previous one', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'record-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'site');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'meta.json'), 'previous');
+  const server = http.createServer((req, res) => {
+    res.writeHead(req.url === '/fail' ? 503 : 200, { 'Content-Type': 'text/html' });
+    res.end('<title>new</title><p>replacement</p>');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const browser = await playwright().chromium.launch();
+  t.after(() => browser.close());
+
+  await assert.rejects(record(browser, dir, 'site', { url: url + '/fail' }), /503/);
+  assert.equal(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'), 'previous');
+  assert.deepEqual(fs.readdirSync(root), ['site']);
+  assert.equal(browser.contexts().length, 0);
+
+  await record(browser, dir, 'site', { url });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'))).title, 'new');
+  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, 'page.har'))).log.entries.length);
+  assert.deepEqual(fs.readdirSync(root), ['site']);
+});

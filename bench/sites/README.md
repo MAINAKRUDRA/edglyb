@@ -7,8 +7,9 @@ all runs see the same bytes. The pages are in `sites.json`, chosen by kind.
 Recordings are other people's pages. Keep them outside the repository.
 
 ```sh
-mkdir /tmp/pw && cd /tmp/pw && npm init -y && npm i playwright
-npx playwright install chromium-headless-shell
+# From the repository root with Node 22+. The load profiler needs Linux perf.
+mkdir -p /tmp/pw
+(cd /tmp/pw && npm init -y && npm i playwright && npx playwright install chromium-headless-shell)
 export PLAYWRIGHT=/tmp/pw      # where the scripts find it
 sudo sysctl kernel.perf_event_paranoid=1
 
@@ -51,8 +52,8 @@ that both builds lay out the same tree. Nothing may differ.
 node bench/sites/edits.mjs --rec /tmp/rec --browser main=/path/old --browser new=/path/new --browser chromium=chromium
 ```
 
-changes one element at a time in the same documents (`geometry.mjs` makes them on
-its first run), reads the height of the page after each and prints the median
+changes one element at a time in the same documents (both tools create missing
+snapshots), reads the height of the page after each and prints the median
 in microseconds, beside a layout of everything. Both tools replay resources from
 the HAR at the snapshot's final document URL (`still.url`). They regenerate
 older snapshots lacking this address with Playwright's Chromium.

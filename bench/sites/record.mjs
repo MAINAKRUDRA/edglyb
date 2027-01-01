@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { args, playwright, seeded, sites, sleep, view } from './lib.mjs';
+import { args, playwright, seeded, selection, sites, sleep, view } from './lib.mjs';
 
 async function capture(browser, dir, url) {
   const c = await browser.newContext({ ...view, recordHar: { path: path.join(dir, 'page.har'), content: 'attach', mode: 'full' } });
@@ -53,8 +53,9 @@ export async function record(browser, dir, id, { url, follow }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const o = args();
-  if (!o.out) throw Error('--out DIR, outside the repository');
-  const queue = o.only ? o.only.split(',') : Object.keys(sites);
+  if (typeof o.out !== 'string' || !o.out) throw Error('--out DIR, outside the repository');
+  const queue = selection(o.only, Object.keys(sites));
+  for (const id of queue) if (!Object.hasOwn(sites, id)) throw Error('Unknown site: ' + id);
   const browser = await playwright().chromium.launch();
   try {
     await Promise.all(Array.from({ length: 4 }, async () => {

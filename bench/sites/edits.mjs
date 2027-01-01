@@ -2,13 +2,12 @@
 //   PLAYWRIGHT=/dir node bench/sites/edits.mjs --rec DIR --browser main=/path/blood-browser --browser chromium=chromium [--only css] [--n 60]
 // Loads the still documents that geometry.mjs leaves beside the recordings. Each step changes one element and reads
 // the height of the page; printed are medians in microseconds, and the time of a layout from nothing.
-import fs from 'node:fs';
 import path from 'node:path';
-import { args, playwright, shell, sites } from './lib.mjs';
+import { args, count, browserOptions, playwright, recordings } from './lib.mjs';
 import { keep, open, shut } from './replay.mjs';
 
-const o = args(), n = +(o.n ?? 60), { chromium } = playwright();
-const ids = o.only ? o.only.split(',') : Object.keys(sites).filter(id => fs.existsSync(path.join(o.rec, id, 'still.html')));
+const o = args(), n = count(o.n ?? 60, 'n');
+const ids = recordings(o), browsers = browserOptions(o.browser), { chromium } = playwright();
 
 function measure(n) {
   const all = [...document.body.querySelectorAll('*')].filter(e => e.offsetParent && e.childElementCount === 0 && e.textContent.trim().length > 2 && !/^(script|style|svg|path|option|select|textarea)$/.test(e.localName));
@@ -35,9 +34,8 @@ function measure(n) {
   return out;
 }
 
-async function benchmark(dir, id, text) {
-  const [label, bin] = [text.slice(0, text.indexOf('=')), text.slice(text.indexOf('=') + 1)];
-  const browser = await chromium.launch({ executablePath: bin === 'chromium' ? shell(chromium) : path.resolve(bin) });
+async function benchmark(dir, id, [label, bin]) {
+  const browser = await chromium.launch(bin === 'chromium' ? {} : { executablePath: path.resolve(bin) });
   try {
     const page = await open(browser, dir, true);
     const r = await page.evaluate(measure, n);
@@ -49,5 +47,5 @@ async function benchmark(dir, id, text) {
 for (const id of ids) {
   const dir = path.join(path.resolve(o.rec), id);
   await keep(chromium, dir);
-  for (const text of [].concat(o.browser)) await benchmark(dir, id, text);
+  for (const browser of browsers) await benchmark(dir, id, browser);
 }

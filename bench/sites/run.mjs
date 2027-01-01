@@ -8,16 +8,16 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { args, median, playwright, seeded, shell, sites, sleep, view } from './lib.mjs';
+import { args, count, browserOptions, median, playwright, seeded, shell, recordings, sleep, view } from './lib.mjs';
 
-const o = args(), runs = +(o.runs ?? 5), quiet = +(o.idle ?? 20000);
-const { chromium } = playwright();
-const browsers = [].concat(o.browser).map(text => {
-  const [label, rest] = [text.slice(0, text.indexOf('=')), text.slice(text.indexOf('=') + 1).split(',')];
-  return { label, bin: rest[0] === 'chromium' ? shell(chromium) : path.resolve(rest[0]),
-    env: Object.fromEntries(rest.slice(1).map(e => e.split('='))) };
+const o = args(), runs = count(o.runs ?? 5, 'runs'), quiet = count(o.idle ?? 20000, 'idle');
+const ids = recordings(o), options = browserOptions(o.browser), { chromium } = playwright();
+const browsers = options.map(([label, spec]) => {
+  const [bin, ...env] = spec.split(',');
+  if (!bin || env.some(e => !/^[\w]+=/.test(e))) throw Error('Expected BIN[,KEY=VALUE...]');
+  return { label, bin: bin === 'chromium' ? shell(chromium) : path.resolve(bin),
+    env: Object.fromEntries(env.map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)])) };
 });
-const ids = o.only ? o.only.split(',') : Object.keys(sites).filter(id => fs.existsSync(path.join(o.rec, id, 'meta.json')));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-'));
 const COUNTERS = ['instructions:u', 'cycles:u', 'instructions:k', 'cycles:k', 'task-clock'];
 

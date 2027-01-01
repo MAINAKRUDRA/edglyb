@@ -16,3 +16,11 @@ function fails(script, args, expected, env = {}) {
 
 test('record CLI requires a destination', () => fails('bench/sites/record.mjs', [], /--out DIR/));
 test('split CLI requires a profile', () => fails('bench/sites/split.mjs', [], /profile\.data/));
+
+test('site commands reject empty selections and invalid sample counts before launch', () => {
+  fails('bench/sites/record.mjs', ['--out', 'unused', '--only', ',bbc'], /distinct site names/);
+  fails('bench/sites/geometry.mjs', ['--jobs', '0'], /--jobs integer/);
+  fails('bench/sites/edits.mjs', ['--rec', 'bench/sites'], /No recorded sites/);
+  fails('bench/sites/run.mjs', ['--runs', 'bad'], /--runs integer/);
+  fails('bench/sites/run.mjs', ['--rec', '.', '--only', 'bbc'], /--browser NAME=BIN/);
+});

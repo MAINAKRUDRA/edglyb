@@ -52,6 +52,7 @@ export function split(file) {
     all += n; parts.set(p, (parts.get(p) ?? 0) + n);
     const key = p + '\t' + name; names.set(key, (names.get(key) ?? 0) + n);
   }
+  if (!all) throw Error('No samples in ' + file);
   return { all, parts, names };
 }
 

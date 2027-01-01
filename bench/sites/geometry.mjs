@@ -7,15 +7,15 @@
 // styles, attributes, text, nodes that come, go and move. After every one, all rectangles of all elements and lines
 // of text, and all scroll and client sizes, have to be equal. --live compares the page with its scripts instead,
 // beside the older build against itself, because such a page needn't come out the same twice.
-import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { boxes, differs, edit } from './boxes.mjs';
-import { args, playwright, sites } from './lib.mjs';
+import { args, count, playwright, recordings } from './lib.mjs';
 import { keep, open, shut } from './replay.mjs';
 
-const o = args(), edits = +(o.edits ?? 40), { chromium } = playwright();
-const ids = o.only ? o.only.split(',') : Object.keys(sites).filter(id => fs.existsSync(path.join(o.rec, id, 'meta.json')));
+const o = args(), edits = count(o.edits ?? 40, 'edits', 0), jobs = count(o.jobs ?? 4, 'jobs');
+if (!o.before || !o.after) throw Error('Expected --before BIN --after BIN');
+const ids = recordings(o), { chromium } = playwright();
 
 async function trace(bin, dir, still) {
   const browser = await chromium.launch({ executablePath: path.resolve(bin) });
@@ -28,7 +28,7 @@ async function trace(bin, dir, still) {
 
 let bad = 0;
 const queue = [...ids];
-await Promise.all(Array.from({ length: +(o.jobs ?? 4) }, async () => {
+await Promise.all(Array.from({ length: Math.min(jobs, ids.length) }, async () => {
   for (let id; (id = queue.shift());) {
     try {
       const dir = path.join(path.resolve(o.rec), id);

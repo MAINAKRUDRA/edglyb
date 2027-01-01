@@ -1,0 +1,42 @@
+namespace js
+
+test "a small caller can enter a function wider than the remaining stack" {
+    provide { jsjit.RunGenerated.Off } {
+    // Compile the callee and warm the call site while the register limit
+    // prevents the stack from growing. On retry only the hot window fits.
+    for call in ["wide()", "o[key]()", "o.wide()", "o.x", "o.y", "[0].map(wide)[0]", "[0].map(invoke)[0]"] {
+        let rt = Runtime.new()?
+        defer rt.close()
+        let run = rt.eval_script("""
+            const vars = Array.from({length:3000}, (_,i) => 'v'+i+'='+i).join(',');
+            const wide = Function('let '+vars+';return v2999');
+            const invoke = () => wide();
+            const o = {wide,get y(){return wide()}}, key = 'wide';
+            Object.defineProperty(o, 'x', {get:wide});
+            (function small(){ return $call + 1 })
+            """, "wide.js")?
+        let limit = rt.max_stack
+        rt.max_stack = 512
+        let first = try rt.call_open(run, UNDEFINED, [])
+        assert first.is_err()
+        assert rt.stack.len() < 3000 && rt.top == 0
+        rt.max_stack = limit
+        assert rt.call_open(run, UNDEFINED, [])? == Value.int(3000)
+        assert rt.top == 0 && rt.frames.is_empty()
+    }
+    }
+}
+
+test "a non-callable at the very end of the heap reports a TypeError" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let run = rt.eval_script("function run(x){try{x()}catch(e){return e instanceof TypeError}} run(0); run", "call.js")?
+    let _ = rt.root(run)
+    let o = rt.new_object_with(rt.proto(P_OBJECT), CLASS_PLAIN_ARGUMENTS, 0)
+    let _ = rt.root(o)
+    rt.collect()
+    assert rt.heap.len() == o.ix().to_u64() + 2
+    assert rt.call_open(run, UNDEFINED, [o])? == TRUE
+    }
+}

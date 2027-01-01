@@ -1,7 +1,7 @@
 /// The walk: stacking contexts, the painting order inside them, clips and layers.
 namespace paint
 
-/// What carries over from one render to the next: glyph masks, decoded images, and cached scene. Keep one per page.
+/// What carries over from one render to the next: glyph masks, decoded images, cached scene and reusable pixel buffer. Keep one per page.
 pub struct Cache {
     /// Selected byte interval for each text node; refreshed by the page before painting.
     pub selection: Map<u32,(u32,u32)> = Map.new()
@@ -28,6 +28,12 @@ pub fn Cache.forget_scene(mut c: Cache) {
     c.cached_scene = .None
     c.scene_armed = false
 }
+
+/// Hand back a finished frame's pixels so the next render reuses the allocation.
+pub fn Cache.keep_spare(mut c: Cache, move px: Vec<u8>) { c.glyphs.spare_px = move px }
+
+/// Release the reusable pixel surface.
+pub fn Cache.drop_spare(mut c: Cache) { c.glyphs.spare_px = [] }
 
 /// Documents share a cache, and animations restyle without a new version.
 /// Opts `c` into Scene reuse; direct `render_with` callers without layout/style
@@ -133,12 +139,13 @@ pub fn render_jobs(mut cache:Cache,tree:layout.Tree,doc:dom.Document,styles:css.
         c.fill_rect(rect(0.0,0.0,w.to_f32(),h.to_f32()),o.backdrop)
         return c.finish()
     }
-    // A solid white viewport needs only one fill. Don't allocate and
-    // zero an RGBA surface, then blend an opaque rectangle over it.
+    // Reuse a cached pixel surface when available to avoid multi-MB mmap/page-fault churn.
     let white = o.backdrop == base.WHITE
-    let canvas = if white {
-        raster.Canvas.over(raster.Bitmap { w, h, px: Vec.filled(w.to_u64() * h.to_u64() * 4, 255) })
-    } else { raster.Canvas.new(w, h) }
+    let need = w.to_u64() * h.to_u64() * 4
+    let px = std.mem.take(mut cache.glyphs.spare_px)
+    px.clear()
+    px.resize_u8(need, if white { 255 } else { 0 })
+    let canvas = raster.Canvas.over(raster.Bitmap { w, h, px: move px })
     canvas.bound_work()
     let key = if cache.scene_armed { scene_cache_key(tree, doc, styles) } else { 0 }
     let scene = if key != 0 && key == cache.scene_key && cache.cached_scene.is_some() {

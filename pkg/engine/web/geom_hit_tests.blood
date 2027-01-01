@@ -139,6 +139,17 @@ test "inline paint and hit layering agree for containment radii and vertical fra
     assert shot.px[(185 * shot.w + 70) * 4] == 255 && shot.px[(185 * shot.w + 70) * 4 + 1] == 0
 }
 
+test "hit_is_text distinguishes text runs from empty containers" {
+    let p = input_page("""
+        <style>body{margin:0;font:20px/30px monospace}</style>
+        <p style="margin:0">Hello world</p>
+        <div style="width:120px;height:40px;background:#eee"></div>
+        """)?
+    defer p.close()
+    assert hit_is_text(mut p.host, 10.0, 12.0)
+    assert !hit_is_text(mut p.host, 10.0, 45.0)
+}
+
 test "what clip-path cuts away lets the point through, with what is inside it" {
     let p = input_page("""
         <style>body{margin:0} .c{position:absolute;top:0;width:100px;height:100px} .c b{position:absolute;inset:0;z-index:9}</style><svg width=0 height=0 style="position:absolute"><clipPath id=half><rect width=50 height=100 /></clipPath></svg>

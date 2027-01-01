@@ -167,3 +167,167 @@ test "a frame blur leaves a self-refocused child inactive until a different targ
     // Once the listener is removed, a different target reactivates the parent frame.
     assert p.evaluate("i.onblur=null;b.focus();[document.activeElement===f,d.activeElement===b,d.hasFocus()].join()")? == "\"true,true,true\""
 }
+
+test "focused_caret_rect tracks input and textarea carets and hides on non-collapsed selection" {
+    let p = input_page("<input id=i value='hello' style='font:16px monospace;width:200px'><textarea id=t style='font:16px/20px monospace;width:200px;height:80px'>ab\ncd</textarea>")?
+    defer p.close()
+    assert focused_caret_rect(mut p.host).is_none()
+    let _ = p.evaluate("i.focus(); i.setSelectionRange(0, 0)")?
+    let .Some(r0) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("i.setSelectionRange(5, 5)")?
+    let .Some(r1) = focused_caret_rect(mut p.host) else { assert false; return }
+    assert r1.x > r0.x && r0.h > 0.0
+    // Non-collapsed selection hides the caret.
+    let _ = p.evaluate("i.setSelectionRange(1, 3)")?
+    assert focused_caret_rect(mut p.host).is_none()
+    // Textarea newline advances caret y.
+    let _ = p.evaluate("t.focus(); t.setSelectionRange(0, 0)")?
+    let .Some(t0) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("t.setSelectionRange(3, 3)")?
+    let .Some(t1) = focused_caret_rect(mut p.host) else { assert false; return }
+    assert t1.y > t0.y && t1.h > 0.0
+}
+
+test "focused_caret_rect respects text-align and rtl direction" {
+    let p = input_page("<input id=l value='hi' style='font:16px monospace;width:200px;text-align:left'><input id=c value='hi' style='font:16px monospace;width:200px;text-align:center'><input id=r value='hi' style='font:16px monospace;width:200px;text-align:right'><input id=d value='hi' style='font:16px monospace;width:200px;direction:rtl'>")?
+    defer p.close()
+    let _ = p.evaluate("l.focus(); l.setSelectionRange(0, 0)")?
+    let .Some(rl) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("c.focus(); c.setSelectionRange(0, 0)")?
+    let .Some(rc) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("r.focus(); r.setSelectionRange(0, 0)")?
+    let .Some(rr) = focused_caret_rect(mut p.host) else { assert false; return }
+    // Compare offsets relative to each input's left edge.
+    let ll = std.num.parse_f64(p.evaluate("l.getBoundingClientRect().left")?)?
+    let cl = std.num.parse_f64(p.evaluate("c.getBoundingClientRect().left")?)?
+    let rl_edge = std.num.parse_f64(p.evaluate("r.getBoundingClientRect().left")?)?
+    let dl = std.num.parse_f64(p.evaluate("d.getBoundingClientRect().left")?)?
+    assert (rc.x.to_f64() - cl) > (rl.x.to_f64() - ll) + 40.0
+    assert (rr.x.to_f64() - rl_edge) > (rc.x.to_f64() - cl) + 40.0
+    // RTL logical start is on the right and moves left as selection advances.
+    let _ = p.evaluate("d.focus(); d.setSelectionRange(0, 0)")?
+    let .Some(rd0) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("d.setSelectionRange(2, 2)")?
+    let .Some(rd2) = focused_caret_rect(mut p.host) else { assert false; return }
+    assert (rd0.x.to_f64() - dl) > 150.0 && rd2.x < rd0.x
+}
+
+test "focused_caret_rect transforms caret offset and height under CSS scale" {
+    let p = input_page("<input id=a value='hello' style='font:16px monospace;width:160px;height:24px'><input id=b value='hello' style='font:16px monospace;width:160px;height:24px;transform:scale(2);transform-origin:0 0'>")?
+    defer p.close()
+    let _ = p.evaluate("a.focus(); a.setSelectionRange(0, 0)")?
+    let .Some(a0) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("a.setSelectionRange(5, 5)")?
+    let .Some(a5) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("b.focus(); b.setSelectionRange(0, 0)")?
+    let .Some(b0) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("b.setSelectionRange(5, 5)")?
+    let .Some(b5) = focused_caret_rect(mut p.host) else { assert false; return }
+    let da = a5.x - a0.x
+    let db = b5.x - b0.x
+    assert da > 10.0 && std.f32.abs(db - da * 2.0) < 0.5
+    assert std.f32.abs(b0.h - a0.h * 2.0) < 0.5
+}
+
+test "focused_caret_rect applies text-transform when measuring input carets" {
+    let p = input_page("<input id=lo value='www' style='font:16px sans-serif;width:200px'><input id=up value='www' style='font:16px sans-serif;width:200px;text-transform:uppercase'><input id=raw value='WWW' style='font:16px sans-serif;width:200px'>")?
+    defer p.close()
+    let _ = p.evaluate("up.focus(); up.setSelectionRange(0, 0)")?
+    let .Some(u0) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("up.setSelectionRange(3, 3)")?
+    let .Some(u3) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("raw.focus(); raw.setSelectionRange(0, 0)")?
+    let .Some(r0) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("raw.setSelectionRange(3, 3)")?
+    let .Some(r3) = focused_caret_rect(mut p.host) else { assert false; return }
+    assert std.f32.abs((u3.x - u0.x) - (r3.x - r0.x)) < 0.1
+}
+
+test "focused_caret_rect bounds oversized input values" {
+    let p = input_page("<input id=big style='font:16px monospace;width:200px'>")?
+    defer p.close()
+    let _ = p.evaluate("big.value = 'a'.repeat(100000); big.focus(); big.setSelectionRange(80000, 80000)")?
+    assert focused_caret_rect(mut p.host).is_none()
+    let _ = p.evaluate("big.setSelectionRange(0, 0)")?
+    assert focused_caret_rect(mut p.host).is_some()
+}
+
+test "focused_caret_rect matches native input text area even with CSS padding" {
+    let p = input_page("<input id=nat value='hi' style='font:16px monospace;padding:20px;width:200px'><input id=styled value='hi' style='font:16px monospace;padding:20px;border:1px solid #000;width:200px'>")?
+    defer p.close()
+    let _ = p.evaluate("nat.focus(); nat.setSelectionRange(0, 0)")?
+    let .Some(rn) = focused_caret_rect(mut p.host) else { assert false; return }
+    let _ = p.evaluate("styled.focus(); styled.setSelectionRange(0, 0)")?
+    let .Some(rs) = focused_caret_rect(mut p.host) else { assert false; return }
+    let nl = std.num.parse_f64(p.evaluate("nat.getBoundingClientRect().left")?)?
+    let sl = std.num.parse_f64(p.evaluate("styled.getBoundingClientRect().left")?)?
+    // Native input ignores CSS padding (4px inset); author-bordered input uses border + 20px padding (21px).
+    assert std.f64.abs((rn.x.to_f64() - nl) - 4.0) < 1.0
+    assert std.f64.abs((rs.x.to_f64() - sl) - 21.0) < 1.0
+}
+
+test "focused_caret_rect hides or clamps carets clipped by ancestors and viewport" {
+    let p = input_page("""
+        <style>
+          body { margin: 0; }
+          input { font: 16px monospace; width: 140px; height: 24px; border: 0; padding: 0; background: #fff; }
+        </style>
+        <div id=clip style="width:160px;height:40px;overflow:hidden">
+          <div style="height:60px"></div>
+          <input id=hidden_y value="abc">
+        </div>
+        <div id=partial style="width:160px;height:40px;overflow:hidden">
+          <div style="height:30px"></div>
+          <input id=part_y value="abc">
+        </div>
+        <div id=scroller style="width:160px;height:40px;overflow:auto">
+          <div style="height:100px"></div>
+          <input id=scrolled value="abc">
+        </div>
+        <div id=xclip style="width:80px;height:30px;overflow-x:clip;overflow-y:visible">
+          <div style="height:50px"></div>
+          <input id=below_xclip value="abc">
+        </div>
+        <div style="width:80px;height:30px;overflow-x:clip;overflow-y:visible;position:relative">
+          <input id=right_xclip value="abc" style="position:absolute;left:100px;top:0">
+        </div>
+        <div style="width:20px;height:20px;overflow:hidden">
+          <input id=escaped value="abc" style="position:absolute;left:220px;top:10px">
+        </div>
+        <div style="width:0;height:0;overflow:hidden"><input id=zero value="abc"></div>
+        <div style="clip-path:inset(50%)"><input id=cpath value="abc"></div>
+        <div style="opacity:0"><input id=opac value="abc"></div>
+        <input id=offscreen value="abc" style="position:absolute;top:2000px;left:10px">
+    """)?
+    defer p.close()
+    // Fully below overflow:hidden parent -> hidden.
+    let _ = p.evaluate("hidden_y.focus({preventScroll:true}); hidden_y.setSelectionRange(0, 0)")?
+    assert focused_caret_rect(mut p.host).is_none()
+    // Partially clipped at bottom of overflow:hidden parent -> clamped to parent's bottom edge.
+    let _ = p.evaluate("part_y.focus({preventScroll:true}); part_y.setSelectionRange(0, 0)")?
+    let .Some(rp) = focused_caret_rect(mut p.host) else { assert false; return }
+    let pbot = std.num.parse_f64(p.evaluate("partial.getBoundingClientRect().bottom")?)?
+    assert rp.h > 0.0 && (rp.y + rp.h).to_f64() <= pbot + 0.25
+    // Scroll container: hidden before scroll, visible after scrolling into view.
+    let _ = p.evaluate("scrolled.focus({preventScroll:true}); scrolled.setSelectionRange(0, 0)")?
+    assert focused_caret_rect(mut p.host).is_none()
+    let _ = p.evaluate("scroller.scrollTop = 90")?
+    assert focused_caret_rect(mut p.host).is_some()
+    // Single-axis overflow-x:clip; overflow-y:visible allows Y overflow but clips X overflow.
+    let _ = p.evaluate("below_xclip.focus({preventScroll:true}); below_xclip.setSelectionRange(0, 0)")?
+    assert focused_caret_rect(mut p.host).is_some()
+    let _ = p.evaluate("right_xclip.focus({preventScroll:true}); right_xclip.setSelectionRange(0, 0)")?
+    assert focused_caret_rect(mut p.host).is_none()
+    // position:absolute escapes a position:static overflow:hidden ancestor.
+    let _ = p.evaluate("escaped.focus({preventScroll:true}); escaped.setSelectionRange(0, 0)")?
+    assert focused_caret_rect(mut p.host).is_some()
+    // Zero-sized overflow clip, clip-path:inset(50%), opacity:0, and off-viewport inputs -> hidden.
+    let _ = p.evaluate("zero.focus({preventScroll:true}); zero.setSelectionRange(0, 0)")?
+    assert focused_caret_rect(mut p.host).is_none()
+    let _ = p.evaluate("cpath.focus({preventScroll:true}); cpath.setSelectionRange(0, 0)")?
+    assert focused_caret_rect(mut p.host).is_none()
+    let _ = p.evaluate("opac.focus({preventScroll:true}); opac.setSelectionRange(0, 0)")?
+    assert focused_caret_rect(mut p.host).is_none()
+    let _ = p.evaluate("offscreen.focus({preventScroll:true}); offscreen.setSelectionRange(0, 0)")?
+    assert focused_caret_rect(mut p.host).is_none()
+}

@@ -3,7 +3,7 @@
 namespace app
 
 /// `None` when the answer comes later.
-priv fn page_command(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method: str, v: std.json.Value) -> Option<str> needs { std.tasks.Tasks } fails { CdpError } {
+priv fn page_command(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method: str, v: std.json.Value) -> Option<str> needs { std.tasks.Tasks, Replies } fails { CdpError } {
     let domain = base.own(method[..method.find(".") ?? method.len()])
     if c.home != 0 && !c.frames[c.home].remote && domain is "Page" | "DOM" | "Input" | "Accessibility" | "CSS" | "Overlay" { fail unknown(method) }
     if c.config.model_context && c.home == 0 && (domain == "WebMCP" || method is "Audits.enable" | "Audits.disable") { return .Some(model_command(mut c,mut p,session,method,v)?) }
@@ -22,6 +22,10 @@ priv fn page_command(mut c: Cdp, mut p: web.Page, session: u32, id: i64, method:
                 .Some("{\"enabled\":${p.host.jit.is_some()},\"pages\":${jsjit.stat_pages(p.host.jit_stats)},\"published\":${jsjit.stat_published(p.host.jit_stats)},\"batches\":${jsjit.stat_batches(p.host.jit_stats)},\"iterations\":${jsjit.stat_iterations(p.host.jit_stats)},\"exits\":${jsjit.stat_exits(p.host.jit_stats)},\"refused\":${jsjit.stat_refused(p.host.jit_stats)},\"folded\":${jsjit.stat_folded(p.host.jit_stats)},\"fused\":${jsjit.stat_fused(p.host.jit_stats)},\"compileBatchNsTotal\":${jsjit.stat_build_ns(p.host.jit_stats)}}")
             }
             "Blood.begin" | "Blood.evaluate" | "Blood.drain" | "Blood.end" => observation_command(mut c, mut p, session, method, v)?
+            "Blood.attachFramebuffer" | "Blood.detachFramebuffer" | "Blood.framebufferAck" => {
+                if c.home != 0 { fail unknown(method) }
+                .Some(fb_command(mut c, mut p, session, method, v)?)
+            }
             _ => fail unknown(method)
         }
         "Runtime" => runtime_command(mut c, mut p, session, id, method, v)?

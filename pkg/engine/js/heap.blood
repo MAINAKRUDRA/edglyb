@@ -1025,7 +1025,12 @@ priv fn sweep(mut rt: Runtime, partial: bool) {
     let live: u64 = 0
     // Where the strings are matters only when their text will be moved.
     let before = rt.latin.len() + rt.wide.len() * 2
-    let compact = before > 1_048_576 || before > rt.heap_limit / 4
+    // Compacting sorts every live string by offset and prevents the fast
+    // unmarking pass. Don't do that every sweep for a small fraction of
+    // the allocation budget. Keep the original threshold under pressure.
+    let threshold = if rt.gc_stress || heap_pressure(rt) { 1_048_576u64 }
+        else { std.num.clamp(rt.gc_at / 8, 1_048_576, 4_194_304) }
+    let compact = before > threshold || before > rt.heap_limit / 4
     let records = !rt.private_slots.is_empty() || !rt.response_cells.is_empty()
     while at < end {
         let h = rt.heap[at]

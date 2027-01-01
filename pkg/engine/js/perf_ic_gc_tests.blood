@@ -286,3 +286,25 @@ test "Object.assign and object spread/rest fast paths and edge cases" {
     """, "a,c|a,c")?
     }
 }
+
+test "text compaction follows the allocation budget but not under heap pressure" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let list = rt.new_list(1_048_575)
+    let _ = rt.root(Value.cell(list))
+    rt.collect()
+    assert rt.gc_at > 12_000_000
+    let _ = rt.eval_script("'a'.repeat(1200000)", "discard")?
+    let kept = rt.root(rt.str("after the gap"))
+    let before = rt.latin.len()
+    rt.collect()
+    assert before > 1_048_576 && rt.latin.len() == before
+    // Leave less than a quarter of the heap free. The same text now pays
+    // for a compaction, even with no new allocation since the last sweep.
+    rt.set_heap_limit(rt.live_bytes + 1_000_000)
+    rt.collect()
+    assert rt.latin.len() < before - 1_000_000
+    assert rt.to_utf8(rt.rooted(kept)) == "after the gap"
+    }
+}

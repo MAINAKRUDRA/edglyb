@@ -199,7 +199,8 @@ priv fn ic_zone_slot(zones: Vec<(str, js.date.Zone)>, zone: str) -> Option<u64> 
 }
 
 priv fn ic_page_offset(rt: Runtime, c: IC, t: i64) -> i64 {
-    if ic(c,"_plainWall") != "1" && std.num.parse_u64(ic(c,"_rules")) is .Some(i) && i < rt.intl_zones.len() {
+    let i = std.num.parse_u64(ic(c,"_rules")) ?? rt.intl_zones.len()
+    if ic(c,"_plainWall") != "1" && i < rt.intl_zones.len() {
         let kept = rt.intl_zones[i].1.clone()
         return kept.offset_at((t.to_f64() / 1000.0).floor().to_i64()).to_i64() / 60
     }

@@ -34,6 +34,7 @@ test "strict request interception is opt-in for the CDP server and launchers" {
 }
 
 test "strict interception skips pauses that expire while preparing a Fetch event" {
+    provide { jsjit.RunGenerated.Off } {
     let c = runtime_test_cdp()
     c.sess.push(PageSess { ix: 1, sid: "" })
     let p = web.Page.open(net.Handle.offline()?, web.PageOptions { visuals: false })
@@ -58,6 +59,7 @@ test "strict interception skips pauses that expire while preparing a Fetch event
     net_notes(mut c, mut p)
     let text = std.text.from_utf8_lossy(c.tx)
     assert text.contains("Fetch.requestPaused") && text.contains("https://example.test/live")
+    }
 }
 
 test "CDP page memory defaults to 768 MiB and accepts explicit budgets from 256 to 1536 MiB" {

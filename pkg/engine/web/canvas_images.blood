@@ -72,7 +72,7 @@ priv fn cv_source(mut rt: js.Runtime, value: js.Value, extended: bool) -> ImageB
         let .Some(use) = rt.host.view.images.lookup(r.ix) else { return ImageBitmap {} }
         let slot: view ImageSlot = rt.host.images[use.ix]
         if slot.state is .Loading { return ImageBitmap {} }
-        let .Some(ix) = rt.host.pictures.find(slot.name()) else { fail cv_error(mut rt,"InvalidStateError") }
+        let .Some(ix) = rt.host.pictures.find_slot(slot.name()) else { fail cv_error(mut rt,"InvalidStateError") }
         let origin = WindowOrWorkerGlobalScope_origin(rt)
         let data = slot.url.starts_with("data:")
         let request: view str = if slot.upgraded.is_empty() { slot.url } else { slot.upgraded }

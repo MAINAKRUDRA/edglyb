@@ -12,6 +12,29 @@ test "mixed content: HTTP targets from HTTPS pages, except trustworthy loopback"
     assert !mixed_http("http://a.test/page", std.url.parse("http://cdn.test/x")?)
 }
 
+test "mixed content: ws:// targets from HTTPS pages, except trustworthy loopback" {
+    for host in ["cdn.test", "192.168.1.5", "10.0.0.1", "169.254.169.254", "127.0.0.1.evil.test", "localhost.evil.test"] {
+        assert mixed_ws("https://a.test/page", std.url.parse("ws://$host/s")?)
+    }
+    for host in ["localhost", "a.localhost", "127.0.0.1", "127.42.0.9", "[::1]"] {
+        assert !mixed_ws("https://a.test/page", std.url.parse("ws://$host:8080/s")?)
+    }
+    assert !mixed_ws("https://a.test/page", std.url.parse("wss://cdn.test/s")?)
+    assert !mixed_ws("http://a.test/page", std.url.parse("ws://cdn.test/s")?)
+
+    let blocked = input_page("<p>ws</p>")?
+    defer blocked.close()
+    let _ = blocked.evaluate("new WebSocket('ws://other.test/s'); 1")?
+    assert blocked.host.backlog.any({ ev => match ev { .Failed { kind:.Blocked, message, .. } => message.contains("Insecure WebSocket"), _ => false } })
+
+    for target in ["ws://127.0.0.1:9/s", "ws://localhost:9/s", "ws://[::1]:9/s"] {
+        let allowed = input_page("<p>ws</p>")?
+        defer allowed.close()
+        let _ = allowed.evaluate("new WebSocket('$target'); 1")?
+        assert !allowed.host.backlog.any({ ev => match ev { .Failed { kind:.Blocked, message, .. } => message.contains("Insecure WebSocket"), _ => false } })
+    }
+}
+
 test "mixed content: a form on an HTTPS page refuses an insecure action" {
     let p = input_page("<form id=f action='http://other.test/x'><button id=b>go</button></form>")?
     defer p.close()
@@ -164,4 +187,21 @@ test "mixed content: upgraded slots retain the selected URL but not its network 
     let plain = h.want_image(url)
     assert plain != high && h.images[plain].upgraded.is_empty()
     assert h.io.tap.held.len() == 2 && h.io.tap.held[1].1.url == url
+}
+
+test "mixed content: a frame decodes its own slot after its secure parent paints" {
+    let h = Host.offline()?
+    defer h.close()
+    h.set_content("<p>x", "http://127.0.0.1/")
+    h.io.tap.mode = .Hold
+    let url = "http://cdn.test/a"
+    let slot = h.want_image(url)
+    h.images[slot].state = .Done
+    let plain = h.pictures.add(url, .Pixels(raster.Bitmap.new(2, 1)))
+    let upgraded = h.pictures.add("$url upgraded", .Broken)
+    h.pictures.prefer_upgraded = true
+    assert h.pictures.find(url) == .Some(upgraded)
+    assert decoded_image(h, slot)
+    h.pictures.prefer_upgraded = false
+    assert h.pictures.find(url) == .Some(plain)
 }

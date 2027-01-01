@@ -188,12 +188,19 @@ priv fn closure(mut rt: Runtime, number: u32, env: Value) -> Value {
     let info = rt.funcs[number]
     let id = rt.units[info.unit].tree.funcs[info.index].name
     let name = if id == NIL { EMPTY_STRING } else { rt.unit_name(info.unit, id) }
-    let f = rt.new_object_with(rt.proto(function_proto(rt.units[info.unit].tree.funcs[info.index])), CLASS_FUNCTION, 6)
-    rt.set_hidden(f, 0, Value.raw(number.to_u64()))
-    rt.set_hidden(f, 1, env)
-    rt.set_hidden(f, 4, name)
-    rt.heap[f.ix()] |= HF_LAZY
-    f
+    let proto = rt.proto(function_proto(rt.units[info.unit].tree.funcs[info.index]))
+    let shape = rt.root_shape(proto.ix(), CLASS_FUNCTION, 6, 0)
+    // Six hidden slots, no property slots. Every word is written once, the unused ones too: the collector reads them.
+    let o = rt.alloc(8)
+    rt.heap[o] = head(CLASS_FUNCTION, shape, 8) | HF_LAZY
+    rt.heap[o + 1] = 0
+    rt.heap[o + 2] = Value.raw(number.to_u64()).bits
+    rt.heap[o + 3] = env.bits
+    rt.heap[o + 4] = UNDEFINED.bits
+    rt.heap[o + 5] = UNDEFINED.bits
+    rt.heap[o + 6] = name.bits
+    rt.heap[o + 7] = UNDEFINED.bits
+    Value.object(o)
 }
 
 /// The object that constructor `f` makes for `new target`, with room for the `names` that `f` sets on it.
@@ -204,15 +211,33 @@ priv fn new_instance(mut rt: Runtime, proto: Value, f: Value, names: u32, target
     Value.object(rt.new_cell(shape))
 }
 
+/// Shapes of a function's object literals are fixed when its bytecode is made, so its own realm has to be the
+/// current one, whoever calls it first.
+@cold
+priv fn compile_at_home(mut rt: Runtime, number: u32) fails { Throw } {
+    let realm = rt.realm
+    rt.realm = rt.units[rt.funcs[number].unit].realm
+    defer { rt.realm = realm }
+    compile(mut rt, number)?
+}
+
 /// The argument window belongs to the caller. A JS call pushes only a frame and a
 /// register window; callbacks through native code start another interpreter entry.
+@inline
 priv fn push_frame(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u32) fails { Throw } {
+    if target.is_undefined() && push_direct(mut rt, args, argc, dst) { return }
+    push_any(mut rt, args, argc, target, dst)?
+}
+
+/// The general case: compiles the function, makes the object of a constructor, binds `this`, starts activations.
+@inline(never)
+priv fn push_any(mut rt: Runtime, args: u32, argc: u32, target: Value, dst: u32) fails { Throw } {
     let f = rt.stack[args]
     let caller_realm = rt.realm
     let number = rt.heap[f.ix() + 2].to_u32()
     if rt.funcs[number].start == NIL {
         let started = if rt.host.o.timings { std.perf.now_ns() } else { 0 }
-        compile(mut rt, number)?
+        compile_at_home(mut rt, number)?
         if rt.host.o.timings { rt.host.clock.add("js compile", (std.perf.now_ns() - started) / 1000) }
     }
     let info = rt.funcs[number]
@@ -326,17 +351,27 @@ priv fn unwind_frames(mut rt: Runtime, depth: u64, handler: u64) -> Value fails 
     UNDEFINED
 }
 
+/// Every instruction and every case of it. `dispatch` in hot.blood comes here with what its loop leaves.
+///
 /// Register and PC offsets are VM-generated, bounded by the stack and
 /// code buffers; keep indexing checked but don't separately trap on
 /// address arithmetic. JS integer calculations below widen before use.
 @inline(never)
 @overflow(wrap)
-priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
+priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
     let fi = rt.frames.len() - 1
     let frame = rt.frames[fi]
     let base = frame.base
     let pc = frame.pc
     loop {
+        if !rt.host.tools.recording_coverage && rt.fuel > 1 {
+            // The usual cases of the frequent instructions: see hot.blood. It hands back what it can't finish.
+            pc = hot_run(mut rt, pc, entry)?
+            if pc == HOT_DONE { return std.mem.replace(mut rt.ret, UNDEFINED) }
+            fi = rt.frames.len() - 1
+            frame = rt.frames[fi]
+            base = frame.base
+        }
         let ins = rt.code[pc]
         pc += 1
         let op = ins & 127
@@ -352,7 +387,8 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
         let dst = base + a
         // A single opcode match for numeric operands. Keeping this here
         // matters: Blood 0.0.21 emitted calls even with @inline(always).
-        if (op >= BIN && op < UN) || op == JFCMP {
+        // JFCMP comes right before BIN, and the difference wraps for MOV.
+        if op - JFCMP < UN - JFCMP {
             let branch = op == JFCMP
             let k = if branch { ins >> 24 } else { op - BIN }
             let x = rt.stack[if branch { dst } else { base + b }]
@@ -1001,13 +1037,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                                 continue
                             }
                         } else if q != 0 {
-                            let v = if (q >= Q_LOWER && q <= Q_STARTS) || q == Q_SLICE { quick_string(mut rt, q, base + b, c)? }
-                                else if q >= Q_SET_ADD && q <= Q_MAP_HAS { quick_table(mut rt, q, base + b, c)? }
-                                else if q == Q_RX_TEST || q == Q_RX_EXEC { quick_rx(mut rt, q, base + b, c)? }
-                                else if q == Q_JOIN { quick_join(mut rt, base + b, c)? }
-                                else if q == Q_REPLACE { quick_replace(mut rt, base + b, c)? }
-                                else if q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY { quick_json(mut rt, q, base + b, c)? }
-                                else { quick_native(mut rt, q, base + b, c) }
+                            let v = quick_call(mut rt, q, base + b, c)?
                             if !v.is_empty() { rt.stack[dst] = v; continue }
                         } else if (rt.heap[f.ix() + 2] & (NATIVE_NODE_METHOD.to_u64() << 36)) != 0 &&
                             !rt.worlds && rt.realm == rt.host.bindings.realm &&
@@ -1259,6 +1289,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         OBJECT => { out = rt.new_object() }
         SPREAD => {
             let v = rt.stack[base + b]
+            if spreads_plainly(rt, v) { spread_plainly(mut rt, x, v)?; return }
             let it = rt.iterate(v)?
             append_rest(mut rt, x, it)?
             return
@@ -1276,7 +1307,9 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
             } else {
                 let key = rt.stack[base + b]
                 let k = rt.to_key(key)?
-                if op == DEFINE { rt.define(x, k, value) }
+                if op == DEFINE {
+                    if !append_plain(mut rt, x, k, value) { rt.define(x, k, value) }
+                }
                 else {
                     let d = Desc {
                         get: if op == ACCESS { value } else { UNDEFINED }
@@ -1581,8 +1614,19 @@ priv fn resolve_name(mut rt: Runtime, env: Value, key: Key) -> (Value, u32) fail
 priv fn elements(mut rt: Runtime, list: Value) -> Vec<Value> fails { Throw } {
     let n = rt.length_of(list)?
     if n > rt.max_stack { fail rt.range_error("Too many arguments") }
-    let args: Vec<Value> = []
-    for i in 0..n {
+    let args: Vec<Value> = Vec.with_capacity(n)
+    let start: u64 = 0
+    if rt.is_dense(list) {
+        let data = rt.elems(list.ix())
+        while start < n {
+            let item = rt.list_get(data, start.to_u32())
+            if item.is_empty() { break }
+            args.push(item)
+            start += 1
+        }
+    }
+    // A hole may run an inherited getter and invalidate the list.
+    for i in start..n {
         let v = index_fast(mut rt, list, Value.int(i.to_i32()))
         args.push(if v.is_empty() { rt.get(list, Key.index(i.to_u32()))? } else { v })
     }
@@ -1594,6 +1638,24 @@ priv fn key_omitted(mut rt: Runtime, list: u32, n: u32, k: Key) -> bool fails { 
         if rt.to_key(rt.list_get(list, i))? == k { return true }
     }
     false
+}
+
+/// An existing transition from a shared shape proves the key absent
+/// and identifies the new slot. Leave replacements and overflow to Define.
+@inline
+priv fn append_plain(mut rt: Runtime, dst: Value, key: Key, value: Value) -> bool {
+    let o = dst.ix()
+    let h = rt.heap[o]
+    if (h >> 32).to_u8() != CLASS_OBJECT || h & (HF_LAZY | HF_NO_EXTEND) != 0 || !key.is_string() { return false }
+    let from = h.to_u32()
+    let s = rt.shapes[from]
+    if s.flags & SF_DICT != 0 || s.hidden != 0 || s.count >= s.inline_slots { return false }
+    let to = find_transition(rt, from, key.bits, PLAIN)
+    if to == 0 { return false }
+    rt.shape_changes(o)
+    rt.set_shape(o, to)
+    rt.set_val(o + 2 + s.count, value)
+    true
 }
 
 priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) fails { Throw } {
@@ -1627,7 +1689,9 @@ priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) fa
                     for i in 0u32..ss.count {
                         let pr = rt.tables[ss.table].props[i]
                         if pr.flags & ENUMERABLE != 0 {
-                            rt.create(dst, Key { bits: pr.key }, Value { bits: rt.heap[so + 2 + pr.slot] })?
+                            let k = Key { bits: pr.key }
+                            let val = rt.val(so + 2 + pr.slot)
+                            if !append_plain(mut rt, dst, k, val) { rt.create(dst, k, val)? }
                         }
                     }
                     return
@@ -1660,7 +1724,7 @@ priv fn copy_properties(mut rt: Runtime, dst: Value, src: Value, omit: Value) fa
                 if !k.is_string() { continue }
                 if omit_n > 0 && key_omitted(mut rt, omit_list, omit_n, k)? { continue }
                 let val = rt.val(rt.slot_at(at, shape, p.slot))
-                rt.create(dst, k, val)?
+                if !append_plain(mut rt, dst, k, val) { rt.create(dst, k, val)? }
             }
             if has_symbols {
                 for i in 0u32..s.count {
@@ -1741,4 +1805,16 @@ priv fn tail_return(code: [u32], at: u32, result: u32) -> bool {
         pc = next
     }
     false
+}
+
+/// A built-in with a number (quick.blood) and its window at `window`. EMPTY when the native itself has to run.
+@inline(always)
+priv fn quick_call(mut rt: Runtime, q: u8, window: u32, argc: u32) -> Value fails { Throw } {
+    if (q >= Q_LOWER && q <= Q_STARTS) || q == Q_SLICE { quick_string(mut rt, q, window, argc)? }
+    else if q >= Q_SET_ADD && q <= Q_MAP_HAS { quick_table(mut rt, q, window, argc)? }
+    else if q == Q_RX_TEST || q == Q_RX_EXEC { quick_rx(mut rt, q, window, argc)? }
+    else if q == Q_JOIN { quick_join(mut rt, window, argc)? }
+    else if q == Q_REPLACE { quick_replace(mut rt, window, argc)? }
+    else if q == Q_JSON_PARSE || q == Q_JSON_STRINGIFY { quick_json(mut rt, q, window, argc)? }
+    else { quick_native(mut rt, q, window, argc) }
 }

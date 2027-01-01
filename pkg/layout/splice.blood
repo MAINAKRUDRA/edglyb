@@ -107,6 +107,8 @@ priv fn numbered(d:dom.Document,s:css.Styles,x:LBox) -> bool {
 priv fn bury(mut c:Ctx,b:u32) {
     let n = c.t.boxes[b].node
     if n.is_some() && n.ix < c.t.of_node.len() && c.t.of_node[n.ix] == b { c.t.of_node[n.ix] = NONE }
+    let held = c.t.boxes[b].origin
+    if held != NONE { c.w[held].touched = true }
     c.t.boxes[b] = LBox { kind:.Text,inline_level:true,style:NONE }
     let _ = c.clipped_spans.remove(b)
     let _ = c.wide_tables.remove(b)

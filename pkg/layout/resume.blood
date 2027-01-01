@@ -448,6 +448,7 @@ priv fn restyle_boxes(mut c:Ctx,d:dom.Document,s:css.Styles,mut db:fonts.FontDb,
         out.push(now)
         ids.push(NONE)
         if now == was { continue }
+        c.w[i].touched = true
         if now >= s.pool.len() || was >= s.pool.len() { c.why = "unowned box"; return false }
         let b = c.t.boxes[i]
         let lines = same_lines(mut c,s,mut db,s.pool[was].text,s.pool[now].text)
@@ -537,6 +538,7 @@ priv fn table_side(c:Ctx,b:u32) -> bool { c.t.boxes[b].kind is .Table | .TableGr
 
 priv fn forget(mut c:Ctx,b:u32) {
     c.w[b].flow = 0
+    c.w[b].touched = true
     if c.w[b].measure != NONE { c.measures[c.w[b].measure].out = std.f32.NAN }
     c.w[b].history = NONE
     if !c.forgetful.is_empty() { let _ = c.forgetful.remove(b) }

@@ -226,6 +226,14 @@ pub struct Work {
     /// Whether `kept` holds, and on what grid: see keep.blood.
     priv flow: u8 = 0
     priv kept: Flowed = Flowed {}
+    /// How far the contents reach before the padding edge, to the left and the top.
+    priv before_x: f32 = 0.0
+    priv before_y: f32 = 0.0
+    /// Where the box was when its extent was last measured, and in what.
+    priv seen: base.Rect = base.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    priv seen_in: u32 = NONE
+    /// It was laid out or restyled since.
+    priv touched: bool = true
 }
 
 /// Where a block began in its formatting context, with which open margins, and how it left the context.

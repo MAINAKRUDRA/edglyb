@@ -531,7 +531,10 @@ priv fn hot_call(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u32,
     CALL_ENTERED
 }
 
-/// The same for a native function. What rewrites a chain of array methods, and `call` and `apply`, belong to `interpret_all`.
+/// The same for a native function. What rewrites a chain of array methods belongs to `interpret_all`, and so does
+/// everything that runs a script function without a native frame: `call`, `apply` and the built-ins written in
+/// JavaScript. `native_window` would give each of them a frame of `native_limit`, which is far below the limit of
+/// script frames, and a recursion through them would end early.
 @inline(never)
 @overflow(wrap)
 priv fn hot_native(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u32, given: u32, dst: u32, pc: u32) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
@@ -539,6 +542,11 @@ priv fn hot_native(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u3
     let place = ((raw & 4095) << 7) | ((raw >> 12) & 65535)
     let q = if raw & 4095 < 32 && (raw >> 12) & 65535 < 128 { rt.quick[place] } else { 0 }
     if q == Q_PROJECT || q == Q_FILTER || q == Q_SPLIT || (q >= Q_SELFHOSTED && jsjit.RunGenerated.enabled()) { return CALL_LEFT }
+    if q == Q_CALL {
+        // Only a small built-in can be called from here: `hasOwnProperty.call(o, key)`.
+        let inner = quick_number_of(rt, this)
+        if inner == 0 || inner == Q_CALL || inner >= Q_SELFHOSTED { return CALL_LEFT }
+    }
     if q == 0 {
         let first = rt.realm * INTRINSICS
         if f == rt.intrinsics[first + F_FUNCTION_APPLY] || f == rt.intrinsics[first + F_FUNCTION_CALL] { return CALL_LEFT }

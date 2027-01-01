@@ -2,8 +2,8 @@
 //   PLAYWRIGHT=/dir node bench/sites/geometry.mjs --rec DIR --before /path/blood-browser --after /path/blood-browser
 //     [--only bbc,css] [--edits 40] [--jobs 4] [--live]
 // Each page is first kept as the document its scripts had made in Chromium (still.html, beside the recording) and
-// loaded without them, so both builds lay out the same tree. Scripting stays on: the engine keeps what it needs to
-// continue a layout only for pages that could ask again. Then come edits at seeded places: classes, inline
+// loaded without them, so both builds lay out the same tree. Scripting stays on for geometry reads and edits.
+// Then come edits at seeded places: classes, inline
 // styles, attributes, text, nodes that come, go and move. After every one, all rectangles of all elements and lines
 // of text, and all scroll and client sizes, have to be equal. --live compares the page with its scripts instead,
 // beside the older build against itself, because such a page needn't come out the same twice.

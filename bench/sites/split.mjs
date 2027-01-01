@@ -1,7 +1,7 @@
 // Where the cycles of a profile went, by part of the engine:
 //   node bench/sites/split.mjs DIR/bbc-main.data [...] [--top 12] [--source /checkout/the/binary/was/built/from]
-// The binary needs its names: build it with `blood build app.main --symbols`. Time in std and libc (allocation,
-// copying, maps) goes to the package that called it when the profile has call chains, else to a part of its own.
+// The binary needs its names: build it with `blood build app.main --symbols`. Samples in std and libc
+// (allocation, copying, maps) have a category of their own.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

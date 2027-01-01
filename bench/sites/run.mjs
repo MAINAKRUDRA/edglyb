@@ -1,9 +1,9 @@
 // Page load of recorded sites without the network, for several browsers run by turns.
 //   PLAYWRIGHT=/dir node bench/sites/run.mjs --rec DIR --browser main=/path/blood-browser \
-//     --browser tier=/path/blood-browser,BLOOD_JS_JIT=baseline --browser chromium=chromium \
+//     --browser tier=/path/blood-browser,BLOOD_JS_JIT=0 --browser chromium=chromium \
 //     [--runs 5] [--only bbc,css] [--out result.json] [--profile DIR]
 // Every run is a new browser that loads one page out of its recording (routeFromHAR, what is missing fails).
-// Counters cover the browser and all its processes, from the navigation to network idle.
+// Counters cover the browser and all its processes, from navigation to idle or its timeout. CDP totals depend on the build.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -122,9 +122,9 @@ try {
       }
     }
     for (const b of browsers) {
-      const at = k => median(all[b.label].map(r => r[k])), n = (v, d = 0) => v == null ? '-' : v.toFixed(d), last = all[b.label].at(-1);
+      const at = (k, scale = 1) => median(all[b.label].map(r => r[k] == null ? null : r[k] * scale)), n = (v, d = 0) => v == null ? '-' : v.toFixed(d), last = all[b.label].at(-1);
       console.log([id.padEnd(10), b.label.padEnd(9), 'load', n(at('load')), 'idle', n(at('idle')), 'cpu', n(at('cpu')), 'Ginstr', n(at('instructions') / 1e9, 2), 'Gcyc', n(at('cycles') / 1e9, 2),
-        '| script', n(at('ScriptDuration') * 1e3), 'layout', n(at('LayoutDuration') * 1e3), 'x' + n(at('LayoutCount')), 'style', n(at('RecalcStyleDuration') * 1e3), 'x' + n(at('RecalcStyleCount')), 'task', n(at('TaskDuration') * 1e3),
+        '| script', n(at('ScriptDuration', 1e3)), 'layout', n(at('LayoutDuration', 1e3)), 'x' + n(at('LayoutCount')), 'style', n(at('RecalcStyleDuration', 1e3)), 'x' + n(at('RecalcStyleCount')), 'task', n(at('TaskDuration', 1e3)),
         '| text', n(at('text')), 'elements', n(at('elements')), 'errors', last.errors?.length ?? '-', last.errors?.[0]?.split('\n')[0].slice(0, 120) ?? ''].join(' '));
     }
     if (o.out) fs.writeFileSync(o.out, JSON.stringify(results));

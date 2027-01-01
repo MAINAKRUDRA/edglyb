@@ -1,7 +1,7 @@
 // What style and layout cost after one small change, on the trees of recorded pages:
 //   PLAYWRIGHT=/dir node bench/sites/edits.mjs --rec DIR --browser main=/path/blood-browser --browser chromium=chromium [--only css] [--n 60]
-// Loads the still documents that geometry.mjs leaves beside the recordings. Each step changes one element and reads
-// the height of the page; printed are medians in microseconds, and the time of a layout from nothing.
+// Uses the same snapshots as geometry.mjs. Each step changes one element and reads
+// the height of the page; printed are medians in microseconds, and the time to show and measure the whole body again.
 import path from 'node:path';
 import { args, count, browserOptions, playwright, recordings } from './lib.mjs';
 import { keep, open, shut } from './replay.mjs';

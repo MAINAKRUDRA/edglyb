@@ -96,10 +96,7 @@ priv fn pending_navigation(mut p: Page) -> bool needs { jsjit.RunGenerated } {
         p.host.doc.url = req.url.clone()
         p.host.view.referrer = document_referrer_policy(req.referrer, req.url, req.referer_policy)
         req.dest = if frame { .Frame } else { .Document }
-        let upload = req.clone()
         let _ = p.host.request(move req, .Document)
-        let here_new = p.host.at
-        p.host.answers(here_new, upload)
     } else { p.host.navigate(nav.0, nav.1.url, false, nav.1.policy) }
     if popup {
         // The blank document remains observable until the response commits.

@@ -126,6 +126,27 @@ t('reloading the answer to a form sends it again, but not behind a redirect',asy
   eq(await asked('/second',()=>submit(page.frames()[1],'/redirect')),['GET']);
   eq(await asked('/second',()=>page.frames()[1].evaluate(()=>{location.reload()})),['GET']);
 });
+t('a parent form targeting a named frame belongs to the frame on reload',async({page,base,server,eq})=>{
+  await page.goto(base+'/frames');
+  const start=server.seen.length;
+  await page.evaluate(()=>{
+    const form=document.createElement('form');
+    form.method='post';
+    form.action='/headers';
+    form.target='one';
+    form.innerHTML='<input name=q value=1>';
+    document.body.append(form);
+    form.submit();
+  });
+  await page.frame({name:'one'}).waitForURL(base+'/headers');
+  const again=page.waitForRequest(base+'/headers');
+  await page.frame({name:'one'}).evaluate(()=>location.reload());
+  await again;
+  await page.reload();
+  eq(server.seen.slice(start).filter(r=>r.path==='/headers'||r.path==='/frames').map(r=>[r.method,r.path,r.body]),[
+    ['POST','/headers','q=1'],['POST','/headers','q=1'],['GET','/frames','']
+  ]);
+});
 t('window.stop exists in child frames and releases the parent',async({page,base,eq})=>{
   await page.route('**/child-stop',r=>r.fulfill({contentType:'text/html',body:'<script>setTimeout(()=>window.stop(),50)</script><link rel="stylesheet" href="/blocked.css">'}));
   await page.route('**/blocked.css',()=>{});

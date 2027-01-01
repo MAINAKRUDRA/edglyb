@@ -441,7 +441,7 @@ priv fn drain_marks(mut rt: Runtime, mut w: Waiting) {
         let n = rt.marks.len() - 1
         let at = rt.marks[n]
         rt.marks.truncate(n)
-        if waiting { wake(mut rt, mut w, at) }
+        if waiting && planted(rt) != 46 { wake(mut rt, mut w, at) }
         let h = rt.heap[at]
         if !rt.private_slots.is_empty() && (h >> 32).to_u8() >= CLASS_OBJECT {
             if rt.private_slots.lookup(at) is .Some(record) { rt.mark(record) }
@@ -541,7 +541,7 @@ priv fn mark_ephemerons(mut rt: Runtime, mut w: Waiting) {
                     if v.bits >= OBJECT_BITS {
                         if is_marked(rt, key) { rt.mark_cell(v.ix()) }
                         else if rounds < CHAIN_ROUNDS { open.push(key.ix().to_u64() | (v.ix().to_u64() << 32)) }
-                        else { w.add(key.ix(), v.ix()) }
+                        else if planted(rt) != 47 { w.add(key.ix(), v.ix()) }
                     }
                 }
                 i += 2
@@ -551,7 +551,7 @@ priv fn mark_ephemerons(mut rt: Runtime, mut w: Waiting) {
         let kept: u64 = 0
         for i in 0..open.len() {
             let e = open[i]
-            if rt.heap[e.to_u32()] & HF_MARK != 0 { rt.mark_cell((e >> 32).to_u32()) }
+            if rt.heap[e.to_u32()] & HF_MARK != 0 && (planted(rt) != 51 || rounds < 2) { rt.mark_cell((e >> 32).to_u32()) }
             else { open[kept] = e; kept += 1 }
         }
         open.truncate(kept)
@@ -818,6 +818,10 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     rt.full_due = partial && (rt.full_due || heap_pressure(rt) || rt.live_bytes > rt.gc_at.saturating_mul(2))
     if rt.live_bytes > rt.heap_limit { rt.out_of_memory = true }
 }
+
+/// Tests only: the defect of the collector that `defect=` asks for. It has no tuning at hand, so the number
+/// waits in an unused word of the statistics from the first compiled function on.
+pub fn planted(rt: Runtime) -> u64 { if rt.host.jit_stats.len() > 23 { rt.host.jit_stats[23] } else { 0 } }
 
 priv fn mark_roots(mut rt: Runtime) {
     js.wasm.trace(mut rt)

@@ -125,12 +125,13 @@ priv fn pin_held(mut a: Alive, rt: js.Runtime) {
 
 /// Mark the wrappers of trees that live. True when that reached something new.
 pub fn mark_trees(mut rt: js.Runtime, mut a: Alive) -> bool {
+    let late = a.started
     if a.started {
         if a.open.is_empty() { return false }
         // Some may have been reached by now, and keep their trees.
         for x in a.open {
             let i = x.to_u32()
-            if i < rt.host.doc.nodes.len() && rt.reached(table(rt, x >> 32)[i]) { a.pin(rt.host.doc, base.NodeId { ix: i }) }
+            if i < rt.host.doc.nodes.len() && js.planted(rt) != 48 && rt.reached(table(rt, x >> 32)[i]) { a.pin(rt.host.doc, base.NodeId { ix: i }) }
         }
     } else {
         if rt.host.bindings.nodes.is_empty() && rt.host.bindings.parked.is_empty() { return false }
@@ -145,7 +146,7 @@ pub fn mark_trees(mut rt: js.Runtime, mut a: Alive) -> bool {
         }
         if a.open.is_empty() { return false }
     }
-    pin_held(mut a, rt)
+    if js.planted(rt) != 50 || !late { pin_held(mut a, rt) }
     let new = false
     let kept: u64 = 0
     for k in 0..a.open.len() {
@@ -166,8 +167,8 @@ pub fn drop_wrappers(mut rt: js.Runtime, a: Alive) {
     for x in a.open {
         let w = x >> 32
         let i = x.to_u32()
-        if rt.reached(table(rt, w)[i]) { continue }
-        if w < last { rt.host.bindings.parked[w].nodes[i] = NO_OBJ } else { rt.host.bindings.nodes[i] = NO_OBJ }
+        if rt.reached(table(rt, w)[i]) || js.planted(rt) == 52 { continue }
+        if w < last { if js.planted(rt) != 49 { rt.host.bindings.parked[w].nodes[i] = NO_OBJ } } else { rt.host.bindings.nodes[i] = NO_OBJ }
     }
 }
 

@@ -273,9 +273,9 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
     }
     let start = std.perf.now_ns()
     let plan = baseline_compile(rt,f,trace,n,jsjit.RunGenerated.tuning().defect)
-    if jsjit.RunGenerated.tuning().defect == 41 {
+    if jsjit.RunGenerated.tuning().defect == 41 || (jsjit.RunGenerated.tuning().defect >= 46 && jsjit.RunGenerated.tuning().defect <= 52) {
         while rt.host.jit_stats.len() < 24 { rt.host.jit_stats.push(0) }
-        rt.host.jit_stats[23] = 41
+        rt.host.jit_stats[23] = jsjit.RunGenerated.tuning().defect
     }
     let elapsed = std.perf.now_ns()-start
     rt.tier[ROW_CONTROL][TW_COMPILE_NS] += elapsed
@@ -509,11 +509,11 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
                     stamp = rt.tier[ROW_CONTROL][TW_LEFT_AT]
                 }
                 rt.frames[live].pc = at
-                if rt.no_gc == 0 && rt.tier[ROW_CONTROL][TW_STRESS] != 0 {
+                if (rt.no_gc == 0 || rt.no_gc == rt.entry.level) && rt.tier[ROW_CONTROL][TW_STRESS] != 0 {
                     // The first 200 exits, then every 512th, in nested entries too.
                     let count = rt.tier[ROW_CONTROL][TW_STRESS]
                     rt.tier[ROW_CONTROL][TW_STRESS] = count+1
-                    if count <= 200 || count%every == 0 { rt.collect() }
+                    if count <= 200 || count%every == 0 { if rt.no_gc == 0 { rt.collect() } else { rt.collect_young() } }
                 }
             }
             // Native returns, calls and tail calls may have left another

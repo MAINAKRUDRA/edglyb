@@ -206,7 +206,7 @@ priv fn harness_mod(mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool {
     provide { jsjit.RunGenerated.Off } {
     if id == 3 { let e = rt.type_error("Abstract module source"); return rt.threw(e.v) }
     if id == 2 {
-        if rt.no_gc == 0 { rt.collect() }
+        if rt.no_gc == 0 { rt.collect() } else if rt.no_gc == rt.entry.level { rt.collect_young() }
         rt.ret = js.UNDEFINED
         return true
     }

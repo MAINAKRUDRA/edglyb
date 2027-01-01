@@ -1,7 +1,7 @@
 namespace jsprobe
 
 priv shareable extern service Enter {
-    @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame]) -> u64
+    @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], text:[u8]) -> u64
 }
 
 priv layer Generated(move o:jsjit.CodeOwner):jsjit.RunGenerated needs { Enter, jsjit.Code } {
@@ -15,7 +15,7 @@ priv layer Generated(move o:jsjit.CodeOwner):jsjit.RunGenerated needs { Enter, j
         o.arena.with { mut a => jsjit.Arena.reset(mut a) }
         let _ = o.age.fetch_add(1u64,std.sync.Ordering.Relaxed)
     }
-    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame]) -> u64 {
-        Enter.run(fp,mut regs,mut heap,fuel,mut control,mut frames)
+    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], text:[u8]) -> u64 {
+        Enter.run(fp,mut regs,mut heap,fuel,mut control,mut frames,text)
     }
 }

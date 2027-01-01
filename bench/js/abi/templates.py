@@ -10,7 +10,7 @@ header = output.read_text().split('pub fn X64.native_stub')[0]
 result = [header]
 with tempfile.TemporaryDirectory() as work:
     obj = Path(work) / 'frame.o'
-    for name in ['native', 'return']:
+    for name in ['native', 'return', 'search']:
         subprocess.run(['clang', '-c', '-mrelax-all', root / (name+'.s'), '-o', obj], check=True)
         lines = subprocess.check_output(['objdump','-Mintel','--insn-width=16','-d',obj], text=True)
         result.append(f'pub fn X64.{name}_stub(mut m:X64) {{\n')

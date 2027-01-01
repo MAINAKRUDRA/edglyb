@@ -331,8 +331,8 @@ priv fn refusal(t:Tree,d:dom.Document,s:css.Styles,mut db:fonts.FontDb,replaced:
     let fresh = s.pseudos.values_view()
     for key in news { if key.1 is .FirstLine { return "first lines" } }
     if !plan.homes.is_empty() {
-        for key in news { if key.1 is .FirstLetter { return "first letters" } }
-        for key in keys { if key.1 is .FirstLetter { return "first letters" } }
+        for key in news { if key.1 is .FirstLetter && letter_moves(t,s,plan,key.0) { return "first letters" } }
+        for key in keys { if key.1 is .FirstLetter && letter_moves(t,s,plan,key.0) { return "first letters" } }
     }
     for i in 0..keys.len() {
         // Both maps nearly always have the same order.
@@ -346,6 +346,25 @@ priv fn refusal(t:Tree,d:dom.Document,s:css.Styles,mut db:fonts.FontDb,replaced:
         if !repseudo(mut plan,t,k,d,news[i],apart) { return if apart { "pseudo-elements, no home" } else { "pseudo-elements, $not" } }
     }
     ""
+}
+
+/// Whether making the planned boxes can change or make the first letter of element `ix`: when its own box is among
+/// those made again, or the container of such boxes is inside of it. Elsewhere its box stays, with everything in it.
+priv fn letter_moves(t:Tree,s:css.Styles,plan:Plan,ix:u32) -> bool {
+    if ix >= s.of_node.len() || !css.rendered_style(s,s.of_node[ix]) { return false }
+    if ix >= t.of_node.len() || t.of_node[ix] == NONE { return true }
+    let b = t.of_node[ix]
+    for home in plan.homes {
+        let at = t.of_node[home.ix]
+        while at != NONE && at != b { at = t.boxes[at].parent }
+        if at == b { return true }
+    }
+    let at = b
+    while at != NONE {
+        if t.boxes[at].node.is_some() && plan.broken.contains(t.boxes[at].node.ix) { return true }
+        at = t.boxes[at].parent
+    }
+    false
 }
 
 /// A pseudo-element came, went or makes another box.

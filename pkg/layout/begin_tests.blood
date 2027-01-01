@@ -38,3 +38,43 @@ test "text that nothing shows asks for no font" {
     let begun = begin(p.doc,p.s,Map.new(),Options { viewport:base.Size { w:300.0,h:200.0 } })
     assert !begun.want_faces(p.doc,p.s,mut db)
 }
+
+test "a first letter elsewhere doesn't keep a page from being continued" {
+    let d = dom.Document.new()
+    let root = d.create_element("div")
+    d.append(d.root,root)
+    let lead = d.create_element("p")
+    d.set_attr(lead,base.atom.CLASS,"p")
+    d.append(lead,d.create_text("First words"))
+    d.append(root,lead)
+    let list = d.create_element("div")
+    d.append(root,list)
+    for _ in 0..20 {
+        let x = d.create_element("div")
+        d.append(x,d.create_text("item"))
+        d.append(list,x)
+    }
+    let e = css.Engine.new(css.Media {})
+    e.set_sheets([css.parse_sheet(".p::first-letter{font-size:2em}","")])
+    let db = fonts.FontDb.new()
+    let o = Options { viewport:base.Size { w:300.0,h:200.0 },retain:true,cache_prefix:true }
+    d.log_mutations = true
+    let s = e.style_all(mut d)
+    let t = run(d,s,mut db,Map.new(),o)
+    let more = d.create_element("div")
+    d.append(more,d.create_text("one more"))
+    d.append(list,more)
+    e.restyle(mut d,mut s)
+    assert t.try_restyle(d,s,mut db,Map.new(),o,[Touched { node:more,at:list }])
+    assert t.same_result(run(d,s,mut db,Map.new(),o))
+    // In front of the letter it has to be found again.
+    let before = d.create_element("span")
+    d.append(before,d.create_text("Now these"))
+    let first = d.at(lead).first
+    d.insert(lead,before,first)
+    e.restyle(mut d,mut s)
+    assert !t.try_restyle(d,s,mut db,Map.new(),o,[Touched { node:before,at:lead }])
+    assert t.refused == "first letters"
+    t.relayout(d,s,mut db,Map.new(),o)
+    assert t.same_result(run(d,s,mut db,Map.new(),o))
+}

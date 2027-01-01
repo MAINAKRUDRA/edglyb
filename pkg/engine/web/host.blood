@@ -365,6 +365,10 @@ pub struct View {
     pub refresh: Option<(f64, str, NavigationSource)> = .None
     /// What `<meta http-equiv=refresh>` or the `Refresh` header asks for. It counts from the end of the load.
     pub declared: Option<(f64, str, NavigationSource)> = .None
+    /// Last plain innerHTML insertion that may still be unobserved.
+    priv markup_target: base.NodeId = base.NO_NODE
+    priv markup_start: u64 = 0
+    priv markup_version: u64 = 0
 }
 
 @derive(Copy)
@@ -399,6 +403,8 @@ pub enum Load {
 }
 
 pub struct Pending {
+    /// Permit response delivery only for a fetch initiated by automation.
+    client_fetch: bool = false
     pub cause: Cause = Cause {}
     pub doc: u32
     pub what: Load
@@ -409,7 +415,7 @@ pub struct Pending {
     pub mute: bool = false
 }
 
-pub struct BoundEvent { pub cause: Cause = Cause {}, pub doc: u32, pub api: u32, pub token: u32, pub event: net.Event }
+pub struct BoundEvent { client_fetch: bool = false, pub cause: Cause = Cause {}, pub doc: u32, pub api: u32, pub token: u32, pub event: net.Event }
 
 /// An image by URL, shared by every document of the page. Its pixels are decoded only when an
 /// output shows it: `Host.pictures`.

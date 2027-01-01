@@ -7,6 +7,7 @@
 - `starts.sh BIN`, then `calls.py BIN 'STATEMENT' [FUNCTION DEPTH]`: exact instructions by function, from callgrind.
 - `profile.py BIN PERFDATA`: samples by function for a stripped browser.
 - `kernels.py N KERNELS LABEL=BROWSER...`: instructions and cycles of a tiergap kernel in the browser.
+- `shapes.py N LABEL=BROWSER...`: the record search of tiergap with patterns of every form, and String methods.
 - `flow.sh APPDIR RUNS LABEL=BROWSER...`: the same for the reporter's application.
 - `test262.py run PROBE REPORT` and `compare OLD NEW`: the sample, and whether two binaries fail the same tests.
 - `trunk.py CHECKOUT`: this branch's sources on the trunk of the compiler tiers.

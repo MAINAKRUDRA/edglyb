@@ -54,6 +54,8 @@ priv const Q_ARRAY_SLICE: u8 = 80
 priv const Q_ARRAY_SORT: u8 = 78
 /// Object.is
 priv const Q_SAME: u8 = 47
+priv const Q_INDEX_OF: u8 = 48
+priv const Q_ROUND: u8 = 49
 
 /// `rt.quick` has a place for the first 128 functions of the first 32 modules.
 priv const QUICK_SIZE: u64 = 4096
@@ -72,14 +74,14 @@ priv fn find_quick(mut rt: Runtime) needs { jsjit.RunGenerated } {
     let math = rt.get(rt.global(), rt.key("Math")) ?? UNDEFINED
     let text = rt.proto(P_STRING)
     let ctor = rt.get(text, js.sym.CONSTRUCTOR) ?? UNDEFINED
-    let list: [(Value, str, u8); 24] = [
+    let list: [(Value, str, u8); 26] = [
         (text, "charCodeAt", Q_CHAR_CODE_AT), (text, "charAt", Q_CHAR_AT), (math, "imul", Q_IMUL)
         (math, "sqrt", Q_SQRT), (math, "floor", Q_FLOOR), (math, "ceil", Q_CEIL), (math, "abs", Q_ABS)
         (math, "min", Q_MIN), (math, "max", Q_MAX), (rt.proto(P_ARRAY), "push", Q_PUSH)
         (rt.proto(F_ARRAY), "isArray", Q_IS_ARRAY), (rt.proto(P_OBJECT), "hasOwnProperty", Q_HAS_OWN)
         (ctor, "fromCharCode", Q_FROM_CHAR_CODE)
         (text, "toLowerCase", Q_LOWER), (text, "toUpperCase", Q_UPPER)
-        (text, "includes", Q_INCLUDES), (text, "startsWith", Q_STARTS), (text, "slice", Q_SLICE), (text, "split", Q_SPLIT)
+        (text, "includes", Q_INCLUDES), (text, "indexOf", Q_INDEX_OF), (math, "round", Q_ROUND), (text, "startsWith", Q_STARTS), (text, "slice", Q_SLICE), (text, "split", Q_SPLIT)
         (rt.proto(P_SET), "add", Q_SET_ADD), (rt.proto(P_SET), "has", Q_SET_HAS)
         (rt.proto(P_MAP), "set", Q_MAP_SET), (rt.proto(P_MAP), "get", Q_MAP_GET), (rt.proto(P_MAP), "has", Q_MAP_HAS)
     ]
@@ -161,6 +163,7 @@ priv fn quick_native(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value needs 
         Q_FLOOR | Q_CEIL => {
             if x.is_int() { x } else if x.is_number() { Value.num(if q == Q_FLOOR { x.as_num().floor() } else { x.as_num().ceil() }) } else { EMPTY }
         }
+        Q_ROUND => if x.is_int() { x } else { EMPTY }
         Q_SQRT => if x.is_number() { Value.num(x.as_num().sqrt()) } else { EMPTY }
         Q_ABS => if x.is_number() { Value.num(x.as_num().abs()) } else { EMPTY }
         Q_MIN | Q_MAX => {

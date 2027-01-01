@@ -177,7 +177,7 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
 
 /// The launcher of tests. Everything on the native stack from the return
 /// address up is part of the entry: control length, frames, their number, the
-/// text, its length, and then words of the caller, which nothing generated may read. Code that still
+/// two kinds of text, their lengths, and then words of the caller, which nothing generated may read. Code that still
 /// expects an argument there finds a bound that passes and an address that
 /// faults, instead of whatever the caller left.
 priv fn poison_entry(mut m:jsjit.X64) {
@@ -190,9 +190,9 @@ priv fn poison_entry(mut m:jsjit.X64) {
     m.emit([0x49,0x8b,0x41,(TW_BASE*8).to_u8(),0x48,0x8d,0x3c,0xc7,0x41,0xff,0x51,(TW_TARGET*8).to_u8()])
     m.emit([0x48,0x83,0xc4,((POISON_WORDS+ENTRY_WORDS)*8).to_u8(),0xc3]) // add rsp,..; ret
 }
-priv const POISON_WORDS:u64 = 9
-/// Control length, the frames and the text, each of the last two an address and a length.
-priv const ENTRY_WORDS:u64 = 5
+priv const POISON_WORDS:u64 = 8
+/// Control length; frames, Latin-1 text and wide text, each an address and a length.
+priv const ENTRY_WORDS:u64 = 7
 
 /// Publish into the arena everybody shares. When it is full, begin a new
 /// generation: every heap notices, forgets its addresses and compiles
@@ -465,7 +465,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
                 rt.frames[fi].pc = pc
                 break
             }
-            let packet = jsjit.RunGenerated.enter(launcher,mut rt.stack,mut rt.heap,fuel,mut rt.tier[ROW_CONTROL],mut rt.frames[entry..],rt.latin)
+            let packet = jsjit.RunGenerated.enter(launcher,mut rt.stack,mut rt.heap,fuel,mut rt.tier[ROW_CONTROL],mut rt.frames[entry..],rt.latin,rt.wide)
             let reason = (packet>>24)&255
             let at = (packet>>32).to_u32()
             let left = read_exit(mut rt.tier[ROW_CONTROL],reason,func,cost)

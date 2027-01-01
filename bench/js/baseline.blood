@@ -32,7 +32,7 @@ priv fn transition_cost() -> u8 needs { jsjit.RunGenerated, Enter, jsjit.Code, s
     let fuel = 1u64
     let frames:Vec<js.Frame> = []
     let start = std.perf.now_ns()
-    for _ in 0..10000000 { fuel = Enter.run(ptr,mut regs,mut heap,fuel,mut count,mut frames,[]) }
+    for _ in 0..10000000 { fuel = Enter.run(ptr,mut regs,mut heap,fuel,mut count,mut frames,[],[]) }
     let ns = std.perf.now_ns()-start
     std.sys.Stdio.write_out("$ns ns for 10000000 transitions\n")?
     if fuel == 1 { 0 } else { 5 }

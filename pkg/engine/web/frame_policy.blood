@@ -148,7 +148,7 @@ priv fn saves_answer(h: Host, head: net.Head) -> bool {
 }
 
 /// Whether request `id`, which a page began for its frame, was answered with a file, when the frame hasn't had
-/// the answer yet: local ones are noted before. `TapNote.Head.file` tells it of the others.
+/// the answer yet: local ones are noted before. `TapNote.Head.file_doc` tells it of the others.
 pub fn Host.saves_frame(mut h: Host, id: u64, head: net.Head) -> bool {
     let doc: u32 = 0
     if h.loads.get_view(id) is .Some(p) && p.what is .Document { doc = p.doc } else { return false }

@@ -90,7 +90,7 @@ test "a file for a frame is let go of by the page, whatever its server says of f
         head.headers.push(net.Header { name: "x-frame-options", value: "DENY" })
         p.host.io.tap.notes.push(.Head { id, head: head.clone(), at: 0.0 })
         p.host.on_event(.Head { id, head: head.clone() })
-        assert p.host.io.tap.notes.any({ n => n is .Head { file: true, .. } })
+        assert p.host.io.tap.notes.any({ n => n is .Head { file_doc: .Some(doc), .. } && doc == child })
         assert !p.host.loads.contains(id.raw) && p.host.active == 0
         p.host.enter(child)
         assert p.host.view.refused == "" && p.host.view.error is .Some(e) && e.kind is .Unsupported

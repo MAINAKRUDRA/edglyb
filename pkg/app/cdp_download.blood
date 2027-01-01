@@ -113,8 +113,8 @@ priv fn saves_body(head: net.Head) -> bool {
     head.status is 200 | 201 | 202 | 203
 }
 
-pub fn Cdp.begin_download(mut c: Cdp, guid: str, url: str, name: str) {
-    c.tell_front("{\"op\":\"download\",\"guid\":\"$guid\",\"url\":${q(url)},\"name\":${q(name)},\"frameId\":\"${c.frames[0].id}\"}")
+pub fn Cdp.begin_download(mut c: Cdp, guid: str, url: str, name: str, frame: u32 = 0) {
+    c.tell_front("{\"op\":\"download\",\"guid\":\"$guid\",\"url\":${q(url)},\"name\":${q(name)},\"frameId\":\"${c.frames[frame].id}\"}")
 }
 
 pub fn Cdp.end_download(mut c: Cdp, guid: str, body: [u8]) {
@@ -122,9 +122,9 @@ pub fn Cdp.end_download(mut c: Cdp, guid: str, body: [u8]) {
 }
 
 /// The navigation `id` turned out to be a file: keep its body for the client.
-priv fn nav_download(mut c: Cdp, mut p: web.Page, id: u64, head: net.Head, url: str, tool_seq: u64 = 0) {
+priv fn nav_download(mut c: Cdp, mut p: web.Page, id: u64, head: net.Head, url: str, tool_seq: u64 = 0, frame: u32 = 0) {
     let guid = c.fresh_id()
-    c.begin_download(guid, url, suggested_name(head, url, ""))
+    c.begin_download(guid, url, suggested_name(head, url, ""), frame)
     p.host.io.tap.bodies = true
     c.downloads.push(Download { tool_seq, req: id, guid: guid.clone(), announced: true, total: std.num.parse_u64(web.header(head, "content-length")) ?? 0, body: std.bytes.Bytes.new() })
     if !saves_body(head) { refuse_download(mut c, mut p, guid, head.status) }

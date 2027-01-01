@@ -12,8 +12,8 @@ pub enum TapNote {
     Buffered(ReqId)
     /// `held` records the decision at start. A synchronous wait can empty `Tap.held` before delivery.
     Start { id: ReqId, req: Request, held: bool, at: f64 }
-    /// `file`: a frame was to show it, and lets go of it to have it saved.
-    Head { id: ReqId, head: Head, at: f64, file: bool = false }
+    /// Keep the document slot of a file after its frame releases the load.
+    Head { id: ReqId, head: Head, at: f64, file_doc: Option<u32> = .None }
     Data { id: ReqId, bytes: Vec<u8>, at: f64 }
     Done { id: ReqId, bytes: Vec<u8>, at: f64 }
     Failed { id: ReqId, kind: ErrorKind, message: str, sent: Vec<Header> = [], cookies: bool = false, at: f64 }
@@ -53,10 +53,10 @@ priv fn Tap.drop_frame(mut t: Tap, id: u64) -> bool {
 }
 
 /// The answer to a frame's request `id` is a file, for whoever reads the note of it.
-pub fn Tap.mark_file(mut t: Tap, id: u64) {
+pub fn Tap.mark_file(mut t: Tap, id: u64, doc: u32) {
     for i in 0..t.notes.len() {
         let marked: Option<TapNote> = if t.notes[i] is .Head { id: whose, head, at, .. } && whose.raw == id {
-            .Some(.Head { id: whose, head: head.clone(), at, file: true })
+            .Some(.Head { id: whose, head: head.clone(), at, file_doc: .Some(doc) })
         } else { .None }
         if move marked is .Some(n) { t.notes[i] = move n; return }
     }

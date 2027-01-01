@@ -144,7 +144,7 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
     }
     if file && !(h.io.tap.mode is .Off) {
         // A client saves it, also when the frame or its page goes meanwhile.
-        h.io.tap.mark_file(id)
+        h.io.tap.mark_file(id, h.at)
         let _ = finish_load(mut h, id)
     }
     csp_document(mut h, head)

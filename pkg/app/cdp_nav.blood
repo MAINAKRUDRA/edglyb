@@ -639,7 +639,7 @@ priv fn finish_frame_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, respons
                 if seq != 0 && seq == c.tools.seq { c.tools.refused = head.status }
                 request_failed(mut c, id.raw, "net::ERR_INVALID_RESPONSE", false)
                 p.host.io.send(.Cancel(id))
-            } else { nav_download(mut c, mut p, id.raw, head, head.url, seq) }
+            } else { nav_download(mut c, mut p, id.raw, head, head.url, seq, frame) }
         } else {
             let from = committed_referrer(c, id.raw, head)
             c.drop_worlds(mut p, frame)

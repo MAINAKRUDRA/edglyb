@@ -55,6 +55,18 @@ test "mixed content: top-level HTTPS form submits to HTTP while subframe form is
     }
 }
 
+test "mixed content: formdata can change the target between a frame and the top level" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<iframe name=sub></iframe><form id=f target=sub action='http://other.test/x'></form>")?
+    defer p.close()
+    let _ = p.evaluate("f.onformdata=()=>f.target='_self'; f.submit(); 1")?
+    assert p.take_navigation(0).is_some()
+    let _ = p.evaluate("f.onformdata=()=>f.target='sub'; f.submit(); 1")?
+    assert p.host.notes.any({ n => n.contains("Mixed Content") })
+    assert p.take_navigation(0).is_none() && p.take_navigation(1).is_none()
+    }
+}
+
 test "mixed content: opaque embedded clients keep HTTPS without inheriting CORS access" {
     let h = Host.offline()?
     defer h.close()

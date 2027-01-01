@@ -216,3 +216,30 @@ test('geometry waits for asynchronous testharness completion and rejects stuck r
     assert.equal(JSON.parse(r.stdout)[stuck === 'no' ? 'same' : 'unsupported'], 1);
   }
 });
+
+test('large edits remove the largest subtree, replace all children and restore their identities', async () => {
+  const { largeEdits } = await import('../../bench/sites/boxes.mjs');
+  const small = { childNodes: [] }, text = { nodeType: 3, childNodes: [] };
+  const big = { childNodes: [{ childNodes: [{ childNodes: [] }] }] };
+  const body = {
+    childNodes: [small, text, big],
+    removeChild(node) { this.childNodes.splice(this.childNodes.indexOf(node), 1); },
+    replaceChildren(node) { this.childNodes = node.fragment ?? [node]; },
+  };
+  const original = [...body.childNodes];
+  globalThis.document = {
+    body, createElementNS: () => ({}),
+    createDocumentFragment: () => ({ fragment: [], appendChild(node) { this.fragment.push(node); } }),
+  };
+  try {
+    const change = largeEdits();
+    change('remove');
+    assert.deepEqual(body.childNodes, [small, text]);
+    change('replace');
+    assert.equal(body.childNodes.length, 1);
+    assert.ok(!original.includes(body.childNodes[0]));
+    change('restore');
+    assert.equal(body.childNodes.length, original.length);
+    original.forEach((node, i) => assert.equal(body.childNodes[i], node));
+  } finally { delete globalThis.document; }
+});

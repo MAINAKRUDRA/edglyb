@@ -68,3 +68,36 @@ export function differs(a, b) {
     return `${a[i]?.[0]}: ${n} of ${x.length} boxes differ, ${first}`;
   }
 }
+
+/// Keep the original nodes on the page, not serialized across the protocol.
+/// The largest proper subtree is rooted at a direct child; count descendants
+/// in one pass, including text and the contents of open shadow roots.
+export function largeEdits() {
+  const root = document.body ?? document.documentElement;
+  const original = Array.from(root.childNodes);
+  let largest, max = 0;
+  for (const child of original) {
+    const stack = [child];
+    let size = 0;
+    while (stack.length) {
+      const node = stack.pop();
+      size++;
+      for (const next of node.childNodes) stack.push(next);
+      if (node.shadowRoot) stack.push(node.shadowRoot);
+    }
+    if (size > max) { largest = child; max = size; }
+  }
+  return step => {
+    if (step === 'remove') {
+      if (largest) root.removeChild(largest);
+    } else if (step === 'replace') {
+      const next = document.createElementNS(root.namespaceURI, root.localName === 'svg' ? 'g' : 'div');
+      next.textContent = 'replacement';
+      root.replaceChildren(next);
+    } else {
+      const fragment = document.createDocumentFragment();
+      for (const child of original) fragment.appendChild(child);
+      root.replaceChildren(fragment);
+    }
+  };
+}

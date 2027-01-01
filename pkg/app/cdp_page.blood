@@ -353,6 +353,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
     load_grants(mut page, open)
     // Navigation itself is driven by what the tap sees, whether or not a client watches the network.
     page.host.io.tap.mode = .Watch
+    page.host.io.tap.strict_interception = config.strict_interception
     let c = Cdp {
         id: j_str(open, "id"), ctx: j_str(open, "context"), config: config.clone(), objects: Map.new(), functions: Map.new()
         net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }, trace: Trace { events: std.bytes.Bytes.new(), before: Map.new() }, tx: std.bytes.Bytes.new(), rng: seed, first_url: j_str(open, "url")

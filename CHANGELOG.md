@@ -15,6 +15,9 @@ All notable changes to Blood Browser are documented in this file.
 - Made garbage collection cheaper on pages with many weak maps or DOM wrappers.
 - Functions of another window or realm make objects of their own realm also when
   that realm's first call comes from outside.
+- Sped up regular expressions: most patterns need no matcher any more, `test`
+  allocates nothing, and `replace`, `match`, `matchAll`, `split` and
+  `replaceAll` set a search up once for all matches of a text.
 - Sped up case-insensitive attribute selector matching by comparing without
   allocating lower-case copies of the element and selector values.
 - Reduced script memory use by allocating property-key and top-level name

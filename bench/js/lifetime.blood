@@ -119,6 +119,19 @@ priv fn realms() -> u8 needs { jsjit.RunGenerated, std.sys.Stdio } fails { std.s
             let got = rt.call_open(both,js.UNDEFINED,[twins[0],twins[1]])?
             if !rt.same_value(got,want) { return 10 }
         }
+        // Every exit counts once, also in a heap with no room set aside, where the bump pointer is 0.
+        let list = rt.eval_script("[1,2,3]","list")?
+        let _ = rt.push(list)
+        let search = rt.eval_script("(function(a){ let t=0; for(let i=0;i<200;i++)t+=a.lastIndexOf(2); return t })","search")?
+        let _ = rt.push(search)
+        for _ in 0..8 { let _ = rt.call_open(search,js.UNDEFINED,[list])? }
+        rt.retire(rt.bump,rt.bump_end)
+        rt.bump = 0
+        rt.bump_end = 0
+        let before = rt.tier[0][js.TW_EXITS+1]
+        let _ = rt.call_open(search,js.UNDEFINED,[list])?
+        let exits = rt.tier[0][js.TW_EXITS+1]-before
+        if exits < 200 || exits > 210 { std.sys.Stdio.eprintln("$exits exits for 200 calls"); return 11 }
         js.flush_tier(mut rt)
         std.sys.Stdio.write_out("two realms\t${rt.host.jit_stats[12]} compiled\t${rt.host.jit_stats[15]} entries\t${rt.host.jit_stats[10]} native calls\n")?
         if rt.host.jit_stats[12] < 4 { 9 } else { 0 }

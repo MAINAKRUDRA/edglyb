@@ -171,39 +171,6 @@ priv fn step_property(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated }
     next
 }
 
-/// A call of a built-in that the code has looked up and found to be one. The
-/// window is the call's own, as the interpreter would fill it. STEP_OTHER,
-/// with nothing done, for those that go on as script.
-@inline(always)
-@overflow(wrap)
-priv fn step_native(mut rt:Runtime,call:NativeCall,fi:u64,base:u32) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
-    let f = call.callee
-    if rt.fuel <= 1 { return STEP_OTHER }
-    let raw = rt.heap[f.ix()+2]
-    let m = raw & 4095
-    let id = (raw>>12) & 65535
-    let q = if m < 32 && id < 128 { rt.quick[(m<<7)|id] } else { 0u8 }
-    if q >= Q_SELFHOSTED || q == Q_CALL || (q == 0 && f == rt.proto(F_FUNCTION_APPLY)) { return STEP_OTHER }
-    let window = base+(call.packed&255)
-    let argc = (call.packed>>16)&255
-    let param = call.packed>>24
-    rt.stack[window+1] = call.this
-    if param != 0 && param != 255 { rt.stack[window+2] = rt.stack[base+param-1] }
-    rt.fuel -= 1
-    // The numbers below Q_LOWER are all quick_native's: they neither throw
-    // nor look at the function.
-    let result = if q != 0 && q < Q_LOWER { quick_native(mut rt,q,window,argc) } else { EMPTY }
-    if result.is_empty() {
-        rt.stack[window] = f
-        rt.frames[fi].pc = call.next
-        if q >= Q_LOWER { result = quick_call(mut rt,q,window,argc)? }
-        else if q == 0 && raw & (NATIVE_NODE_METHOD.to_u64()<<36) != 0 { result = node_call(mut rt,f,window,argc) }
-        if result.is_empty() { result = native_window(mut rt,f,window+2,argc)? }
-    }
-    rt.stack[base+((call.packed>>8)&255)] = result
-    call.next
-}
-
 /// Where the getter and setter are that a site has found in `o`.
 @inline
 priv fn accessor_pair(rt:Runtime,site:u32,o:Value) -> u32 {

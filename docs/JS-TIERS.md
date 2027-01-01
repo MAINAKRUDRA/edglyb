@@ -96,7 +96,8 @@ Policy is in jsjit.Tuning, which BLOOD_JS_TIER overrides for experiments
 after `heat` calls and backedges in the interpreter, including OSR at a loop
 latch, when its inline caches are warm. Every side exit is charged to it in
 machine instructions: `exit` when the driver runs the operation and goes back
-in, three times that when the interpreter goes on from there. When `window`
+in, three times that when the interpreter goes on from there. For a built-in
+that the call stub found it is half (`exit_price`). When `window`
 exits' worth have come together it is judged, and given up if they cost more
 than its native bytecodes since the last judgement saved, at `saves` each, and
 the calls it took natively, at 700 each. It
@@ -169,10 +170,11 @@ code. An exit that `turns` has met and not counted is handed over whole
   `write_entry`; it compares depth, stack top and realm with the control words,
   because nested entries write them too.
 * Exit reason 5: the call stub found a built-in. It leaves callee, receiver,
-  window and next position in the control words, so the driver calls it
-  (`step_native`) without decoding or looking up anything. It counts as
-  unsupported/call in the statistics. Constructors, `call`, `apply` and
-  built-ins that run from text take the ordinary way.
+  window and next position in the control words, so `turns` calls it without
+  decoding or looking up anything. It counts as unsupported/call in the
+  statistics and is charged half of `exit`. Constructors, `call`, `apply` and
+  built-ins that run from text take the ordinary way, and so do the first ones
+  of a window, because that way learns what lets later code do them in place.
 
 What neither covers runs one instruction of the dispatch loop. Counters are
 moved to the page's statistics when Blood.getJitStats asks, for every

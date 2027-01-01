@@ -1,0 +1,99 @@
+namespace jsjit
+
+// Deterministic refusal of each system operation, even on a host without JIT.
+priv layer Code.Refuse: Code {
+    fn map(size: u64) -> u64 { std.u64.MAX }
+    fn writable(at: u64, size: u64) -> bool { false }
+    fn copy(at: u64, bytes: [u8]) { assert false }
+    fn executable(at: u64, size: u64) -> bool { assert false; false }
+    fn release(at: u64, size: u64) -> bool { false }
+}
+
+priv layer Code.DenyExec: Code {
+    fn map(size: u64) -> u64 { ARENA_CHUNK }
+    fn writable(at: u64, size: u64) -> bool { true }
+    fn copy(at: u64, bytes: [u8]) {}
+    fn executable(at: u64, size: u64) -> bool { false }
+    fn release(at: u64, size: u64) -> bool { true }
+}
+
+test "a refused map consumes no space" {
+    provide { Code.Refuse } {
+        let a = Arena {}
+        assert Arena.publish(mut a, [0xc3]) == 0
+        assert a.chunks.is_empty() && a.used == ARENA_CHUNK
+    }
+}
+
+test "a refused write retires the generation even when unmapping fails" {
+    provide { Code.Refuse } {
+        let a = Arena { chunks: [ARENA_CHUNK], used: 16 }
+        assert Arena.publish(mut a, [0xc3]) == 0
+        assert a.generation != 1
+        assert a.chunks.len() == 1
+        assert Arena.place(mut a, 16) == 0
+    }
+}
+
+test "a refused seal on a shared page retires earlier entries before returning" {
+    provide { Code.DenyExec } {
+        let a = Arena { chunks: [ARENA_CHUNK], used: 16 }
+        assert Arena.publish(mut a, [0xc3]) == 0
+        assert a.generation != 1 && a.chunks.is_empty()
+    }
+}
+
+test "a failed release remains accounted for and is retried on reset" {
+    let a = Arena { chunks: [ARENA_CHUNK], used: 16 }
+    provide { Code.Refuse } {
+        assert !Arena.reset(mut a)
+        assert a.generation != 1 && a.chunks.len() == 1
+    }
+    provide { Code.DenyExec } {
+        assert Arena.reset(mut a) && a.chunks.is_empty()
+    }
+}
+
+test "the generation cannot wrap back to a live entry" {
+    provide { Code.DenyExec } {
+        let a = Arena { generation: std.u64.MAX }
+        assert !Arena.reset(mut a)
+        assert !Arena.reset(mut a) && a.generation == 0
+        assert Arena.place(mut a, 16) == 0
+    }
+}
+
+priv layer Code.Accept: Code {
+    fn map(size: u64) -> u64 { ARENA_CHUNK }
+    fn writable(at: u64, size: u64) -> bool { true }
+    fn copy(at: u64, bytes: [u8]) {}
+    fn executable(at: u64, size: u64) -> bool { true }
+    fn release(at: u64, size: u64) -> bool { true }
+}
+
+test "arena refuses impossible lengths and packs only complete aligned functions" {
+    provide { Code.Accept } {
+        let a = Arena {}
+        assert Arena.publish(mut a, []) == 0
+        assert Arena.place(mut a, ARENA_CHUNK + 1) == 0
+        assert Arena.place(mut a, std.u64.MAX) == 0 && a.chunks.is_empty()
+        let bytes = Vec.zeroed_u8(ARENA_CHUNK + 1)
+        assert Arena.publish(mut a, bytes) == 0 && a.chunks.is_empty()
+        assert Arena.publish(mut a, bytes[..ARENA_CHUNK-16]) == ARENA_CHUNK
+        assert a.used == ARENA_CHUNK - 16
+        assert Arena.publish(mut a, bytes[..16]) == 2 * ARENA_CHUNK - 16
+        assert a.used == ARENA_CHUNK && a.chunks.len() == 1
+        assert Arena.publish(mut a, bytes[..1]) != 0
+        assert a.used == 16 && a.chunks.len() == 2
+        // This would straddle two chunks. It must start in a new one instead.
+        assert Arena.publish(mut a, bytes[..ARENA_CHUNK-1]) == ARENA_CHUNK
+        assert a.used == ARENA_CHUNK && a.chunks.len() == 3
+        for _ in 3..ARENA_CHUNKS {
+            assert Arena.publish(mut a, bytes[..ARENA_CHUNK]) != 0
+        }
+        assert Arena.publish(mut a, [0xc3]) == 0
+        assert a.chunks.len() == ARENA_CHUNKS && a.used == ARENA_CHUNK
+        assert Arena.reset(mut a)
+        assert Arena.publish(mut a, [0xc3]) != 0 && a.generation == 2
+    }
+}

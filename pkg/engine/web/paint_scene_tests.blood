@@ -51,3 +51,18 @@ test "a contained body clips to itself, and its boxes still scroll" {
     assert b.px[(50 * 200 + 20) * 4 + 1] == 0 && b.px[(50 * 200 + 150) * 4 + 1] == 255
     assert p.evaluate("[document.documentElement.scrollWidth,box.scrollWidth].join()")? == "\"200,300\""
 }
+
+test "paint containment clips tables and cells but not internal rows or groups" {
+    for display in ["table","inline-table"] {
+        for (target, clipped) in [("table",true),("td",true),("tr",false),("tbody",false),("col",false)] {
+            let p = Page.open(net.Handle.offline()?, PageOptions { visuals:true, scripts:true, width:240.0, height:200.0 })
+            defer p.close()
+            let _ = p.set_content("<!doctype html><style>body{margin:0}table{width:50px;table-layout:fixed;border-spacing:0;display:$display}td{padding:0}$target{contain:paint}</style><table><col><tbody><tr><td><div style='width:900px;height:40px;background:red'></div></td></tr></tbody></table>", "https://a.test/")
+            let _ = try p.wait(.Load, 200)
+            let b = p.host.paint(base.Rect { x:0.0,y:0.0,w:240.0,h:200.0 }, base.WHITE)
+            assert b.px[(10 * 240 + 20) * 4 + 1] == 0
+            assert (b.px[(10 * 240 + 100) * 4 + 1] == 255) == clipped
+            assert p.evaluate("document.documentElement.scrollWidth")? == if clipped { "240" } else { "900" }
+        }
+    }
+}

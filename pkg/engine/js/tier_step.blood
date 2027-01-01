@@ -13,16 +13,19 @@ priv const STEP_FRAME: u32 = 0xffff_fffe
 /// code here. An operation without a compiled form leaves every time, and
 /// looking for a remedy each time would cost more than the exit.
 @derive(Copy)
-priv struct Step { fi:u64, base:u32, ins:u32, op:u32, dst:u32, b:u32, c:u32, next:u32, learn:bool }
+priv struct Step { fi:u64, pc:u32, base:u32, ins:u32, op:u32, dst:u32, b:u32, c:u32, next:u32, learn:bool, blind:bool }
 
 @inline(always)
 @overflow(wrap)
 priv fn step_at(row:[u64],pc:u32,fi:u64,base:u32,learn:bool) -> Step {
     let at = pc.to_u64()*3
     let words = row[at..at+3]
-    Step { fi, base, ins:words[0].to_u32(), op:words[2].to_u32(), dst:base+(words[0]>>32).to_u32()
-        b:words[1].to_u32(), c:(words[1]>>32).to_u32(), next:(words[2]>>32).to_u32(), learn }
+    Step { fi, pc, base, ins:words[0].to_u32(), op:words[2].to_u32() & 127, dst:base+(words[0]>>32).to_u32()
+        b:words[1].to_u32(), c:(words[1]>>32).to_u32(), next:(words[2]>>32).to_u32(), learn, blind:words[2] & STEP_BLIND != 0 }
 }
+
+/// Beside the operation: nothing was known about this call when it was compiled.
+priv const STEP_BLIND:u64 = 256
 
 /// Operations of the interpreter's slow path, and those that allocate.
 @inline(never)
@@ -235,6 +238,7 @@ priv fn step_call(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fai
     let result = EMPTY
     if op != NEW {
         let q = quick_number(rt,f)
+        if s.blind { now_known(mut rt,rt.frames[fi].func,s.pc,q) }
         if q >= Q_SELFHOSTED {
             if selfhost_call(mut rt,f,window,argc,dst)? {
                 note_calls(mut rt.tier[ROW_CONTROL],rt.frames[fi].func)

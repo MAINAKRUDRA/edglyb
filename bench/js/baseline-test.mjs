@@ -18,6 +18,9 @@ if (!process.argv[3]) for (const mode of ['lifetime', 'realms'])
 const dir = mkdtempSync(join(tmpdir(), 'baseline-test-'));
 const cases = [
   ['overflow', '()=>2147483647 + 1'],
+  // Built-ins add text and move all of it between two reads in compiled code, also below a callback.
+  ['text moves', '()=>{let s="ab",w="\\u4e00",h=0;for(let i=0;i<4000;i++){s=(s+i).slice(-60).toUpperCase();w=(w+i).slice(-50).toUpperCase();h=(h*31+s.charCodeAt(i%s.length)+w.charCodeAt(i%w.length))|0;if(s.charAt(3)<"5")h++}return h}'],
+  ['text moves in callbacks', '()=>{let s="start",h=0;const a=[1,2,3,4,5,6,7,8];const f=x=>{s=(s+"-"+x+h).slice(-90).toLowerCase();return s.charCodeAt(x)};for(let i=0;i<500;i++){const t=s;a.forEach(x=>{h=(h*33+f(x)+t.charCodeAt(x))|0});h=(h+t.charCodeAt(t.length-1)+"xay".replace(/a/,()=>f(2)).length)|0}return h}'],
   ['signed zero', '()=>{let x=-1;return 1/(x*0)}'],
   ['unordered', '()=>{let x=0/0;return x<1 || x>=1 ? 1:0}'],
   ['mixed', '()=>{let t=0.25;for(let i=1000;i>0;i--)t=t*0.5+i;return t}'],

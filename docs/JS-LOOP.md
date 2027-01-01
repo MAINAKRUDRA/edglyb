@@ -65,12 +65,33 @@ A native that calls back into a script holds the frames of `interpret_all` (3.3 
 instruction of that activation was handed back before. `tests/smoke/smoke.mjs --js` recurses through every kind of native
 with three quarters of the usual stack; run it with the tier on as well.
 
-## Memory: when callbacks ask for a full collection
+## Memory: when the heap is collected
 
-Scripts called by natives (events, callbacks, every DevTools call) leave garbage that only a full collection can take.
-`leave` in heap.blood asks for one once they have allocated as much as is live, and 8 MB at least: the rule that growth of
-the heap follows too (`gc_at`). Before it was a quarter of what is live, which on a page with 25 MB alive marked them for
-every 8 MB allocated.
+Nothing in the heap moves, and nothing tells the collector of stores, so every collection marks all that lives. On the
+reporter's app flow that is 30 MB after boot: 20 ms. What the numbers below come from is that, 0.5 ms for a megabyte alive,
+and 0.9 ms for each megabyte that the system has to hand out because the heap grew (a page fault for every 4 KB).
 
-It is a choice of memory against time. On the reporter's app flow at default settings: 5 collections for 8, the
-collector's share of all cycles 6.4% for 10.0%, the heap 61 MB at its peak for 42, and the largest process 212 MB for 186.
+- **Budget** (`budget`): what may be allocated after a collection goes with the root of what lives, without metadata. 25 MB
+  at 30, 14 at 10, and half of what lives when that is more.
+- **Free memory is part of it** (`grow_at`). When only growth counted, each collection allowed a budget on top of what was
+  free, and a heap of mostly garbage grew for as long as the script ran: 13, 27, 48, 59 MB with 1.8 alive in one test,
+  14 now. Memory outside the heap (`charge`) has the whole budget for itself, or a page that streams buffers would collect
+  for every one of them as soon as the heap has room.
+- **Refills** take any free run, the lowest address first, before the heap grows.
+- **A collection under a native** keeps everything that is older than the script that runs, so it only finds what that
+  script made. When this is less than half a budget it doesn't start; `leave` asks for a full one when no native is left.
+- **Growth in place** (`ROOMY`): the allocator copies a growing block below 32 MB and moves the pages of a larger one. So
+  the heap reserves 42 MB once it has 1.3. Reserved memory that isn't used takes none.
+
+Most of boot isn't garbage at all: of 38 MB of cells 30 live at its end. Smaller budgets only collect more often there.
+
+`delete` is in shape.blood: the second object that loses the same property of the same shape shares a shape with the
+ones after it (`shape_without`). Each had a shape and table of its own, and those are never freed.
+
+## Making things
+
+`closure`, `push_new` and `plain_array` remember what came out last time: for a function the shape and name of its
+closures and the prototype and shape of its objects (`births`), for a realm the shape of an array. Shapes are never freed
+and keep their prototype alive, so a remembered pair can't come to mean something else. `push_new` is the whole of
+`new f(...)` for ordinary functions and classes without fields: it runs no script, collects nothing, and has changed
+nothing when it returns false. `push_frame` tries it first, so the driver of the tier gets it as well.

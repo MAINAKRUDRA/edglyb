@@ -135,3 +135,99 @@ test "a free heap is no reason to collect for every buffer" {
     assert rt.gc_count > before && rt.buffer_bytes < 2 * rt.gc_at
     }
 }
+
+// A partial collection in f can sweep this call's junk, not the tail of the
+// previous call. Leave the loop in script: a host tidy between turns would
+// mask a missed full collection. No script deadline in this runtime.
+const CALLBACK_LIMIT: u64 = 20_971_520
+
+priv fn callback_heap(call: str, start: str = "run()") -> u64 needs { jsjit.RunGenerated } fails { Throw, std.sys.IoError } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let _ = rt.eval_script("""
+        let calls = 0;
+        function junk(n) {
+            let k = null;
+            for (let i = 0; i < n; i++) k = {a: [i, {}], k: i & 7 ? k : null};
+        }
+        function f() { junk(60000); calls++; return 1 }
+        function run() { for (let r = 0; r < 12; r++) { $call } }
+        $start
+        """, "callbacks")?
+    rt.run_jobs()?
+    let bytes = rt.heap.len() * 8
+    assert rt.eval_script("calls", "count")? == Value.int(12)
+    bytes
+}
+
+test "callback heap: Reflect.construct" {
+    provide { jsjit.RunGenerated.Off } {
+    assert callback_heap("Reflect.construct(f, [])")? < CALLBACK_LIMIT
+    }
+}
+
+// Direct array callbacks are rooted and can already collect in full. Call
+// through another native so the array method can't drop the outer guard.
+test "callback heap: map" {
+    provide { jsjit.RunGenerated.Off } {
+    assert callback_heap("Reflect.apply(Array.prototype.map, [1], [f])")? < CALLBACK_LIMIT
+    }
+}
+
+test "callback heap: forEach" {
+    provide { jsjit.RunGenerated.Off } {
+    assert callback_heap("Reflect.apply(Array.prototype.forEach, [1], [f])")? < CALLBACK_LIMIT
+    }
+}
+
+test "callback heap: sort" {
+    provide { jsjit.RunGenerated.Off } {
+    assert callback_heap("Reflect.apply(Array.prototype.sort, [2, 1], [f])")? < CALLBACK_LIMIT
+    }
+}
+
+test "callback heap: JSON.parse reviver" {
+    provide { jsjit.RunGenerated.Off } {
+    assert callback_heap("JSON.parse('1', f)")? < CALLBACK_LIMIT
+    }
+}
+
+test "callback heap: String.replace" {
+    provide { jsjit.RunGenerated.Off } {
+    assert callback_heap("'x'.replace(/x/g, f)")? < CALLBACK_LIMIT
+    }
+}
+
+test "callback heap: getter in Object.assign" {
+    provide { jsjit.RunGenerated.Off } {
+    assert callback_heap("Object.assign({}, {get x() { return f() }})")? < CALLBACK_LIMIT
+    }
+}
+
+test "callback heap: promise job" {
+    provide { jsjit.RunGenerated.Off } {
+    assert callback_heap("new Promise(f)", "Promise.resolve().then(run)")? < CALLBACK_LIMIT
+    }
+}
+
+test "callback heap: nested callbacks while a native still waits" {
+    provide { jsjit.RunGenerated.Off } {
+    assert callback_heap("Reflect.construct(f, [])", "JSON.parse('1', run)")? < CALLBACK_LIMIT
+    }
+}
+
+test "callback heap: deferred collection is bounded inside a native" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    rt.collect()
+    let before = rt.gc_count
+    rt.no_gc += 1
+    let previous = enter(mut rt)
+    // Buffers cost almost no cell words, but their storage is collectible.
+    let _ = rt.eval_script("for (let i = 0; i < 12; i++) new Uint8Array(1000000)", "buffers")?
+    assert rt.gc_count > before && rt.buffer_bytes < 2 * rt.gc_at
+    leave(mut rt, previous)
+    rt.no_gc -= 1
+    }
+}

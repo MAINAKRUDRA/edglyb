@@ -100,6 +100,7 @@ for x in (0, 1):
         add(f'm.from_double({r},{x})', f'movq %xmm{x},%{R[r]}')
     for y in (0, 1): add(f'm.compare_double({y},{x})', f'ucomisd %xmm{x},%xmm{y}')
     add(f'm.sqrt(0,{x})', f'sqrtsd %xmm{x},%xmm0')
+    add(f'm.clear_double({x})', f'xorps %xmm{x},%xmm{x}')
 add('m.ret()', 'retq'); add('m.stc()', 'stc'); add('m.compare_bytes()', 'repe cmpsb')
 for w in (True, False):
     for r in (0, 10):

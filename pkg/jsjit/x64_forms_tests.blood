@@ -1128,7 +1128,7 @@ test "clang encodings, forms 960 to 1080" {
     m.jump_reg(6); assert same(mut m,0xe6ff,0x0,2) // jmpq *%rsi
 }
 
-test "clang encodings, forms 1080 to 1174" {
+test "clang encodings, forms 1080 to 1176" {
     let m = X64.new()
     m.imm32(10,4660); assert same(mut m,0x1234ba41,0x0,6) // movl $4660,%r10d
     m.push(10); assert same(mut m,0x5241,0x0,2) // pushq %r10
@@ -1189,6 +1189,7 @@ test "clang encodings, forms 1080 to 1174" {
     m.compare_double(0,0); assert same(mut m,0xc02e0f66,0x0,4) // ucomisd %xmm0,%xmm0
     m.compare_double(1,0); assert same(mut m,0xc82e0f66,0x0,4) // ucomisd %xmm0,%xmm1
     m.sqrt(0,0); assert same(mut m,0xc0510ff2,0x0,4) // sqrtsd %xmm0,%xmm0
+    m.clear_double(0); assert same(mut m,0xc0570f,0x0,3) // xorps %xmm0,%xmm0
     m.int_to_double(true,1,0); assert same(mut m,0xc82a0f48f2,0x0,5) // cvtsi2sdq %rax,%xmm1
     m.double_to_int(true,0,1); assert same(mut m,0xc12c0f48f2,0x0,5) // cvttsd2si %xmm1,%rax
     m.int_to_double(false,1,0); assert same(mut m,0xc82a0ff2,0x0,4) // cvtsi2sdl %eax,%xmm1
@@ -1210,6 +1211,7 @@ test "clang encodings, forms 1080 to 1174" {
     m.compare_double(0,1); assert same(mut m,0xc12e0f66,0x0,4) // ucomisd %xmm1,%xmm0
     m.compare_double(1,1); assert same(mut m,0xc92e0f66,0x0,4) // ucomisd %xmm1,%xmm1
     m.sqrt(0,1); assert same(mut m,0xc1510ff2,0x0,4) // sqrtsd %xmm1,%xmm0
+    m.clear_double(1); assert same(mut m,0xc9570f,0x0,3) // xorps %xmm1,%xmm1
     m.ret(); assert same(mut m,0xc3,0x0,1) // retq
     m.stc(); assert same(mut m,0xf9,0x0,1) // stc
     m.compare_bytes(); assert same(mut m,0xa6f3,0x0,2) // repe cmpsb

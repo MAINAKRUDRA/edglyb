@@ -343,6 +343,10 @@ pub fn X64.int_to_double(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0xf2,wid
 /// cvttsd2si
 @inline
 pub fn X64.double_to_int(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0xf2,wide,true,0x2c,dst,src) }
+/// xorps reg,reg: zero, and no wait for what was in it. The conversions from
+/// integers leave the upper half as it is and would wait.
+@inline
+pub fn X64.clear_double(mut m:X64, reg:u8) { m.form(0,false,true,0x57,reg,reg) }
 @inline
 pub fn X64.sqrt(mut m:X64, dst:u8, src:u8) { m.form(0xf2,false,true,0x51,dst,src) }
 @inline

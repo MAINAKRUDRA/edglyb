@@ -270,10 +270,7 @@ priv fn read_offset_parent(mut h:Host,n:base.NodeId) -> base.NodeId {
     if h.view.parent != NO_SLOT { sync_frame_viewport(mut h) }
     phone_fit(mut h)
     let clean = !h.view.layout_dirty && h.view.styled && !h.view.sheets_dirty && h.cssom.anims.is_empty()
-    let passes = h.view.style_pass
-    let t0 = now()
     h.ensure_style()
-    if h.view.style_pass != passes { h.work.styles += 1; h.work.style_ns += now() - t0 }
     let id = style_of(h,n)
     if h.view.layout_dirty && id < h.view.styles.pool.len() &&
         !(h.view.styles.pool[id].position is .Fixed) && layout.has_principal(h.doc,h.view.styles,n,box_limit(h)) {
@@ -360,10 +357,7 @@ priv fn read_offset_extent(mut h:Host,n:base.NodeId,width:bool) -> i32 {
         if h.view.parent != NO_SLOT { sync_frame_viewport(mut h) }
         phone_fit(mut h)
         let clean = !h.view.layout_dirty && h.view.styled && !h.view.sheets_dirty && h.cssom.anims.is_empty()
-        let passes = h.view.style_pass
-        let t0 = now()
         h.ensure_style()
-        if h.view.style_pass != passes { h.work.styles += 1; h.work.style_ns += now() - t0 }
         let id = style_of(h,n)
         if !width && h.view.layout_dirty && h.cssom.anims.is_empty() && !h.view.tree.cut &&
             h.view.layout_fonts == h.db.version && !has_face_rules(h.view) &&

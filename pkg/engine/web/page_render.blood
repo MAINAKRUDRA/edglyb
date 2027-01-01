@@ -58,6 +58,7 @@ pub fn Host.ensure_style(mut h: Host) {
         h.view.css.prepare_ua()
         if !h.view.styled && h.o.timings { h.clock.mark("ua sheet") }
         if h.o.trace_layout { let v = h.view.styles.version; trace_journal(mut h,v) }
+        let began = now()
         // Before the log is read and cleared below.
         note_changes(mut h)
         let before = styles_before(mut h)
@@ -126,6 +127,9 @@ pub fn Host.ensure_style(mut h: Host) {
         }
         if h.o.timings { h.clock.add("style motion",(now()-at)/1000) }
         h.clock.mark("style")
+        // Here and not where it is asked for: looking for images asks as well.
+        h.work.styles += 1
+        h.work.style_ns += now() - began
     }
     if !h.cssom.anims.is_empty() { sample_motion(mut h) }
 }
@@ -150,11 +154,8 @@ priv fn request_layout(mut h:Host,reason:str,target:base.NodeId) -> bool {
     // invalidation, even if an isolated style edit happened as well.
     let clean = !h.view.layout_dirty && h.view.styled && !h.view.sheets_dirty && h.cssom.anims.is_empty()
     phone_fit(mut h)
-    let passes = h.view.style_pass
-    let t0 = now()
     h.ensure_style()
     let t1 = now()
-    if h.view.style_pass != passes { h.work.styles += 1; h.work.style_ns += t1 - t0 }
     let dirty = h.view.layout_dirty
     let there = solve_requested(mut h,reason,target,clean)
     if dirty && !h.view.layout_dirty {

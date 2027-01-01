@@ -21,7 +21,7 @@ test "record viewport fixed boxes and their text separately from the page flow" 
     assert flags[t.of_node[pinned.ix]] && flags[t.of_node[text.ix]] && !flags[t.of_node[flow.ix]]
     let .Some(ps) = print_scene(t,d,st,flags) else { assert false; return }
     for overlay in [true,false] {
-        let ops = print_part(ps,t,d,st,mut db,Images.new(),rect(0.0,0.0,300.0,120.0),true,overlay)
+        let ops = print_part(ps,t,d,st,mut db,Images.new(),rect(0.0,0.0,300.0,120.0),true,overlay,Sheet {})
         let count:u32 = 0
         for op in ops {
             if op is .Text(ix,_,_,_) {

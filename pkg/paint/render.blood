@@ -43,6 +43,7 @@ pub fn Cache.scene_for(mut c: Cache, doc: u32, style_pass: u64) {
 priv struct State { m: base.Affine, cull: base.Rect }
 
 priv struct Painter {
+    sheet: Sheet = Sheet {}
     mask_steps: u32 = 1_000_000
     project_budget: u64 = 16_777_216
     in_foreign: bool = false
@@ -515,6 +516,7 @@ priv fn paint_lines(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32) {
             }
             if !reaches { continue }
         }
+        if elsewhere(p, oy + line.y, line.h) { continue }
         let shortened = elide(mut p, mut db, v, b, line, ox, oy)
         for f in line.from..line.to {
             if v.scene.layer[v.tree.frags[f].box] == mine { paint_frag(mut p, mut db, v, f, l, b, ox, oy) }
@@ -544,6 +546,7 @@ priv fn paint_inline_item(mut p: Painter, mut db: fonts.FontDb, v: View, ix: u32
     for f in v.scene.items[ix].frags {
         let ox = v.scene.at[f.block].x - v.tree.boxes[f.block].scroll_x
         let oy = v.scene.at[f.block].y - v.tree.boxes[f.block].scroll_y
+        if elsewhere(p, oy + v.tree.lines[f.line].y, v.tree.lines[f.line].h) { continue }
         paint_frag(mut p, mut db, v, f.frag, f.line, f.block, ox, oy)
     }
     walk(mut p, mut db, v, b, .Foreground)

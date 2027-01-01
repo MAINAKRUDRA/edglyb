@@ -230,6 +230,13 @@ if (fs.existsSync(zoneSrc)) {
   const ta = za.out.toString();
   check('tz: an alternate name keeps reading from the relocated TZDIR',
     za.code === 0 && ta.includes('12:00') && !ta.includes('7:00'), `${ta}${za.err}`);
+  // The only alternate spelling can itself be an index link.
+  fs.renameSync(path.join(zones, 'America', 'New_York'), path.join(zones, 'Local'));
+  fs.writeFileSync(path.join(zones, 'tzdata.zi'), 'L Local US/Eastern\n');
+  const linked = await tzRun(['eval', 'data:text/html,x', '--timezone', 'America/New_York', '--script',
+    'new Date(1768478400000).getTimezoneOffset()']);
+  check('tz: an alternate spelling can be an index link in TZDIR',
+    linked.code === 0 && linked.out.toString().trim() === '0', linked.err);
 } else {
   console.log('skip tz: no /usr/share/zoneinfo/Europe/London to build the fixture from');
 }

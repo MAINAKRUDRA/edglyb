@@ -355,20 +355,25 @@ priv fn zone_file(mut p: Page, name: str) -> Option<(Vec<u8>, bool)> {
     for r in roots {
         let configured = r == p.host.o.zoneinfo_dir
         if p.read_file("$r/$name") is .Some(data) { return .Some((data.clone(), configured)) }
-        if zone_link(mut p, r, name) is .Some(data) { return .Some((data.clone(), configured)) }
+        let index = zone_index(mut p, r)
+        if zone_link(mut p, r, index, name) is .Some(data) { return .Some((data.clone(), configured)) }
         for other in spellings {
             if p.read_file("$r/$other") is .Some(data) { return .Some((data.clone(), configured)) }
+            if zone_link(mut p, r, index, other) is .Some(data) { return .Some((data.clone(), configured)) }
         }
     }
     .None
 }
 
-/// Resolve an IANA link through the index of one root, never a path supplied by
-/// a remote client: the target must be the plain name that root itself carries.
-priv fn zone_link(mut p: Page, root: str, name: str) -> Option<Vec<u8>> {
-    let index = p.read_file("$root/tzdata.zi") ?? return .None
-    if index.len() > 1048576 { return .None }
-    let text = std.text.from_utf8_lossy(index)
+priv fn zone_index(mut p: Page, root: str) -> str {
+    let index = p.read_file("$root/tzdata.zi") ?? return ""
+    if index.len() > 1048576 { return "" }
+    std.text.from_utf8_lossy(index)
+}
+
+/// Resolve a single IANA link in this root, including for alternate spellings.
+priv fn zone_link(mut p: Page, root: str, text: str, name: str) -> Option<Vec<u8>> {
+    if text.is_empty() { return .None }
     let suffix = " $name"
     for line in text.split("\n") {
         if line.starts_with("L ") && line.ends_with(suffix) {

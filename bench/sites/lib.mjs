@@ -24,6 +24,14 @@ export function playwright() {
   return createRequire(path.resolve(from, 'package.json'))('playwright');
 }
 
+/// The headless shell lies beside the full browser that `executablePath` names.
+export function shell(chromium) {
+  const cache = chromium.executablePath().split(path.sep + 'chromium')[0];
+  const found = fs.globSync(path.join(cache, 'chromium_headless_shell-*', '*', '{chrome-headless-shell,headless_shell}'));
+  if (!found.length) throw Error('npx playwright install chromium-headless-shell');
+  return found.sort().at(-1);
+}
+
 /// The same random numbers on every run, so that the addresses scripts make up are in the recording.
 export function seeded() {
   let s = 0x2545f491;

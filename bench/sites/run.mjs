@@ -8,20 +8,13 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { args, median, playwright, seeded, sites, sleep, view } from './lib.mjs';
+import { args, median, playwright, seeded, shell, sites, sleep, view } from './lib.mjs';
 
 const o = args(), runs = +(o.runs ?? 5), quiet = +(o.idle ?? 20000);
 const { chromium } = playwright();
-/// The headless shell lies beside the full browser that `executablePath` names.
-function shell() {
-  const cache = chromium.executablePath().split(path.sep + 'chromium')[0];
-  const found = fs.globSync(path.join(cache, 'chromium_headless_shell-*', '*', '{chrome-headless-shell,headless_shell}'));
-  if (!found.length) throw Error('npx playwright install chromium-headless-shell');
-  return found.sort().at(-1);
-}
 const browsers = [].concat(o.browser).map(text => {
   const [label, rest] = [text.slice(0, text.indexOf('=')), text.slice(text.indexOf('=') + 1).split(',')];
-  return { label, bin: rest[0] === 'chromium' ? shell() : path.resolve(rest[0]),
+  return { label, bin: rest[0] === 'chromium' ? shell(chromium) : path.resolve(rest[0]),
     env: Object.fromEntries(rest.slice(1).map(e => e.split('='))) };
 });
 const ids = o.only ? o.only.split(',') : Object.keys(sites).filter(id => fs.existsSync(path.join(o.rec, id, 'meta.json')));

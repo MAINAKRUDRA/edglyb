@@ -183,7 +183,7 @@ priv fn tool_nodes(c:Cdp,mut p:web.Page,args:std.json.Value,unique:bool) -> Vec<
     out
 }
 
-priv fn tool_tree(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value) -> str fails { DriverError } {
+priv fn tool_tree(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value) -> str needs { jsjit.RunGenerated } fails { DriverError } {
     let text = ""
     if name == "find" && !tool_has_locator(args) { fail invalid_arg("Provide selector, name, role or text.") }
     let only: Option<NodeAt> = .None
@@ -220,7 +220,7 @@ priv fn tool_tree(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value) -> str 
     if text == "" { "No matches. Check tree or try a different locator." } else { text }
 }
 
-priv fn tool_rows(mut c:Cdp,mut rt:js.Runtime,frame:u32,nodes:Vec<base.NodeId>,budget:u64) -> ToolRows fails { DriverError } {
+priv fn tool_rows(mut c:Cdp,mut rt:js.Runtime,frame:u32,nodes:Vec<base.NodeId>,budget:u64) -> ToolRows needs { jsjit.RunGenerated } fails { DriverError } {
     let text = ""
     let cut = ""
     let labels = ax_labels(rt.host)
@@ -296,7 +296,7 @@ priv fn tool_format(kind:str) -> str {
     }
 }
 
-priv fn tool_action(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value,a:NodeAt) fails { DriverError } {
+priv fn tool_action(mut c:Cdp,mut p:web.Page,name:str,args:std.json.Value,a:NodeAt) needs { jsjit.RunGenerated } fails { DriverError } {
     p.host.enter(a.doc)
     let n = a.node
     let tag = tag_of(p.host.doc,n)

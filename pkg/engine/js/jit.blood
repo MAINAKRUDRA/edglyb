@@ -658,7 +658,7 @@ priv fn snapshot(mut rt: Runtime, array: Value, first: u32, n: u32, k: Kernel) -
 }
 
 @inline(never)
-priv fn run_loop(mut rt: Runtime, frame: Frame, id: u32) -> bool fails { Throw } {
+priv fn run_loop(mut rt: Runtime, frame: Frame, id: u32) -> bool needs { jsjit.RunGenerated } fails { Throw } {
     if rt.fuel <= 0 || rt.terminated || rt.full_due || rt.gc_due || rt.gc_stress || rt.out_of_memory || rt.host.jit.is_none() { return false }
     let k = kernel(rt, id)
     if k.append { return append_chunk(mut rt,frame,k) }
@@ -767,7 +767,7 @@ priv fn run_loop(mut rt: Runtime, frame: Frame, id: u32) -> bool fails { Throw }
     true
 }
 
-priv fn execute_kernel(mut rt: Runtime, id: u32, n: u32, mode: u32) -> bool fails { Throw } {
+priv fn execute_kernel(mut rt: Runtime, id: u32, n: u32, mode: u32) -> bool needs { jsjit.RunGenerated } fails { Throw } {
     let .Some(port) = rt.host.jit else { return false }
     let k = kernel(rt, id)
     // Only immutable instructions, never values, survive this lookup.
@@ -833,11 +833,11 @@ priv fn execute_kernel(mut rt: Runtime, id: u32, n: u32, mode: u32) -> bool fail
     true
 }
 
-priv fn pay_backedges(mut rt: Runtime, n: u32) fails { Throw } {
+priv fn pay_backedges(mut rt: Runtime, n: u32) needs { jsjit.RunGenerated } fails { Throw } {
     pay_backedges_u64(mut rt, n.to_u64())?
 }
 
-priv fn pay_backedges_u64(mut rt: Runtime, n: u64) fails { Throw } {
+priv fn pay_backedges_u64(mut rt: Runtime, n: u64) needs { jsjit.RunGenerated } fails { Throw } {
     // Commit barrier. Charge skipped backedges with an immediate safepoint + clock/heap poll
     // without looping thousands of redundant clock_gettime syscalls on large folded batches.
     let fuel = std.num.max(0i64, rt.fuel.to_i64()).to_u64()

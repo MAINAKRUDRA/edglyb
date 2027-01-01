@@ -213,7 +213,7 @@ priv fn desktop_command(mut f:Front,s:u32,method:str,v:std.json.Value) -> str ne
     "{}"
 }
 
-priv fn apply_desktop(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
+priv fn apply_desktop(mut c:Cdp,mut p:web.Page,v:std.json.Value) needs { jsjit.RunGenerated } {
     let w = j_at(v,"bounds")
     let hidden = j_bool(v,"hidden",false)
     let was = p.host.out_of_sight()
@@ -233,7 +233,7 @@ priv fn apply_desktop(mut c:Cdp,mut p:web.Page,v:std.json.Value) {
 }
 
 /// Tell the page when it came into sight or went out of it. `was` is how it stood before.
-priv fn tell_visibility(mut p:web.Page,was:bool) {
+priv fn tell_visibility(mut p:web.Page,was:bool) needs { jsjit.RunGenerated } {
     if p.host.out_of_sight() == was { return }
     for i in 0..p.host.documents() {
         if !p.visibility_target(i) { continue }

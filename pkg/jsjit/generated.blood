@@ -57,11 +57,61 @@ priv fn put_arena(a: Arena) needs { GeneratedABI } {
     GeneratedABI.put(w)
 }
 
-/// Only trusted compiler output with the entry ABI belongs here. Neither
-/// publication nor reset is an operation on the engine's permission.
-pub fn publish(bytes: [u8]) -> Option<GeneratedEntry> needs { GeneratedABI, Code } {
+/// A proposed position for linking, not an entry. Reserving may map a new
+/// inaccessible chunk but does not advance its cursor. No cancellation needed.
+@derive(Copy)
+pub struct Reservation {
+    priv generation: u64
+    priv offset: u64
+    priv address: u64
+    priv size: u64
+}
+
+pub fn reserve(size: u64) -> Option<Reservation> needs { GeneratedABI, Code } {
     if GeneratedABI.allowed() != 1 { return .None }
     let .Some(a) = take_arena() else { return .None }
+    let address = Arena.place(mut a, size)
+    put_arena(a)
+    if address == 0 { return .None }
+    let offset = (a.chunks.len() - 1) * ARENA_CHUNK + a.used
+    .Some(Reservation { generation: a.generation, offset, address, size })
+}
+
+/// Emit direct branches only to entries of the same generation. None of
+/// these operations makes an address callable or exposes it to the page.
+pub fn Reservation.jump(r: Reservation, mut m: X64, to: GeneratedEntry) -> bool {
+    if r.generation != to.generation { return false }
+    m.jump_out(to.address)
+    true
+}
+
+pub fn Reservation.call(r: Reservation, mut m: X64, to: GeneratedEntry) -> bool {
+    if r.generation != to.generation { return false }
+    m.call_out(to.address)
+    true
+}
+
+/// Resolve local labels first. On failure discard the bytes. On success
+/// pass this same reservation to publish, which checks that it is still current.
+pub fn Reservation.link(r: Reservation, mut m: X64) -> bool {
+    r.size == m.bytes.len() && m.link(r.address)
+}
+
+priv fn current(a: Arena, r: Reservation, size: u64) -> bool {
+    if a.generation != r.generation || size != r.size || a.chunks.is_empty() || a.used >= ARENA_CHUNK { return false }
+    let i = a.chunks.len() - 1
+    r.offset == i * ARENA_CHUNK + a.used && r.address == a.chunks[i] + a.used
+}
+
+/// Only trusted compiler output with the entry ABI belongs here. Neither
+/// publication nor reset is an operation on the engine's permission.
+pub fn publish(bytes: [u8], reservation: Option<Reservation> = .None) -> Option<GeneratedEntry> needs { GeneratedABI, Code } {
+    if GeneratedABI.allowed() != 1 { return .None }
+    let .Some(a) = take_arena() else { return .None }
+    if reservation is .Some(r) && !current(a, r, bytes.len()) {
+        put_arena(a)
+        return .None
+    }
     let address = Arena.publish(mut a, bytes)
     put_arena(a)
     if address == 0 { return .None }

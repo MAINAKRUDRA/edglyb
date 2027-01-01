@@ -54,6 +54,21 @@ priv fn clear_cookies_for_origin(mut f: Front, ctx: u64, origin: str) needs { st
     share_cookies(mut f, ctx)
 }
 
+// Only the default query is rooted at the session's frame. A missing
+// iframe must never fall back to the enclosing page.
+priv fn frame_cookie_urls(frames: Vec<CookieFrame>, root: str, mut urls: Vec<str>, mut cross: Vec<str>) {
+    let included: Set<str> = Set.new()
+    for f in frames {
+        if root != "" {
+            if f.id != root && !included.contains(f.parent) { continue }
+            let _ = included.insert(f.id.clone())
+        }
+        if f.url == "" { continue }
+        if f.cross { if !cross.contains(f.url) { cross.push(f.url.clone()) } }
+        else if !urls.contains(f.url) { urls.push(f.url.clone()) }
+    }
+}
+
 priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Value) -> str
     needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { CdpError } {
     match method {
@@ -78,9 +93,15 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
                     }
                 }
             } else if target < f.targets.len() {
-                urls = f.targets[target].frame_urls.clone()
-                if !urls.contains(top) { urls.push(top.clone()) }
-                cross = f.targets[target].cross_frame_urls.clone()
+                if f.sessions[s].kind is .Iframe {
+                    let w = f.sessions[s].worker
+                    if w < f.workers.len() && f.workers[w].id != "" {
+                        frame_cookie_urls(f.targets[target].cookie_frames, f.workers[w].id, mut urls, mut cross)
+                    }
+                } else {
+                    urls.push(top.clone())
+                    frame_cookie_urls(f.targets[target].cookie_frames, "", mut urls, mut cross)
+                }
             }
             let all = live_jar(f, c)
             all.retain { x => urls.any({ u => cookie_applies(x,u,top) }) ||

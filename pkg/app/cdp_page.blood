@@ -106,8 +106,7 @@ pub struct Cdp {
     first_url: str = ""
     told_url: str = ""
     told_title: str = ""
-    told_frames: Vec<str> = []
-    told_cross: Vec<str> = []
+    told_frames: Vec<CookieFrame> = []
     told_ancestor: bool = false
     told_driver_url: str = ""
     /// What the emulation commands set.
@@ -248,34 +247,28 @@ priv fn frame_cookie_ancestor(c: Cdp, frame: u32, top: str) -> bool {
 priv fn sync_info(mut c: Cdp, mut p: web.Page) {
     if !c.frames[0].seen.commit { return }
     let title = if c.frames[0].seen.dom || p.host.view.phase is .Loading { p.title() } else { "" }
-    let frames: Vec<str> = []
-    let cross: Vec<str> = []
+    let frames: Vec<CookieFrame> = []
     let top = if c.frames.len() > 1 { net.cookie_site(c.frames[0].url) } else { "" }
     let driver = c.frame_of(c.driver.frame) ?? 0
     let ancestor = false
     for i in 0..c.frames.len() {
-        if !c.frames[i].live || c.frames[i].worker != 0 || c.frames[i].url.is_empty() { continue }
-        let url = c.frames[i].url.clone()
-        if frame_cookie_ancestor(c, i.to_u32(), top) {
-            if !cross.contains(url) { cross.push(move url) }
-            if i == driver { ancestor = true }
-        } else if !frames.contains(url) { frames.push(move url) }
+        let f: view FrameRec = c.frames[i]
+        if !f.live || f.worker != 0 { continue }
+        let parent = if f.parent < c.frames.len() { c.frames[f.parent].id.clone() } else { "" }
+        let cross = frame_cookie_ancestor(c, i.to_u32(), top)
+        if i == driver { ancestor = cross }
+        frames.push(CookieFrame { id:f.id.clone(), parent, url:f.url.clone(), cross })
     }
     let driver_url = c.frames[driver].url.clone()
-    if c.told_url == c.frames[0].url && c.told_title == title && c.told_frames == frames && c.told_cross == cross &&
+    if c.told_url == c.frames[0].url && c.told_title == title && c.told_frames == frames &&
         c.told_driver_url == driver_url && c.told_ancestor == ancestor { return }
-    c.told_cross = cross.clone()
     c.told_ancestor = ancestor
     c.told_url = c.frames[0].url.clone()
     c.told_title = title.clone()
     c.told_frames = frames.clone()
     c.told_driver_url = driver_url.clone()
     p.host.name_page(c.window, title)
-    let urls_json: Vec<str> = []
-    for u in frames { urls_json.push(q(u)) }
-    let cross_json: Vec<str> = []
-    for u in cross { cross_json.push(q(u)) }
-    c.tell_front("{\"op\":\"info\",\"url\":${q(c.told_url)},\"title\":${q(title)},\"frames\":[${std.text.join(urls_json, ",")}],\"crossFrames\":[${std.text.join(cross_json, ",")}],\"driverAncestor\":$ancestor,\"driverUrl\":${q(driver_url)}}")
+    c.tell_front("{\"op\":\"info\",\"url\":${q(c.told_url)},\"title\":${q(title)},\"frames\":${std.json.encode(frames)},\"driverAncestor\":$ancestor,\"driverUrl\":${q(driver_url)}}")
 }
 
 /// Tell clients everything that changed.

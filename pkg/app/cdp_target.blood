@@ -228,17 +228,7 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
             let url_changed = f.targets[t].url != url || f.targets[t].title != title
             f.targets[t].url = url
             f.targets[t].title = title
-            let frames = j_at(v, "frames")
-            if frames.is_array() {
-                let list: Vec<str> = []
-                for i in 0..frames.len() { if frames.at_view(i) is .Some(u) { list.push(u.as_str() ?? "") } }
-                f.targets[t].frame_urls = move list
-            }
-            let cross = j_at(v, "crossFrames")
-            f.targets[t].cross_frame_urls.clear()
-            for i in 0..cross.len() {
-                if cross.at_view(i) is .Some(u) { f.targets[t].cross_frame_urls.push(u.as_str() ?? "") }
-            }
+            f.targets[t].cookie_frames = std.json.decode<Vec<CookieFrame>>(j_at(v,"frames").encode()) ?? []
             f.targets[t].driver_ancestor = j_bool(v, "driverAncestor", false)
             if j_has(v, "driverUrl") { f.targets[t].driver_url = j_str(v, "driverUrl") }
             if url_changed {

@@ -443,13 +443,16 @@ test "cookies filter expired entries, clear by origin and sync frame and driver 
     c.driver.frame = "child"
     sync_info(mut c, mut p)
     let info = std.text.from_utf8_lossy(c.tx)
-    assert info.contains("\"frames\":[\"http://127.0.0.1:8080/frames\",\"http://127.0.0.1:8080/child/p\"]")
+    assert c.told_frames.len() == 2 && c.told_frames[0].url == "http://127.0.0.1:8080/frames"
+    assert c.told_frames[1].url == "http://127.0.0.1:8080/child/p" && !c.told_frames[1].cross
+    assert info.contains(std.json.encode(c.told_frames))
     assert info.contains("\"driverUrl\":\"http://127.0.0.1:8080/child/p\"")
     c.tx.clear()
     c.frames[1].url = "http://localhost/child"
     sync_info(mut c, mut p)
     let changed = std.text.from_utf8_lossy(c.tx)
-    assert changed.contains("\"crossFrames\":[\"http://localhost/child\"]")
+    assert c.told_frames[1].cross && c.told_frames[1].url == "http://localhost/child"
+    assert changed.contains(std.json.encode(c.told_frames))
     assert changed.contains("\"driverAncestor\":true")
 }
 
@@ -470,4 +473,22 @@ test "cookie frame partition includes cross-site parents" {
     let ck = net.Cookie { name:"part", value:"x", domain:"localhost", partition:top, cross_site_ancestor:true, secure:true }
     assert cookie_applies(ck,c.frames[1].url,c.frames[0].url,true)
     assert !cookie_applies(ck,c.frames[1].url,c.frames[0].url,false)
+}
+
+test "cookie frame URLs exclude the parent and siblings of an iframe session" {
+    let frames: Vec<CookieFrame> = [
+        CookieFrame { id:"top", parent:"", url:"top", cross:false },
+        CookieFrame { id:"a", parent:"top", url:"child", cross:true },
+        CookieFrame { id:"b", parent:"top", url:"sibling", cross:true },
+        CookieFrame { id:"sub", parent:"a", url:"nested", cross:true }
+    ]
+    let urls: Vec<str> = []
+    let cross: Vec<str> = []
+    frame_cookie_urls(frames, "a", mut urls, mut cross)
+    assert urls.is_empty() && cross == ["child","nested"]
+    cross.clear()
+    frame_cookie_urls(frames, "gone", mut urls, mut cross)
+    assert urls.is_empty() && cross.is_empty()
+    frame_cookie_urls(frames, "", mut urls, mut cross)
+    assert urls == ["top"] && cross == ["child","sibling","nested"]
 }

@@ -231,7 +231,6 @@ priv const LATER_SETINDEX:u32 = 8
 priv const LATER_CALL:u32 = 9
 priv const LATER_LOOKUP:u32 = 10
 priv const LATER_ROUND:u32 = 11
-priv const LATER_GETTER:u32 = 12
 priv const LATER_ENDED:u32 = 13
 priv const LATER_TOP:u32 = 14
 
@@ -527,14 +526,6 @@ priv fn site_entries(rt:Runtime, site:Site, read:bool, guess:u64) -> Vec<Known> 
     out
 }
 
-/// The site found a getter whose function this is, or UNDEFINED.
-priv fn site_getter(rt:Runtime, site:Site) -> Value {
-    if site.holder == 0 || site.slot < ACCESS_SLOT || site.epoch != rt.epoch || site.slot == OWN_ACCESS { return UNDEFINED }
-    let pair = rt.heap[site.holder].to_u32()
-    if rt.kind_of(pair) != KIND_ACCESSOR { return UNDEFINED }
-    rt.val(pair+1)
-}
-
 /// Compare the shape of the object in RAX with what the site knows, and on
 /// a match put the value into RSI (reads) or RSI into the property. What
 /// matches goes to `done` or falls through; the rest goes to `other`.
@@ -570,9 +561,9 @@ priv fn Lower.get(mut c:Lower, rt:Runtime, site:Site, dst:u32, recv:u32) {
     let key = site.key.ix()
     let length = site.key == js.sym.LENGTH
     let entries = site_entries(rt,site,true,c.guess[recv])
-    let getter = site_getter(rt,site)
-    let script = rt.class_of(getter) == CLASS_FUNCTION && dst < 256 && c.next != NIL
-    if !length && entries.is_empty() && !script {
+    // A getter is not an ordinary zero-argument CALL. Leave it to step_property
+    // for the depth check, entry tick and FRAME_ACCESSOR return protocol.
+    if !length && entries.is_empty() {
         // Nothing known: ask the table right away.
         let miss = c.out()
         if rt.lookup == 0 { c.m.jump(ALWAYS,miss); return }
@@ -597,13 +588,7 @@ priv fn Lower.get(mut c:Lower, rt:Runtime, site:Site, dst:u32, recv:u32) {
             c.m.bind(plain)
         }
     } else { c.object(recv,slow) }
-    let last = slow
-    if script {
-        last = c.defer_to(LATER_GETTER,site.holder,fixed(site.inherited.to_u64() | (rt.epoch.to_u64()<<32)),x,dst,slow,store)
-        c.calls = true
-        if entries.is_empty() { c.m.jump(ALWAYS,last) }
-    }
-    c.known(entries,true,store,last)
+    c.known(entries,true,store,slow)
     c.m.bind(store)
     c.m.slot(false,RSI,dst)
 }
@@ -836,20 +821,6 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
             c.call(w.k)
             c.m.jump(BELOW,w.miss)
             c.m.slot(false,RAX,w.dst)
-        }
-        LATER_GETTER => {
-            // A getter that is a script function: a call without arguments
-            // whose result goes to the target of the read.
-            c.m.cmp_id(cell(RAX,0),w.x.bits.to_u32())
-            c.m.jump(NOT_EQUAL,w.target)
-            c.m.cmp_id(control(14),(w.x.bits>>32).to_u32())
-            c.m.jump(NOT_EQUAL,w.target)
-            let pair = c.word_at(w.k)
-            c.m.load(false,RAX,pair)
-            c.m.load(true,RAX,cell(RAX,8))
-            c.m.slot(true,RSI,w.y.reg)
-            c.transfer(0,0,w.dst,0,0)
-            return
         }
         LATER_ENDED => {
             // An array iterator past the end: RAX is the array, R11 the

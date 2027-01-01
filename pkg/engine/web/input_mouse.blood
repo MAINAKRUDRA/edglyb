@@ -301,7 +301,8 @@ priv fn wheel_scroll(mut h: Host, n: base.NodeId, delta: base.Point, pages: f32 
     let (_, port) = size_of(h, .Viewport)
     let down = delta.y + pages * page_step(port.h)
     let y = if oy is .Hidden | .Clip { pos.y } else { pos.y + down }
-    wheel_to(mut h, .Viewport, base.Point { x, y })
+    let end = snapped_end(mut h, .Viewport, base.Point { x, y }, by)
+    wheel_to(mut h, .Viewport, end)
 }
 
 /// Whether the control `n` does something of its own with a key that scrolls elsewhere.

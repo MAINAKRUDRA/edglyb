@@ -598,3 +598,12 @@ test "input: Home and End skip intermediate mandatory stops" {
     p.press("Home")?
     assert p.evaluate("box.scrollTop")? == "0"
 }
+
+test "input: viewport keys snap by direction but Home and End reach the extremes" {
+    let p = input_page("<!doctype html><style>body{margin:0}html{scroll-snap-type:y mandatory}section{height:640px;scroll-snap-align:start;scroll-snap-stop:always}</style><section>A</section><section>B</section><section>C</section><section>D</section>")?
+    defer p.close()
+    for (key, want) in [("ArrowDown","640"),("ArrowUp","0"),("End","1920"),("Home","0"),("PageDown","640"),("PageUp","0")] {
+        p.press(key)?
+        assert p.evaluate("scrollY")? == want
+    }
+}

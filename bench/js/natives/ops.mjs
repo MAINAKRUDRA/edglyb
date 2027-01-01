@@ -1,0 +1,46 @@
+// Writes ops.js: one kernel per operation, a loop of 10,000 turns around it. `node ops.mjs > ops.js`
+const ops = {
+  empty: ['', ''],
+  // what is compiled already, for scale
+  'array length': ['const a = [1, 2, 3]', 't += a.length;'],
+  'call of a script function': ['const f = (x) => x', 't += f(i);'],
+  'string length': ["const s = 'abcdefghijklmnop'.repeat(8)", 't += s.length;'],
+  'Math.floor int': ['', 't += Math.floor(i);'],
+  'Math.floor double': ['', 't += Math.floor(i + 0.5);'],
+  'Math.sqrt': ['', 't += Math.sqrt(i);'],
+  'Math.round': ['', 't += Math.round(i + 0.25);'],
+  'Math.random': ['', 'u = Math.random();'],
+  'array push+pop': ['const a = [1, 2, 3]', 'a.push(i); t += a.pop();'],
+  'array push, length=0': ['const a = [1, 2, 3]', 'a.push(i); if ((i & 7) === 7) a.length = 0;'],
+  'charCodeAt': ["const s = 'abcdefghijklmnop'.repeat(8)", 't += s.charCodeAt(i & 127);'],
+  'charAt': ["const s = 'abcdefghijklmnop'.repeat(8)", "if (s.charAt(i & 127) === 'c') t++;"],
+  's[i]': ["const s = 'abcdefghijklmnop'.repeat(8)", "if (s[i & 127] === 'c') t++;"],
+  'codePointAt': ["const s = 'abcdefghijklmnop'.repeat(8)", 't += s.codePointAt(i & 127);'],
+  'slice': ["const s = 'abcdefghijklmnop'.repeat(8)", 'u = s.slice(i & 63, 70);'],
+  'substring': ["const s = 'abcdefghijklmnop'.repeat(8)", 'u = s.substring(i & 63, 70);'],
+  'indexOf': ["const s = 'abcdefghijklmnop'", "t += s.indexOf('k');"],
+  'includes': ["const s = 'abcdefghijklmnop'", "if (s.includes('k')) t++;"],
+  'startsWith': ["const s = 'abcdefghijklmnop'", "if (s.startsWith('abc')) t++;"],
+  'toLowerCase': ["const s = 'abcdefGhijklmnop'", 'u = s.toLowerCase();'],
+  'trim': ["const s = ' abcdefGhijklmnop '", 'u = s.trim();'],
+  'text === text': ["const a = ['abc', 'def'].join('-'), b = ['abc', 'def'].join('-')", 'if (a === b) t++;'],
+  'regexp test': ["const re = /klm/, s = 'abcdefghijklmnop'", 'if (re.test(s)) t++;'],
+  'String(int)': ['', 'u = String(i);'],
+  'parseInt': ["const s = '1234'", 't += parseInt(s, 10);'],
+  'array slice': ['const a = [1, 2, 3, 4]', 'u = a.slice();'],
+  'array indexOf': ['const a = [1, 2, 3, 4]', 't += a.indexOf(3);'],
+  'Object.keys': ['const o = { a: 1, b: 2, c: 3 }', 'u = Object.keys(o);'],
+  'typed read': ['const a = new Uint8Array(128).fill(3)', 't += a[i & 127];'],
+  'element.id': ['', 't += el.id.length;'],
+  'element.nodeType': ['', 't += el.nodeType;'],
+  'element.firstChild': ['', 'u = el.firstChild;'],
+  'element.className': ['', 't += el.className.length;'],
+  'getAttribute': ['', "u = el.getAttribute('data-k');"],
+  'childNodes.length': ['const n = el.childNodes', 't += n.length;'],
+  'NodeList length': ["const n = document.querySelectorAll('i')", 't += n.length;'],
+  'NodeList[i]': ["const n = document.querySelectorAll('i')", 'u = n[i & 7];'],
+};
+const text = Object.entries(ops).map(([name, [setup, op]]) => `F[${JSON.stringify(name)}] = () => { ${setup}; let u; return () => { let t = 0; for (let i = 0; i < 10000; i++) { ${op} } return Math.floor(t); }; };`).join('\n');
+console.log(`const F = {}; const el = document.createElement('div'); el.id = 'main'; el.className = 'a b'; el.setAttribute('data-k', 'v'); for (let i = 0; i < 8; i++) el.appendChild(document.createElement('i')); document.body.appendChild(el);
+${text}
+globalThis.__tg = { K: {}, prepare(n) { this.K[n] = F[n](); return true; }, once(n, reps) { let s = 0; for (let i = 0; i < reps; i++) s = (s + this.K[n]()) % 2147483647; return [0, s]; } };`);

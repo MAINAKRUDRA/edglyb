@@ -673,15 +673,15 @@ test "HTML: a checked attribute that a script writes takes the choice from the r
     let _ = rt.eval_script("var now=()=>[a,b,c].filter(x=>x.checked).map(x=>x.value).join()+new FormData(f).getAll('g').join()+f.querySelectorAll(':checked').length", "html.test")?
     check_html(mut rt, "now()==='bb1'")?
     check_html(mut rt, "a.setAttribute('checked',''); now()==='aa1' && !b.matches(':checked') && b.defaultChecked")?
-    // Nobody edited b, so that its attribute checks it again.
-    check_html(mut rt, "b.removeAttribute('checked'); now()==='aa1' && (b.setAttribute('checked',''), now()==='bb1')")?
+    // The displaced radio keeps its live unchecked state until reset.
+    check_html(mut rt, "b.removeAttribute('checked'); now()==='aa1' && (b.setAttribute('checked',''), b.defaultChecked && now()==='aa1')")?
     check_html(mut rt, "a.defaultChecked=false; a.defaultChecked=true; now()==='aa1'")?
     check_html(mut rt, "var k=f.cloneNode(true); k.elements[0].checked && !k.elements[1].checked")?
     check_html(mut rt, "a.defaultChecked && b.defaultChecked && (f.reset(), now()==='bb1')")?
     // A button that a script or the user checked no longer follows its own attribute, but gives way to another.
     check_html(mut rt, "c.checked=true; c.removeAttribute('checked'); now()==='cc1'")?
-    check_html(mut rt, "b.removeAttribute('checked'); b.setAttribute('checked',''); now()==='bb1'")?
-    check_html(mut rt, "c.setAttribute('checked',''); now()==='bb1' && o.checked")?
+    check_html(mut rt, "b.removeAttribute('checked'); b.setAttribute('checked',''); b.defaultChecked && now()==='cc1'")?
+    check_html(mut rt, "c.setAttribute('checked',''); now()==='cc1' && o.checked")?
 }
 
 test "HTML: a field keeps what was typed when the type attribute changes" {
@@ -702,4 +702,14 @@ test "HTML: dirname sends the direction that the field has" {
     check_html(mut rt, "way('d')==='rtl' && way('e')==='rtl'")?
     check_html(mut rt, "x.dir='ltr'; way('d')==='ltr'")?
     check_html(mut rt, "x.dir=t.dir='auto'; x.setAttribute('value','א'); x.value='abc'; t.value='א'; way('d')==='ltr' && way('e')==='rtl'")?
+}
+
+test "HTML: rewriting a displaced radio default preserves the submitted choice until reset" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f><input id=a type=radio name=g value=a><input id=b type=radio name=g value=b checked><input id=c type=radio name=g value=c></form>")
+    check_html(mut rt, "a.checked=true; b.removeAttribute('checked'); b.defaultChecked=true; a.checked && !b.checked && b.defaultChecked && new FormData(f).get('g')==='a'")?
+    check_html(mut rt, "f.reset(); b.checked && !a.checked && new FormData(f).get('g')==='b'")?
+    // A never-selected radio still follows its default.
+    check_html(mut rt, "c.defaultChecked=true; c.checked && !b.checked && new FormData(f).get('g')==='c'")?
 }

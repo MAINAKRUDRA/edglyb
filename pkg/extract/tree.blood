@@ -354,20 +354,33 @@ priv fn shows(doc: dom.Document, styles: Option<view css.Styles>, n: base.NodeId
         let c: view css.ComputedStyle = st.pool[ix]
         if c.display is .None || c.content_visibility_hidden { return .No }
         // The usual ways to keep text for screen readers only.
-        if (c.position is .Absolute || flags & CF_READER != 0 && (tag is .Img || !(c.display is .Inline | .Contents))) && !(c.overflow_x is .Visible) && ((tiny(c.width) || tiny(c.max_width)) && !padded(c,1) || (tiny(c.height) || tiny(c.max_height)) && !padded(c,0)) { return .No }
+        let reader = flags & CF_READER != 0
+        let sized = tag is .Img || !(c.display is .Inline | .Contents)
+        if (c.position is .Absolute || reader && sized) && !(c.overflow_x is .Visible) {
+            let w = axis_bound(c.width, c.max_width, c.min_width)
+            let h = axis_bound(c.height, c.max_height, c.min_height)
+            let narrow = w <= 1.0 && !padded(c, 1)
+            let short_box = h <= 1.0 && !padded(c, 0)
+            // A one-pixel strip can still show an image, but not a line of text.
+            if reader && tag is .Img {
+                if narrow && short_box || w == 0.0 || h == 0.0 { return .No }
+            } else if narrow || short_box { return .No }
+        }
         if !(st.texts[c.text].visibility is .Visible) { return .Invisible }
         return .Yes
     }
     unstyled(doc, n, aria, sty)
 }
 
-/// Keep the unstyled fallback and the conservative rule for positioned labels.
+/// Without computed styles, fall back to the class convention.
 /// Being in flow alone does not rule out common visually-hidden techniques.
 priv fn reader_label_shown(styles: Option<view css.Styles>, n: base.NodeId) -> bool {
     let .Some(st) = styles else { return false }
     if n.ix.to_u64() >= st.of_node.len() || st.of_node[n.ix] == css.NO_STYLE { return false }
     let c: view css.ComputedStyle = st.pool[st.of_node[n.ix]]
-    if c.position is .Absolute | .Fixed || c.opacity == 0.0 { return false }
+    if c.opacity == 0.0 { return false }
+    // No layout here: leave auto edges unbounded so only an explicitly empty rect hides a label.
+    if st.position_clip(st.of_node[n.ix], std.f32.INFINITY, std.f32.INFINITY) is .Some(r) && r.is_empty() { return false }
     if c.clip_path is "inset(50%)" | "inset(100%)" | "inset(50% 0px)" | "inset(0px 50%)" { return false }
     // Read the computed radius independently of the optional center.
     if c.clip_path.starts_with("circle(") {
@@ -375,9 +388,9 @@ priv fn reader_label_shown(styles: Option<view css.Styles>, n: base.NodeId) -> b
         while end < c.clip_path.len() && c.clip_path.byte(end) != ')' && c.clip_path.byte(end) != ' ' { end += 1 }
         if c.clip_path[7..end] is "0px" | "0%" { return false }
     }
-    if c.position is .Relative {
+    if c.position is .Relative | .Absolute | .Fixed {
         for side in 0..4 {
-            if c.inset[side] is .Len(l) && l is .Px(x) && x.abs() >= 999.0 { return false }
+            if c.inset[side] is .Len(l) && l is .Px(x) && x <= -999.0 { return false }
         }
     }
     if st.texts[c.text].indent is .Px(x) && x <= -999.0 { return false }
@@ -406,9 +419,14 @@ priv fn padded(c: css.ComputedStyle, side: u64) -> bool {
     }
     sum > 1.0
 }
-priv fn tiny(d: css.Dim) -> bool {
-    if d is .Len(l) { if l is .Px(p) { return p <= 1.0 } }
-    false
+
+/// Bound a box before layout using only definite sizes. CSS minima win over maxima.
+priv fn axis_bound(size: css.Dim, maximum: css.Dim, minimum: css.Dim) -> f32 {
+    let bound = std.f32.INFINITY
+    if size is .Len(l) && l is .Px(p) { bound = p }
+    if maximum is .Len(l) && l is .Px(p) { bound = std.f32.min(bound, p) }
+    if minimum is .Len(l) && l is .Px(p) { bound = std.f32.max(bound, p) }
+    bound
 }
 
 /// How styles place an element, when there are styles.

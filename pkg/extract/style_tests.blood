@@ -288,3 +288,21 @@ test "whitespace and hidden cells do not add extra columns" {
     let s = styled(mut d, "")
     assert text(d, .Some(s), Options {}) == "Tea\t3"
 }
+
+test "reader images honor minimum dimensions on either axis" {
+    for rule in ["min-width:100px", "min-height:100px", "min-width:100px;min-height:100px"] {
+        let d = page("<p>Story<img class=sr-only alt=Logo src='#logo'></p>")
+        let s = styled(mut d, ".sr-only{display:inline;width:1px;height:1px;max-width:1px;max-height:1px;overflow:hidden;$rule}")
+        assert markdown(d, .Some(s), Options {}) == "Story![Logo](https://example.org/a/#logo)\n"
+    }
+}
+
+test "position alone does not hide a reader label but an empty clip does" {
+    for pos in ["absolute", "fixed"] {
+        let d = page("<p>Open <span class=sr-only>settings</span></p>")
+        let s = styled(mut d, ".sr-only{position:$pos;left:10px}")
+        assert text(d, .Some(s), Options {}).contains("settings")
+        let clipped = styled(mut d, ".sr-only{position:$pos;clip:rect(0 0 0 0)}")
+        assert text(d, .Some(clipped), Options {}) == "Open"
+    }
+}

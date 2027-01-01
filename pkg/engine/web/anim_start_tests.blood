@@ -1,6 +1,7 @@
 namespace web
 
 test "a display exit starts child transitions and cancels longer CSS effects at the end" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, """
@@ -28,10 +29,12 @@ test "a display exit starts child transitions and cancels longer CSS effects at 
     run_frame(mut rt, [], 1200.0)
     run_frame(mut rt, [], 1300.0)
     assert run(mut rt, "[a.offsetWidth,b.getAnimations().length,c.getAnimations().length,running.playState].join()") == "0,0,0,idle"
-    assert run(mut rt, "log.sort().join()") == "a:transitionend,b:transitioncancel,c:animationcancel"
+    assert run(mut rt, "log.join()") == "a:transitionend,b:transitioncancel,c:animationcancel"
+    }
 }
 
 test "a reversed forwards-filled display exit keeps visible child effects running" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, """
@@ -60,9 +63,11 @@ test "a reversed forwards-filled display exit keeps visible child effects runnin
     run_frame(mut rt, [], 1300.0)
     assert run(mut rt, "[getComputedStyle(a).display,a.offsetWidth>0,b.getAnimations().length,c.getAnimations().length,running.playState].join()") == "block,true,1,1,running"
     assert run(mut rt, "log.join()") == "a:transitionend"
+    }
 }
 
 test "an allow-discrete display exit keeps the box until the fade ends" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, """
@@ -79,9 +84,11 @@ test "an allow-discrete display exit keeps the box until the fade ends" {
         """) == "block,display,opacity"
     assert run(mut rt, "ts.forEach(t => { t.currentTime=750 }); [display(),getComputedStyle(a).opacity,a.offsetWidth>0].join()") == "block,0.25,true"
     assert run(mut rt, "ts.forEach(t => t.finish()); [display(),a.offsetWidth].join()") == "none,0"
+    }
 }
 
 test "closing a dialog can transition the UA display change" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, """
@@ -94,9 +101,11 @@ test "closing a dialog can transition the UA display change" {
         a.showModal(); a.offsetWidth; a.close();
         [a.open,getComputedStyle(a).display,a.getAnimations().some(t => t.transitionProperty==='display')].join()
         """) == "false,block,true"
+    }
 }
 
 test "reversing a display exit before it ends keeps the original display" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, """
@@ -111,9 +120,11 @@ test "reversing a display exit before it ends keeps the original display" {
         var during=getComputedStyle(a).display; a.className='';
         [ts.length,during,getComputedStyle(a).display,a.getAnimations().length].join()
         """) == "1,flex,flex,0"
+    }
 }
 
 test "a display exit needs its own discrete rule and a rendered ancestor" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, """
@@ -127,9 +138,11 @@ test "a display exit needs its own discrete rule and a rendered ancestor" {
         a.offsetWidth; a.className='gone'; b.className='gone'; parentBox.style.display='none';
         [getComputedStyle(a).display,a.getAnimations().length,b.getAnimations().length].join()
         """) == "none,0,0"
+    }
 }
 
 test "starting style: source order, specificity, nesting and first appearance" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, """
@@ -147,9 +160,11 @@ test "starting style: source order, specificity, nesting and first appearance" {
     assert run(mut rt, "c.style.display='block'; c.getAnimations().length") == "1"
     assert run(mut rt, "c.getAnimations()[0].finish(); getComputedStyle(c).opacity") == "1"
     assert run(mut rt, "c.style.color='blue'; getComputedStyle(c).opacity") == "1"
+    }
 }
 
 test "an animation that a frame makes begins with it, and has moved by the next" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, """
@@ -172,9 +187,11 @@ test "an animation that a frame makes begins with it, and has moved by the next"
     run_frame(mut rt, due, 400.0)
     run_frame(mut rt, [], 500.0)
     assert run(mut rt, "[getComputedStyle(a).marginLeft, m.playState].join()") == "80px,paused"
+    }
 }
 
 test "a short animation says that it starts and ends before it says that it finished" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, "<!doctype html><style>@keyframes k { from { margin-left:20px } }</style><div id=a></div>")
@@ -192,9 +209,11 @@ test "a short animation says that it starts and ends before it says that it fini
     assert run(mut rt, "log.join()") == "old,start,end,finish"
     run_frame(mut rt, [], 400.0)
     assert run(mut rt, "log.join()") == "old,start,end,finish,new"
+    }
 }
 
 test "one that is paused says that it started, and what a listener asks for is heard in that order" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, "<!doctype html><style>@keyframes k { from { margin-left:20px } }</style><div id=a></div>")
@@ -218,9 +237,11 @@ test "one that is paused says that it started, and what a listener asks for is h
     run_frame(mut rt, [], 600.0)
     run_frame(mut rt, [], 700.0)
     assert run(mut rt, "log.join()") == "finish,cancel,animationcancel"
+    }
 }
 
 test "a zero-duration CSS animation finishes before its CSS events" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, "<!doctype html><style>@keyframes k { from { opacity:0 } }</style><div id=a></div>")
@@ -242,9 +263,11 @@ test "a zero-duration CSS animation finishes before its CSS events" {
     run_frame(mut rt, [], 400.0)
     run_frame(mut rt, [], 500.0)
     assert run(mut rt, "log.join()") == "promise,finish,start,end"
+    }
 }
 
 test "a zero-duration animation keeps a second finish after a ready callback cancels it" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, "<!doctype html><style>@keyframes k { from { opacity:0 } }</style><div id=a></div>")
@@ -259,9 +282,11 @@ test "a zero-duration animation keeps a second finish after a ready callback can
     run_frame(mut rt, [], 200.0)
     run_frame(mut rt, [], 300.0)
     assert run(mut rt, "log.join()") == "finish,cancel,finish"
+    }
 }
 
 test "an animation that is replaced says so before the one in its place starts" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, """
@@ -295,4 +320,29 @@ test "an animation that is replaced says so before the one in its place starts" 
     run_frame(mut rt, due, 600.0)
     run_frame(mut rt, [], 750.0)
     assert run(mut rt, "log.join()") == "btransitionstart,atransitionstart,btransitionend"
+    }
+}
+
+test "timeline rate freezes animation deadlines and scales the finish event clock" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><div id=a></div>")
+    let _ = run(mut rt, """
+        var anim=a.animate([{opacity:0},{opacity:1}],10000), ended=false;
+        anim.onfinish=e=>ended=Math.abs(e.timelineTime-document.timeline.currentTime)<0.01;
+        1
+        """)
+    run_frame(mut rt, [], 100.0)
+    set_timeline_rate(mut rt.host, 0.0)
+    run_frame(mut rt, [], 200.0)
+    assert motion_due(rt) is .None
+    assert run(mut rt,"anim.playState") == "running"
+    set_timeline_rate(mut rt.host, 1000.0)
+    let .Some(wait) = motion_due(rt) else { assert false; return }
+    assert wait <= 10.0
+    run_frame(mut rt, [], 300.0)
+    run_frame(mut rt, [], 400.0)
+    assert run(mut rt,"anim.playState+','+ended") == "finished,true"
+    }
 }

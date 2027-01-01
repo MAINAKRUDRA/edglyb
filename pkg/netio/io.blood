@@ -620,7 +620,7 @@ priv fn Io.dns_send(mut io: Io, i: u64) needs { std.sys.Net, std.sys.Poll, std.s
     }
 }
 
-priv fn Io.dns_done(mut io: Io, i: u64, addrs: Vec<std.sys.IpAddr>) needs { std.sys.Net, std.sys.Random, std.sys.Poll } {
+pub fn Io.dns_done(mut io: Io, i: u64, addrs: Vec<std.sys.IpAddr>) needs { std.sys.Net, std.sys.Random, std.sys.Poll } {
     io.dns_drop_socket(i)
     io.lookups[i].live = false
     let host = io.lookups[i].look.host.clone()

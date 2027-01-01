@@ -44,7 +44,7 @@ priv fn Io.start_resolver(mut io: Io, i: u64, until_ns: u64) -> bool needs { std
     true
 }
 
-priv fn Io.poll_resolvers(mut io: Io) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random } {
+pub fn Io.poll_resolvers(mut io: Io) needs { std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Random } {
     let pending = std.mem.replace(mut io.resolvers, Vec.new_linear<SystemQuery>())
     while move (try pending.pop_linear()) is .Ok(q) {
         let i = q.slot

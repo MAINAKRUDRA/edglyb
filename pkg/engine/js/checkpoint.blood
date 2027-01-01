@@ -48,6 +48,7 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.epoch = source.epoch
     rt.absent = source.absent
     rt.lookup = source.lookup
+    rt.leaf = source.leaf
     rt.depth = source.depth
     rt.recursion_guard = source.recursion_guard
     rt.native_limit = source.native_limit

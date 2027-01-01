@@ -89,7 +89,7 @@ test "addresses of labels" {
 }
 
 /// clang: 1: movq 2f(%rip),%rsi; cmpq 2f(%rip),%r10; je 1b (rel8);
-/// jmp 1b (rel8); callq 1b; .p2align none; 2: .quad 0x1122334455667788
+/// jmp 1b (rel8); callq 1b; 2: .quad 0x1122334455667788
 test "constants behind the code, short jumps and calls" {
     let m = X64.new()
     let start = m.label()
@@ -143,4 +143,97 @@ test "retrying a resolution never treats a displacement as a label number" {
     assert std.bytes.load_u32_le(m.bytes,7) == 0
     assert m.resolve()
     assert std.bytes.load_u32_le(m.bytes,1) == 1
+}
+
+test "short branches accept exactly the signed byte range from the next instruction" {
+    for gap in [127u32,128] {
+        let m = X64.new()
+        let end = m.label()
+        m.hop(EQUAL,end)
+        for _ in 0..gap { m.ret() }
+        m.bind(end)
+        if gap == 127 {
+            assert m.resolve() && m.bytes[1] == 0x7f
+        } else {
+            assert !m.resolve() && m.far == 1
+        }
+    }
+    for gap in [126u32,127] {
+        let m = X64.new()
+        let start = m.label()
+        m.bind(start)
+        for _ in 0..gap { m.ret() }
+        m.hop(ALWAYS,start)
+        if gap == 126 {
+            assert m.resolve() && m.bytes[127] == 0x80
+        } else {
+            assert !m.resolve() && m.far == 128
+        }
+    }
+}
+
+test "unbound short labels fail until bound and keep marks an entry point" {
+    let m = X64.new()
+    let entry = m.label()
+    let end = m.label()
+    assert !m.used(entry) && !m.used(end)
+    m.keep(entry)
+    m.bind(entry)
+    assert m.used(entry) && !m.used(end)
+    m.hop(ABOVE,end)
+    assert m.used(end) && !m.resolve() && m.far == 1
+    m.ret()
+    m.bind(end)
+    assert m.resolve() && m.bytes[1] == 1
+}
+
+test "moving a buffer changes only external displacements and checks both rel32 limits" {
+    let m = X64.new()
+    let start = m.label()
+    m.bind(start)
+    m.call_out(0x1_0000_0005)
+    m.jump(ALWAYS,start)
+    assert m.resolve()
+    assert !m.link(0x8000_0000)
+    assert m.link(0x8000_0001)
+    assert std.bytes.load_u32_le(m.bytes,1) == 0x7fff_ffff
+    assert std.bytes.load_u32_le(m.bytes,6) == 0xffff_fff6
+    assert !m.link(0x1_8000_0001)
+    assert m.link(0x1_8000_0000)
+    assert std.bytes.load_u32_le(m.bytes,1) == 0x8000_0000
+    assert std.bytes.load_u32_le(m.bytes,6) == 0xffff_fff6
+}
+
+test "cursor growth keeps raw data and label patches across eight-byte stores" {
+    for n in 0u64..8 {
+        let m = X64.new()
+        m.reserve_plan(0)
+        let end = m.label()
+        m.jump(ALWAYS,end)
+        for _ in 0..(51+n) { m.ret() }
+        m.quad(0x1122334455667788)
+        m.bind(end)
+        for i in 0u32..100 {
+            m.emit([0x90])
+            m.word(i)
+        }
+        assert m.resolve()
+        assert m.bytes.len() == 564+n
+        assert std.bytes.load_u32_le(m.bytes,1) == (59+n).to_u32()
+        assert std.bytes.load_u64_le(m.bytes,56+n) == 0x1122334455667788
+        for i in 0u64..100 {
+            let at = 64+n+i*5
+            assert m.bytes[at] == 0x90 && std.bytes.load_u32_le(m.bytes,at+1) == i.to_u32()
+        }
+    }
+}
+
+test "cmp_id keeps a full immediate even when a shorter compare would do" {
+    let m = X64.new()
+    m.cmp_id(at(R13,0),1)
+    m.cmp_id(at(R13,0),0xffff_ffff)
+    assert m.resolve()
+    assert m.bytes.len() == 16
+    assert std.bytes.load_u32_le(m.bytes,4) == 1
+    assert std.bytes.load_u32_le(m.bytes,12) == 0xffff_ffff
 }

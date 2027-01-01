@@ -23,7 +23,7 @@ pub struct X64 {
 }
 
 // A failed resolution can be retried after binding another label. Keep
-// its identity separate from the displacement that replaces it in code.
+// each label number separate from the displacement written into the code.
 priv struct Patch32 { pos:u32, label:u32, next:u32 }
 
 pub const RAX:u8 = 0
@@ -45,7 +45,7 @@ pub const R15:u8 = 15
 pub const XMM0:u8 = 0
 pub const XMM1:u8 = 1
 
-/// Condition codes. The low bit inverts one.
+/// The low bit inverts conditions 0..15. ALWAYS is only for jump and hop.
 pub const OVERFLOW:u8 = 0
 pub const BELOW:u8 = 2
 pub const NOT_BELOW:u8 = 3
@@ -96,8 +96,8 @@ pub fn pooled(label:u32) -> Mem { Mem { base:16, index:4, disp:label, far:true }
 @inline(always)
 pub fn indexed_far(base:u8, index:u8, disp:u32) -> Mem { Mem { base, index, disp, far:true } }
 
-/// Make room for the longest instruction. Bytes appended before the
-/// first named operation move along.
+/// Make room for an eight-byte store. Bytes appended before the
+/// first cursor write move along.
 @inline(never)
 priv fn X64.grow(mut m:X64) {
     if m.code.is_empty() && !m.bytes.is_empty() {
@@ -351,8 +351,8 @@ pub fn X64.int_to_double(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0xf2,wid
 /// cvttsd2si
 @inline
 pub fn X64.double_to_int(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0xf2,wide,true,0x2c,dst,src) }
-/// xorps reg,reg: zero, and no wait for what was in it. The conversions from
-/// integers leave the upper half as it is and would wait.
+/// xorps reg,reg: zero both halves before a scalar conversion from an
+/// integer, which would otherwise preserve the previous upper half.
 @inline
 pub fn X64.clear_double(mut m:X64, reg:u8) { m.form(0,false,true,0x57,reg,reg) }
 @inline

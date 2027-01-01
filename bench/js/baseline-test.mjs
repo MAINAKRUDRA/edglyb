@@ -147,6 +147,25 @@ cases.push(
       for(let r=0;r<4;r++)for(const C of [A,B,Array,Object,Map,H,F,Error,TypeError,Function,fn.bind(1),A.bind(1),null,{},()=>1]){for(let i=0;i<4;i++)attempt(is,[],Array);for(const o of objs())out.push(attempt(is,o,C),attempt(is,o,C));const o=new A;out.push(is(o,A));Object.setPrototypeOf(o,B.prototype);out.push(is(o,B));const d={a:1,b:2};delete d.a;out.push(is(d,Object),is(d,Object));Object.setPrototypeOf(d,null);out.push(is(d,Object));Object.setPrototypeOf(d,A.prototype);out.push(is(d,Object),is(d,A));
         const mid=Object.create(A.prototype),low=Object.create(mid);out.push(is(low,A),is(low,A),is(low,A));Object.setPrototypeOf(mid,null);out.push(is(low,A));const old=F.prototype;out.push(is(new F,F));F.prototype={};out.push(is(Object.create(old),F),is(new F,F));F.prototype=old}
       Object.defineProperty(Array,Symbol.hasInstance,{value:()=>true,configurable:true});out.push(is(5,Array),is({},Array));delete Array[Symbol.hasInstance];out.push(is({},Array));return digest(out)}`)],
+  // Found by the fuzzer: a call through `call` is no tail call ...
+  ['depth through call', `()=>{let n=0;function f(){n++;return f.call(null)}function g(){n++;return f.call()}try{f()}catch(e){}const a=n;n=0;try{f()}catch(e){}const b=n;n=0;try{g()}catch(e){}return (Math.abs(a-b)<a/4)+','+(Math.abs(n-a)<a/4)+','+(a<20000)}`],
+  ['frames through call', `(()=>{function thrower(){return new Error('x').stack}function middle(a){return thrower.call(a,1)}function outer(){return middle(1)+'|'+middle(2)}return ()=>{let t='';for(let i=0;i<9;i++)t+=/middle/.test(outer())+' ';return t.trim()}})()`],
+  // ... and doubling a short text must not take it apart unit by unit later.
+  ['doubled text', `()=>{let s='x';for(let i=0;i<25;i++)s+=s;let t='ab';for(let i=0;i<300;i++)t=t+'c';for(let i=0;i<14;i++)t=t+t;let u='\u4e2d';for(let i=0;i<20;i++)u=u+u+'q';return s.charCodeAt(9)+' '+s.length+' '+t.length+t.charCodeAt(301)+' '+u.length+u.charCodeAt(5)}`],
+  ['text in place', matrix(`
+    const code=(s,i)=>s.charCodeAt(i),at=(s,i)=>s.charAt(i),ix=(s,i)=>s[i],same=(a,b)=>a===b,other=(a,b)=>a!=b,scan=s=>{let n=0;for(let i=0;i<s.length;i++){const c=s[i];if(c==='<'||c==="&")n+=i;else if(s.charCodeAt(i)>200)n++}return n};
+    const make=()=>['','a','ab<c&d','x'.repeat(40)+cut,'\u00e9t\u00e9','\u4e2d\u6587<','\u{1F600}&',cut+cut,('rope'.repeat(80)+cut)+('q'.repeat(300))];
+    return ()=>{const out=[];for(let i=0;i<6;i++){attempt(code,'abc',1);attempt(at,'abc',1);attempt(ix,'abc',1);attempt(same,'ab'+i,'ab'+i);attempt(other,'ab'+i,'ac'+i);scan('ab<')}
+      for(let r=0;r<3;r++){const A=make(),B=make();for(const s of A){for(const i of [0,1,2,5,39,40,41,500,-1,1.5,NaN,undefined,'1',null])for(const f of [code,at,ix])out.push(attempt(f,s,i));for(const t of B)out.push(same(s,t),other(s,t));out.push(scan(s))}for(const o of [5,null,{charCodeAt:()=>9},[1,2],new String('zz')])out.push(attempt(code,o,1),attempt(at,o,1),attempt(ix,o,1))}
+      const long='k'.repeat(1000)+cut;out.push(same(long+1,long+1),same(long+1,long+2),same('z'+long,long+'z'));return digest(out)}`)],
+  ['order of texts', matrix(`
+    const lt=(a,b)=>a<b,le=(a,b)=>a<=b,gt=(a,b)=>a>b,ge=(a,b)=>a>=b,pick=(a,b)=>a<b?1:a>b?-1:0,sorted=l=>l.slice().sort((a,b)=>a<b?-1:a>b?1:0).join();
+    const T=()=>['','a','b','ab','abc','aB','\\u00e9','\\u00ff','\\u4e2d','2026-01-02','2026-01-0'+(3),'2026-1','x'.repeat(300),'x'.repeat(299)+'y','rope'+'q'.repeat(20)+cut,cut,cut+cut,'\\0','a\\0','~'];
+    return ()=>{const out=[];for(let i=0;i<8;i++)for(const f of [lt,le,gt,ge,pick]){attempt(f,'ab'+i,'ab'+(i+1));attempt(f,i,3)}for(let r=0;r<3;r++){const A=T(),B=T();for(const a of A)for(const b of B)out.push(lt(a,b),le(a,b),gt(a,b),ge(a,b),pick(a,b));for(const a of ['1','a',cut])for(const b of [1,null,undefined,obj,NaN,true])out.push(attempt(lt,a,b),attempt(ge,b,a));out.push(sorted([...A,...B,'z'+r]))}return digest(out)}`)],
+  ['pop', matrix(`
+    const pop=a=>a.pop(),turn=n=>{const s=[];let t=0;for(let i=0;i<n;i++){s.push(i);if(i%3)t+=s.pop();if(i%7===0)s.pop(),t+=s.length}return t+s.join()};
+    return ()=>{const out=[];for(let i=0;i<6;i++)attempt(pop,[1,2]);for(let r=0;r<3;r++)for(const a of [[],[1],[1,2,3],[1,,],[,1],Object.freeze([1]),Object.seal([1,2]),Object.preventExtensions([1]),Object.defineProperty([1,2],'length',{writable:false}),Object.assign([1,2],{z:1}),{length:2,1:5,pop:Array.prototype.pop},new Proxy([1,2],{}),null,'x'])for(let k=0;k<3;k++)out.push(attempt(pop,a),a&&a.length,attempt(()=>a.join()));for(const n of [0,1,9,100])out.push(turn(n));
+      Object.defineProperty(Array.prototype,1,{value:'inherited',configurable:true,writable:true});out.push(attempt(pop,[1,,]),attempt(pop,[1,2]));delete Array.prototype[1];return digest(out)}`)],
   ['maps and sets', matrix(`
     const get=(m,k)=>m.get(k),has=(m,k)=>m.has(k),set=(m,k,v)=>m.set(k,v)===m,add=(s,k)=>s.add(k)===s,keys=()=>[...V,'k'+cut,'name','length',s1,NaN,-0,0];const s1=Symbol('s');
     return ()=>{const out=[];for(let r=0;r<4;r++){const m=new Map,s=new Set,w=new WeakMap;for(let i=0;i<6;i++){m.set(i,i);attempt(get,m,i);attempt(has,m,i);attempt(set,m,i,i+1);attempt(add,s,i);attempt(has,s,i)}
@@ -188,9 +207,11 @@ async function worker(n) {
     writeFileSync(file, script);
     try {
       const want = (await run(process.execPath, ['-e', 'const f=eval(require("fs").readFileSync(process.argv[1],"utf8"));f();console.log(String(f()))', file])).stdout.trim();
-      const { stdout } = await run(process.argv[2], ['baseline', file, expression.includes('const V=') ? '1' : '3', 'gc'], { maxBuffer: 1 << 26 });
+      const { stdout } = await run(process.argv[2], ['baseline', file, expression.includes('const V=') ? '1' : '3', ...(name === 'doubled text' ? [] : ['gc'])], { maxBuffer: 1 << 26 });
       const fields = stdout.trim().split('\t');
       assert.equal(fields[0], want, name);
+      // Taken apart later, the text must not cost many times what it costs the interpreter.
+      if (name === 'doubled text') assert.ok(+fields[2] < 8 * +fields[1], `${fields[2]} ns against ${fields[1]}`);
       if (name === 'poll') assert.ok(+fields[11] > 0);
       // Each is asked about once and handed to the native, not called from the loop 70 times.
       if (name.startsWith('callbacks that') && !/heat=[13]\b/.test(process.env.BLOOD_JS_TIER)) assert.ok(+fields[7] + +fields[8] + +fields[9] + +fields[10] < 4000, 'callbacks handed back: ' + fields.slice(6, 12));

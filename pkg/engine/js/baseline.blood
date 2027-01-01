@@ -142,7 +142,10 @@ priv const ARGUMENT:u32 = 24
 priv const UNIT:u32 = 25
 /// Zero flag: flat texts R10 and R11 (cells) of the same length are equal.
 priv const TEXT:u32 = 26
-priv const ROUTINES:u32 = 27
+/// How texts RAX and RSI, both values, are ordered: 0, 1 or 2 in EAX for
+/// less, equal and greater.
+priv const ORDER:u32 = 27
+priv const ROUTINES:u32 = 28
 
 /// Whether the driver hands over the text of strings: `rt.latin` and
 /// `rt.wide` as the last two slices of `RunGenerated.enter`, which puts
@@ -686,10 +689,19 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
             } else {
                 // Written so that NaN fails: above means neither less,
                 // equal nor unordered.
+                let text = c.m.label()
                 c.call(DOUBLES)
-                c.m.jump(BELOW,w.miss)
+                c.m.jump(BELOW,if TEXT_AT_HAND { text } else { w.miss })
                 if w.k < 18 { c.m.compare_double(XMM1,XMM0) } else { c.m.compare_double(XMM0,XMM1) }
                 c.finish(if w.k == 16 || w.k == 18 { ABOVE } else { NOT_BELOW },w.dst,w.target)
+                if TEXT_AT_HAND {
+                    c.m.jump(ALWAYS,w.back)
+                    c.m.bind(text)
+                    c.call(ORDER)
+                    c.m.jump(BELOW,w.miss)
+                    c.m.alu_imm(jsjit.CMP,false,RAX,1)
+                    c.finish(match w.k { 16 => BELOW, 17 => NOT_ABOVE, 18 => ABOVE, _ => NOT_BELOW },w.dst,w.target)
+                }
             }
         }
         LATER_INTS => {
@@ -827,7 +839,7 @@ priv fn Lower.tag(mut c:Lower, dst:u8, src:u8) { c.m.mov(true,dst,src); c.m.shif
 /// Emit what is used. A routine only calls ones that come later here.
 priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
     let base = c.routines
-    for r in [NAMED,PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT,UNIT,TEXT] {
+    for r in [NAMED,PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT,UNIT,ORDER,TEXT] {
         if !c.m.used(base+r) { continue }
         c.m.bind(base+r)
         match r {
@@ -869,7 +881,8 @@ priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
             FUNCTION => c.function_routine()
             ARGUMENT => c.argument_routine()
             UNIT => c.unit_routine()
-            TEXT => c.text_routine()
+            TEXT => c.text_routine(false)
+            ORDER => c.text_routine(true)
             _ => c.handlers_routine()
         }
     }
@@ -1071,43 +1084,92 @@ priv fn Lower.same_routine(mut c:Lower, loose:bool) {
     c.refuse(no)
 }
 
-/// RAX and RSI are texts of one length. Only narrow flat text is compared.
-priv fn Lower.text_routine(mut c:Lower) {
+/// Compare narrow flat text: for equality, of texts known to have the same
+/// length, or for order.
+priv fn Lower.text_routine(mut c:Lower, order:bool) {
     let no = c.m.label()
     let differ = c.m.label()
-    // One more return address: called from another routine.
-    let args = TEXT_ARGS+8
-    c.m.mov(false,RAX,RAX)
-    c.m.mov(false,RSI,RSI)
+    // Equality is asked by another routine: one more return address.
+    let args = TEXT_ARGS+(if order { 0 } else { 8 })
+    if order {
+        for side in [RAX,RSI] {
+            c.tag(R10,side)
+            c.m.alu_imm(jsjit.CMP,false,R10,TAG_STRING.to_u32())
+            c.m.jump(NOT_EQUAL,no)
+        }
+    }
+    for side in [RAX,RSI] {
+        c.m.mov(false,side,side)
+        c.inside(side,no)
+    }
     c.m.load(true,R10,cell(RAX,0))
-    c.m.mov(true,R11,R10)
-    c.m.alu_load(jsjit.OR,true,R11,cell(RSI,0))
+    c.m.load(true,R11,cell(RSI,0))
+    c.m.alu(jsjit.OR,true,R11,R10)
     c.m.shift(jsjit.SHR,true,R11,40)
     c.m.test_imm(R11,3) // HF_WIDE | HF_ROPE
     c.m.jump(NOT_EQUAL,no)
-    // Both ranges inside the text.
-    for cell_of in [RAX,RSI] {
-        c.m.load(false,R11,cell(cell_of,8))
-        c.m.mov(false,cell_of,R11)
-        c.m.mov(false,R11,R10)
-        c.m.alu(jsjit.ADD,true,R11,cell_of)
-        c.m.alu_load(jsjit.CMP,true,R11,jsjit.at(RSP,args+8))
-        c.m.jump(ABOVE,no)
+    if order { c.m.load(false,R11,cell(RSI,0)); c.m.push(R11); c.m.push(R10) }
+    let at = args+(if order { 16 } else { 0 })
+    // Both ranges inside the text. The second is as long as the first when
+    // only equality matters.
+    for side in [RAX,RSI] {
+        let length = if order && side == RSI { cell(RSI,0) } else { cell(side,0) }
+        c.m.load(false,R11,length)
+        c.m.load(false,side,cell(side,8))
+        c.m.alu(jsjit.ADD,true,R11,side)
+        c.m.alu_load(jsjit.CMP,true,R11,jsjit.at(RSP,at+8))
+        if order {
+            let fine = c.m.label()
+            c.m.hop(NOT_ABOVE,fine)
+            c.m.alu_imm(jsjit.ADD,true,RSP,16)
+            c.m.jump(ALWAYS,no)
+            c.m.bind(fine)
+        } else { c.m.jump(ABOVE,no) }
+        c.m.alu_load(jsjit.ADD,true,side,jsjit.at(RSP,at))
     }
-    c.m.alu_load(jsjit.ADD,true,RSI,jsjit.at(RSP,args))
-    c.m.alu_load(jsjit.ADD,true,RAX,jsjit.at(RSP,args))
+    // The bytes of the first at RSI, of the second at RDI, the shorter
+    // length in RCX. RDI and RCX wait in R11 and RAX.
     c.m.mov(true,R11,RDI)
-    c.m.mov(true,RDI,RAX)
+    c.m.mov(true,RDI,RSI)
+    c.m.mov(true,RSI,RAX)
     c.m.mov(true,RAX,RCX)
     c.m.mov(false,RCX,R10)
+    if order {
+        c.m.alu_load(jsjit.CMP,false,R10,jsjit.at(RSP,8))
+        c.m.push(RAX)
+        c.m.load(false,RAX,jsjit.at(RSP,16))
+        c.m.move_if(ABOVE,false,RCX,RAX)
+        c.m.pop(RAX)
+        // Nothing to compare leaves the flags as they are: equal.
+        c.m.alu(jsjit.CMP,false,RCX,RCX)
+    }
     c.m.compare_bytes()
     c.m.mov(true,RDI,R11)
     c.m.mov(true,RCX,RAX)
-    c.m.hop(NOT_EQUAL,differ)
-    c.m.ret()
-    c.m.bind(differ)
-    c.m.test(true,RSP,RSP)
-    c.m.ret()
+    if order {
+        let bytes = c.m.label()
+        c.m.pop(R10)
+        c.m.pop(R11)
+        c.m.hop(NOT_EQUAL,bytes)
+        c.m.alu(jsjit.CMP,false,R10,R11)
+        c.m.bind(bytes)
+        // 0, 1 or 2 from below, equal and above.
+        c.m.set(ABOVE,RAX)
+        c.m.zero_extend(RAX,RAX)
+        c.m.imm32(RSI,1)
+        c.m.move_if(EQUAL,false,RAX,RSI)
+        c.m.hop(NOT_ABOVE,differ)
+        c.m.imm32(RAX,2)
+        c.m.bind(differ)
+        c.m.test(true,RSP,RSP)
+        c.m.ret()
+    } else {
+        c.m.hop(NOT_EQUAL,differ)
+        c.m.ret()
+        c.m.bind(differ)
+        c.m.test(true,RSP,RSP)
+        c.m.ret()
+    }
     c.refuse(no)
 }
 

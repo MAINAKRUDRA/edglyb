@@ -16,6 +16,8 @@ pub struct X64 {
     priv patches: Vec<u32> = []
     // Eight-bit displacements: position and label, in pairs.
     priv shorts: Vec<u32> = []
+    /// Jumps and calls out of this buffer: position and address, in pairs.
+    priv outside: Vec<u64> = []
     /// When `resolve` fails: the position of the jump it couldn't make.
     pub far: u32 = 0
 }
@@ -235,7 +237,8 @@ pub fn X64.pop(mut m:X64, reg:u8) { if reg >= 8 { m.put(0x41 | ((0x50u64+reg.to_
 @inline
 @overflow(wrap)
 pub fn X64.slot(mut m:X64, load:bool, reg:u8, slot:u32) {
-    let x = 0x48u64 | (if load { 0x8b00 } else { 0x8900 })
+    let x = 0x48u64 | ((reg>>3)<<2).to_u64() | (if load { 0x8b00 } else { 0x8900 })
+    let reg = reg&7
     if slot < 16 { m.put(x | ((0x47+reg*8).to_u64()<<16) | ((slot*8).to_u64()<<24),4) }
     else { m.put(x | ((0x87+reg*8).to_u64()<<16) | ((slot*8).to_u64()<<24),7) }
 }
@@ -343,6 +346,10 @@ pub fn X64.int_to_double(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0xf2,wid
 /// cvttsd2si
 @inline
 pub fn X64.double_to_int(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0xf2,wide,true,0x2c,dst,src) }
+/// xorps reg,reg: zero, and no wait for what was in it. The conversions from
+/// integers leave the upper half as it is and would wait.
+@inline
+pub fn X64.clear_double(mut m:X64, reg:u8) { m.form(0,false,true,0x57,reg,reg) }
 @inline
 pub fn X64.sqrt(mut m:X64, dst:u8, src:u8) { m.form(0xf2,false,true,0x51,dst,src) }
 @inline
@@ -383,6 +390,39 @@ pub fn X64.call(mut m:X64, id:u32) {
     m.put(0xe8,1)
     m.reference(id)
 }
+
+/// call or jmp to code that is published already; `link` fills it in.
+pub fn X64.call_out(mut m:X64, address:u64) {
+    m.put(0xe8,1)
+    m.leave_to(address)
+}
+pub fn X64.jump_out(mut m:X64, address:u64) {
+    m.put(0xe9,1)
+    m.leave_to(address)
+}
+priv fn X64.leave_to(mut m:X64, address:u64) {
+    m.outside.push(m.pos)
+    m.outside.push(address)
+    m.put(0,4)
+}
+
+/// Aim the jumps out of this finished buffer, which is going to be published
+/// at `at`. False when one is too far away: a displacement has 32 bits.
+@overflow(wrap)
+pub fn X64.link(mut m:X64, at:u64) -> bool {
+    let i = 0u64
+    while i < m.outside.len() {
+        let p = m.outside[i]
+        let rel = m.outside[i+1]-at-p-4
+        if rel+0x8000_0000 >= 0x1_0000_0000 { return false }
+        m.bytes.put_u32_le(p,rel.to_u32())
+        i += 2
+    }
+    true
+}
+
+/// A label counts as used: for code that is emitted for others to reach.
+pub fn X64.keep(mut m:X64, id:u32) { m.referenced[id] = true }
 
 /// lea reg,[rip+label]: the address of data or code in this buffer.
 @overflow(wrap)
@@ -441,6 +481,20 @@ test "clang -c / objdump -d: movq 256(%rdi),%rsi; addsd %xmm1,%xmm0; jne start" 
     let expected:[u8;17] = [0x48,0x8b,0xb7,0,1,0,0,0xf2,0x0f,0x58,0xc1,0x0f,0x85,0xef,0xff,0xff,0xff]
     assert m.bytes.len() == expected.len()
     for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+}
+
+test "jumps out of a buffer are aimed when its address is known" {
+    let m = X64 {}
+    m.call_out(0x7000_0000_1000)
+    m.jump_out(0x6fff_ffff_f000)
+    assert m.resolve()
+    assert m.link(0x7000_0000_0000)
+    let expected:[u8;10] = [0xe8,0xfb,0x0f,0,0,0xe9,0xf6,0xef,0xff,0xff]
+    assert m.bytes.len() == expected.len()
+    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+    // 2 GB and more in either direction.
+    assert !m.link(0x7000_8000_1000)
+    assert !m.link(0x6fff_7fff_0000)
 }
 
 pub fn X64.new() -> X64 { X64 {} }

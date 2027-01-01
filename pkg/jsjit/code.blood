@@ -47,19 +47,26 @@ pub fn Arena.new() -> Arena { Arena {} }
 
 pub fn Arena.mapped(a:Arena) -> u64 { a.chunks.len()*ARENA_CHUNK }
 
-/// The address of a copy of `bytes`, or 0 when the arena is full or the
-/// system refuses. After a refusal older code may have lost its execute
-/// permission, so the caller resets the arena before it runs anything.
-pub fn Arena.publish(mut a:Arena, bytes:[u8]) -> u64 needs { Code } {
-    let n = bytes.len()
-    if n == 0 || n > ARENA_CHUNK { return 0 }
-    if a.used+n > ARENA_CHUNK {
+/// Where the next `publish` of `size` bytes goes, so that code can jump to
+/// other code directly. 0 when that would fail.
+pub fn Arena.place(mut a:Arena, size:u64) -> u64 needs { Code } {
+    if size == 0 || size > ARENA_CHUNK { return 0 }
+    if a.used+size > ARENA_CHUNK {
         if a.chunks.len() >= ARENA_CHUNKS { return 0 }
         let p = Code.map(0,ARENA_CHUNK,3,34,-1,0)
         if p == 0xffff_ffff_ffff_ffff { return 0 }
         a.chunks.push(p)
         a.used = 0
     }
+    a.chunks[a.chunks.len()-1]+a.used
+}
+
+/// The address of a copy of `bytes`, or 0 when the arena is full or the
+/// system refuses. After a refusal older code may have lost its execute
+/// permission, so the caller resets the arena before it runs anything.
+pub fn Arena.publish(mut a:Arena, bytes:[u8]) -> u64 needs { Code } {
+    let n = bytes.len()
+    if Arena.place(mut a,n) == 0 { return 0 }
     let base = a.chunks[a.chunks.len()-1]
     let at = a.used
     let page = at/PAGE*PAGE

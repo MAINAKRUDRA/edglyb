@@ -9,6 +9,7 @@ priv layer Willing: jsjit.RunGenerated {
     fn generation() -> u64 { 0 }
     fn reset() {}
     fn profiling() -> bool { false }
+    fn place(size: u64) -> u64 { 0 }
     fn publish(bytes: [u8]) -> u64 { 0 }
     fn enter(fp: u64, mut regs: [js.Value], mut heap: [u64], fuel: u64, mut control: [u64], mut frames: [js.Frame], latin: [u8], wide: [u16]) -> u64 { 0 }
 }

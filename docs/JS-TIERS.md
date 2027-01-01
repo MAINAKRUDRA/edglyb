@@ -218,11 +218,14 @@ published metadata. Copy the available argument prefix and initialize
 the fixed registers. Method hits reload the function; a miss runs the
 ordinary arm. Sloppy nullish substitution uses the realm global; boxing
 exits. Modes in a descriptor: 1 strict, 2 sloppy, 3 arrow (global), 4 arrow
-of a module (undefined); 0 can't be called from compiled code. Eligible
-strict tail calls slide arguments and initialized prefix
-down to the current private window. NEW handles warmed ordinary
-constructors with an own data prototype and six-word instance shape;
-other constructors exit. RET checks flags and handler depth, substitutes
+of a module (undefined), 5 class (NEW only); 0 can't be called from compiled
+code. What the stub knows goes into the next frame and above the top at
+once, before the last guard: nothing reads either until the depth moves.
+Eligible strict tail calls take the caller's frame and its registers from
+the first it ever owned, so a chain of them does too. NEW handles warmed
+ordinary constructors with an own data prototype, and classes with a
+written constructor and no fields; the header in the descriptor says how
+many words the instance has. Derived classes exit. RET checks flags and handler depth, substitutes
 the receiver for a primitive ordinary constructor result, and resolves
 the caller PC through the trusted table. No native return address lives
 in the JS stack or frame. See bench/js/abi for annotated reference
@@ -238,7 +241,12 @@ clang and generates x64.tsv and x64_forms_tests.blood from it.
 * The usual case is inline. Tags are compared in memory (`cmp dword
   [rdi+slot*8+4],tag`), which takes no register and no shift.
 * Slow paths follow the function and jump back in. Longer ones are
-  routines behind the code, called with values in RAX and RSI: ToBoolean,
+  routines that a realm's functions share (ROW_COMMON), published once after
+  the stubs and found by the realm, its global object and the lookup table.
+  What changes while they live can't be in them: EXTEND compares with the
+  shapes of two prototypes, so it and WRITE_KEYED stay behind each function
+  that uses them. Functions reach routines and stubs by direct jumps, for
+  which `place` says where a function will be before it is published. Routines are called with values in RAX and RSI: ToBoolean,
   equality, conversion to double and int32, boxing, addition with ropes,
   typeof, property lookup, extending an array, Map and Set probes. A set
   carry flag means no and nothing changed; the instruction then leaves.

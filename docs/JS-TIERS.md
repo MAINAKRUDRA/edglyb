@@ -9,6 +9,7 @@ Do not enable on untrusted pages without independent validation of the
 emitter, guards and lifetime protocol.
 
     blood build jsbench.main -o /tmp/jsbench
+    /tmp/jsbench guards
     taskset -c 4-11 /tmp/jsbench baseline file.js 20
     node bench/js/baseline-test.mjs /tmp/jsbench
     (cd bench/js && python3 -c 'import run; run.fetch(True)')
@@ -130,8 +131,9 @@ compiled code runs: it makes ropes, which are cells, and never text. What
 a built-in or the collector does happens in the driver, and the way back is
 another entry, which takes the addresses anew, in a nested `tier_dispatch`
 too. The launcher rebases RDI using
-control[11] and jumps to control[12]. The legacy Code.run probe is not
-this ABI. Result RAX: absolute PC in high 32, reason in bits 24..31,
+control[11] and jumps to control[12]. The no-argument PageProcess.enter
+probe and this typed entry use the same owner/generation gate in process.c.
+The typed entry takes a generation, not a caller-selected address. Result RAX: absolute PC in high 32, reason in bits 24..31,
 remaining fuel below. Debt goes in as zero and is preserved on exit.
 No slice borrow survives a poll, callback, exception or collection.
 
@@ -155,7 +157,7 @@ The constants TW_*, TF_* and TD_* in tier_driver.blood name them.
 | 8, 9, 10 | call mode, native calls, native returns |
 | 11, 12, 13 | entry base, entry target, exit PC |
 | 14, 15 | epoch, realm |
-| 16, 17, 32 | call stub, return stub, launcher |
+| 16, 17, 32 | call stub, return stub, launcher generation |
 | 18, 19 | bump and its end |
 | 20 to 24 | exits by reason |
 | 25, 27 | generation of every address here; refused publications in a row |
@@ -217,6 +219,14 @@ the caller PC through the trusted table. No native return address lives
 in the JS stack or frame. See bench/js/abi for annotated reference
 assembly; templates.py checks the fixed bytes against clang/objdump.
 The runtime emits and publishes code in Blood without an external tool.
+
+Named accessors leave for `step_property`. The shape and epoch guard the
+location of a pair, not a data word or a particular function. This applies
+to the secondary slots as well. The step uses the interpreter's guarded
+accessor entry and pays the return tick through `FRAME_ACCESSOR`, not a
+plain call stub. Internal built-in text needs a real call window even as
+an accessor: its fallback may restore two words before the arguments.
+`jsbench guards` exercises the entry and return limits on compiled sites.
 
 ## What an instruction compiles to
 

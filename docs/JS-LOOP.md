@@ -36,6 +36,8 @@ From its machine code, for a MOV of 59:
 - The usual call is written out in its arm. As a function it was never inlined, and handing it the eleven values cost half
   of the call.
 - Most callbacks end in `hot_run` and never enter `interpret_all`.
+- With the numeric worker, a positive retry countdown only needs a decrement. Its body and back edge still run.
+  A due or invalid slot goes to `interpret_all` for the worker and ownership checks.
 - With the tier on, calls, returns and back edges ask `heat_event && tier_check` in the same places and words as
   `interpret_all`. Instructions that go to `slow_op` are left to it then: see Stack.
 

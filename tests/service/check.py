@@ -75,12 +75,8 @@ def check_cli(tmp):
     cli("text", "--urls-file", tmp/"missing", expect=3)
     cli("text", "about:blank", "--urls-file", "-", stdin=b"# none\n\n", expect=2)
     cli("text", "--urls-file", "-", stdin=b"\xff\xfea\0", expect=2)
-    # --output same can't serve two URLs; --cookie-jar with multiple URLs now
-    # runs sequentially (concurrency 1) and shares one jar.
-    cli("html", "--urls-file", "-", "--output", "same", stdin=b"localhost\nlocalhost\n", expect=2)
-    jar = tmp/"jar"
-    jar.write_text('{"saved":"1"}')
-    cli("html", "--urls-file", "-", "--cookie-jar", jar, stdin=b"localhost\nlocalhost\n")
+    for option, path in [("--output", "same"), ("--cookie-jar", tmp/"unused")]:
+        cli("html", "--urls-file", "-", option, path, stdin=b"localhost\nlocalhost\n", expect=2)
     cli("serve", "--host", "0.0.0.0", expect=2)
     cli("serve", "--host", "127.0.0.2", expect=2)
     cli("serve", "--token", "", expect=2)
@@ -421,6 +417,15 @@ def isolation():
         thread.start()
         try:
             url = "http://%s:%d" % origin.server_address
+            with tempfile.TemporaryDirectory() as work:
+                jar = Path(work)/"cookies.json"
+                urls = f"{url}/set\n{url}/read\n".encode()
+                cli("text", "-j", "1", "--cookie-jar", jar, "--urls-file", "-", "-o", Path(work)/"page-{n}", stdin=urls)
+                assert (Path(work)/"page-2").read_text().strip() == "marker=yes"
+                assert cli("text", "--cookie-jar", jar, url+"/read").strip() == b"marker=yes"
+                rows = cli("text", "-j", "1", "--cookie-jar", jar, "--timings", "--urls-file", "-", stdin=urls)
+                first, second = map(json.loads, rows.splitlines())
+                assert first["timings"]["cli setup"] == second["timings"]["cli setup"]
             html = f'<link rel="stylesheet" href="{url}/style"><p class="private">visible</p><p>end</p>'
             with serve("--token", secret, auth=secret) as s:
                 assert b"visible" in s.call("/v1/markdown", {"html":html, "url": "https://example.test/"})

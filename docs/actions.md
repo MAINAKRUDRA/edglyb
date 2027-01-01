@@ -193,7 +193,7 @@ For the CLI use `--cookie-jar PATH` to share one cookie jar across sequential UR
 
 ```sh
 # Sequential: cookies from the first page carry to the second
-blood-browser html https://example.test/a --cookie-jar demo.jar --script 'document.cookie="theme=dark; Path=/"' https://example.test/b --script 'document.cookie'
+blood-browser text -j 1 --cookie-jar demo.jar https://example.test/a https://example.test/b
 ```
 
 ## Pages that never settle

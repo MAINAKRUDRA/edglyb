@@ -457,6 +457,7 @@ pub const F_STRING_VALUES: u32 = 72
 pub const F_STRING_ITERATOR_NEXT: u32 = 73
 pub const F_MAP_ITERATOR_NEXT: u32 = 74
 pub const F_SET_ITERATOR_NEXT: u32 = 75
+pub const F_REGEXP_ITERATOR_NEXT: u32 = 76
 pub const F_REGEXP: u32 = 120
 pub const REGEXP_STATICS: u32 = 121
 /// Free for `web`: prototypes of platform objects.

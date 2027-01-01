@@ -142,9 +142,10 @@ priv fn frame_json(c: Cdp, p: web.Page, f: u32) -> str {
     let name = if r.name == "" { "" } else { ",\"name\":${q(r.name)}" }
     let cut = r.url.find("#") ?? r.url.len()
     let hash = if cut < r.url.len() { ",\"urlFragment\":${q(r.url[cut..])}" } else { "" }
+    let missed = if f == 0 && c.unreached != "" && r.url == web.REFUSED_URL { ",\"unreachableUrl\":${q(c.unreached)}" } else { "" }
     let origin = origin_of(r.url)
     let secure = origin.starts_with("https:") || origin.contains("//127.0.0.1") || origin.contains("//localhost")
-    "{\"id\":\"${r.id}\"$parent,\"loaderId\":\"${r.loader}\"$name,\"url\":${q(r.url[..cut])}$hash,\"domainAndRegistry\":\"\",\"securityOrigin\":${q(origin)},\"mimeType\":${q(mime)},\"secureContextType\":\"${if secure { "Secure" } else { "InsecureScheme" }}\",\"crossOriginIsolatedContextType\":\"NotIsolated\",\"gatedAPIFeatures\":[]}"
+    "{\"id\":\"${r.id}\"$parent,\"loaderId\":\"${r.loader}\"$name,\"url\":${q(r.url[..cut])}$hash$missed,\"domainAndRegistry\":\"\",\"securityOrigin\":${q(origin)},\"mimeType\":${q(mime)},\"secureContextType\":\"${if secure { "Secure" } else { "InsecureScheme" }}\",\"crossOriginIsolatedContextType\":\"NotIsolated\",\"gatedAPIFeatures\":[]}"
 }
 
 priv fn frame_tree(c: Cdp, p: web.Page, f: u32) -> str {

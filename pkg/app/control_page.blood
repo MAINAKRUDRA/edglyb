@@ -230,7 +230,7 @@ priv fn control_command(mut c: Cdp, mut p: web.Page, op: str, v: std.json.Value,
         _ if op.starts_with("GET fedcm/") || op.starts_with("POST fedcm/") => return identity_command(mut c,mut p,op,v)?
         _ if op.contains(" webauthn/") => return device_command(mut c,mut p,op,v)?
         "POST window" => { c.driver.frame = ""; return "null" }
-        "GET url" => return q(c.frames[0].url)
+        "GET url" => return q(if c.unreached != "" { c.unreached.clone() } else { c.frames[0].url.clone() })
         "GET title" => return q(p.title())
         "GET chromium/network_conditions" | "POST chromium/network_conditions" | "DELETE chromium/network_conditions" => return driver_shaping(mut c,mut p,op,v)?
         "GET source" => {

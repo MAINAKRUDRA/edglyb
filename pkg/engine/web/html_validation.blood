@@ -58,7 +58,7 @@ priv fn value_missing(h: Host, n: base.NodeId) -> bool {
     if t == "radio" {
         if ha(h.doc, n, "name").is_empty() { return false }
         for item in radio_group(h.doc, n) {
-            if input_marked(h.doc, item) { return false }
+            if h.doc.input_checked(item) { return false }
             if has_html(h.doc, item, "required") { required = true }
         }
         return required

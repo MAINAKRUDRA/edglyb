@@ -42,6 +42,10 @@ priv fn XmlOut.knows(x: XmlOut, prefix: str, uri: str) -> bool {
 priv fn XmlOut.make_up(mut x: XmlOut, uri: str) -> str {
     let p = "ns${x.next}"
     x.next += 1
+    while x.known.any({ binding => binding.prefix == p }) {
+        p = "ns${x.next}"
+        x.next += 1
+    }
     x.known.push(Declared { prefix: p.clone(), uri: base.own(uri) })
     p
 }
@@ -211,7 +215,7 @@ priv fn open_tag(mut x: XmlOut, d: dom.Document, n: base.NodeId, mut inside: str
         let uri = base.own(d.ns_uri(a.ns, a.uri))
         let use = if x.prefix_for(uri, p) is .Some(k) { base.own(k) } else {
             // The usual prefix for links is kept; others are made up, as browsers do.
-            let made = if p == "xlink" && a.ns is .XLink { x.known.push(Declared { prefix: "xlink", uri: uri.clone() }); "xlink" } else { x.make_up(uri) }
+            let made = if p == "xlink" && a.ns is .XLink && !x.known.any({ binding => binding.prefix == p }) { x.known.push(Declared { prefix: "xlink", uri: uri.clone() }); "xlink" } else { x.make_up(uri) }
             x.attribute("xmlns:$made", uri)
             made
         }

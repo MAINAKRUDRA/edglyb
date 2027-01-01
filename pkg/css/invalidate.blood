@@ -429,7 +429,7 @@ priv fn names_of(d:dom.Document, n:base.NodeId, mut out:Set<u32>) {
     if el.id != base.NO_ATOM { out.insert(hash_lower(d.atoms.text(el.id))) }
     for cl in el.classes { out.insert(hash_lower(d.atoms.text(cl))) }
     for at in el.attrs { out.insert(hash_lower(d.atoms.text(at.name))) }
-    if el.flags & (dom.F_HOVER | dom.F_FOCUS | dom.F_ACTIVE | dom.F_POPOVER_OPEN | dom.F_MODAL | dom.F_CHECKED_DIRTY) != 0 || d.mixed.contains(n.ix) { let _ = out.insert(hash_lower(STATE)) }
+    if el.flags & (dom.F_HOVER | dom.F_FOCUS | dom.F_ACTIVE | dom.F_POPOVER_OPEN | dom.F_MODAL | dom.F_CHECKED | dom.F_CHECKED_DIRTY) != 0 || d.mixed.contains(n.ix) { let _ = out.insert(hash_lower(STATE)) }
 }
 
 /// The names of a subtree, and of its shadow trees: the focus shows through those.

@@ -98,7 +98,7 @@ priv fn click_paragraph(h: Host, n: base.NodeId, block: base.NodeId) -> base.Nod
 
 /// What a press of the main button selects: a caret, a word for the second press in a row, everything
 /// or a paragraph for the third.
-priv fn press_select(mut rt: js.Runtime, n: base.NodeId, p: Pointer) {
+priv fn press_select(mut rt: js.Runtime, n: base.NodeId, p: Pointer) needs { jsjit.RunGenerated } {
     rt.host.events.input.press = .None
     rt.host.events.input.styles.clear()
     if !connected(rt.host.doc, n) { return }
@@ -190,7 +190,7 @@ priv fn press_span(c: Spots, k: u64, count: i32, whole: bool) -> (u64, u64) {
 priv fn is_slider(d: dom.Document, n: base.NodeId) -> bool { html_tag(d, n) == "input" && input_type(d, n) == "range" }
 
 /// Take the thumb of an `<input type=range>` to a point.
-priv fn slide(mut rt: js.Runtime, n: base.NodeId, p: base.Point) {
+priv fn slide(mut rt: js.Runtime, n: base.NodeId, p: base.Point) needs { jsjit.RunGenerated } {
     if control_disabled(rt.host.doc, n) { return }
     let r = bounding_rect(mut rt.host, n)
     let lo = input_parse("range", ha(rt.host.doc, n, "min"))
@@ -218,7 +218,7 @@ priv fn slide(mut rt: js.Runtime, n: base.NodeId, p: base.Point) {
 }
 
 /// The pointer moves with its button held after a press that selected `span`.
-priv fn drag_select(mut rt: js.Runtime, span: (Bound, Bound), p: base.Point) {
+priv fn drag_select(mut rt: js.Runtime, span: (Bound, Bound), p: base.Point) needs { jsjit.RunGenerated } {
     let n = span.0.node
     if !connected(rt.host.doc, n) { return }
     if is_slider(rt.host.doc, n) { slide(mut rt, n, p); return }

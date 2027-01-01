@@ -22,7 +22,7 @@ priv fn stop_scripts(mut h: Host) {
 /// Time is up while the document was still being read, usually because its first scripts took so long. Take in what the
 /// network has brought meanwhile, pass over the scripts that haven't run, and finish the document: most of a page is
 /// in its markup.
-pub fn Page.finish_document(mut p: Page) {
+pub fn Page.finish_document(mut p: Page) needs { jsjit.RunGenerated } {
     p.host.enter(p.top)
     if p.host.view.parser.is_empty() && !(p.host.view.phase is .Requested) { return }
     stop_scripts(mut p.host)

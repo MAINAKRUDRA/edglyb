@@ -541,7 +541,7 @@ pub fn Runtime.refuel(mut rt: Runtime) { rt.fuel = if rt.gc_stress { 0 } else { 
 
 /// Collect now if enough was allocated and no native on the stack holds bare values.
 @inline
-pub fn Runtime.safepoint(mut rt: Runtime) {
+pub fn Runtime.safepoint(mut rt: Runtime) needs { jsjit.RunGenerated } {
     // A long job may be followed by one that runs under a native and
     // can't reclaim anything from this job. Don't wait for exhaustion
     // if we've already used most of the heap and can collect in full.
@@ -554,7 +554,7 @@ pub fn Runtime.safepoint(mut rt: Runtime) {
 }
 
 /// `safepoint` for a host between scripts. What ran out of memory gets another chance.
-pub fn Runtime.tidy(mut rt: Runtime) {
+pub fn Runtime.tidy(mut rt: Runtime) needs { jsjit.RunGenerated } {
     if !rt.gc_due && !rt.full_due && !rt.gc_stress || rt.no_gc != 0 || !rt.frames.is_empty() { return }
     rt.collect()
     if rt.live_bytes <= rt.heap_limit { rt.out_of_memory = false }
@@ -572,7 +572,7 @@ pub fn Runtime.restrict(mut rt: Runtime, held: u32) { rt.no_gc = held }
 /// Collect now. Everything reachable from the stack below `top`, the roots, code and jobs survives;
 /// values held only in Blood variables do not.
 @inline(never)
-pub fn Runtime.collect(mut rt: Runtime) {
+pub fn Runtime.collect(mut rt: Runtime) needs { jsjit.RunGenerated } {
     rt.entry = Entry {}
     rt.young.clear()
     rt.handed = 0
@@ -617,7 +617,7 @@ priv fn enter(mut rt: Runtime) -> Entry {
 /// hold anything, so this is the last chance for what the script left behind. Only worth it after much
 /// work: it takes time in proportion to the whole heap.
 @inline
-priv fn last_chance(mut rt: Runtime, result: Value) {
+priv fn last_chance(mut rt: Runtime, result: Value) needs { jsjit.RunGenerated } {
     if rt.entry.level == 0 || rt.no_gc != rt.entry.level { return }
     // A collection further in has been through part of it already. With natives inside natives each would
     // else begin again on the way out.
@@ -656,7 +656,7 @@ priv fn leave(mut rt: Runtime, before: Entry) {
 /// `entry`, so whatever is older stays, with all it refers to, reachable or not. Garbage of the script
 /// that runs now goes; the rest waits for `collect`.
 @inline(never)
-pub fn Runtime.collect_young(mut rt: Runtime) { collection(mut rt, true) }
+pub fn Runtime.collect_young(mut rt: Runtime) needs { jsjit.RunGenerated } { collection(mut rt, true) }
 
 /// `young` from `entry` on as ascending ranges that don't touch, and mark every cell outside them.
 priv fn mark_older(mut rt: Runtime) {
@@ -715,7 +715,7 @@ priv fn shed_syntax(mut rt: Runtime) {
     rt.shed_at = rt.metadata_bytes + SYNTAX_KEPT
 }
 
-priv fn collection(mut rt: Runtime, partial: bool) {
+priv fn collection(mut rt: Runtime, partial: bool) needs { jsjit.RunGenerated } {
     let t0 = std.perf.now_ns()
     if !partial { shed_syntax(mut rt) }
     rt.retire(rt.bump, rt.bump_end)
@@ -742,7 +742,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     rt.sifted_from = if partial { rt.entry.handed } else { 0 }
     rt.sifted_to = rt.handed
     if !partial { rt.gc_at = std.num.max(rt.gc_min, rt.live_bytes) }
-    let size = std.perf.rss_bytes() ?? 0
+    let size = jsjit.RunGenerated.resident_bytes() ?? 0
     rt.gc_size = enough(size)
     rt.gc_ns += std.perf.now_ns() - t0
     // A partial collection counts the older generation as live, even
@@ -840,7 +840,7 @@ priv fn sweep(mut rt: Runtime, partial: bool) {
 }
 
 /// Every object there is after a full collection, by address, for tools that look at the whole heap.
-pub fn Runtime.all_objects(mut rt: Runtime) -> Vec<u32> {
+pub fn Runtime.all_objects(mut rt: Runtime) -> Vec<u32> needs { jsjit.RunGenerated } {
     rt.collect()
     let out: Vec<u32> = []
     let at: u32 = 2

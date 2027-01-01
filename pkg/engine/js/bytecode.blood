@@ -429,7 +429,7 @@ priv const INVOKE: u32 = 114
 priv const BARE_CALL: u32 = 115
 
 @inline(never)
-priv fn compile(mut rt: Runtime, number: u32) fails { Throw } {
+priv fn compile(mut rt: Runtime, number: u32) needs { jsjit.RunGenerated } fails { Throw } {
     let info = rt.funcs[number]
     if info.start != NIL { return }
     let shared = rt.units[info.unit].frame_program

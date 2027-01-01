@@ -244,12 +244,27 @@ priv fn enumeration_shape(rt: Runtime, src: Value) -> u32 {
     shape
 }
 
-/// Receiver shape + watched chain guarantee the accessor's location,
-/// not its getter or setter. Re-read the pair even on hits. Native
-/// accessors get a rooted scratch window, including through reentry.
-priv fn accessor_hit(mut rt: Runtime, site: u32, o: Value, x: Value, get: bool, strict: bool) -> Value fails { Throw } {
-    let at = rt.sites[site].holder
-    let pair = rt.heap[if rt.sites[site].slot == OWN_ACCESS { own_address(rt, o.ix(), at) } else { at }].to_u32()
+/// The slot containing the pair, never the getter or setter by value. Own offsets follow
+/// the receiver's current spill list. Prototype addresses last only for the watched epoch.
+priv fn accessor_address(rt: Runtime, site: u32, o: Value) -> u32 {
+    let s: view Site = rt.sites[site]
+    if s.epoch != rt.epoch { return 0 }
+    let shape = rt.heap[o.ix()].to_u32()
+    if s.inherited == shape && s.slot >= ACCESS_SLOT && s.holder != 0 {
+        return if s.slot == OWN_ACCESS { own_address(rt, o.ix(), s.holder) } else { s.holder }
+    }
+    if s.accessors != 0 {
+        for i in 0u32..4 {
+            if s.shapes[i] == shape && s.accessors & (1u8 << i.to_u8()) != 0 {
+                return if s.accessors & (16u8 << i.to_u8()) != 0 { own_address(rt, o.ix(), s.slots[i]) } else { s.slots[i] }
+            }
+        }
+    }
+    0
+}
+
+priv fn accessor_hit(mut rt: Runtime, site: u32, at: u32, o: Value, x: Value, get: bool, strict: bool) -> Value fails { Throw } {
+    let pair = rt.heap[at].to_u32()
     let f = Value { bits: rt.heap[pair + (if get { 1 } else { 2 })] }
     if f.is_undefined() {
         if !get && strict { let name = rt.key_text(rt.sites[site].key); fail rt.type_error("Cannot assign to read only property '$name' of object") }
@@ -312,7 +327,10 @@ priv fn call_accessor(mut rt: Runtime, f: Value, o: Value, x: Value, get: bool) 
 
 priv fn method_lookup(mut rt: Runtime, site: u32, receiver: Value) -> Value fails { Throw } {
     let at = cached_slot(mut rt, site, receiver, true)
-    if at == NIL { return accessor_hit(mut rt, site, receiver, UNDEFINED, true, false)? }
+    if at == NIL {
+        let slot = accessor_address(rt, site, receiver)
+        return accessor_hit(mut rt, site, slot, receiver, UNDEFINED, true, false)?
+    }
     if at != 0 { return rt.val(at) }
     let key = rt.sites[site].key
     let value = rt.get(receiver, key)?

@@ -863,7 +863,7 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                 if o.is_object() && rt.sites[c].inline_offset != 0 &&
                     rt.sites[c].shapes[0] == rt.heap[o.ix()].to_u32() &&
                     (op == GET || rt.sites[c].watched & 16 == 0) {
-                    let at = o.ix() + rt.sites[c].inline_offset
+                    let at = o.ix() + rt.sites[c].inline_offset.to_u32()
                     if op == GET { rt.stack[dst] = Value { bits: rt.heap[at] } }
                     else { rt.heap[at] = rt.stack[dst].bits }
                     continue
@@ -873,12 +873,13 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
                     if rt.sites[c].slot >= ACCESS_SLOT { NIL } else if op == GET { rt.sites[c].holder } else { 0 }
                 } else { cached_slot(mut rt, c, o, op == GET) }
                 if slot == NIL {
+                    let at = accessor_address(rt, c, o)
                     if op == GET && rt.sites[c].key == js.sym.LENGTH {
-                        let n = typed_length_quick(rt, c, o)
+                        let n = typed_length_quick(rt, at, o)
                         if !n.is_empty() { rt.stack[dst] = n; continue }
                     }
                     rt.frames[fi].pc = pc
-                    let v = accessor_hit(mut rt, c, o, rt.stack[dst], op == GET, rt.funcs[frame.func].strict)?
+                    let v = accessor_hit(mut rt, c, at, o, rt.stack[dst], op == GET, rt.funcs[frame.func].strict)?
                     if op == GET { rt.stack[dst] = v }
                 } else if slot != 0 {
                     if op == GET { rt.stack[dst] = Value { bits: rt.heap[slot] } } else { rt.heap[slot] = rt.stack[dst].bits }

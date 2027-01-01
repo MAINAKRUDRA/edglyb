@@ -276,3 +276,30 @@ test "Object.assign and object spread/rest fast paths and edge cases" {
         Object.keys(r1).join(',') + '|' + Object.keys(r2).join(',')
     """, "a,c|a,c")?
 }
+
+test "displaced accessors keep their receiver and follow changes to the pair and chain" {
+    verify_script("""
+        function read(o) { return o.x }
+        function write(o, v) { 'use strict'; return o.x = v }
+        function invoke(o) { return o.m() }
+        const p = {
+            get x() { return this.y + 1 },
+            set x(v) { this.y = v * 2; return 42 },
+            get m() { return function() { return this.y } }
+        };
+        const a = Object.create(Object.create(p));
+        const b = { y: 1, get x() { return this.y }, set x(v) { this.y = v }, m() { return -1 } };
+        const c = { x: 8 };
+        const d = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, get x() { return 7 } };
+        a.y = 0;
+        for (let i = 1; i <= 20; i++) {
+            if (write(a, i) !== i || write(b, i) !== i || read(a) !== 2*i+1 || read(b) !== i ||
+                read(c) !== 8 || read(d) !== 7 || invoke(a) !== 2*i || invoke(b) !== -1) throw Error(i);
+        }
+        Object.defineProperty(p, 'x', {get() { return this.y + 5 }, set: undefined});
+        let answer = read(a);
+        try { write(a, 2) } catch (e) { if (e instanceof TypeError) answer++ }
+        Object.setPrototypeOf(a, {x: 100});
+        answer + read(a) + read(b) + read(c) + read(d)
+    """, "181")?
+}

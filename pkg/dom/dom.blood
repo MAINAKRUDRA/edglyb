@@ -249,6 +249,12 @@ pub fn Document.form_parts(d: Document) -> Vec<base.NodeId> {
     out
 }
 
+/// The first of them whose number is `from` or more, for who doesn't need them all.
+pub fn Document.next_form_part(d: Document, from: u32) -> base.NodeId {
+    for ix in std.num.max(from, d.form_first)..std.num.max(from, d.form_end) { if d.nodes[ix].form & FORM_PART != 0 { return base.NodeId { ix } } }
+    base.NO_NODE
+}
+
 pub fn Document.form_state(d: Document, n: base.NodeId) -> u8 { d.nodes[n.ix].form & ~FORM_PART }
 pub fn Document.set_form_state(mut d: Document, n: base.NodeId, bits: u8) {
     d.nodes[n.ix].form = d.nodes[n.ix].form & FORM_PART | bits

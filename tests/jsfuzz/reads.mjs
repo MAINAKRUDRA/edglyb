@@ -1,0 +1,76 @@
+// Two worlds reading one document in turns, for the short paths of DOM reads (getters of nodes, list[i], getAttribute and the
+// like). Every function checks what it reads against what its own world has stored: the wrapper is the same as last time, has this
+// world's mark and prototype and nobody else's. Loops are 2 to 300 rounds, so functions are interpreted, compile in the middle
+// and run compiled. In between worlds patch their own prototypes, change the tree, and call each other through events.
+//   BROWSER=... BASE=... [CHROME=...] node reads.mjs START COUNT DIR [JOBS]       show SEED
+// An answer differs when it isn't that of BROWSER with the tier off and of BASE with the tier off.
+import fs from 'node:fs';
+import http from 'node:http';
+import {fork} from 'node:child_process';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+const {chromium} = createRequire(new URL('../cdp/package.json', import.meta.url))('playwright-core');
+const PAGE = '<!doctype html><body><div id="box" class="c1"><p id="p1" data-a="1">one</p><!--c--><p id="p2" class="k">two<b id="b1">B</b></p><label for="in1" id="l1">L</label><label for="in1" id="l2">M</label><input id="in1" type="text"><input id="in2"><ul id="u"><li id="i0">0</li><li id="i1">1</li><li id="i2">2</li></ul><span id="e"></span></div></body>';
+// Both worlds run this. `T` is the mark. own(n): is this the wrapper my world knows for that node?
+const SETUP = T => `var T = "${T}", S = 0, seen = new Map, count = 0, calls = 0, log = [], bad = [];
+var mix = (v) => { const t = typeof v; S = (Math.imul(S, 31) + (t === "number" ? v | 0 : t === "string" ? v.length * 7 + (v.charCodeAt(0) | 0) : t === "boolean" ? (v ? 3 : 5) : t === "object" ? (v === null ? 11 : 13) : t.length)) | 0; };
+var key = 0, name = (n) => n.nodeType === 1 && Element.prototype.hasAttribute.call(n, "id") ? n.attributes.id.value : n.nodeType + "";
+var own = (n, where) => { if (n === null || n === undefined) { mix(String(n)); return n; } if (typeof n !== "object") { mix(n); return n; } if (!(n instanceof Node)) bad.push(where + " not mine"); let m = seen.get(n); if (!m) { if (n.mark !== undefined) bad.push(where + " marked " + n.mark); n.mark = m = T + key++; seen.set(n, m); } else if (n.mark !== m) bad.push(where + " lost mark"); return n; };
+var $ = (id) => document.getElementById(id), kept = { kids: $("u").childNodes, els: $("u").children, all: document.querySelectorAll("li"), labels: $("in1").labels, ps: document.getElementsByTagName("p"), nodes: ["box", "p1", "p2", "u", "i0", "i1", "i2", "in1", "e"].map((i) => $(i)) };
+var end = () => { const r = S + "," + seen.size + "," + count + "," + calls + "," + log.join("/") + (bad.length ? " BAD " + [...new Set(bad)].slice(0, 5).join("; ") : ""); log = []; return r; };
+var F = {};
+1`;
+export function scenario(seed) {
+  let state = seed >>> 0; const int = n => { state = (state + 0x6d2b79f5) >>> 0; let x = Math.imul(state ^ state >>> 15, state | 1); x ^= x + Math.imul(x ^ x >>> 7, x | 61); return ((x ^ x >>> 14) >>> 0) % n; }, pick = l => l[int(l.length)], chance = (a, b) => int(b) < a;
+  const N = () => pick(['n', 'n', 'n', 'kept.nodes[i % kept.nodes.length]', '$("box")', '$("p2")', 'document.body', 'm']), list = () => pick(['kept.kids', 'kept.els', 'kept.all', 'kept.labels', 'kept.ps', 'document.querySelectorAll("p")', '$("box").childNodes', '$("in1").labels', '$("u").childNodes', 'document.querySelectorAll("#u > li")', 'l', 'l']);
+  const read = () => { const p = pick(['firstChild', 'lastChild', 'nextSibling', 'previousSibling', 'parentNode', 'parentElement', 'firstElementChild', 'ownerDocument', 'nextElementSibling']); return pick([
+    () => `own(${N()}.${p}, "${p}");`, () => `own(${N()}.${p}, "${p}");`, () => `{ const q = ${N()}.${p}; if (q) { own(q, "${p}"); own(q.parentNode, "parentNode"); } }`, () => `mix(${N()}.${pick(['nodeType', 'isConnected', 'textContent', 'id', 'className', 'nodeName', 'tagName'])});`, () => `mix(${N()}.${pick(['id', 'className', 'textContent'])});`,
+    () => `{ const l = ${list().replace(/^l$/, 'kept.all')}; own(l[i % 4], "index"); mix(l.length); mix(l[i & 3] === l.item(i & 3)); }`, () => `own(${list()}[${pick(['i % 3', '0', '1', 'i & 7', '2'])}], "index");`, () => `own(${list()}[i % 3], "index");`, () => `{ const q = ${list()}; for (let k = 0; k < q.length; k++) own(q[k], "loop"); }`, () => `for (const q of ${list()}) own(q, "iterator");`,
+    () => `own(document.getElementById("${pick(['p1', 'p2', 'i0', 'u', 'nope'])}"), "byId");`, () => `own(${pick(['document', '$("box")'])}.querySelector("#${pick(['p1', 'b1', 'i1', 'nope'])}"), "query");`, () => `mix(n.getAttribute && n.getAttribute("${pick(['id', 'class', 'data-a', 'for', 'nope'])}"));`, () => `n.setAttribute && n.setAttribute("data-a", "${T()}" + (i & 3));`, () => `mix(${N()}.contains(${N()}));`, () => `mix(${N()}.compareDocumentPosition(${N()}) & 31);`, () => `mix(${N()}.isSameNode(${N()}));`, () => `own($("in1").labels[i & 1], "labels");`,
+    () => `own($("u").appendChild($("i" + i % 3)), "append");`, () => `own($("u").insertBefore($("i" + i % 3), $("u").firstChild), "insert");`, () => `own($("e").appendChild(document.createElement("i")), "made"); own($("e").removeChild($("e").firstChild), "removed");`, () => `own(n.closest && n.closest("div"), "closest");`, () => `try { n.${pick(['appendChild', 'contains', 'insertBefore'])}(${pick(['{}', '7', '"x"', 'undefined'])}); } catch (e) { mix(e instanceof TypeError); }`, () => `mix(Object.getPrototypeOf(${N()}) === Object.getPrototypeOf($("box")));`])(); };
+  const T = () => pick(['m', 'o']), cross = () => pick(['n.dispatchEvent(new Event("turn"));', 'n.dispatchEvent(new CustomEvent("give", { detail: { n: 1, list: [n, n.firstChild], deep: { m: kept.nodes[i % 4] } } }));', 'n.dispatchEvent(new CustomEvent("raw", { detail: Object.assign(Object.create(null), { n, l: kept.kids, a: kept.all, f: (q) => { own(q, "called"); return own(n.firstChild, "inside"); } }) }));', 'n.dispatchEvent(new Event("turn", { bubbles: true }));', '$("e").textContent = "t" + (i & 3); ']);
+  const steps = [], W = ['main', 'other'], made = { main: [], other: [] }; let k = 0;
+  const define = w => { const f = 'f' + k++, body = Array.from({ length: 1 + int(5) }, () => chance(1, 9) ? `if (i % ${pick([3, 20])} === 1) ${cross()}` : read()); made[w].push(f); steps.push([w, `F.${f} = function(n, l, rounds) { let m = $("p1"); for (let i = 0; i < rounds; i++) { ${body.join(' ')} if (n.firstChild) m = n.firstChild; } return 1; }; 1`]); return f; };
+  for (const w of W) for (let j = 1 + int(3); j > 0; j--) define(w);
+  const hear = w => `$("${pick(['box', 'p1', 'p2', 'u'])}").addEventListener("${pick(['turn', 'turn', 'give', 'raw'])}", (e) => { if (calls > 3000) return; calls++; const i = calls, n = own(e.currentTarget, "current"), l = kept.all, m = n; own(e.target, "target"); const d = e.detail; if (d && e.type === "give") { mix(d.n); own(d.list[0], "given"); mix(d.list[0] === d.list[0]); own(d.deep.m, "deep"); } if (d && e.type === "raw") try { const q = d.n; mix(q.firstChild === null); mix(typeof q.mark); mix(d.l[0] === d.l.item(0)); mix(d.a[1] === d.a.item(1)); mix(typeof (d.a[0] && d.a[0].mark)); mix(Reflect.getOwnPropertyDescriptor(Node.prototype, "firstChild").get.call(q) === q.firstChild); mix(typeof Element.prototype.getAttribute.call(q, "id")); const r = d.f(n); mix(typeof r); if (r) mix(r instanceof Node); } catch (x) { mix(x.name); } for (let i = 0; i < ${pick([1, 2, 9])}; i++) { ${read()} ${read()} } ${made[w].length && chance(1, 4) ? `F.${pick(made[w])}(n, l, 2);` : ''} }); 1`;
+  for (const w of W) for (let j = int(4); j > 0; j--) steps.push([w, hear(w)]);
+  const patch = () => pick([`(() => { const d = Object.getOwnPropertyDescriptor(Node.prototype, "P"); Object.defineProperty(Node.prototype, "P", { configurable: true, get() { count++; return d.get.call(this); } }); })(), 1`.replaceAll('"P"', `"${pick(['firstChild', 'parentNode', 'nextSibling', 'nodeType', 'textContent', 'isConnected'])}"`), `Object.defineProperty(Element.prototype, "${pick(['id', 'className'])}", { configurable: true, get() { count++; return "patched"; } }), 1`, `NodeList.prototype[Symbol.iterator] = function*() { count++; yield this[0]; }, 1`, `HTMLCollection.prototype[Symbol.iterator] = function*() { count++; }, 1`, `(() => { const g = Element.prototype.getAttribute; Element.prototype.getAttribute = function(a) { count++; return g.call(this, a) + T; }; })(), 1`, `(() => { const g = Document.prototype.getElementById; document.getElementById = function(a) { count++; return g.call(this, a); }; })(), 1`, `NodeList.prototype.item = function(i) { count++; return null; }, 1`, `Array.prototype[Symbol.iterator] = (function(o) { return function() { count++; return o.call(this); }; })(Array.prototype[Symbol.iterator]), 1`, `kept.nodes[1].firstChild = 1, kept.nodes[1].extra = T, 1`, `Object.defineProperty(kept.nodes[${int(4)}], "${pick(['firstChild', 'id', 'parentNode'])}", { configurable: true, get() { count++; return null; } }), 1`, `Object.defineProperty(kept.all, 0, { value: 1 })`.replace(/^.*$/, 'kept.all.expando = T, 1'), `Node.prototype.contains = () => T, 1`, `delete Node.prototype.contains, 1`, `Object.setPrototypeOf(kept.nodes[2], null), Object.setPrototypeOf(kept.nodes[2], HTMLParagraphElement.prototype), 1`]);
+  const change = () => pick([`$("u").insertAdjacentHTML("beforeend", "<li>new</li>"), 1`, `$("u").lastChild.remove(), 1`, `$("p2").append($("p1")), 1`, `$("box").prepend($("p2")), 1`, `$("l2").htmlFor = "${pick(['in1', 'in2'])}", 1`, `$("p1").id = "p1", 1`, `$("e").replaceChildren(document.createElement("b")), 1`, `$("in1").type = "${pick(['hidden', 'text'])}", 1`, `$("u").replaceChildren(...[...$("u").children].reverse()), 1`, `new MutationObserver(() => { own($("p1"), "observed"); calls++; }).observe($("box"), { attributes: true, childList: true, subtree: true }), 1`]);
+  for (let r = 8 + int(12); r > 0; r--) {
+    const w = pick(W); switch (int(10)) { case 0: define(w); break; case 1: steps.push([w, patch()]); break; case 2: steps.push([w, change()]); break; case 3: steps.push(chance(1, 2) ? ['gc'] : [w, '(() => { let k = null; for (let i = 0; i < 60000; i++) k = { a: [i, {}], k: i & 7 ? k : null }; return 1; })()']); break; case 4: steps.push([w, hear(w)]); break;
+      default: for (const v of chance(1, 2) ? [w, W[1 - W.indexOf(w)], w] : [w]) steps.push([v, `F.${pick(made[v])}(kept.nodes[${int(9)}], kept.${pick(['kids', 'els', 'all', 'labels', 'ps'])}, ${pick([2, 9, 40, 90, 300])}), end()`]); }
+  }
+  for (const w of W) { for (const f of made[w]) steps.push([w, `F.${f}(kept.nodes[1], kept.all, 70), end()`]); steps.push([w, 'kept.nodes.map((n) => n.mark + ":" + Object.keys(n)).join()']); }
+  return steps;
+}
+let origin; const server = http.createServer((q, a) => { a.writeHead(200, { 'content-type': 'text/html' }); a.end(PAGE); });
+export async function run(browser, steps) {
+  const context = await browser.newContext(), out = [];
+  try {
+    const page = await context.newPage(), cdp = await context.newCDPSession(page); await page.goto(origin);
+    const frameId = (await cdp.send('Page.getFrameTree')).frameTree.frame.id, other = (await cdp.send('Page.createIsolatedWorld', { frameId, worldName: 'other' })).executionContextId;
+    const ask = async (w, code) => { let t; const r = await Promise.race([cdp.send('Runtime.evaluate', { expression: code, returnByValue: true, ...(w === 'other' ? { contextId: other } : {}) }), new Promise((_, no) => { t = setTimeout(() => no(Error('step timed out')), 15000); })]).finally(() => clearTimeout(t)); return r.exceptionDetails ? 'throw ' + String(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text).split('\n')[0] : r.result.value; };
+    await ask('main', SETUP('m')); await ask('other', SETUP('o'));
+    for (const [w, code] of steps) { if (w === 'gc') { await cdp.send('HeapProfiler.collectGarbage'); continue; } const v = await ask(w, code); out.push(v === 1 ? '' : String(v)); }
+  } catch (e) { out.push('error ' + String(e.message).split('\n')[0]); } finally { await context.close().catch(() => {}); }
+  return out;
+}
+const [first, count, out, jobs = '2', id] = process.argv.slice(2), { BROWSER, BASE, CHROME } = process.env, plans = (process.env.TIERS || 'heat=1 exit=0;;exit=0;heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1').split(';');
+if (process.argv[1] !== fileURLToPath(import.meta.url)) { /* imported */ }
+else if (first === 'show') { for (const s of scenario(+count)) console.log(s.join(' | ')); }
+else if (id === undefined) { fs.mkdirSync(out, { recursive: true }); for (let j = 0; j < +jobs; j++) { let n = 0; const go = () => fork(fileURLToPath(import.meta.url), [first, count, out, jobs, j]).on('exit', c => { if (c && (c === 75 || n++ < 50)) go(); }); go(); } }
+else {
+  await new Promise(r => server.listen(0, '127.0.0.1', r)); origin = 'http://127.0.0.1:' + server.address().port;
+  const state = `${out}/stats-${id}.json`, stats = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state)) : { next: +id, done: 0, steps: 0, results: {}, plans: {} }, open = {};
+  const get = async (exe, tier) => open[exe + tier] ??= await chromium.launch({ executablePath: exe, headless: true, env: { ...process.env, BLOOD_JS_JIT: tier === 'off' ? '0' : 'baseline', BLOOD_JS_TIER: tier === 'off' ? '' : tier } });
+  for (let turn = 0; stats.next < +count && !fs.existsSync(out + '/STOP'); turn++) {
+    if (turn === 100) { for (const b of Object.values(open)) await b.close().catch(() => {}); process.exit(75); }
+    const n = stats.next; stats.next += +jobs; const seed = +first + n, tier = plans[(n / +jobs | 0) % plans.length], steps = scenario(seed);
+    const sides = { off: await run(await get(BROWSER, 'off'), steps), on: await run(await get(BROWSER, tier), steps) }; if (BASE) { sides.base = await run(await get(BASE, 'off'), steps); } if (CHROME) sides.chrome = await run(await get(CHROME, ''), steps);
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), kinds = []; if (!same(sides.off, sides.on)) kinds.push('tier'); if (BASE && !same(sides.off, sides.base)) kinds.push('base'); if (CHROME && !same(sides.off, sides.chrome)) kinds.push('chrome'); if (/ BAD |error /.test(sides.off.join() + sides.on.join())) kinds.push('bad');
+    const kind = kinds.join('+') || 'ok'; if (kind !== 'ok') { const list = steps.filter(s => s[0] !== 'gc'), other = kinds[0] === 'tier' ? sides.on : kinds[0] === 'base' ? sides.base : kinds[0] === 'chrome' ? sides.chrome : sides.off, at = sides.off.findIndex((v, i) => kinds[0] === 'bad' ? / BAD |error /.test(v) : v !== other[i]); fs.appendFileSync(`${out}/failures-${id}.jsonl`, JSON.stringify({ seed, tier, kind, at, step: list[at]?.join(' | '), ...Object.fromEntries(Object.entries(sides).map(([k, v]) => [k, v[at]])) }) + '\n'); }
+    stats.done++; stats.steps += steps.length; stats.results[kind] = (stats.results[kind] || 0) + 1; stats.plans[tier] = (stats.plans[tier] || 0) + 1; fs.writeFileSync(state, JSON.stringify(stats));
+    for (const k in sides) if (/error /.test(sides[k].join())) for (const q in open) { await open[q].close().catch(() => {}); delete open[q]; }
+  }
+  for (const b of Object.values(open)) await b.close().catch(() => {}); process.exit();
+}

@@ -22,7 +22,7 @@ export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion
   lookup:16, ropes:9, sets:9, instance:8, convert:9, cases:8, forms:9, handlers:7, getters:9, adds:9,
   callbacks:26, sorts:14, walks:6,
   promises:12, asyncgen:9, delegate:9, privates:12, proxies:12, through:12, apps:16, syntax:10, bytes:7, matches:6, shorts:14,
-  reenter:10, ends:10, dying:7, lengths:9, making:0, tails:0, literals:0, keys:0, mixed:0 };
+  reenter:10, ends:10, dying:7, lengths:9, making:0, tails:0, literals:0, keys:0, mixed:0, built:0 };
 
 // What every realm of a `realms` program has a copy of, under its own tag.
 // Each answer depends on the realm the function belongs to.
@@ -361,7 +361,7 @@ export function program(seed, weights = {}) {
 
   function scene(kind) {
     switch (kind) {
-      case 'making': case 'tails': case 'literals': case 'keys': case 'mixed': callKinds[kind]({ int, pick, chance, fresh, say, cx }); break;
+      case 'making': case 'tails': case 'literals': case 'keys': case 'mixed': case 'built': callKinds[kind]({ int, pick, chance, fresh, say, cx }); break;
       case 'calls': func(); func(); if (chance(1, 2)) func(); break;
       case 'methods': { const o = object(); methodOn(o); if (chance(1, 2)) methodOn(pick(cx.objs)); func(); break; }
       case 'classes': { const A = klass(); instance(A); const B = klass(A); instance(B); if (chance(1, 3)) instance(klass(B)); break; }

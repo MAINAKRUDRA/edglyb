@@ -112,9 +112,11 @@ priv fn asks_first(h: Host, url: str) -> bool {
         && h.active < MAX_OPEN && h.services.registrations.is_empty() && !(h.view.arrival is .Traverse)
 }
 
+pub const DOWNLOAD_NOTE: str = "stayed on the page instead of opening a download"
+
 /// Ask for the next page while this one is still here, and go when there is one. False when the page
 /// stays. Its own events wait their turn meanwhile. When time is up the new page is what's late.
-priv fn go_when_answered(mut p: Page, move req: net.Request, from: str) -> bool {
+priv fn go_when_answered(mut p: Page, move req: net.Request, from: str) -> bool needs { jsjit.RunGenerated } {
     let start_ns = now()
     let asked = net.Request { url: req.url.clone(), dest: .Document, mode: .Navigate }
     let id = p.host.io.start(move req)
@@ -129,7 +131,11 @@ priv fn go_when_answered(mut p: Page, move req: net.Request, from: str) -> bool 
         p.host.io.cancel(id)
         p.host.view.refresh = .None
         p.host.view.arrival = .Auto
-        p.host.note("stayed on the page: ${head.url} is a download or has no content")
+        if head.status == 204 || head.status == 205 {
+            p.host.note("stayed on the page: the response has no content")
+        } else {
+            note_once(mut p.host, DOWNLOAD_NOTE)
+        }
         return false
     }
     // Unload handlers can read cookies and queue the document's Data and Done.

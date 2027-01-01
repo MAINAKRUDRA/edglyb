@@ -124,8 +124,8 @@ priv fn document_mime(head: net.Head) -> (str, str) {
 }
 
 priv fn is_attached(head: net.Head) -> bool {
-    std.text.eq_ignore_ascii_case(header(head, "content-disposition").trim(), "attachment")
-        || lower(header(head, "content-disposition")).starts_with("attachment;")
+    let field = header(head, "content-disposition")
+    std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment")
 }
 
 /// Whether an answer leaves the page that asked where it is: it has no content, or is a file to save.

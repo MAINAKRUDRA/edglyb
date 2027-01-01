@@ -172,10 +172,11 @@ check('js: a text page wraps its lines whatever policy came with it', (await run
     check('js: when time is up the rest of the document is still read, without its scripts', h.includes('Content') && h.includes('end') && !h.includes('ran'), h);
   for (const how of ['script', 'refresh', 'type', 'empty', 'form']) {
     const r = await run('text', `${base}/thanks${how}`);
-    check(`js: a page that starts a download is still read (${how})`, r.code === 0 && r.out.toString().trim() === 'Thank you', r.out + r.err);
+    check(`js: a page that starts a download is still read (${how})`, r.code === 0 && r.out.toString().trim() === 'Thank you'
+      && r.err.includes('instead of opening a download') === (how !== 'empty'), r.out + r.err);
   }
   const got = await run('eval', `${base}/thankslink`, '--actions', '[{"click":"a"},{"evaluate":"document.title=\'next\'"}]', '--script', 'document.title + document.links.length');
-  check('js: actions go on after a click that downloads', got.code === 0 && got.out.toString().trim() === '"next1"', got.out + got.err);
+  check('js: actions go on after a click that downloads', got.code === 0 && got.err.includes('instead of opening a download') && got.out.toString().trim() === '"next1"', got.out + got.err);
   const away = await run('eval', `${base}/thanksaway`, '--script', 'location.pathname + "|" + document.referrer + "|" + history.length');
   check('js: a page that leaves for another still does', away.out.toString().trim().startsWith(`"/dir/page.html|${base}/thanksaway|`), away.out + away.err);
   const unload = await run('text', `${base}/thanksunload`, '--actions', '[{"click":"a"}]', '--json', '--timings');

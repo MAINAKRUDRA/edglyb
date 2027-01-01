@@ -3,6 +3,7 @@ namespace web
 test "an answer without a page keeps the one that asked, and one that can't be shown doesn't" {
     // Status, Content-Type, Content-Disposition, and whether the old page stays.
     for v in [(200u16, "text/html", "", false), (200u16, "text/html", "attachment", true), (200u16, "text/html", " Attachment ", true),
+              (200u16, "text/html", "Attachment ; filename=a.html", true),
               (200u16, "application/zip", "ATTACHMENT; filename=a.zip", true), (200u16, "application/zip", "", true),
               (200u16, "application/octet-stream", "inline", true), (200u16, "text/plain", "inline", false), (200u16, "image/png", "", false),
               (200u16, "application/json", "", false), (200u16, "application/rss+xml", "", false), (200u16, "", "", false),

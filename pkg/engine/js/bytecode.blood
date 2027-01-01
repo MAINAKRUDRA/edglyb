@@ -293,6 +293,7 @@ struct Builder {
     kernel_base: u32 = 0
     kernels: Vec<Kernel> = []
     ctor: bool
+    derived: bool
     /// The text is the engine's own: see selfhost.blood.
     selfhosted: bool = false
     this_names: Vec<u32> = []
@@ -448,7 +449,7 @@ priv fn compile(mut rt: Runtime, number: u32) needs { jsjit.RunGenerated } fails
         move syntax
     } else { Option.None }
     let selfhosted = is_selfhosted(rt, number)
-    let b = Builder { locals: Map.new(), ctor: info.ctor, selfhosted
+    let b = Builder { locals: Map.new(), ctor: info.ctor, derived: info.kind is .DerivedConstructor, selfhosted
         kernel_base: if rt.host.jit.is_some() { kernel_count(rt).to_u32() + 1 } else { 0 }
         first: rt.units[info.unit].first, origin: rt.code.len().to_u32()
         const_base: rt.consts.len().to_u32(), site_base: rt.sites.len().to_u32()
@@ -651,7 +652,10 @@ priv fn compile_body(mut b: Builder, u: Unit, index: u32) {
         statements(mut b, u, if index == 0 { u.tree.body } else { f.body })
         if index != 0 || module { b.load(0, UNDEFINED) }
     }
-    b.emit(RET, 0, 0, 0)
+    // Derived constructors can throw at return validation. Keep the source
+    // offset in RET's unused second operand, including the closing brace
+    // when the body falls through.
+    b.emit(RET, 0, if b.derived { f.to.saturating_sub(1) } else { 0 }, 0)
     if reject != NIL {
         b.patch(reject)
         b.emit(REJECT_ASYNC, 0, 0, 0)
@@ -1496,7 +1500,8 @@ priv fn stmt(mut b: Builder, u: Unit, id: u32) {
                 expr(mut b, u, n.a, r)
             }
             if b.async_gen && n.op is .Return && n.a != NIL { await_value(mut b, r) }
-            b.emit(if n.op is .Throw { RAISE } else { RET }, r, 0, 0)
+            if n.op is .Throw { b.emit(RAISE, r, 0, 0) }
+            else { b.emit(RET, r, if b.derived { n.pos } else { 0 }, 0) }
         }
         .While | .DoWhile | .For | .ForOf | .ForIn => loop_stmt(mut b, u, n, NIL)
         .Switch => switch_stmt(mut b, u, n)

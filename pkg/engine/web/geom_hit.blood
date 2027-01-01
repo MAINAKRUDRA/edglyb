@@ -660,7 +660,7 @@ priv fn range_rects(mut rt: js.Runtime, this: Handle) -> Vec<base.Rect> {
     }
     out
 }
-pub fn Range_get_client_rects(mut rt: js.Runtime, this: Handle) -> Handle {
+pub fn Range_get_client_rects(mut rt: js.Runtime, this: Handle) -> Handle needs { jsjit.RunGenerated } {
     let list = range_rects(mut rt, this)
     new_rect_list(mut rt, list)
 }

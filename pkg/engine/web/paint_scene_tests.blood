@@ -1,6 +1,7 @@
 namespace web
 
 test "frames alike in all but position don't share a cached scene" {
+    provide { jsjit.RunGenerated.Off } {
     let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 200.0, height: 120.0 })
     defer p.close()
     let frame = "style='border:0;display:block;width:200px;height:60px' srcdoc='<body style=\"margin:0\"><div style=\"width:30px;height:30px;background:red;margin-left:"
@@ -10,6 +11,7 @@ test "frames alike in all but position don't share a cached scene" {
     // Green is 0 in the red boxes and 255 beside them.
     assert b.px[(10 * 200 + 20) * 4 + 1] == 0 && b.px[(10 * 200 + 110) * 4 + 1] == 255
     assert b.px[(70 * 200 + 20) * 4 + 1] == 255 && b.px[(70 * 200 + 110) * 4 + 1] == 0
+    }
 }
 
 test "an image that arrives between two paints moves what is below it" {
@@ -30,6 +32,7 @@ test "an image that arrives between two paints moves what is below it" {
 }
 
 test "paint containment clips what overflows, and the page doesn't scroll to it" {
+    provide { jsjit.RunGenerated.Off } {
     for (style, clipped) in [("", false), ("contain:paint", true), ("contain:content", true), ("contain:strict", true), ("content-visibility:auto", true), ("contain:layout", false), ("contain:paint;display:inline", false)] {
         let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 200.0, height: 120.0 })
         defer p.close()
@@ -40,9 +43,11 @@ test "paint containment clips what overflows, and the page doesn't scroll to it"
         assert (b.px[(10 * 200 + 100) * 4 + 1] == 255) == clipped && (b.px[(80 * 200 + 20) * 4 + 1] == 255) == clipped
         assert p.evaluate("[document.documentElement.scrollWidth,document.documentElement.scrollHeight].join()")? == if clipped { "\"200,120\"" } else { "\"900,700\"" }
     }
+    }
 }
 
 test "a contained body clips to itself, and its boxes still scroll" {
+    provide { jsjit.RunGenerated.Off } {
     let p = Page.open(net.Handle.offline()?, PageOptions { visuals: true, scripts: true, width: 200.0, height: 120.0 })
     defer p.close()
     let _ = p.set_content("<!doctype html><body style='margin:0;width:100px;height:100px;contain:paint'><div id=box style='width:50px;height:40px;overflow:auto;contain:paint'><div style='width:300px;height:20px;background:red'></div></div><div style='width:900px;height:20px;background:red'></div>", "https://a.test/")
@@ -50,9 +55,11 @@ test "a contained body clips to itself, and its boxes still scroll" {
     let b = p.host.paint(base.Rect { x: 0.0, y: 0.0, w: 200.0, h: 120.0 }, base.WHITE)
     assert b.px[(50 * 200 + 20) * 4 + 1] == 0 && b.px[(50 * 200 + 150) * 4 + 1] == 255
     assert p.evaluate("[document.documentElement.scrollWidth,box.scrollWidth].join()")? == "\"200,300\""
+    }
 }
 
 test "paint containment clips tables and cells but not internal rows or groups" {
+    provide { jsjit.RunGenerated.Off } {
     for display in ["table","inline-table"] {
         for (target, clipped) in [("table",true),("td",true),("tr",false),("tbody",false),("col",false)] {
             let p = Page.open(net.Handle.offline()?, PageOptions { visuals:true, scripts:true, width:240.0, height:200.0 })
@@ -64,5 +71,6 @@ test "paint containment clips tables and cells but not internal rows or groups" 
             assert (b.px[(10 * 240 + 100) * 4 + 1] == 255) == clipped
             assert p.evaluate("document.documentElement.scrollWidth")? == if clipped { "240" } else { "900" }
         }
+    }
     }
 }

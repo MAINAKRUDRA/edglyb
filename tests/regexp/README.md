@@ -34,7 +34,8 @@ driver builds just the pure regexp files and base under out/regexp.
   calls of exec, test, match, matchAll, search, replace, replaceAll and split
   (`blood build jsbench.main -o JSBENCH`) with what they leave in lastIndex and
   the legacy statics, then the same calls after each way to change
-  RegExp.prototype. Against Node, or against another build. This is the check
+  RegExp.prototype, and searches that run out of steps in the loops that run
+  without their calls. Against Node, or against another build. This is the check
   that the shortcuts of regexp_direct can't be told from the standard's steps.
 - `blood build jsprobe.main -o out/jsprobe && node tests/regexp/builtins.mjs`:
   **2,720/2,720** complete scripts against Node. Compares exec, lastIndex,

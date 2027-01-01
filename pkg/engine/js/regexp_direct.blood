@@ -534,7 +534,9 @@ priv fn rx_replace_plain(mut rt: Runtime, slot: u64, re: Value, last: u32, text:
     let add = with.len.to_u64()
     let from: u64 = 0
     let count: u64 = 0
-    while (global || count == 0) && (rx_more(mut rt, slot, c, sticky, mut h) catch { e => { rt.latin.truncate(begin); fail e } }) {
+    // An error on the way keeps what is written so far: the text of its message stands behind it. Like any text
+    // that no string has, it goes with the next collection.
+    while (global || count == 0) && rx_more(mut rt, slot, c, sticky, mut h)? {
         // Room for all of these at once, and 32 more so that short pieces are one load and one store.
         let at = rt.latin.len()
         let most = h.span(h.count - 1, 0).1.to_u64() - from + h.count * add
@@ -554,7 +556,7 @@ priv fn rx_replace_plain(mut rt: Runtime, slot: u64, re: Value, last: u32, text:
         rt.charge(at - first)
         rx_note_hit(mut rt, slot, text, h, h.count - 1, rt.hidden(re, 3))
         count += h.count
-        rx_pause(mut rt, count - h.count, count) catch { e => { rt.latin.truncate(begin); fail e } }
+        rx_pause(mut rt, count - h.count, count)?
     }
     if !global && sticky { rt.set_val(last, Value.uint(from)) }
     if count == 0 { return text }

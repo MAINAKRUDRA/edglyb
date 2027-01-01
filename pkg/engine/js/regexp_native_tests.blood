@@ -432,3 +432,25 @@ test "regexp replacements too long for a string are refused before they are made
         out.join()
         """, "RangeError,RangeError,a-b-c,X,1,")?
 }
+
+test "regexp replacements that are cut short leave the text of their error alone" {
+    // The result is written at the end of the realm's text, and so is the message of an error on the way.
+    for call in ["text.replace(/x|(?=(?:a|a)+b)a/g,'-')", "text.replaceAll(/x|(?=(?:a|a)+b)a/g,'-')"] {
+        let rt = Runtime.new()?
+        defer rt.close()
+        rt.eval_script("let text='x'.repeat(100)+'a'.repeat(60); $call", "rx.js") catch { Throw { v } => {
+            assert rt.to_text(rt.get_str(v, "message")?)? == "Regular expression budget exceeded"
+            continue
+        } }
+        assert false
+    }
+    let rt = Runtime.new()?
+    defer rt.close()
+    let _ = rt.eval_script("let text='ab'.repeat(500000)", "rx.js")?
+    rt.set_deadline(std.perf.now_ns() + 20_000_000)
+    rt.eval_script("for(;;) text.replace(/a/g,'-')", "rx.js") catch { Throw { v } => {
+        assert rt.to_text(rt.get_str(v, "message")?)? == "Script execution timed out"
+        return
+    } }
+    assert false
+}

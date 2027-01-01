@@ -3,8 +3,8 @@
     python3 bench/js/encodings.py            check: clang must reproduce the table
     python3 bench/js/encodings.py --refresh  rewrite the table and its Blood test
 
-FORMS pairs a call of pkg/jsjit/x64.blood with the instruction it stands
-for. clang assembles each one; the bytes go to pkg/jsjit/x64.tsv and to
+FORMS and RESOLVED pair calls of pkg/jsjit/x64.blood with reference
+assembly. clang assembles each one; the bytes go to pkg/jsjit/x64.tsv and to
 pkg/jsjit/x64_forms_tests.blood, which makes every call and compares.
 The last check keeps raw bytes out of the compiler: baseline.blood may
 only use the named operations.
@@ -28,7 +28,8 @@ def b(wide): return 'true' if wide else 'false'
 # whose encoding is special (RSP, RBP, R12, R13), and scaled indexes.
 def mem(base, disp=0, index=None, far=False):
     text = f'({",".join(["%"+R[base]] + (["%"+R[index], "8"] if index is not None else []))})'
-    call = f'at({base},{disp})' if index is None else f'indexed{"_far" if far else ""}({base},{index},{disp})'
+    bits = disp & 0xffffffff
+    call = f'at({base},{bits})' if index is None else f'indexed{"_far" if far else ""}({base},{index},{bits})'
     return call, (str(disp) if disp or far else '') + text, '{disp32} ' if far else ''
 MEMS = [mem(7, 24), mem(7, 256), mem(9, 0), mem(9, 336), mem(4, 24), mem(5, 0), mem(12, 0), mem(12, 200), mem(13, 0), mem(0, 28),
         mem(2, 0, 0), mem(2, 5, 0), mem(2, 1000, 0), mem(2, 0, 10), mem(2, 8, 6), mem(2, 0, 11), mem(7, 0, 6), mem(2, 16, 0, True), mem(13, 0, 9)]
@@ -113,7 +114,49 @@ for w in (True, False):
         add(f'm.flip_bit({b(w)},{r},31)', f'btc{"q" if w else "l"} $31,{name(r,w)}')
 for r in (0, 6, 10): add(f'm.test_imm({r},4660)', f'testl $4660,{name(r,False)}')
 
-# Resolve against the label immediately after each instruction. RIP points
+# Exercise all three REX extensions at once. RSP means no index; R12
+# shares its low bits but is a real index. RBP and R13 need disp8 at zero.
+edges = (-(1 << 31), -129, -128, -1, 0, 127, 128, (1 << 31) - 1)
+for base in (4, 5, 12, 13):
+    for index in (None, 12):
+        c, a, _ = mem(base, 0, index)
+        add(f'm.load(true,15,{c})', f'movq {a},%r15')
+        add(f'm.store(false,{c},14)', f'movl %r14d,{a}')
+for disp in edges:
+    c, a, _ = mem(13, disp, 12)
+    add(f'm.load_byte(15,{c})', f'movzbl {a},%r15d')
+    add(f'm.load_half(8,{c})', f'movzwl {a},%r8d')
+    add(f'm.lea(15,{c})', f'leaq {a},%r15')
+    add(f'm.store_imm({c},{disp & 0xffffffff})', f'movl ${disp},{a}')
+    add(f'm.jump_mem({c})', f'jmpq *{a}')
+    for w in (True, False):
+        q = 'q' if w else 'l'
+        bits = disp & 0xffffffff
+        for r in (0, 15):
+            add(f'm.alu_imm(7,{b(w)},{r},{bits})', f'cmp{q} ${disp},{name(r,w)}')
+        add(f'm.alu_mem(0,{b(w)},{c},{bits})', f'add{q} ${disp},{a}')
+        add(f'm.mul_imm({b(w)},15,12,{bits})', f'imul{q} ${disp},{name(12,w)},{name(15,w)}')
+    add(f'm.imm32(15,{bits})', f'movl ${disp},%r15d')
+    add(f'm.test_imm(15,{bits})', f'testl ${disp},%r15d')
+for disp in (0, -128, 127):
+    c, a, f = mem(12, disp, 15, True)
+    add(f'm.load(true,13,{c})', f'{f}movq {a},%r13')
+for r, n in enumerate(('al', 'cl', 'dl', 'bl')):
+    add(f'm.imm8({r},255)', f'movb $255,%{n}')
+    add(f'm.set(5,{r})', f'setne %{n}')
+    add(f'm.zero_extend(15,{r})', f'movzbl %{n},%r15d')
+add('m.imm(15,0xffffffffffffffff)', 'movabsq $-1,%r15')
+add('m.slot(true,15,268435455)', 'movq 2147483640(%rdi),%r15')
+add('m.to_double(15,12)', 'movq %r12,%xmm15')
+add('m.from_double(13,14)', 'movq %xmm14,%r13')
+add('m.int_to_double(true,8,15)', 'cvtsi2sdq %r15,%xmm8')
+add('m.double_to_int(false,15,8)', 'cvttsd2si %xmm8,%r15d')
+add('m.compare_double(9,14)', 'ucomisd %xmm14,%xmm9')
+add('m.sqrt(12,13)', 'sqrtsd %xmm13,%xmm12')
+add('m.clear_double(15)', 'xorps %xmm15,%xmm15')
+add('m.quad(0x8877665544332211)', '.quad 0x8877665544332211')
+
+# Bind next immediately after the form and link at address 0. RIP points
 # past the immediate as well as the displacement.
 RESOLVED = [
     ('m.store_imm(pooled(next),4660)', 'movl $4660,(%rip)'),
@@ -122,6 +165,15 @@ RESOLVED = [
     ('m.cmp_id(pooled(next),4660)', 'cmpl $4660,(%rip)'),
     ('m.cmp_byte(pooled(next),255)', 'cmpb $255,(%rip)'),
     ('m.test_byte(pooled(next),1)', 'testb $1,(%rip)'),
+    ('m.lea_label(15,next)', 'leaq (%rip),%r15'),
+    ('m.hop(EQUAL,next)', 'je 1f; 1:'),
+    ('m.hop(ALWAYS,next)', 'jmp 1f; 1:'),
+    ('m.jump(NOT_EQUAL,next)', '{disp32} jne 1f; 1:'),
+    ('m.jump(ALWAYS,next)', '{disp32} jmp 1f; 1:'),
+    ('m.call(next)', 'callq 1f; 1:'),
+    ('m.call_out(0)', 'callq .'),
+    ('m.jump_out(0)', '{disp32} jmp .'),
+    ('m.stamp(288)', 'pushq %rax; pushq %rdx; lfence; rdtsc; shlq $32,%rdx; orq %rdx,%rax; movq %rax,288(%r9); popq %rdx; popq %rax'),
 ]
 
 def assemble(forms):
@@ -140,11 +192,11 @@ def assemble(forms):
 forms = FORMS + RESOLVED
 code = assemble(forms)
 lines = [f'{x.hex()}\t{asm}\t{call}' for x, (call, asm) in zip(code, forms)]
-blood = ['namespace jsjit', '', '/// Generated by bench/js/encodings.py --refresh from x64.tsv: every form', '/// of the assembler and the bytes clang gives for the same instruction.',
+blood = ['namespace jsjit', '', '/// Generated alongside x64.tsv by bench/js/encodings.py --refresh.', '/// Compare the assembler with the bytes clang gives for each form.',
          'priv fn same(mut m:X64, low:u64, high:u64, n:u64) -> bool {', '    if m.pos != n { return false }', '    for i in 0..n {',
          '        let x = if i < 8 { low>>(8*i) } else { high>>(8*(i-8)) }', '        if m.code[i] != x.to_u8() { return false }', '    }', '    m.pos = 0', '    true', '}']
 for part in range(0, len(FORMS), 120):
-    blood += ['', f'test "clang encodings, forms {part} to {min(part+120,len(FORMS))}" {{', '    let m = X64.new()']
+    blood += ['', f'test "clang encodings, forms {part+1} to {min(part+120,len(FORMS))}" {{', '    let m = X64.new()']
     for x, (call, asm) in list(zip(code, FORMS))[part:part+120]:
         v = int.from_bytes(x, 'little')
         blood.append(f'    {call}; assert same(mut m,{hex(v&(2**64-1))},{hex(v>>64)},{len(x)}) // {asm}')
@@ -152,9 +204,10 @@ for part in range(0, len(FORMS), 120):
 for x, (call, asm) in zip(code[len(FORMS):], RESOLVED):
     expected = ','.join(hex(v) for v in x)
     blood += ['', f'test "clang encoding: {asm}" {{', '    let m = X64.new()', '    let next = m.label()',
-              f'    {call}', '    m.bind(next)', '    assert m.resolve()',
+              f'    {call}', '    m.bind(next)', '    assert m.resolve() && m.link(0)',
               f'    let expected:[u8;{len(x)}] = [{expected}]', '    assert m.bytes.len() == expected.len()',
               '    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }', '}']
+
 def check(path, lines):
     expected = ('\n'.join(lines)+'\n').encode()
     if '--refresh' in sys.argv:
@@ -167,10 +220,9 @@ check(test, blood)
 source = (root/'pkg/engine/js/baseline.blood').read_text()
 raw = [l.strip() for l in source.splitlines() if re.search(r'\bm\.(emit|word|bytes)\b', l)]
 if raw: sys.exit(f'raw bytes in the compiler: {raw}')
-# Every operation that emits an instruction is listed. x64_tests.blood
-# and x64.blood cover those that take a label or an address outside.
+# Only buffer and label management are left to the handwritten tests.
 ops = set(re.findall(r'^pub fn X64\.(\w+)', (root/'pkg/jsjit/x64.blood').read_text(), re.M))
-ops -= set('emit word label bind resolve new used reserve_plan stamp keep link'.split())
-missing = ops - {re.match(r'm\.(\w+)', c)[1] for c, _ in forms} - {'jump', 'hop', 'call', 'call_out', 'jump_out', 'quad', 'lea_label'}
+ops -= set('emit word label bind resolve new used reserve_plan keep link'.split())
+missing = ops - {re.match(r'm\.(\w+)', c)[1] for c, _ in forms}
 if missing: sys.exit(f'no form listed for {sorted(missing)}')
 print(len(forms), 'forms passed')

@@ -18,15 +18,10 @@ export function ContextBadge() {
   );
 }
 
-/** The header's brand: the Context.dev logo leads to Context.dev, the product's name to the landing page. */
+/** Edglyb product header; upstream attribution remains in the documentation. */
 export function BrandLinks({ className }: { className?: string }) {
-  return (
-    <span className={['brand', className].filter(Boolean).join(' ')}>
-      <a className="brand-co" href={site.context} target="_blank" rel="noopener" aria-label="Context.dev (opens in a new tab)">
-        <img className="on-light" src="/brand/context-dev-logo-red-black.svg" alt="" width={137} height={24} />
-        <img className="on-dark" src="/brand/context-dev-logo-red-white.svg" alt="" width={137} height={24} />
-      </a>
-      <a className="brand-name" href="/" aria-label="Blood Browser, home">Blood Browser</a>
-    </span>
-  );
+  return <span className={['brand', className].filter(Boolean).join(' ')}>
+    <a className="brand-name" href="/" aria-label="Edglyb, home">edglyb</a>
+    <span>EDGE AI LAB</span>
+  </span>;
 }

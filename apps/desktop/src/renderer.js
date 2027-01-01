@@ -1,0 +1,412 @@
+"use strict";
+const $ = (selector) => document.querySelector(selector);
+let current,
+  lastPanel,
+  resultText = "",
+  taskStatus = "",
+  toastTimer;
+const titles = {
+  bookmarks: "Saved sites",
+  history: "Browsing history",
+  downloads: "Downloads",
+  settings: "Your preferences",
+  automation: "AI & research",
+};
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function toast(message) {
+  $("#toast").textContent = message;
+  $("#toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    $("#toast").hidden = true;
+  }, 5000);
+}
+async function cmd(action, value) {
+  const response = await window.edglyb.command(action, value);
+  if (!response.ok) {
+    toast(response.error);
+    throw new Error(response.error);
+  }
+  return response.value;
+}
+function fire(action, value) {
+  cmd(action, value).catch(() => {});
+}
+function button(text, action, className = "secondary") {
+  const b = el("button", text, className);
+  b.addEventListener("click", action);
+  return b;
+}
+function open(url) {
+  fire("navigate", url);
+}
+function activeTab() {
+  return current.tabs.find((t) => t.id === current.active);
+}
+function render(state) {
+  current = state;
+  const t = activeTab();
+  $("#tabs").replaceChildren(
+    ...state.tabs.map((tab) => {
+      const wrap = el(
+        "div",
+        undefined,
+        "tab" + (tab.id === state.active ? " active" : ""),
+      );
+      const select = button(
+        (tab.loading ? "◌  " : "◇  ") + tab.title,
+        () => fire("select", tab.id),
+        "tab-select",
+      );
+      select.setAttribute("role", "tab");
+      select.setAttribute("aria-selected", String(tab.id === state.active));
+      select.title = tab.title;
+      const close = button("×", () => fire("close", tab.id), "tab-close");
+      close.setAttribute("aria-label", "Close " + tab.title);
+      wrap.append(select, close);
+      return wrap;
+    }),
+  );
+  if (document.activeElement !== $("#address"))
+    $("#address").value = t?.url || "";
+  $("#back").disabled = !t?.back;
+  $("#forward").disabled = !t?.forward;
+  $("#reload").textContent = t?.loading ? "×" : "↻";
+  $("#reload").setAttribute(
+    "aria-label",
+    t?.loading ? "Stop loading" : "Reload",
+  );
+  const saved = state.bookmarks.some((x) => x.url === t?.url);
+  $("#bookmark").textContent = saved ? "★" : "☆";
+  $("#bookmark").setAttribute("aria-pressed", String(saved));
+  $("#bookmark").disabled = !t?.url;
+  $("#connection").textContent = t?.url.startsWith("https:")
+    ? "◇"
+    : t?.url
+      ? "!"
+      : "⌕";
+  $("#connection").title = t?.url.startsWith("https:")
+    ? "HTTPS connection (does not guarantee a trustworthy site)"
+    : t?.url
+      ? "Unencrypted HTTP connection"
+      : "Search or navigate";
+  $("#start").hidden = !!t?.url;
+  $("#page-error").hidden = !t?.error;
+  $("#error-message").textContent = t?.error || "";
+  document.body.classList.toggle("panel-open", !!state.panel);
+  $("#panel").hidden = !state.panel;
+  $("#status").textContent = state.automation.busy
+    ? "Research in progress…"
+    : t?.loading
+      ? "Loading page…"
+      : `${state.tabs.length} tab${state.tabs.length === 1 ? "" : "s"} · Ready when you are`;
+  $("#version").textContent = state.version;
+  $("#engine-name").textContent = {
+    duckduckgo: "DuckDuckGo",
+    google: "Google",
+    bing: "Bing",
+  }[state.settings.search];
+  document.querySelectorAll("[data-panel]").forEach((b) => {
+    b.classList.toggle(
+      "active",
+      b.dataset.panel === state.panel && !!state.panel,
+    );
+  });
+  $("#saved-sites").replaceChildren(
+    ...(state.bookmarks.length
+      ? state.bookmarks.slice(0, 3).map((site) => {
+          const b = button("", () => open(site.url), "saved-item");
+          const text = el("span");
+          text.append(
+            el("strong", site.title),
+            el("small", new URL(site.url).hostname),
+          );
+          b.append(
+            el(
+              "span",
+              new URL(site.url).hostname[0].toUpperCase(),
+              "site-initial",
+            ),
+            text,
+          );
+          return b;
+        })
+      : [
+          el(
+            "p",
+            "Make this space yours. Bookmark a website with ☆ and find it here whenever you need it.",
+            "empty",
+          ),
+        ]),
+  );
+  if (state.panel !== lastPanel) {
+    lastPanel = state.panel;
+    renderPanel();
+  } else if (["bookmarks", "history", "downloads"].includes(state.panel))
+    renderPanel();
+  else if (state.panel === "automation") updateTask();
+}
+function renderPanel() {
+  const name = current.panel,
+    body = $("#panel-body");
+  body.replaceChildren();
+  if (!name) return;
+  $("#panel-title").textContent = titles[name];
+  if (["bookmarks", "history"].includes(name)) {
+    if (name === "history")
+      body.append(
+        button("Clear browsing history", () => fire("clear-history")),
+      );
+    const list = el("div", undefined, "panel-list");
+    const records = current[name];
+    if (!records.length)
+      list.append(
+        el(
+          "p",
+          name === "bookmarks"
+            ? "Your saved business tools and research will appear here."
+            : "Pages you visit will appear here. History is stored on this device.",
+          "empty",
+        ),
+      );
+    records.forEach((record) => {
+      const row = el("div", undefined, "record");
+      if (name === "bookmarks") {
+        const remove = button(
+          "×",
+          () => fire("remove-bookmark", record.url),
+          "remove",
+        );
+        remove.setAttribute("aria-label", "Remove bookmark");
+        row.append(remove);
+      }
+      row.append(
+        button(record.title, () => open(record.url), ""),
+        el("small", record.url),
+      );
+      list.append(row);
+    });
+    body.append(list);
+  }
+  if (name === "downloads") {
+    body.append(
+      el(
+        "p",
+        "Downloads use a save dialog. Files never open automatically. This list covers your current session.",
+        "panel-description",
+      ),
+    );
+    if (!current.downloads.length)
+      body.append(el("p", "No downloads yet.", "empty"));
+    for (const d of current.downloads) {
+      const row = el("div", d.name, "record");
+      row.append(
+        el(
+          "small",
+          `${d.status} · ${(d.received / 1048576).toFixed(1)} MB${d.total ? " / " + (d.total / 1048576).toFixed(1) + " MB" : ""}`,
+        ),
+      );
+      body.append(row);
+    }
+  }
+  if (name === "settings") {
+    const banner = el("img");
+    banner.src = "../assets/brand-banner.webp";
+    banner.alt = "Edglyb — Edge AI Lab. Custom AI. Intelligent Automation.";
+    banner.className = "brand-banner";
+    body.append(banner);
+    const form = el("form");
+    const searchLabel = el("label", "Default search engine", "field");
+    const search = el("select");
+    search.setAttribute("aria-label", "Default search engine");
+    for (const [value, title] of Object.entries({
+      duckduckgo: "DuckDuckGo",
+      google: "Google",
+      bing: "Bing",
+    })) {
+      const o = el("option", title);
+      o.value = value;
+      search.append(o);
+    }
+    search.value = current.settings.search;
+    searchLabel.append(search);
+    const restoreLabel = el("label", undefined, "field"),
+      restore = el("input");
+    restore.type = "checkbox";
+    restore.checked = current.settings.restore;
+    restoreLabel.append(restore, "Restore web tabs on next launch");
+    const modelLabel = el("label", "Ollama model name", "field"),
+      model = el("input");
+    model.value = current.settings.model;
+    model.required = true;
+    model.pattern = "[a-zA-Z0-9_.:/\\-]{1,100}";
+    modelLabel.append(model);
+    const save = el("button", "Save preferences", "primary");
+    save.type = "submit";
+    form.append(searchLabel, restoreLabel, modelLabel, save);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      cmd("settings", {
+        search: search.value,
+        restore: restore.checked,
+        model: model.value,
+      })
+        .then(() => toast("Preferences saved."))
+        .catch(() => {});
+    });
+    body.append(
+      form,
+      el("div", undefined, "divider"),
+      button("Clear cookies & website data", () => fire("clear-data")),
+      el(
+        "p",
+        "Edglyb stores bookmarks, history, preferences and cookies locally. No account or cloud sync is configured. Clearing site data signs you out.",
+        "panel-description",
+      ),
+      el(
+        "p",
+        "Preview build · Desktop pages use Chromium. Research automation uses the separately installed Edglyb engine, derived from Blood Browser. Original license credits are included.",
+        "panel-description",
+      ),
+    );
+  }
+  if (name === "automation") {
+    body.append(
+      el("span", "On your device · You stay in control", "local-badge"),
+      el(
+        "p",
+        "A focused research assistant for business. Read a page, create a brief, and keep the source material together.",
+        "panel-description",
+      ),
+    );
+    body.append(
+      el("div", "ACTIVE PAGE", "tool-label"),
+      button("Extract visible page text", () => task("text")),
+      button("Summarize with local AI", () => task("summary"), "primary"),
+      button("Save page screenshot", () =>
+        cmd("screenshot")
+          .then(toast)
+          .catch(() => {}),
+      ),
+    );
+    body.append(
+      el(
+        "p",
+        "Summaries require Ollama running locally with your selected model installed. Edglyb asks before sending page text. AI can make mistakes; check the source.",
+        "panel-description",
+      ),
+    );
+    body.append(
+      el("div", undefined, "divider"),
+      el("div", "REPEATABLE RESEARCH", "tool-label"),
+      button("Choose automation engine", () => fire("choose-engine")),
+    );
+    const engine = el("p", "", "task-status");
+    engine.id = "engine-status";
+    body.append(engine);
+    const urls = el("textarea");
+    urls.id = "research-urls";
+    urls.setAttribute("aria-label", "Research URLs, one per line");
+    urls.placeholder = "https://example.com\nhttps://example.org";
+    body.append(
+      urls,
+      button("Collect sources", () => task("research", urls.value), "primary"),
+      el(
+        "p",
+        "Visits up to five URLs and collects Markdown in an isolated engine session. Desktop logins are not shared.",
+        "panel-description",
+      ),
+    );
+    const status = el("p", taskStatus, "task-status");
+    status.id = "task-status";
+    const output = el("pre", resultText, "output");
+    output.id = "task-output";
+    output.hidden = !resultText;
+    body.append(
+      status,
+      output,
+      button("Export research as Markdown", () => {
+        if (!resultText) return toast("Run a research task first.");
+        cmd("export", resultText)
+          .then(toast)
+          .catch(() => {});
+      }),
+    );
+    updateTask();
+  }
+}
+function updateTask() {
+  if (!$("#task-status")) return;
+  $("#task-status").textContent = current.automation.busy
+    ? "Working… Keep Edglyb open."
+    : taskStatus;
+  $("#engine-status").textContent = current.automation.configured
+    ? "Engine selected · ready to run"
+    : "Select a trusted local engine executable to begin.";
+  $("#task-output").textContent = resultText;
+  $("#task-output").hidden = !resultText;
+}
+async function task(action, value) {
+  taskStatus = "Working…";
+  updateTask();
+  try {
+    const source = activeTab()?.url;
+    resultText = await cmd(action, value);
+    if (["text", "summary"].includes(action))
+      resultText = `Source: ${source}\n\n${resultText}`;
+    taskStatus = "Task complete. Review the output before using it.";
+  } catch (e) {
+    taskStatus = e.message;
+  }
+  updateTask();
+}
+$("#navigation").addEventListener("submit", (event) => {
+  event.preventDefault();
+  $("#address").blur();
+  fire("navigate", $("#address").value);
+});
+$("#hero-search").addEventListener("submit", (event) => {
+  event.preventDefault();
+  fire("navigate", $("#hero-search input").value);
+});
+$("#new-tab").onclick = () => fire("new");
+$(".wordmark").onclick = (event) => {
+  event.preventDefault();
+  fire("home");
+};
+$("#back").onclick = () => fire("back");
+$("#forward").onclick = () => fire("forward");
+$("#reload").onclick = () => fire(activeTab()?.loading ? "stop" : "reload");
+$("#retry").onclick = () => fire("reload");
+$("#bookmark").onclick = () => fire("bookmark");
+$("#close-panel").onclick = () => fire("panel", "");
+$("#open-assistant").onclick = $("#research-card").onclick = () =>
+  fire("panel", "automation");
+$("#all-bookmarks").onclick = () => fire("panel", "bookmarks");
+$("#address").onfocus = () => $("#address").select();
+$("#address").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    $("#address").value = activeTab()?.url || "";
+    $("#address").blur();
+  }
+});
+document.querySelectorAll("[data-url]").forEach((b) => {
+  b.onclick = () => open(b.dataset.url);
+});
+document.querySelectorAll("[data-panel]").forEach((b) => {
+  b.onclick = () =>
+    b.dataset.panel ? fire("panel", b.dataset.panel) : fire("home");
+});
+window.edglyb.onState(render);
+window.edglyb.onFocusAddress(() => {
+  $("#address").focus();
+  $("#address").select();
+});
+cmd("state")
+  .then(render)
+  .catch(() => {});

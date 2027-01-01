@@ -83,11 +83,16 @@ export default function Home({ tabs, install, works, missing, data, drop, docs, 
         </div>
       </header>
       <main id="main">
+        <section className="edglyb-desktop-notice" aria-label="Edglyb desktop preview">
+          <h2>Edglyb for business owners and teams</h2>
+          <p>The new desktop workspace brings tabs, bookmarks, local AI summaries and research tools together. The engine documentation below describes the separate automation component, not desktop performance.</p>
+          <a href={`${site.repo}/tree/${site.branch}/apps/desktop`}>Explore the desktop source preview →</a>
+        </section>
         <div className="hero">
           <div className="col">
-            <p className="eyebrow">Blood Browser by <ContextLink /></p>
-            <h1>A browser written<br /> from scratch <em className="keep">in Blood</em></h1>
-            <p className="lead">A whole browser in one 26 MB file, built for scraping and automation. It works with Playwright, Puppeteer and Selenium. No Chromium inside.</p>
+            <p className="eyebrow">Edglyb automation engine</p>
+            <h1>Research with focus.<br /><em className="keep">Automate with Edglyb.</em></h1>
+            <p className="lead">A separate lightweight engine for scraping and automation, inherited from Blood Browser. It supports Playwright, Puppeteer and Selenium. Edglyb desktop uses Chromium; these engine details do not describe the desktop app.</p>
             <p className="buttons"><a className="pill" href="#install">Install it</a><a className="pill line" href="/docs">Read the docs</a></p>
             <div className="panel">
               <div className="work"><Tabs name="example" label="Examples" panels={tabs} /></div>
@@ -95,8 +100,8 @@ export default function Home({ tabs, install, works, missing, data, drop, docs, 
           </div>
         </div>
 
-        <Section id="engine" title="The whole engine" accent="is ours."
-          lead="HTML, CSS, layout, text, painting and JavaScript are written in Blood. No other browser is linked, embedded or started.">
+        <Section id="engine" title="An open-source engine" accent="to build on."
+          lead="The upstream automation engine implements HTML, CSS, layout, painting and JavaScript in Blood. This is separate from the Chromium-based Edglyb desktop.">
           <div className="cards two">
             <article className="card">
               <h3>It loads the page</h3>
@@ -128,7 +133,7 @@ export default function Home({ tabs, install, works, missing, data, drop, docs, 
         <Comparison data={data} href={links.bench} />
 
         <Section id="support" title="What works," accent="and what doesn’t yet."
-          lead="Blood Browser is young. These lists come from the project’s own records, and the docs say more about each."
+          lead="The inherited automation engine is still evolving. These lists come from the project’s own records, and the docs say more about each."
           aside={<a className="pill line" href={links.limits}>Known limits</a>}>
           <div className="cards two">
             <article className="card list"><h3>Works</h3><ul className="solid">{works.map((i) => <li key={i.name}><b>{i.name}</b> {i.text}</li>)}</ul></article>
@@ -162,7 +167,7 @@ export default function Home({ tabs, install, works, missing, data, drop, docs, 
         <div className="col">
           <div className="about">
             <ContextLink className="logo"><img src="/brand/context-dev-logo-red-white.svg" alt="Context.dev" width={137} height={24} /></ContextLink>
-            <p>Blood Browser is a <ContextLink /> project.<br />The engine, the command line and the service are all written in Blood.</p>
+            <p>Edglyb builds on Blood Browser, originally by <ContextLink />.<br />The engine, the command line and the service are all written in Blood.</p>
           </div>
           <nav aria-label="Footer">
             <div><h3>Browser</h3><a href="#engine">Engine</a><a href="#install">Install</a><a href="#support">What works</a></div>

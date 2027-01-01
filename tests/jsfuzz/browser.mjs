@@ -35,7 +35,7 @@ process.on('exit',()=>fs.rmSync(dir,{recursive:true,force:true}));
 function blood(bin,mode,tier=''){
   const first=attempt(bin,mode,tier);
   // A stalled host looks like a hang. Only a second one counts.
-  return first==='timeout'&&!/gc=|trials=1000000|arena=/.test(tier)?attempt(bin,mode,tier):first;
+  return first==='timeout'&&!/gc=|trials=(?:1000000|[1-9]) |arena=/.test(tier)?attempt(bin,mode,tier):first;
 }
 let took=0;
 function attempt(bin,mode,tier){
@@ -126,7 +126,7 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
   const rough=harsh[(seed>>>3)%harsh.length];
   // Programs using the page have no reference but the interpreter.
   const host=src.startsWith('//host only');
-  const r={node:host?only?only!=='engine'?undefined:await page(src):seed%3?undefined:await page(src):await node(src,ms)};
+  const r={node:process.env.NODE==='0'?undefined:host?only?only!=='engine'?undefined:await page(src):seed%3?undefined:await page(src):await node(src,ms)};
   if(r.node===undefined)delete r.node;
   if(r.node==='timeout'||r.node==='throw:SyntaxError')return {kind:'invalid',...r};
   fs.writeFileSync(file,src);
@@ -142,11 +142,11 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
       const text=blood(TIERED,MODE,t);
       // An answer can be right and still cost far too much, as ropes did (C3).
       // Not where the setting itself is slow: collections, resets, retirement.
-      if(took>1200&&took>8*plainly&&!/gc=|arena=|trials=1000000/.test(t)){const first=took;if(attempt(TIERED,MODE,t)===text&&took>1200&&took>8*plainly)r.slower={setting:t||'default',ms:Math.round(Math.min(first,took)),interpreter:Math.round(plainly)};}
+      if(took>1200&&took>8*plainly&&!/gc=|arena=|trials=(?:1000000|[1-9]) /.test(t)){const first=took;if(attempt(TIERED,MODE,t)===text&&took>1200&&took>8*plainly)r.slower={setting:t||'default',ms:Math.round(Math.min(first,took)),interpreter:Math.round(plainly)};}
       // A known trap says nothing about this setting. The others still count.
       const name=pinned===undefined&&trap(text);
       if(name){r.trap=name;continue;}
-      if(text==='timeout'&&/gc=|trials=1000000|arena=/.test(t))return {kind:'slow',...r,compiled:text};
+      if(text==='timeout'&&/gc=|trials=(?:1000000|[1-9]) |arena=/.test(t))return {kind:'slow',...r,compiled:text};
       if(r.compiled===undefined||r.compiled===r.interpreter){r.compiled=text;plan=t;}
       if(text!==r.interpreter)(r.settings??=[]).push(t||'default');
     }

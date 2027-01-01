@@ -1,3 +1,5 @@
 # Differences that accept.sh counts and does not fail for.
-#   GROUP  NAME  WHY      NAME is that of a way (spaces as _), a seed, or `recursion` for a whole class
+#   GROUP  NAME  WHY      NAME is that of a way (spaces as _), a seed, `recursion` for a whole class,
+#                         or /PATTERN/ for a text that may differ (\s for spaces)
 tier  recursion  C4: recursion through a callback that the tier runs as bytecode goes deeper than in the interpreter; only if it goes deeper
+tier  /Derived\sconstructor\sreturned\sa\sprimitive\\n\s*at\snew\s[^(]*\([^)]*\)/  C8: the position of this TypeError is where compiled code left the last time before the return

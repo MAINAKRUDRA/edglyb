@@ -1,6 +1,48 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Now: the trunk e082f91
+## Now: the candidate t7, d8808a1
+
+accept.sh d8808a1 against e082f91, after a repair of its own rule (see below): accepted, 0 differences; 14,500 + 9,500 programs,
+165 ways, 1,400 graphs, 160 pages in 387 s on a busy machine. C7 is in both.
+
+### C8. A derived constructor that returns a primitive: the TypeError names the wrong place. Open, small, not new
+
+    let m=[];class K extends Object{constructor(){super();0;return 0}}
+    for(let i=0;i<4;i++)try{new K}catch(e){m.push(/eval:(\d+:\d+)/.exec(e.stack)[1])}m.join()
+
+tier off: 1:47, the return. heat=1 exit=0: 1:33, where compiled code left the last time, at super(). Since 781fa66 at the
+latest; main has one place for both. Only `stack` shows it. cases/compiler/C8-position-of-a-bad-return.js.
+
+### What was run on it
+
+New kinds of programs in kinds-calls.mjs, each with changes of prototypes in the middle:
+
+- making: functions, classes, with fields, derived from functions, classes, Array, null, bound functions and proxies, 0 to 140 names,
+  returning objects and primitives, new.target, Reflect.construct with another newTarget, `prototype` replaced, made a primitive, frozen;
+  classes evaluated again; called with and without `new`
+- tails: chains of one to four functions with 0 to 14 arguments for 0 to 12 parameters and up to 200 locals, in try, finally,
+  switch and loops, through call, apply, methods, spread; what the stack says is hashed and compared
+- literals: computed keys with accessors, methods, spread, __proto__ and duplicates, 26 kinds of prototypes, every property
+  descriptor and function name compared
+- keys: 23 ways to make a key, 25 kinds of objects and 7 of the page, keys appended to after use, captured, aliased by arguments
+- mixed: nested -, *, /, % on ints, doubles, limits and objects, used as index, case, key and divisor
+
+They count for accept.sh from now on, so its programs are others than before (HASH=1: 28fbd41c).
+
+@@RUNS@@
+
+Sixteen programs written by hand for the same places (every prototype by every key, 0 to 260 names over collections, private
+methods, 30,000 tail calls, polyfills between calls) are equal in five settings.
+
+The setting `heat=1 window=2 exit=20000 trials=2 cooldown=20` runs some programs into the 5 s limit, on 781fa66, e082f91 and
+d8808a1 alike; it isn't counted any more.
+
+testing.patch is for d8808a1 now (branch fuzz-testing-d8808a1 = 3da5ddd), with defects 53 to 56 for what this candidate adds.
+
+accept.sh counted a way that is less deep with the tier than without it even where BASE has the same (`[].forEach.call` in a
+listener, 160 for 213, part of C7). It doesn't now.
+
+## Before: the trunk e082f91
 
 ### C7. `f.call(...)` takes a native frame again. Open, with W8
 

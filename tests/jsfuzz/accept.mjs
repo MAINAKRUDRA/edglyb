@@ -22,6 +22,8 @@ const home = fs.mkdtempSync(path.join(fs.existsSync('/dev/shm') ? '/dev/shm' : o
 let out = process.env.OUT;
 process.on('exit', () => fs.rmSync(home, { recursive: true, force: true })); for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(2));
 const known = fs.readFileSync(path.join(here, 'accept-known.txt'), 'utf8').split('\n').filter(l => l.trim() && !l.startsWith('#')).map(l => { const [group, name, ...why] = l.trim().split(/\s+/); return { group, name, why: why.join(' ') }; });
+// A known text, as /PATTERN/: the same answers once it is taken out of both.
+const bare = (group, t) => known.filter(k => k.group === group && /^\/.*\/$/.test(k.name)).reduce((t, k) => t.replace(new RegExp(k.name.slice(1, -1), 'g'), ''), t);
 const isKnown = (group, name) => known.some(k => k.group === group && k.name === String(name).replaceAll(' ', '_'));
 
 /// One program in one binary: what it answers, or how it ended.
@@ -53,7 +55,7 @@ function differ(a, b) {
 }
 const pairs = { interpreter: src => limit => [run(BASE, '0', src, limit), run(CAND, '0', src, limit)], tier: src => limit => [run(CAND, '0', src, limit), run(CAND, 'baseline', src, limit)] };
 const compare = async (group, src, limit) => { const [a, b] = await Promise.all(pairs[group](src)(limit)); return { a, b, form: differ(a, b) }; };
-const weigh = { calls: 30, methods: 25, closures: 25, args: 25, numeric: 30, unwind: 20, shapes: 20, wide: 25, long: 0, lookup: 30, ropes: 30, sets: 40, instance: 20, convert: 40, forms: 30, handlers: 25, chain: 20, later: 20, getters: 20, adds: 25, callbacks: 40, sorts: 30, walks: 20, promises: 25, asyncgen: 18, delegate: 25, privates: 25, proxies: 30, through: 30, apps: 40, syntax: 40, bytes: 15, matches: 15, shorts: 40, ends: 30, lengths: 40, dying: 10, reenter: 5, arena: 3, turns: 4 };
+const weigh = { calls: 30, methods: 25, closures: 25, args: 25, numeric: 30, unwind: 20, shapes: 20, wide: 25, long: 0, lookup: 30, ropes: 30, sets: 40, instance: 20, convert: 40, forms: 30, handlers: 25, chain: 20, later: 20, getters: 20, adds: 25, callbacks: 40, sorts: 30, walks: 20, promises: 25, asyncgen: 18, delegate: 25, privates: 25, proxies: 30, through: 30, apps: 40, syntax: 40, bytes: 15, matches: 15, shorts: 40, ends: 30, lengths: 40, dying: 10, reenter: 5, arena: 3, turns: 4, making: 45, tails: 35, literals: 40, keys: 40, mixed: 30 };
 const make = (group, seed) => seed % 6 === 5 ? generate(seed, {}, 96).src + '()' : program(seed, { ...weigh, depth: group === 'interpreter' ? 25 : 4 }).src;
 
 const todo = [], groups = {}, count = { interpreter: 2900, tier: 1900, collector: 280, worlds: 32 }; // a minute on 8 cores
@@ -74,8 +76,8 @@ if (wanted('depth')) { open('depth', Object.keys(ways).length);
     const src = wayProgram(name), r = await Promise.all([run(BASE, '0', src, 20000), run(CAND, '0', src, 20000), run(BASE, 'baseline', src, 20000), run(CAND, 'baseline', src, 20000)]), v = r.map(x => { try { return JSON.parse(x.text); } catch { return [x.text.split('\n')[0]]; } }); groups.depth.done++;
     const at = ['the first time', 'warm', 'in a listener', 'answer'], less = (a, b) => typeof a === 'number' && typeof b === 'number' ? b < a * 0.95 - 8 : a !== b && typeof a !== 'number', said = [];
     for (const [k, mode] of [[0, 'tier off'], [2, 'defaults']]) for (let i = 0; i < Math.max(v[k].length, v[k + 1].length); i++) if (less(v[k][i], v[k + 1][i])) said.push(`${mode}, ${at[i]}: ${v[k + 1][i]} for ${v[k][i]}`);
-    // A way the tier doesn't get as far as the interpreter does.
-    for (let i = 0; i < 3; i++) if (less(v[1][i], v[3][i]) && !less(v[0][i], v[1][i]) && !said.length) said.push(`${at[i]}: ${v[3][i]} at defaults for ${v[1][i]} with the tier off`);
+    // A way the tier doesn't get as far as the interpreter does, and did in BASE.
+    for (let i = 0; i < 3; i++) if (less(v[1][i], v[3][i]) && !less(v[0][i], v[2][i]) && !less(v[0][i], v[1][i]) && !said.length) said.push(`${at[i]}: ${v[3][i]} at defaults for ${v[1][i]} with the tier off`);
     if (said.length) report('depth', { name, short: wayShort(name), form: said.join('; ') });
   }); }
 const keep = { off: '0', defaults: 'baseline' };
@@ -117,7 +119,7 @@ async function shorten(group, x, until, wide) {
 const text = t => t.replace(/\s+/g, ' ').slice(0, 150), line = []; let bad = 0;
 const reducing = [], seconds = +(process.env.SECONDS || 60);
 for (const [g, r] of Object.entries(groups)) {
-  const fresh = []; for (const x of r.found) { if (isKnown(g, x.name) || x.form === 'deeper' && isKnown(g, 'recursion')) r.known++; else fresh.push(x); }
+  const fresh = []; for (const x of r.found) { if (isKnown(g, x.name) || x.a && bare(g, x.a.text) === bare(g, x.b.text) || x.form === 'deeper' && isKnown(g, 'recursion')) r.known++; else fresh.push(x); }
   r.fresh = fresh; bad += fresh.length + (r.done < r.n ? 1 : 0);
   // The shortest of each form, a few of them.
   const seen = {}; fresh.sort((a, b) => (a.src?.length ?? 0) - (b.src?.length ?? 0)); for (const x of fresh) if ((seen[x.form] = (seen[x.form] ?? 0) + 1) <= 3 && (g === 'interpreter' || g === 'tier' || g === 'collector')) reducing.push([g, x]);

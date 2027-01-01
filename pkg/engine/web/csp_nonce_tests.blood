@@ -23,7 +23,7 @@ test "sandbox without allow-scripts still runs client rAF and timers while keepi
     let _ = p.runtimes[h.ix].eval_script("window.__steps=[]; requestAnimationFrame(() => { window.__steps.push('raf1'); requestAnimationFrame(() => { window.__steps.push('raf2'); setTimeout(() => { window.__steps.push('timer'); }, 0); }); });", "client")?
     p.runtimes[h.ix].host.tools.asked = false
     // A timer not scheduled by the client (ours=false) in realm 0 must remain blocked.
-    let _ = p.runtimes[h.ix].eval_script("setTimeout(() => { window.__steps.push('blocked'); }, 0);", "page")?
+    let _ = p.runtimes[h.ix].eval_script("setTimeout(() => { window.__steps.push('blocked'); }, 0); requestAnimationFrame(() => __steps.push('blockedFrame')); requestIdleCallback(() => __steps.push('blockedIdle'), {timeout: 1});", "page")?
     p.close_heap(h)
     let until = deadline_in(1000)
     for _i in 0..40 {
@@ -31,4 +31,44 @@ test "sandbox without allow-scripts still runs client rAF and timers while keepi
         if p.evaluate("window.__steps.length")? == "3" { break }
     }
     assert p.evaluate("Boolean(window.__pageRan) + '|' + window.__steps.join(',')")? == "\"false|raf1,raf2,timer\""
+}
+
+test "client timers do not grant page callbacks permission to evaluate strings" {
+    let p = input_page("<meta http-equiv=Content-Security-Policy content=\"script-src 'nonce-Ab1'\"><script nonce=Ab1>var result='pending'; function report(){try{eval('1');result='ran'}catch(e){result=e.name}}</script>")?
+    defer p.close()
+    p.wait(.Load, 1000)?
+    p.host.tools.on = true
+    let .Some(h) = p.open_heap(p.top) else { assert false; return }
+    p.runtimes[h.ix].host.tools.asked = true
+    let _ = p.runtimes[h.ix].eval_script("setTimeout(report, 0)", "client")?
+    p.runtimes[h.ix].host.tools.asked = false
+    p.close_heap(h)
+    p.wait(.Function("result !== 'pending'"), 1000)?
+    assert p.evaluate("result")? == "\"EvalError\""
+}
+
+test "sandbox client awaits keep scheduling local to each promise reaction" {
+    let p = input_page("<p>fixture")?
+    defer p.close()
+    p.host.tools.on = true
+    p.host.view.sandbox_scripts = true
+    let .Some(h) = p.open_heap(p.top) else { assert false; return }
+    let _ = p.runtimes[h.ix].eval_script("""
+        var done='pending', wake, unrelated=false, ran=false;
+        new Promise(r=>wake=r).then(()=>{ran=true;setTimeout(()=>unrelated=true,0)});
+        """, "page")?
+    p.runtimes[h.ix].host.tools.asked = true
+    let _ = p.runtimes[h.ix].eval_script("""
+        (async()=>{
+            await new Promise(requestAnimationFrame);
+            wake();
+            await new Promise(r=>setTimeout(r,0));
+            done='ok';
+        })()
+        """, "client")?
+    p.runtimes[h.ix].host.tools.asked = false
+    p.close_heap(h)
+    p.wait(.Function("done==='ok'"), 1000)?
+    p.wait(.Delay(30), 1000)?
+    assert p.evaluate("[done,ran,unrelated].join()")? == "\"ok,true,false\""
 }

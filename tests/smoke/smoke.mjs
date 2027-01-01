@@ -179,7 +179,7 @@ check('js: a text page wraps its lines whatever policy came with it', (await run
   }
   const got = await run('eval', `${base}/thankslink`, '--actions', '[{"click":"a"},{"evaluate":"document.title=\'next\'"}]', '--script', 'document.title + document.links.length');
   check('js: actions go on after a click that downloads', got.code === 0 && got.err.includes('instead of opening a download') && got.out.toString().trim() === '"next1"', got.out + got.err);
-  const popup = await run('eval', `${base}/thankspopup`, '--script', 'w.location.href + "|" + w.marker');
+  const popup = await run('eval', `${base}/thankspopup`, '--wait-until', 'networkidle', '--script', 'w.location.href + "|" + w.marker');
   check('js: a popup keeps its blank window on a first download', popup.code === 0 && popup.out.toString().trim() === '"about:blank|7"' && popup.err.includes('instead of opening a download'), popup.out + popup.err);
   const both = await run('text', `${base}/thanksboth`);
   check('js: frame and top-level downloads leave the page readable', both.code === 0 && both.out.toString().trim() === 'Thank you' && both.err.includes('instead of opening a download'), both.out + both.err);

@@ -69,7 +69,7 @@ priv fn ordered_append(mut rt: Runtime, list: u32, n: u32, len: u32, k: Value, v
     rt.set_val(list + p + 2, serial)
 }
 
-priv fn ordered_grow(mut rt: Runtime, o: Value) fails { Throw } {
+priv fn ordered_grow(mut rt: Runtime, o: Value) needs { jsjit.RunGenerated } fails { Throw } {
     let old = rt.hidden(o, 0).ix()
     let cap = rt.hidden(o, 1).ix()
     let live = ordered_size(rt, o)
@@ -93,7 +93,7 @@ priv fn ordered_grow(mut rt: Runtime, o: Value) fails { Throw } {
 }
 
 /// The caller knows the key is absent.
-priv fn ordered_insert(mut rt: Runtime, o: Value, k: Value, v: Value) fails { Throw } {
+priv fn ordered_insert(mut rt: Runtime, o: Value, k: Value, v: Value) needs { jsjit.RunGenerated } fails { Throw } {
     if rt.hidden(o, 2).ix() == rt.hidden(o, 1).ix() / 2 { ordered_grow(mut rt, o)? }
     let len = rt.hidden(o, 2).ix()
     let serial = rt.hidden(o, 4)

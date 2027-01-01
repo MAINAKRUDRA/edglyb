@@ -143,6 +143,11 @@ def check_cli(tmp):
     cli("text", "a", "b", "--html", "ok", "--output", tmp/"{n}.txt")
     assert (tmp/"2.txt").read_bytes() == b"ok"
     cli("text", "a", "b", "--delay-ms", "500", "--timeout", "50", expect=5)
+    # A passive snapshot at the script cutoff still reaches the parent.
+    pages = cli("text", "-j1", "--timeout", "300", "data:text/html,<p>A<script>for(;;);</script>", "data:text/html,<p>B")
+    first, second = map(json.loads, pages.splitlines())
+    assert first["request_id"] == "1" and first["content"] == "A" and "page did not settle" in first["notes"]
+    assert second["request_id"] == "2" and second["content"] == "B"
 
 
 def until(fn, timeout=4):

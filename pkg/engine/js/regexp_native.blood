@@ -690,7 +690,7 @@ priv fn rx_statics(mut rt: Runtime, r: js.regexp.Regex, text: Value, caps: [i64]
 /// Most calls end in here without another one: a pattern of settled units, and a text in Latin-1 without it.
 /// So the questions are written out, each with the function that asks it elsewhere.
 @inline(never)
-priv fn rx_test(mut rt: Runtime, re: Value, text: Value) -> Value fails { Throw } {
+priv fn rx_test(mut rt: Runtime, re: Value, text: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if !re.is_object() || !text.is_string() { return EMPTY }
     let known = rt.proto(REGEXP_STATICS).ix() + 2
     let at = re.ix()
@@ -721,7 +721,7 @@ priv fn rx_test(mut rt: Runtime, re: Value, text: Value) -> Value fails { Throw 
 
 /// The same where the pattern has more to it, for the text `lo..hi`.
 @inline(never)
-priv fn rx_test_once(mut rt: Runtime, known: u32, slot: u64, re: Value, text: Value, lo: u64, hi: u64) -> Value fails { Throw } {
+priv fn rx_test_once(mut rt: Runtime, known: u32, slot: u64, re: Value, text: Value, lo: u64, hi: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let caps: [i64; 20] = [-1; 20]
     let end = rt.regexp_cache.programs[slot].program.formed(rt.latin, lo, hi, mut caps)
     if end == js.regexp.MISSED || (end == js.regexp.STOPPED && !rx_search(mut rt, slot, rt.chars(text), caps[0].to_u64(), false, mut caps)?) { return FALSE }
@@ -740,7 +740,7 @@ priv fn rx_note_plain(mut rt: Runtime, known: u32, slot: u64, re: Value, text: V
 
 /// `rx_test` for other patterns and texts, once it is known that the expression is as it was made.
 @inline(never)
-priv fn rx_test_other(mut rt: Runtime, known: u32, slot: u64, re: Value, text: Value) -> Value fails { Throw } {
+priv fn rx_test_other(mut rt: Runtime, known: u32, slot: u64, re: Value, text: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let index = rt.heap[re.ix() + 6]
     let c = rt.chars(text)
     let way = rt.regexp_cache.programs[slot].program.manner
@@ -761,7 +761,7 @@ priv fn rx_test_other(mut rt: Runtime, known: u32, slot: u64, re: Value, text: V
 
 /// `test` and `exec` called by a script, without a frame for a native.
 @inline(never)
-priv fn quick_rx(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails { Throw } {
+priv fn quick_rx(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if argc == 0 || rt.fuel <= 4 || rt.terminated || rt.out_of_memory ||
         rt.depth >= rt.max_depth || (rt.recursion_guard && rt.depth >= rt.native_limit) ||
         rt.heap[rt.stack[at].ix() + 2] >> 40 != rt.realm.to_u64() { return EMPTY }
@@ -780,7 +780,7 @@ priv fn quick_rx(mut rt: Runtime, q: u8, at: u32, argc: u32) -> Value fails { Th
 
 /// The same for `exec`.
 @inline(never)
-priv fn rx_exec_plain(mut rt: Runtime, o: Value, text: Value) -> Value fails { Throw } {
+priv fn rx_exec_plain(mut rt: Runtime, o: Value, text: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let known = rx_known(rt)
     let last = rx_last(rt, known, o)
     if last == 0 || !text.is_string() { return EMPTY }

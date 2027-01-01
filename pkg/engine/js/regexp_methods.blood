@@ -145,7 +145,7 @@ priv fn rx_limit(mut rt: Runtime, v: Value) -> u32 needs { jsjit.RunGenerated } 
     if v.is_undefined() { std.u32.MAX } else { rt.to_uint32(v)? }
 }
 
-priv fn rx_split(mut rt: Runtime, o: Value, text: Value, unicode: bool, limit: u32) -> Value fails { Throw } {
+priv fn rx_split(mut rt: Runtime, o: Value, text: Value, unicode: bool, limit: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let items: Vec<Value> = []
     if limit == 0 { return rt.new_array([]) }
     let c = rt.chars(text)

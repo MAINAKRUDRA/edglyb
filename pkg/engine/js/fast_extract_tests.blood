@@ -111,7 +111,7 @@ test "fast_extract soundness: deopt on getters, setters, overrides, aliased obje
 
 /// Whether the shortcut for a function comes to an answer for two texts, the second of which is given. The
 /// function has run before, with texts that are easy to search.
-priv fn shortcut_answers(text: str, body: str) -> bool fails { std.sys.IoError, Throw } {
+priv fn shortcut_answers(text: str, body: str) -> bool needs { jsjit.RunGenerated } fails { std.sys.IoError, Throw } {
     let rt = Runtime.new()?
     defer rt.close()
     let _ = rt.eval_script("(()=>{\"use strict\"; const t=['xaab-aab','xab-'],n=2; function sample(s){$body} sample(0); sample(1); globalThis._fn=sample; t[1]='$text'})()", "test.js")?
@@ -121,6 +121,7 @@ priv fn shortcut_answers(text: str, body: str) -> bool fails { std.sys.IoError, 
 }
 
 test "fast_extract leaves a search that doesn't finish to the ordinary way" {
+    provide { jsjit.RunGenerated.Off } {
     let long = "a".repeat(60)
     let replace = "let total=0;for(let i=0;i<n;i++)total+=t[i].replace(/x|(?=(?:a|a)+b)a/g,\"-\").charCodeAt(0+s%3);return total"
     // With texts that can be searched this function is what the shortcut is for.
@@ -128,9 +129,11 @@ test "fast_extract leaves a search that doesn't finish to the ordinary way" {
     // The steps run out before any match, and after the first.
     assert !shortcut_answers(long, replace)?
     assert !shortcut_answers("x$long", replace)?
+    }
 }
 
 test "a scan over re.test leaves a search that doesn't finish to the calls" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     let texts = rt.eval_script("globalThis.re=/x|(?=(?:a|a)+b)a/; re.test('x'); ['xab','zz','aaab','a'.repeat(60),'x']", "test.js")?
@@ -142,4 +145,5 @@ test "a scan over re.test leaves a search that doesn't finish to the calls" {
     let sums: [i64; 11] = [0; 11]
     assert eval_mask_scan(mut rt, frame, k, texts, 0, 3, mut sums).0 == 2
     assert eval_mask_scan(mut rt, frame, k, texts, 0, 5, mut sums).0 == -1
+    }
 }

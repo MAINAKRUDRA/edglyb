@@ -10,7 +10,7 @@ pub fn Runtime.eval_external(mut rt: Runtime, source: str, name: str) -> Value n
 }
 
 /// CDP supplies a parenthesized expression, not a persistent function object.
-pub fn Runtime.eval_call_expression(mut rt: Runtime, source: str, name: str) -> Value fails { Throw } {
+pub fn Runtime.eval_call_expression(mut rt: Runtime, source: str, name: str) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     eval_source(mut rt, source, name, false, true)?
 }
 

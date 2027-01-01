@@ -106,7 +106,7 @@ priv fn recent_wrapper(mut rt: Runtime, tree: js.ast.Program, name: str, indirec
     .None
 }
 
-priv fn run_wrapper(mut rt: Runtime, move tree: js.ast.Program, name: str, indirect: bool) -> Value fails { Throw } {
+priv fn run_wrapper(mut rt: Runtime, move tree: js.ast.Program, name: str, indirect: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let hit = recent_wrapper(mut rt, tree, name, indirect)
     let first = if hit is .Some(id) { id } else { link_unit(mut rt, move tree, name) }
     rt.origin_row = 0
@@ -167,7 +167,7 @@ priv fn evaluate_tree(mut rt: Runtime, move tree: js.ast.Program, env: Value, re
     call_eval(mut rt, first, env, receiver, strict)?
 }
 
-priv fn call_eval(mut rt: Runtime, first: u32, env: Value, receiver: Value, strict: bool) -> Value fails { Throw } {
+priv fn call_eval(mut rt: Runtime, first: u32, env: Value, receiver: Value, strict: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let scope = rt.new_object_with(NULL, CLASS_ENV, 3)
     rt.set_hidden(scope, 0, env)
     if strict { rt.set_hidden(scope, 2, Value.raw(2)) }

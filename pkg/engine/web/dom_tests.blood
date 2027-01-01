@@ -333,6 +333,7 @@ test "text put at the end of a node leaves ranges where they are and tells obser
 }
 
 test "innerHTML repeated unobserved renders keep one tree, including changed text" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, "<!doctype html><div id=t></div>")
@@ -342,9 +343,11 @@ test "innerHTML repeated unobserved renders keep one tree, including changed tex
     assert rt.host.doc.nodes.len() == size
     assert run(mut rt, "t.lastChild.textContent") == "19"
     assert run(mut rt, "document.querySelectorAll('*').length") == "304"
+    }
 }
 
 test "innerHTML does not fold exposed nodes, snapshots or observer records" {
+    provide { jsjit.RunGenerated.Off } {
     verify_page("<div id=t></div>", """
         let host=doc.getElementById('t'), row='<div><b>x</b></div>', hits=0;
         host.innerHTML=row;
@@ -370,9 +373,11 @@ test "innerHTML does not fold exposed nodes, snapshots or observer records" {
         let q=watch.takeRecords();
         q.length===2 && q[0].addedNodes[0]===q[1].removedNodes[0] && q[0].removedNodes[0]!==host.firstChild
         ""","true")?
+    }
 }
 
 test "innerHTML preserves an unwrapped node returned to a native caller" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<div id=t></div>")?
     defer p.close()
     let _ = p.evaluate("t.innerHTML='<p>old</p>'")?
@@ -382,9 +387,11 @@ test "innerHTML preserves an unwrapped node returned to a native caller" {
     assert p.outer_html(saved) == "<p>old</p>"
     let current = p.find("#t p")?
     assert current != saved && p.outer_html(current) == "<p>new</p>"
+    }
 }
 
 test "innerHTML folds changed text without retaining the old buffers for style" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = js.Runtime.new()?
     defer rt.close()
     lab(mut rt, "<!doctype html><div id=t></div>")
@@ -399,4 +406,5 @@ test "innerHTML folds changed text without retaining the old buffers for style" 
     assert rt.host.doc.version > version
     assert rt.host.doc.changes.len() <= 1
     assert run(mut rt, "t.textContent==='b'.repeat(8192) && t.offsetHeight>0") == "true"
+    }
 }

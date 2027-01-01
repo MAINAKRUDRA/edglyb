@@ -122,20 +122,24 @@ for base in (4, 5, 12, 13):
         add(f'm.store(false,{c},14)', f'movl %r14d,{a}')
 for disp in edges:
     c, a, _ = mem(13, disp, 12)
+    bits = disp & 0xffffffff
     add(f'm.load_byte(15,{c})', f'movzbl {a},%r15d')
     add(f'm.load_half(8,{c})', f'movzwl {a},%r8d')
     add(f'm.lea(15,{c})', f'leaq {a},%r15')
-    add(f'm.store_imm({c},{disp & 0xffffffff})', f'movl ${disp},{a}')
+    add(f'm.store_imm({c},{bits})', f'movl ${disp},{a}')
     add(f'm.jump_mem({c})', f'jmpq *{a}')
+    add(f'm.alu_load(6,true,15,{c})', f'xorq {a},%r15')
+    add(f'm.alu_store(5,false,{c},14)', f'subl %r14d,{a}')
     for w in (True, False):
         q = 'q' if w else 'l'
-        bits = disp & 0xffffffff
         for r in (0, 15):
             add(f'm.alu_imm(7,{b(w)},{r},{bits})', f'cmp{q} ${disp},{name(r,w)}')
         add(f'm.alu_mem(0,{b(w)},{c},{bits})', f'add{q} ${disp},{a}')
         add(f'm.mul_imm({b(w)},15,12,{bits})', f'imul{q} ${disp},{name(12,w)},{name(15,w)}')
     add(f'm.imm32(15,{bits})', f'movl ${disp},%r15d')
     add(f'm.test_imm(15,{bits})', f'testl ${disp},%r15d')
+for imm in (-(1 << 31), -129, 128, (1 << 31) - 1):
+    add(f'm.cmp_id(at(13,0),{imm & 0xffffffff})', f'cmpl ${imm},(%r13)')
 for disp in (0, -128, 127):
     c, a, f = mem(12, disp, 15, True)
     add(f'm.load(true,13,{c})', f'{f}movq {a},%r13')
@@ -187,6 +191,8 @@ def assemble(forms):
     ends = [at[f'f{i}'] for i in range(len(forms))] + [at['end']]
     return [data[ends[i]:ends[i+1]] for i in range(len(forms))]
 
+# The boundary cases overlap the register matrix. Count each pair once.
+FORMS = list(dict.fromkeys(FORMS))
 forms = FORMS + RESOLVED
 code = assemble(forms)
 lines = [f'{x.hex()}\t{asm}\t{call}' for x, (call, asm) in zip(code, forms)]

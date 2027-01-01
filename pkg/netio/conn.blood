@@ -192,7 +192,7 @@ priv fn Io.conn_ask(mut io: Io, ci: u32, host: str) needs { std.sys.Net, std.sys
         .Known(a) => io.conn_resolved(ci, a)
         .Missing => io.conn_resolved(ci, [])
         .Ask => {
-            if std.os.target() is .Windows || io.dns.use_system {
+            if std.os.target() is .Windows {
                 let addrs = provide { std.sys.Dns.Live } { io.dns.system_lookup(host, io.now) }
                 io.conn_resolved(ci, addrs)
                 return

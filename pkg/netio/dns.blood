@@ -35,6 +35,7 @@ pub struct Lookup {
     priv sent_plain: bool = false
     /// The questions went out over TCP, after an answer too large for UDP.
     priv stream: bool = false
+    priv queued_until: u64 = 0
     pub deadline_ns: u64 = 0
 }
 

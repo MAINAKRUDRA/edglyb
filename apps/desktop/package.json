@@ -12,7 +12,8 @@
     "test": "node --test test/*.test.cjs",
     "test:smoke": "node test/smoke.cjs",
     "pack": "electron-builder --dir",
-    "dist": "electron-builder --publish never"
+    "dist": "electron-builder --publish never",
+    "test:package": "node test/package-smoke.cjs"
   },
   "devDependencies": {
     "electron": "45.8.3",

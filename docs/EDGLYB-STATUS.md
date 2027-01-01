@@ -12,7 +12,7 @@ The engine source and existing upstream release automation are preserved. No ups
 
 ## Validation
 
-The desktop tests cover URL handling, unsafe schemes, credential URLs, persistence sanitization, and settings. Electron integration tests exercise navigation/back, tabs, web-content isolation, bookmarks, extraction, history clearing, settings and persistence against local fixtures. Actual live-site compatibility, installed local-model inference and execution of a real compiled automation engine require separate verification. Cross-platform packaged builds and signing are tracked in CI rather than assumed from Linux tests.
+The desktop tests cover URL handling, unsafe schemes, credential URLs, persistence sanitization, and settings. Electron integration tests exercise navigation/back, tabs, web-content isolation, bookmarks, extraction, history clearing, settings and persistence against local fixtures. Actual live-site compatibility, installed local-model inference and execution of a real compiled automation engine require separate verification. The Linux packaged runtime also passed direct protocol checks for UI/preload loading, navigation and text extraction. Windows and Linux installer builds passed GitHub Actions; macOS was queued at this checkpoint. Signing and real-device installation acceptance remain outstanding.
 
 ## Remaining before general business rollout
 

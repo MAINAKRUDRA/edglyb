@@ -6,6 +6,8 @@ A business browsing workspace, built around isolated Electron `WebContentsView` 
 
 Use Node 24+: `npm ci`, `npm test`, `npm start`. For integration tests use `npm run test:smoke`; on a Linux host without a display use `EDGLYB_HEADLESS=1 npm run test:smoke`. Production always requests Chromium sandboxing. The test-only `EDGLYB_TEST_NO_SANDBOX=1` flag belongs to the test launcher and is never a packaged-app default.
 
+The packaged Linux runtime can be checked with `EDGLYB_TEST_BINARY="$PWD/dist/linux-unpacked/edglyb-desktop" npm run test:package`. This uses a temporary profile and a test-only debugging port; it does not enable debugging in normal app launches.
+
 `npm run pack` creates a local unpacked bundle. `npm run dist` builds the platform installer without publishing. Windows uses NSIS; Linux uses AppImage; macOS uses DMG. Platform signing, notarization and update delivery are not yet configured.
 
 ## Workspace controls

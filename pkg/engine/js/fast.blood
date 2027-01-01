@@ -14,7 +14,7 @@ priv fn operand(rt: Runtime, base: u32, c: u32) -> Value {
 }
 
 @inline(never)
-priv fn step_slow(mut rt: Runtime, v: Value, op: u32) -> Value fails { Throw } {
+priv fn step_slow(mut rt: Runtime, v: Value, op: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let x = rt.to_numeric(v)?
     let one = if x.is_bigint() { rt.new_bigint(false, [1]) } else { Value.int(1) }
     binary(mut rt, op, x, one)?
@@ -263,7 +263,7 @@ priv fn accessor_address(rt: Runtime, site: u32, o: Value) -> u32 {
     0
 }
 
-priv fn accessor_hit(mut rt: Runtime, site: u32, at: u32, o: Value, x: Value, get: bool, strict: bool, dst: u32 = NIL) -> Value fails { Throw } {
+priv fn accessor_hit(mut rt: Runtime, site: u32, at: u32, o: Value, x: Value, get: bool, strict: bool, dst: u32 = NIL) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if get && rt.sites[site].key == js.sym.LENGTH {
         let n = typed_length_quick(rt, at, o)
         if !n.is_empty() { return n }
@@ -278,13 +278,13 @@ priv fn accessor_hit(mut rt: Runtime, site: u32, at: u32, o: Value, x: Value, ge
 }
 
 /// The getter `f` of `o`, for a name that was found without looking.
-priv fn call_getter(mut rt: Runtime, f: Value, o: Value) -> Value fails { Throw } {
+priv fn call_getter(mut rt: Runtime, f: Value, o: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if f.is_undefined() { UNDEFINED } else { call_accessor(mut rt, f, o, UNDEFINED, true)? }
 }
 
 /// With a destination from the hot loop, EMPTY means the accessor's frame is now on top.
 /// Other callers need an immediate result, even if the script has to reenter the interpreter.
-priv fn call_accessor(mut rt: Runtime, f: Value, o: Value, x: Value, get: bool, dst: u32 = NIL) -> Value fails { Throw } {
+priv fn call_accessor(mut rt: Runtime, f: Value, o: Value, x: Value, get: bool, dst: u32 = NIL) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let class = if f.is_object() { (rt.heap[f.ix()] >> 32).to_u8() } else { 0u8 }
     if class != CLASS_NATIVE {
         if class == CLASS_FUNCTION {
@@ -344,7 +344,7 @@ priv fn call_accessor(mut rt: Runtime, f: Value, o: Value, x: Value, get: bool, 
     native_window(mut rt, f, top + 2, argc)?
 }
 
-priv fn method_lookup(mut rt: Runtime, site: u32, receiver: Value) -> Value fails { Throw } {
+priv fn method_lookup(mut rt: Runtime, site: u32, receiver: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let at = cached_slot(mut rt, site, receiver, true)
     if at == NIL {
         let slot = accessor_address(rt, site, receiver)

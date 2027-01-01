@@ -840,7 +840,7 @@ pub fn paint_selection(mut h: Host) {
 /// What a browser does between tasks when it draws: work out styles that scripts changed, so that
 /// transitions start from them, and tell frames when their size is another. Returns whether a script
 /// ran for that.
-pub fn Page.present(mut p: Page) -> bool {
+pub fn Page.present(mut p: Page) -> bool needs { jsjit.RunGenerated } {
     let back = p.host.at
     let resized: Vec<u32> = []
     for d in 0u32..p.host.documents() {

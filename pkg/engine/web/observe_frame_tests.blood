@@ -423,3 +423,90 @@ test "frames: throwing SyntaxError text still holds jobs until all error listene
     p.click("#x")?
     assert p.evaluate("log.join(' ')")? == "\"SyntaxError: boom second job\""
 }
+
+/// Let the page go on for `ns`.
+priv fn pass_time(mut p: Page, ns: u64) {
+    let end = now() + ns
+    while now() < end { let _ = p.pump(end) }
+}
+
+test "a frame that only looks after focus takes no tick from the page's callbacks" {
+    let p = input_page("<input id=i><p id=x>text</p>")?
+    defer p.close()
+    p.execute("i.focus(); var stamps = []; requestAnimationFrame(t => stamps.push(t))")?
+    p.wait(.Function("stamps.length == 1"), 2000)?
+    pass_time(mut p, FRAME_NS * 3)
+    let doc = p.host.at
+    // The change asks for a frame of the engine's own: what has the focus could have lost the right to it.
+    p.execute("x.textContent = 'other'")?
+    let asked = next_due(p.host, std.u64.MAX)
+    assert asked != std.u64.MAX
+    assert next_task(mut p, deadline_in(1000)) == 0
+    let own = p.host.scheduler.ticks.lookup(doc) ?? 0
+    assert own > (p.host.scheduler.heard_ticks.lookup(doc) ?? 0)
+    // In that tick the next of its own waits, a callback doesn't.
+    assert frame_slot(p.host, own + 1000) == own + FRAME_NS
+    assert page_slot(p.host, own + 1000) == own
+    p.execute("requestAnimationFrame(t => stamps.push(t))")?
+    p.wait(.Function("stamps.length == 2"), 2000)?
+    assert p.evaluate("stamps[1] - stamps[0] > 16")? == "true"
+    // A callback takes the tick from both.
+    let tick = p.host.scheduler.heard_ticks.lookup(doc) ?? 0
+    assert tick >= own && page_slot(p.host, tick + 1000) == tick + FRAME_NS && frame_slot(p.host, tick + 1000) == tick + FRAME_NS
+}
+
+test "a frame that something of the page hears takes the tick from its callbacks" {
+    for source in ["new IntersectionObserver(() => {}).observe(x)", "new ResizeObserver(() => {}).observe(x)",
+                   "x.animate([{ opacity: 0 }, { opacity: 1 }], 5000)", "document.body.style.height = '5000px'; scrollTo(0, 50)",
+                   "new PerformanceObserver(() => {}).observe({ type: 'paint' })"] {
+        let p = input_page("<input id=i><p id=x>text</p>")?
+        defer p.close()
+        p.execute("i.focus()")?
+        pass_time(mut p, FRAME_NS * 3)
+        p.execute("$source; x.textContent = 'other'")?
+        let doc = p.host.at
+        let before = p.host.scheduler.ticks.lookup(doc) ?? 0
+        let end = deadline_in(1000)
+        while (p.host.scheduler.ticks.lookup(doc) ?? 0) == before && now() < end { let _ = p.pump(now() + 1_000_000) }
+        let tick = p.host.scheduler.ticks.lookup(doc) ?? 0
+        assert tick > before && p.host.scheduler.heard_ticks.lookup(doc) == .Some(tick)
+        assert page_slot(p.host, tick + 1000) == tick + FRAME_NS
+    }
+}
+
+test "after a pause the first callback comes at once, and ten in a chain take nine ticks" {
+    let p = input_page("<style>#x { opacity: 0; transition: opacity 400ms linear } #x.on { opacity: 1 }</style><p id=x>text</p>")?
+    defer p.close()
+    for _i in 0..5 {
+        pass_time(mut p, FRAME_NS * 2 + 3_000_000)
+        p.execute("""
+            var at = [], stamps = [], shown = [], began = performance.now(), done = false;
+            x.getBoundingClientRect(); x.classList.toggle('on');
+            requestAnimationFrame(function f(t) {
+                at.push(performance.now() - began); stamps.push(t); shown.push(+getComputedStyle(x).opacity);
+                if (at.length < 10) requestAnimationFrame(f); else done = true
+            })
+            """)?
+        p.wait(.Function("done"), 3000)?
+        assert p.evaluate("at[0] < 8")? == "true"
+        // The first has the stamp of the tick it is late for, so nine ticks are between the stamps, and nearly as many in time.
+        assert p.evaluate("stamps.every((t, i) => !i || t - stamps[i - 1] > 16) && stamps.every((t, i) => t <= began + at[i] + 0.1)")? == "true"
+        assert p.evaluate("at[9] - at[0] > 8 * 16.6 && at[9] < 400")? == "true"
+        // What moves has moved by as much as the time between.
+        assert p.evaluate("Math.abs(Math.abs(shown[9] - shown[1]) - (stamps[9] - stamps[1]) / 400) < 0.03")? == "true"
+        p.execute("x.getAnimations().forEach(a => a.finish())")?
+    }
+}
+
+test "a page that asks for no frame gets none" {
+    let p = input_page("<p id=x>text</p>")?
+    defer p.close()
+    pass_time(mut p, FRAME_NS * 3)
+    let doc = p.host.at
+    let last = p.host.scheduler.ticks.lookup(doc)
+    for a in p.host.scheduler.alarms { assert !(a.kind is .Animation) }
+    p.execute("x.textContent = 'other'; x.style.color = 'red'")?
+    pass_time(mut p, FRAME_NS * 6)
+    assert p.host.scheduler.ticks.lookup(doc) == last
+    for a in p.host.scheduler.alarms { assert !(a.kind is .Animation) }
+}

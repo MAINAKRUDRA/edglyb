@@ -42,6 +42,10 @@ function fixtureOrigin(url) {
     url.protocol === 'https:' && ['', '8443', '8444', '8445', '8446', '9000'].includes(url.port);
 }
 
+function documentURL(file) {
+  return 'http://wpt.test/' + file.split(path.sep).map(encodeURIComponent).join('/');
+}
+
 async function comparePage(browser, file, state) {
   // Isolate requests by document, including popups and late loads.
   const p = await browser.newPage({ viewport: { width: 800, height: 600 }, serviceWorkers: 'block', offline: true });
@@ -52,20 +56,31 @@ async function comparePage(browser, file, state) {
       return socket.close();
     });
     await context.route('**', route => {
-      const url = new URL(route.request().url());
+      const request = route.request(), raw = request.url();
       const unsupported = () => {
-        state.unsupported ??= url.href;
+        state.unsupported ??= raw;
         return route.abort();
       };
+      // Some builds report relative CSS image requests on the CDP pipe.
+      let url;
+      try {
+        url = new URL(raw, documentURL(file));
+        if (!URL.canParse(raw) && request.frame().url()) url = new URL(raw, request.frame().url());
+      } catch { return unsupported(); }
       if (!fixtureOrigin(url)) return unsupported();
       let pathname;
       try { pathname = decodeURIComponent(url.pathname); } catch { return unsupported(); }
       const f = path.join(checkout, pathname);
       if (!inside(f)) return unsupported();
-      if (!fs.existsSync(f)) return route.fulfill({ status: 404, body: '' });
-      if (!inside(fs.realpathSync(f))) return unsupported();
-      if (!fs.statSync(f).isFile()) return route.fulfill({ status: 404, body: '' });
-      return route.fulfill({ contentType: types[path.extname(f)] ?? 'application/octet-stream', body: fs.readFileSync(f) });
+      try {
+        if (!fs.existsSync(f)) return route.fulfill({ status: 404, body: '' });
+        if (!inside(fs.realpathSync(f))) return unsupported();
+        if (!fs.statSync(f).isFile()) return route.fulfill({ status: 404, body: '' });
+        return route.fulfill({ contentType: types[path.extname(f)] ?? 'application/octet-stream', body: fs.readFileSync(f) });
+      } catch (error) {
+        state.error ??= error;
+        return route.abort();
+      }
     });
     p.on('dialog', d => d.dismiss().catch(() => {}));
     return await trace(p, file);
@@ -74,7 +89,7 @@ async function comparePage(browser, file, state) {
 
 async function trace(p, f) {
   const out = [];
-  const response = await p.goto('http://wpt.test/' + f.split(path.sep).map(encodeURIComponent).join('/'), { waitUntil: 'load', timeout: 8000 });
+  const response = await p.goto(documentURL(f), { waitUntil: 'load', timeout: 8000 });
   if (!response?.ok()) throw Error('Cannot load ' + f);
   // A test's own script may still be changing things: it has to come to rest in both.
   await p.evaluate(async () => {
@@ -105,12 +120,14 @@ async function worker() {
       for (let attempt = 0; attempt < 2; attempt++) {
         const state = {};
         const r = await Promise.allSettled(browsers.map(b => comparePage(b, f, state)));
-        if (state.unsupported) {
+        if (state.error) throw state.error;
+        if (state.unsupported !== undefined) {
           count.unsupported++;
           console.error(f, 'unsupported:', state.unsupported);
           break;
         }
         if (r.some(x => x.status === 'rejected')) {
+          if (browsers.some(b => !b.isConnected())) throw Error('Browser disconnected while comparing ' + f);
           if (r[0].status !== r[1].status) count.differ++;
           else count.failed++;
           console.error(f, 'before', r[0].reason?.message.split('\n')[0] ?? 'fine', '| after', r[1].reason?.message.split('\n')[0] ?? 'fine');

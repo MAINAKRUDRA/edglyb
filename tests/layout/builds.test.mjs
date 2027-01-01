@@ -14,6 +14,7 @@ test('layout comparison fails on missing work and closes partially launched pair
     exports.chromium = { launch: async ({ executablePath }) => {
       if (executablePath.endsWith('broken')) throw Error('launch failure');
       return {
+        isConnected: () => true,
         newPage: async () => ({ context: () => ({ route() {}, routeWebSocket() {} }), close() {}, on() {}, goto() { throw Error('navigation failure'); } }),
         close: async () => require('fs').appendFileSync(process.env.PLAYWRIGHT + '/closed', 'x')
       };
@@ -61,7 +62,10 @@ test('WPT aliases serve checkout CSS; other hosts and ports never compare equal'
           async goto() {
             for (const origin of JSON.parse(process.env.ORIGINS)) {
               await handle({
-                request: () => ({ url: () => origin + '/css/support/example.css?v=1' }),
+                request: () => ({
+                  url: () => origin ? origin + '/css/support/example.css?v=1' : 'support/example.css',
+                  frame: () => ({ url: () => 'http://wpt.test/css/page.html' }),
+                }),
                 abort: () => assert.equal(process.env.EXPECT, 'unsupported'),
                 fulfill({ body }) { assert.equal(body.toString(), 'p { width: 123px }'); }
               });
@@ -84,7 +88,7 @@ test('WPT aliases serve checkout CSS; other hosts and ports never compare equal'
     assert.equal(counts[expect], 1, r.stderr);
     if (expect === 'unsupported') assert.equal(counts.same, 0);
   }
-  const aliases = [];
+  const aliases = [null]; // Also exercise a relative request from the test document.
   for (const domain of ['web-platform.test', 'not-web-platform.test']) {
     for (const prefix of ['', 'www.', 'www1.', 'www2.', 'xn--lve-6lad.', 'xn--n8j6ds53lwwkrqhv28a.', 'www1.élève.']) {
       const host = prefix + domain;

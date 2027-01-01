@@ -713,3 +713,14 @@ test "HTML: rewriting a displaced radio default preserves the submitted choice u
     // A never-selected radio still follows its default.
     check_html(mut rt, "c.defaultChecked=true; c.checked && !b.checked && new FormData(f).get('g')==='c'")?
 }
+
+test "HTML: changing input type carries the current sanitized value into submission" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    html_fixture(mut rt, "<form id=f><input id=x name=q type=range max=100></form>")
+    check_html(mut rt, "x.value='80'; x.max='50'; x.value==='50'")?
+    check_html(mut rt, "x.type='hidden'; x.value==='50' && x.defaultValue==='50' && new FormData(f).get('q')==='50'")?
+    check_html(mut rt, "x.type='range'; x.max='100'; x.value='80'; x.min='90'; x.setAttribute('type','hidden'); new FormData(f).get('q')==='90'")?
+    check_html(mut rt, "x.type='range'; x.min='0'; x.value='80'; x.max='50'; x.removeAttribute('type'); x.value==='50'")?
+    check_html(mut rt, "x.type='email'; x.value='a@b, c@d'; x.multiple=true; x.getAttributeNode('type').value='hidden'; new FormData(f).get('q')==='a@b,c@d'")?
+}

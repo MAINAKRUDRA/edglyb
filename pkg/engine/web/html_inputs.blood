@@ -208,6 +208,16 @@ pub fn HTMLInputElement_set_type(mut rt: js.Runtime, this: base.NodeId, value: s
     html_attr(mut rt, this, "type", .Some(base.own(value)))
 }
 
+/// A changed constraint can make the displayed value differ from the last
+/// write. Capture it while the old type still supplies its sanitization.
+priv fn input_before_type_write(mut rt: js.Runtime, n: base.NodeId) {
+    if !rt.host.doc.is_element(n, base.atom.INPUT) { return }
+    let .Some(i) = rt.host.html_api.fields.lookup(html_key(rt.host, n)) else { return }
+    if !rt.host.html_api.data[i].dirty || input_type(rt.host.doc, n) == "file" { return }
+    let current = HTMLInputElement_value(rt, n)
+    rt.host.html_api.data[i].value = move current
+}
+
 /// The `type` of `n` was written, by any way there is. An edited text goes on as the value of the new type. One that
 /// has only the attribute gets it there, so that a field which a page hides still sends what was typed.
 priv fn input_type_written(mut rt: js.Runtime, n: base.NodeId) {

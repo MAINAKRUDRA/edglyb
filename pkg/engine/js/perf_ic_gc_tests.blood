@@ -1,6 +1,7 @@
 namespace js
 
 test "young gc mark_older preserves old graphs and skips immovable strings safely" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     rt.collect()
@@ -57,9 +58,11 @@ test "young gc mark_older preserves old graphs and skips immovable strings safel
     leave(mut rt, before)
     rt.no_gc -= 1
     rt.collect()
+    }
 }
 
 test "polymorphic GET caches inherited and missing properties with exact invalidation" {
+    provide { jsjit.RunGenerated.Off } {
     verify_script("""
         let p1 = { tag: 10 }, p2 = { tag: 20 };
         let a = Object.create(p1); a.a = 1;
@@ -109,9 +112,11 @@ test "polymorphic GET caches inherited and missing properties with exact invalid
         let r4 = bump(o4);
         r1 + ':' + r2 + ':' + r3 + ':' + r4
     """, "6:1:101:1")?
+    }
 }
 
 test "non-writable and frozen own properties cache GET but never allow PUT" {
+    provide { jsjit.RunGenerated.Off } {
     // Sloppy mode: frozen inline (<=4 keys), overflow (>4 keys), and dict objects
     verify_script("""
         let f1 = Object.freeze({ x: 10, y: 20 });
@@ -170,9 +175,11 @@ test "non-writable and frozen own properties cache GET but never allow PUT" {
         for (let i = 0; i < 8; i++) s += getX(f);
         s
     """, "336")?
+    }
 }
 
 test "Object.keys, values, entries fast path and edge cases" {
+    provide { jsjit.RunGenerated.Off } {
     // Plain object, overflow, dict with deleted tombstones, non-enumerable, symbols
     verify_script("""
         let sym = Symbol('s');
@@ -210,9 +217,11 @@ test "Object.keys, values, entries fast path and edge cases" {
         let o = { b: 2, '2': 'two', a: 1, '0': 'zero' };
         Object.keys(o).join(',') + '|' + Object.values(o).join(',')
     """, "0,2,b,a|zero,two,2,1")?
+    }
 }
 
 test "Object.assign and object spread/rest fast paths and edge cases" {
+    provide { jsjit.RunGenerated.Off } {
     // Plain assign & spread: string-before-symbol order, non-enumerable skipped, deleted tombstones skipped
     verify_script("""
         let s1 = Symbol('s1'), s2 = Symbol('s2');
@@ -275,4 +284,5 @@ test "Object.assign and object spread/rest fast paths and edge cases" {
         let r2 = Object.assign({}, s2);
         Object.keys(r1).join(',') + '|' + Object.keys(r2).join(',')
     """, "a,c|a,c")?
+    }
 }

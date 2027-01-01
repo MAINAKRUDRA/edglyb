@@ -429,7 +429,7 @@ priv const INVOKE: u32 = 114
 priv const BARE_CALL: u32 = 115
 
 @inline(never)
-priv fn compile(mut rt: Runtime, number: u32) fails { Throw } {
+priv fn compile(mut rt: Runtime, number: u32) needs { jsjit.RunGenerated } fails { Throw } {
     let info = rt.funcs[number]
     if info.start != NIL { return }
     let shared = rt.units[info.unit].frame_program
@@ -1600,6 +1600,8 @@ priv fn jump_out(mut b: Builder, label: u32, again: bool) {
         i -= 1
         let t = b.loops[i]
         if (again && !t.iteration) || (actual != NIL && t.label != actual) { continue }
+        // Only a `break` that names a labelled block leaves it. Loops and `switch` need no name.
+        if actual == NIL && !t.iteration && t.label != NIL { continue }
         let count = b.scopes - t.level
         let saved = b.reg()
         b.emit(MOV, saved, 1, 0)

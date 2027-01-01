@@ -5,7 +5,7 @@ Package {
     caps: []
     test_caps: [.Scheduler]
     ffi: Ffi {
-        symbols: ["bb_kernel_build", "bb_kernel_run", "bb_kernel_free", "bb_kernel_supported", "bb_kernel_permitted"]
+        symbols: ["@indirect", "bb_kernel_build", "bb_kernel_run", "bb_kernel_free", "bb_kernel_supported", "bb_kernel_permitted", "bb_generated_allow", "bb_generated_allowed"]
         common: Link { c_sources: ["kernel.c"] }
     }
 }

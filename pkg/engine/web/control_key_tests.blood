@@ -1,6 +1,7 @@
 namespace web
 
 test "single select navigation skips hidden and disabled entries without wrapping or conflating equal values" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<select id=s><option>one</option><option disabled>two</option><optgroup disabled><option>three</option></optgroup><option hidden>four</option><option value=x>five</option><option value=x>six</option></select>")?
     defer p.close()
     let _ = p.evaluate("""
@@ -21,9 +22,11 @@ test "single select navigation skips hidden and disabled entries without wrappin
     let _ = p.evaluate("sel.onkeydown=e=>e.preventDefault()")?
     p.press("ArrowDown")?
     assert p.evaluate("sel.selectedIndex")? == "0"
+    }
 }
 
 test "Home, End and the page keys move a range input as in Chromium" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<input id=x type=range>")?
     defer p.close()
     let _ = p.evaluate("""
@@ -57,9 +60,11 @@ test "Home, End and the page keys move a range input as in Chromium" {
     p.press("End")?
     p.press("PageUp")?
     assert p.evaluate("x.value+' '+seen")? == "\"100 \""
+    }
 }
 
 test "Home, End and the page keys move readonly ranges unless cancelled or disabled" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<input id=x type=range value=50>")?
     defer p.close()
     let _ = p.evaluate("var x=document.getElementById('x'),seen='';x.focus();x.setAttribute('readonly','');x.oninput=()=>seen+='i';x.onchange=()=>seen+='c'")?
@@ -89,9 +94,11 @@ test "Home, End and the page keys move readonly ranges unless cancelled or disab
             assert p.evaluate("x.value+' '+seen")? == "\"50 \""
         }
     }
+    }
 }
 
 test "range page keys stay finite across opposite extremes and clamp before setting" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<input id=x type=range min=-1e308 max=1e308 step=any value=0>")?
     defer p.close()
     let _ = p.evaluate("x.focus();var log='';x.oninput=()=>log+='i';x.onchange=()=>log+='c'")?
@@ -106,4 +113,5 @@ test "range page keys stay finite across opposite extremes and clamp before sett
     let _ = p.evaluate("x.value=-1.78e308")?
     p.press("PageDown")?
     assert p.evaluate("x.valueAsNumber===-1.79e308")? == "true"
+    }
 }

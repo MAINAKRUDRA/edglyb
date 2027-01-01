@@ -38,7 +38,7 @@ pub struct Dialog {
 }
 
 /// A client session as far as code inside a script must know: who hears of dialogs.
-pub struct ToolSession { pub window: u32 = 0, pub ix: u32, pub sid: str, pub page: bool = false }
+pub struct ToolSession { pub window: u32 = 0, pub ix: u32, pub sid: str, pub page: bool = false, pub force_focus: bool = false }
 
 /// Empty origin denotes a context-wide rule. Empty name sets the fallback
 /// for an origin's allow-list. These are policy values, not OS permissions.
@@ -60,7 +60,6 @@ pub linear struct Tools {
     pub window_x: i32 = 0
     pub window_y: i32 = 0
     pub minimized: bool = false
-    pub force_focus: bool = false
     /// Emulated delay in ms and bytes per second down, for `navigator.connection`. 0 is no limit.
     pub net_delay: f64 = 0.0
     pub net_down: f64 = 0.0
@@ -162,7 +161,18 @@ pub linear struct Tools {
 }
 
 /// Whether the page is in a tab or window that nobody sees. As in Chrome, emulated focus keeps it visible.
-pub fn Tools.out_of_sight(t: Tools) -> bool { t.minimized && !t.force_focus }
+pub fn Host.out_of_sight(h: Host) -> bool {
+    if !h.tools.minimized { return false }
+    let window = h.window_of(h.at)
+    !h.tools.sessions.any({ s => s.window == window && s.force_focus })
+}
+
+/// Only live documents in this tab, never workers, sibling popups or parked pages.
+pub fn Page.visibility_target(p: Page, doc: u32) -> bool {
+    if !p.has_heap(doc) || frame_top(p.host, doc) != p.top { return false }
+    let v: view View = frame_view(p.host, doc)
+    !v.retired && !v.gone && !v.hidden
+}
 
 /// Shares the channel to the writer thread. `Host.close` releases it.
 pub linear struct ToolSink { pub tx: ToolWriter }

@@ -544,3 +544,40 @@ t('an isolated world can navigate a fragment without a page-world navigation obj
     eq((await p.send('Runtime.evaluate', { expression: 'pageNavigations' })).result.value, method === 'back' ? 1 : method === 'forward' ? 2 : 3);
   }
 });
+
+t('focus emulation updates the frame tree and ends with its session', async ({ cdp, eq }) => {
+  const p = await cdp.page();
+  const run = async expression => (await p.send('Runtime.evaluate', {expression, returnByValue:true})).result.value;
+  await run("document.body.innerHTML='<iframe></iframe>';true");
+  await run("frames[0].document.body.innerHTML='<iframe></iframe>';true");
+  await run("window.docs=[document,frames[0].document,frames[0].frames[0].document];window.log=['','',''];docs.forEach((d,i)=>d.addEventListener('visibilitychange',()=>log[i]+=d.hidden?'h':'v'));true");
+  const other = await cdp.page();
+  const state = () => run("docs.map((d,i)=>[d.hidden,log[i]])");
+  const force = enabled => p.send('Emulation.setFocusEmulationEnabled', {enabled});
+  await force(false);
+  await force(true);
+  await force(true);
+  eq(await state(), Array(3).fill([false,'hv']));
+  await force(false);
+  eq(await state(), Array(3).fill([true,'hvh']));
+  await force(true);
+  const {sessionId} = await cdp.send('Target.attachToTarget', {targetId:p.targetId,flatten:true});
+  await cdp.send('Target.detachFromTarget', {sessionId:p.sessionId});
+  eq((await cdp.send('Runtime.evaluate', {expression:'docs.map((d,i)=>[d.hidden,log[i]])',returnByValue:true}, sessionId)).result.value, Array(3).fill([true,'hvhvh']));
+  await cdp.send('Target.closeTarget', {targetId:other.targetId});
+});
+
+t('opener and popup have separate focus emulation', async ({ cdp, eq }) => {
+  const p = await cdp.page();
+  await p.send('Runtime.evaluate', {expression:"window.pop=open('about:blank','sample');true",userGesture:true});
+  const popup = (await cdp.send('Target.getTargets')).targetInfos.find(t=>t.openerId===p.targetId);
+  const {sessionId} = await cdp.send('Target.attachToTarget', {targetId:popup.targetId,flatten:true});
+  const other = await cdp.page();
+  await cdp.send('Target.activateTarget', {targetId:other.targetId});
+  const state = async () => (await p.send('Runtime.evaluate', {expression:'[document.hidden,pop.document.hidden]',returnByValue:true})).result.value;
+  await cdp.send('Emulation.setFocusEmulationEnabled', {enabled:true}, sessionId);
+  eq(await state(), [true,false]);
+  await p.send('Emulation.setFocusEmulationEnabled', {enabled:true});
+  await cdp.send('Emulation.setFocusEmulationEnabled', {enabled:false}, sessionId);
+  eq(await state(), [false,true]);
+});

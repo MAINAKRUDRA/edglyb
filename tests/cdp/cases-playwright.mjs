@@ -398,13 +398,14 @@ t('a page stays visible while another one opens', async ({ page, context, base, 
   eq(await other.evaluate(() => document.visibilityState), 'visible');
   await other.close();
 });
-t('a background tab is hidden unless its focus is emulated', async ({ page, context, base, eq }) => {
+t('a second session cannot turn off Playwright\'s focus emulation', async ({ page, context, base, eq }) => {
   await page.goto(base + '/');
   await page.evaluate(() => { window.changes = []; document.addEventListener('visibilitychange', () => changes.push(document.visibilityState)); });
   const other = await context.newPage();
   const cdp = await context.newCDPSession(page);
   for (const enabled of [false, true]) await cdp.send('Emulation.setFocusEmulationEnabled', { enabled });
-  eq(await page.evaluate(() => changes), ['hidden', 'visible']);
+  // Playwright's own session still requests focus.
+  eq(await page.evaluate(() => changes), []);
   await other.close();
 });
 t('timezone option', async ({ browser, eq }) => { const c = await browser.newContext({ timezoneId: 'Asia/Tokyo' }); const p = await c.newPage(); eq(await p.evaluate(() => [new Date(0).getHours(), Intl.DateTimeFormat().resolvedOptions().timeZone]), [9, 'Asia/Tokyo']); await c.close(); });

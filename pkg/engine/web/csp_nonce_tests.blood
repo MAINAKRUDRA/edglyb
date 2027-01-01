@@ -72,3 +72,26 @@ test "sandbox client awaits keep scheduling local to each promise reaction" {
     p.wait(.Delay(30), 1000)?
     assert p.evaluate("[done,ran,unrelated].join()")? == "\"ok,true,false\""
 }
+
+test "sandbox delivers client fetch responses without admitting unrelated page fetches" {
+    let p = input_page("<p>fixture")?
+    defer p.close()
+    p.host.tools.on = true
+    p.host.view.sandbox_scripts = true
+    let .Some(h) = p.open_heap(p.top) else { assert false; return }
+    let _ = p.runtimes[h.ix].eval_script("var log=[];fetch('/page').then(()=>log.push('page'));1", "page")?
+    let page = net.ReqId { raw: p.runtimes[h.ix].host.io.next_id }
+    p.runtimes[h.ix].host.tools.asked = true
+    let _ = p.runtimes[h.ix].eval_script("fetch('/client').then(r=>r.text()).then(t=>log.push(t));1", "client")?
+    p.runtimes[h.ix].host.tools.asked = false
+    let client = net.ReqId { raw: p.runtimes[h.ix].host.io.next_id }
+    p.close_heap(h)
+    assert page.raw != client.raw
+    for id in [page, client] {
+        p.host.on_event(.Head { id, head: net.Head { status: 200, status_text: "OK", url: "https://events.test/data", redirected: false, headers: [], protocol: "h2" } })
+        p.host.on_event(.Data { id, bytes: [111] })
+        p.host.on_event(.Done { id, bytes: [107] })
+    }
+    p.wait(.Function("log.includes('ok')"), 1000)?
+    assert p.evaluate("log.join()")? == "\"ok\""
+}

@@ -92,7 +92,7 @@ resumable functions, cross-realm activations and switch tables. Merely
 having other realms or a CDP session is not a veto.
 
 Policy is in jsjit.Tuning, which BLOOD_JS_TIER overrides for experiments
-("heat=64 exit=280 saves=48 calls=700 window=256 trials=4 cooldown=65536"). A function compiles
+("heat=64 exit=280 saves=32 calls=700 window=256 trials=4 cooldown=65536"). A function compiles
 after `heat` calls and backedges in the interpreter, including OSR at a loop
 latch, when its inline caches are warm. Every side exit is charged to it in
 machine instructions: `exit` when the driver runs the operation and goes back
@@ -100,7 +100,8 @@ in, three times that when the interpreter goes on from there. For a built-in
 that the call stub found it is half (`exit_price`). When `window`
 exits' worth have come together it is judged, and given up if they cost more
 than its native bytecodes since the last judgement saved, at `saves` each, and
-the calls it took natively, at `calls` each. It then
+the calls it took natively, at `calls` each. Half of what is left over counts for
+the next window, up to the price of eight, so that a loop may have a bad phase. A function given up
 compiles again at once, with the sites as the interpreter has filled them, and then after 8 and 64 times
 `heat` events, `trials` times in all, before a cooldown. One thing else compiles a function again, out of the same trials: a call of which
 nothing was known when it was compiled (`Baseline.blind`) leaves for a built-in that has a form in place

@@ -788,18 +788,24 @@ priv fn close_window(mut rt:Runtime,counter:u64) {
 
 /// A window of side exits is full. Compiled code pays while the bytecodes it
 /// ran and the calls it took natively save more machine instructions than its
-/// exits cost; the next window
-/// starts from nothing, so a function that was good for a long time is judged
-/// by what it does now.
+/// exits cost. The next window starts with little more than nothing, so a
+/// function that was good for a long time is soon judged by what it does now.
 @cold
+@overflow(wrap)
 priv fn judge_trial(mut rt:Runtime,n:u32) needs { jsjit.RunGenerated } {
     let limits = jsjit.RunGenerated.tuning()
     let counter = TW_FUNCTIONS+n.to_u64()*TF_WORDS
     let saved = rt.tier[ROW_CONTROL][counter+TF_ATTEMPTS]*limits.saves+
         rt.tier[ROW_CONTROL][counter+TF_ENTRIES]*limits.call_saves
-    if rt.tier[ROW_CONTROL][counter+TF_MISSES] > saved { retire_tier(mut rt,n,counter) }
+    let spent = rt.tier[ROW_CONTROL][counter+TF_MISSES]
+    if spent > saved { retire_tier(mut rt,n,counter) }
     else {
         close_window(mut rt,counter)
+        // Half of what is left over counts for the next window, as calls, up to
+        // the price of eight: a loop that fills a table at the start of each
+        // call leaves a thousand times there and not once in the rest.
+        let kept = std.num.min((saved-spent)/2,8*limits.window*limits.exit_cost)
+        rt.tier[ROW_CONTROL][counter+TF_ENTRIES] = kept/std.num.max(limits.call_saves,1)
         rt.tier[ROW_CONTROL][counter+TF_TRIALS] |= TF_SETTLED
     }
 }

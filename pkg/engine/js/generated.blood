@@ -41,8 +41,10 @@ pub struct Tuning {
     pub exit_cost: u64 = 280
     /// Machine instructions that a bytecode saves by running compiled, as
     /// the compiler counts them: a block adds its length in words, and runs
-    /// about 0.44 of that. The interpreter spends 130 on one, the code 20.
-    pub saves: u64 = 48
+    /// about 0.44 of that. The interpreter spends 57 on one, the code 20.
+    /// Over the kernels a word saves 8 to 60. 32 is where the app is fastest
+    /// and where loops that lose compiled (generators, DOM calls) are given up.
+    pub saves: u64 = 32
     /// Machine instructions that a call taken natively saves, besides.
     pub call_saves: u64 = 700
     /// Side exits, by their cost, before a function is judged.

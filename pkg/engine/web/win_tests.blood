@@ -392,3 +392,37 @@ test "history accepts a string at the last allowed graph node" {
     assert (try wire_encode(mut rt, mut graph, js.TRUE, 0)).is_err()
     }
 }
+
+test "wire bitmap transfer counts the payload but needs no second pixel buffer" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    install_bindings(mut rt, false)
+    let bm = raster.Bitmap.new(4096, 2048)
+    bm.px[0] = 73
+    let size = bm.px.len()
+    let h = add_image_bitmap(mut rt, ImageBitmap { bm: move bm })
+    let v = wrap_image_bitmap(mut rt, h)
+    let copy = prepare_graph(mut rt, v, [])?
+    assert copy.nodes.len() == 1 && copy.bytes == size + 64
+    rt.host.slots.image_bitmap.at[h.ix].bm.px[0] = 91
+    let other = wire_decode(mut rt, mut copy)?
+    assert rt.host.slots.image_bitmap.at[unwrap(rt, other).ix].bm.px[0] == 73
+
+    // Off reports 1 MiB resident. Another 32 MiB allocation would exceed the page limit.
+    rt.host.o.memory_limit = 33_554_432
+    assert (try prepare_graph(mut rt, v, [])).is_err()
+    let short = WireGraph { room: size + 159 }
+    let _ = short.canvases.insert(v.ix())
+    assert (try wire_encode(mut rt, mut short, v, 0)).is_err()
+    assert rt.host.slots.image_bitmap.at[h.ix].bm.w == 4096
+    let graph = prepare_graph(mut rt, v, [v])?
+    assert graph.nodes.len() == 1 && graph.bytes == size + 64
+    assert rt.host.slots.image_bitmap.at[h.ix].bm.w == 4096
+    commit_graph(mut rt, 0, [v], mut graph)?
+    assert rt.host.slots.image_bitmap.at[h.ix].bm.w == 0
+    rt.host.o.memory_limit = js.PAGE_LIMIT
+    let received = wire_decode(mut rt, mut graph)?
+    assert rt.host.slots.image_bitmap.at[unwrap(rt, received).ix].bm.px[0] == 91
+    }
+}

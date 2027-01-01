@@ -42,15 +42,15 @@ priv fn wire_full(graph: WireGraph) -> bool {
     if graph.room != 0 { return wire_size(graph) > graph.room }
     graph.nodes.len() >= 65536 || graph.bytes > 16777216
 }
-/// Count `bytes` of data that are about to be copied into the graph.
-priv fn wire_add(mut rt: js.Runtime, mut graph: WireGraph, bytes: u64) needs { jsjit.RunGenerated } fails { js.Throw } {
+/// Count all payload bytes, but only copies need room for another allocation.
+priv fn wire_add(mut rt: js.Runtime, mut graph: WireGraph, bytes: u64, copying: bool = true) needs { jsjit.RunGenerated } fails { js.Throw } {
     graph.bytes += bytes
     // The node was already inserted. Legacy graphs check the node limit
     // before insertion, so the final node may still contribute bytes.
     if graph.room == 0 {
         if graph.bytes > 16777216 { fail clone_error(mut rt) }
     } else if wire_full(graph) { fail clone_error(mut rt) }
-    rt.room(bytes)?
+    if copying { rt.room(bytes)? }
 }
 
 priv fn wire_encode(mut rt: js.Runtime, mut graph: WireGraph, v: js.Value, depth: u32) -> u32 needs { jsjit.RunGenerated } fails { js.Throw } {

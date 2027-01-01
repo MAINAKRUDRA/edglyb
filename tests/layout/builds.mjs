@@ -197,7 +197,7 @@ async function trace(p, f, state, hasHarness) {
       return [];
     }
   }
-  await p.evaluate(async rendered => {
+  const still = await p.evaluateHandle(async rendered => {
     if (rendered) {
       await document.fonts?.ready;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -207,29 +207,38 @@ async function trace(p, f, state, hasHarness) {
     const still = document.createElementNS('http://www.w3.org/1999/xhtml', 'style');
     still.textContent = '*, ::before, ::after { animation: none !important; transition: none !important }';
     (document.head ?? document.documentElement).append(still);
+    // A standalone SVG has no head or body. Pass the exact node back
+    // when it is inside the edit root, without adding a marker to the DOM.
+    return (document.body ?? document.documentElement).contains(still) ? still : null;
   }, waiting || harness);
-  async function sample(step) {
-    const rows = JSON.parse(await p.evaluate(boxes));
-    if (!rows.length) throw Error('Empty geometry');
-    if (process.env.LAYOUT_TRACE_COVERAGE && rows.some(row => row[0] === '#document')) state.child = true;
-    out.push([step, rows]);
-  }
-  await sample('load');
-  const steps = await p.evaluate(() => !!(document.body ?? document.documentElement).querySelector('*')) ? edits : 0;
-  for (let i = 0; i < steps && !state.unsupported; i++) {
-    const what = await p.evaluate(edit, i);
-    await sample(`edit ${i}: ${what}`);
-  }
-  if (o['large-edits'] && !state.unsupported) {
-    const change = await p.evaluateHandle(largeEdits);
-    try {
-      for (const step of ['remove', 'replace', 'restore']) {
-        await change.evaluate((apply, action) => apply(action), step);
-        await sample('large ' + step);
-      }
-    } finally { await change.dispose(); }
-  }
-  return out;
+  try {
+    async function sample(step) {
+      const rows = JSON.parse(await p.evaluate(boxes));
+      if (!rows.length) throw Error('Empty geometry');
+      if (process.env.LAYOUT_TRACE_COVERAGE && rows.some(row => row[0] === '#document')) state.child = true;
+      out.push([step, rows]);
+    }
+    await sample('load');
+    const steps = await p.evaluate(style => {
+      const root = document.body ?? document.documentElement;
+      if (!style) return !!root.querySelector('*');
+      return Array.from(root.querySelectorAll('*')).some(e => e !== style && !e.contains(style));
+    }, still) ? edits : 0;
+    for (let i = 0; i < steps && !state.unsupported; i++) {
+      const what = await p.evaluate(edit, { index: i, still });
+      await sample(`edit ${i}: ${what}`);
+    }
+    if (o['large-edits'] && !state.unsupported) {
+      const change = await p.evaluateHandle(largeEdits, still);
+      try {
+        for (const step of ['remove', 'replace', 'restore']) {
+          await change.evaluate((apply, action) => apply(action), step);
+          await sample('large ' + step);
+        }
+      } finally { await change.dispose(); }
+    }
+    return out;
+  } finally { await still.dispose(); }
 }
 
 async function worker() {

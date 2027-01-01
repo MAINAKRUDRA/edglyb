@@ -22,7 +22,7 @@ installed. By default, on this box with 8 cores and nothing else running:
 | candidate, base | result | time |
 | --- | --- | --- |
 | 781fa66, main | accepted: 14,500 + 9,500 programs, 165 ways, 1,400 graphs, 160 pages; 8 times C4 | 317 s |
-| e082f91, main | not accepted: 79 programs and 9 ways, all shown C7 | 319 s and 63 s to shorten |
+| e082f91, main | not accepted: 79 programs and 9 ways, all C7 (each recurses through `.call`) | 319 s and 63 s to shorten |
 
 Two runs make the same programs (HASH=1 prints their hash). It reported the planted defects 9, 31, 34, 50, 51 and 52 in a
 run of one or one and a half minutes, and not 22, which needs `exit=0`: this is a gate for a trunk, not a
@@ -31,7 +31,8 @@ replacement for the campaigns on a testing build.
 ### What a collection keeps: no difference
 
 Graphs of weak maps, WeakRefs, registries and DOM trees against a model of what has to live, on 64c8981 (e082f91 with
-testing.patch) and on the plain build: 161,680 in jsprobe, 25,047 in eval, 10,572 with two worlds through playwright. One
+testing.patch) and on the plain build: 161,680 in jsprobe, 12,666 in eval, 5,489 with two worlds through playwright
+(the first run on the plain build had the same seeds, so it adds none). One
 in jsprobe hit its time limit on the full machine and passed three times alone. With gc=1 heat=1 exit=0, 41 of 117 stress
 runs don't end in time and prove nothing; the 348 in the other three settings are fine.
 
@@ -40,7 +41,8 @@ All planted collector defects are noticed: 46 and 51 by everything, 47 by 2 wron
 
 ### The interpreter's new loop against main's
 
-About 73,000 programs with the tier off: only depths, all of C7's kind. Goes on in ~/fuzz-runs/e082f91/b.
+About 34,000 different programs with the tier off, and the 14,500 of the acceptance run: only depths, and every
+program that differs recurses through `.call`. Goes on in ~/fuzz-runs/e082f91/b.
 
 ### Planted defects on 781fa66 (94d2a15): 18 of 20 noticed
 

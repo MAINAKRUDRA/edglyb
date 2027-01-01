@@ -31,19 +31,29 @@ doesn't include paint transforms.
 ## Two builds against each other
 
 ```sh
-export PLAYWRIGHT=/directory/with/playwright
-node tests/layout/wpt.mjs --fetch    # once, for the documents
+export PLAYWRIGHT=/directory/with/playwright  # Playwright >= 1.48 (routeWebSocket)
+node tests/layout/wpt.mjs --fetch    # prepares a sparse checkout and runs the static probe
+git -C ~/.cache/layout-wpt sparse-checkout add css/support fonts
 node tests/layout/builds.mjs /path/old /path/new ~/.cache/layout-wpt css/css-grid css/CSS2
 ```
 
-The comparison selects .html, .htm, .xht and .svg files outside support directories,
-excluding paths containing "crash". Each is laid out in both builds, then again
-after each of six seeded edits if the body contains elements,
-and all rectangles and sizes that scripts can read have to be equal. This is
-for changes that must not change anything: a continued layout that goes wrong
-shows here on inputs nobody thought of. A difference counts when it is there again on
-fresh pages. An empty selection or a failed trace also fails the command. Give one binary twice for the control; tests that move by a timer
-can still differ.
+This separate comparison runs scripts. It selects .html, .htm, .xht and .svg
+files outside support directories, excluding paths containing "crash". It checks
+element rectangles, text ranges and sizes at load and after six seeded edits
+when the body contains elements. It compares observable geometry, not which
+layout optimizations ran. Give one binary twice for a control.
+
+Each trace uses a new offline context. HTTP(S) requests for the local test
+origin or WPT's web-platform.test and not-web-platform.test aliases resolve
+by path under the supplied checkout. This is a static file server: missing
+files return 404 and server-side WPT scripts are not executed. Include any
+additional fixture directories needed in a sparse checkout. Other hosts,
+unsupported ports and WebSockets make the document unsupported, not equal.
+
+A difference is retried on fresh pages. A match on retry is unstable (timers
+can still move the page). The layout count includes only comparable, stable
+traces, once per pair. Differences, failed or unsupported traces and empty
+selections give a nonzero exit status.
 
 ## Paired document modes
 

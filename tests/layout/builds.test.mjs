@@ -14,7 +14,7 @@ test('layout comparison fails on missing work and closes partially launched pair
     exports.chromium = { launch: async ({ executablePath }) => {
       if (executablePath.endsWith('broken')) throw Error('launch failure');
       return {
-        newPage: async () => ({ route() {}, on() {}, goto() { throw Error('navigation failure'); } }),
+        newPage: async () => ({ context: () => ({ route() {}, routeWebSocket() {} }), close() {}, on() {}, goto() { throw Error('navigation failure'); } }),
         close: async () => require('fs').appendFileSync(process.env.PLAYWRIGHT + '/closed', 'x')
       };
     } };
@@ -37,4 +37,64 @@ test('layout comparison fails on missing work and closes partially launched pair
   assert.equal(fs.readFileSync(closed, 'utf8'), 'x');
   assert.match(run('a', 'b', root, 'cases'), /navigation failure/);
   assert.equal(fs.readFileSync(closed, 'utf8'), 'xxx');
+});
+
+test('WPT aliases serve checkout CSS; other hosts and ports never compare equal', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aliases-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stub = path.join(root, 'node_modules/playwright');
+  fs.mkdirSync(stub, { recursive: true });
+  fs.mkdirSync(path.join(root, 'css/support'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'css/support/example.css'), 'p { width: 123px }');
+  fs.writeFileSync(path.join(root, 'css/page.html'), '<p>text</p>');
+  fs.writeFileSync(path.join(stub, 'index.js'), `
+    const assert = require('node:assert/strict');
+    exports.chromium = { launch: async () => ({
+      close() {},
+      async newPage(options) {
+        assert.equal(options.offline, true);
+        assert.equal(options.serviceWorkers, 'block');
+        let handle;
+        return {
+          context: () => ({ route(pattern, fn) { handle = fn; }, routeWebSocket() {} }),
+          on() {}, close() {},
+          async goto() {
+            for (const origin of JSON.parse(process.env.ORIGINS)) {
+              await handle({
+                request: () => ({ url: () => origin + '/css/support/example.css?v=1' }),
+                abort: () => assert.equal(process.env.EXPECT, 'unsupported'),
+                fulfill({ body }) { assert.equal(body.toString(), 'p { width: 123px }'); }
+              });
+            }
+            return { ok: () => true };
+          },
+          evaluate(fn) { return fn.name === 'boxes' ? '[]' : false; }
+        };
+      }
+    }) };
+  `);
+  function check(expect, origins) {
+    const r = spawnSync(process.execPath, ['builds.mjs', 'a', 'b', root, 'css'], {
+      cwd: import.meta.dirname, encoding: 'utf8', timeout: 15000,
+      env: { ...process.env, PLAYWRIGHT: root, EXPECT: expect, ORIGINS: JSON.stringify(origins) },
+    });
+    assert.ifError(r.error);
+    assert.equal(r.status, expect === 'same' ? 0 : 1, r.stderr);
+    const counts = JSON.parse(r.stdout);
+    assert.equal(counts[expect], 1, r.stderr);
+    if (expect === 'unsupported') assert.equal(counts.same, 0);
+  }
+  const aliases = [];
+  for (const domain of ['web-platform.test', 'not-web-platform.test']) {
+    for (const prefix of ['', 'www.', 'www1.', 'www2.', 'xn--lve-6lad.', 'xn--n8j6ds53lwwkrqhv28a.', 'www1.élève.']) {
+      const host = prefix + domain;
+      for (const port of ['', ':8000', ':8001', ':8002', ':8003']) aliases.push('http://' + host + port);
+      for (const port of ['', ':8443', ':8444', ':8445', ':8446', ':9000']) aliases.push('https://' + host + port);
+    }
+  }
+  check('same', aliases);
+  for (const origin of ['https://www.web-platform.test.invalid', 'http://www.web-platform.test:8443',
+    'http://nonexistent.web-platform.test', 'https://www.www.www.not-web-platform.test']) {
+    check('unsupported', [origin]);
+  }
 });

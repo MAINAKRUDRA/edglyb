@@ -34,6 +34,7 @@ pub struct Piece {
     pub item: u32
     pub kind: IK
     /// Atoms: margin box above and below the baseline, and its place against `ib`.
+    /// Out-of-flow boxes: `asc` is their place on the line, for a block how much of the line comes before it.
     pub asc: f32
     pub desc: f32
     pub shift: f32
@@ -1403,7 +1404,8 @@ priv fn Ctx.reorder(mut c: Ctx, q: Ifc, width: f32) {
                     x += pc.after
                 }
             }
-            .Oof => { c.pieces[o].asc = x }
+            // What a block comes after doesn't depend on the visual order.
+            .Oof => { if c.st(c.items[pc.item].box).was_inline { c.pieces[o].asc = x } }
             _ => {}
         }
         let ib = pc.ib

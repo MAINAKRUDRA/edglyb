@@ -24,7 +24,7 @@ test "measuring an unwrapped row leaves the whole tree dirty for the next positi
         h===24 && rh>=24
         """) == "true"
     assert rt.host.view.layout_dirty && rt.host.clock.layouts.len() == count
-    assert rt.host.view.row_reads.sizes.len() == 4
+    assert rt.host.view.hits.heights.len() == 8
     let version = rt.host.view.row_reads.version
     assert run(mut rt,"row.lastElementChild.offsetHeight===24 && row.offsetHeight===rh") == "true"
     assert rt.host.view.row_reads.version == version && rt.host.clock.layouts.len() == count
@@ -76,6 +76,6 @@ test "a provisional row cannot be cached when shaping requests a font" {
     assert run(mut rt,"c.getBoundingClientRect().height>0") == "true"
     assert !rt.host.db.has_pending_fonts()
     assert run(mut rt,"c.style.fontFamily='PendingRow'; c.offsetHeight>0") == "true"
-    assert rt.host.view.row_reads.sizes.is_empty() && !rt.host.view.layout_dirty
+    assert rt.host.view.hits.heights.is_empty() && !rt.host.view.layout_dirty
     }
 }

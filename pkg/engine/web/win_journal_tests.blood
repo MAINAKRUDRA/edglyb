@@ -97,3 +97,49 @@ test "history: saved form state excludes secret controls" {
     assert saved[2].ident == "#c" && saved[2].checked
     }
 }
+
+/// How many controls the entry of this document keeps now.
+priv fn kept_controls(mut p: Page) -> u64 {
+    journal_scroll(mut p.host)
+    let .Some(j) = p.host.journals.get_view(0) else { return 0 }
+    let .Some(e) = j.entry(0, j.at) else { return 0 }
+    e.form.len()
+}
+
+test "history: the walk for form state ends behind the last control, and large forms aren't counted first" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<p>none</p>", "https://history.test/one")
+    p.wait(.Load, 1000)?
+    assert form_controls(p.host.doc, p.host.doc.root) == 0 && kept_controls(mut p) == 0
+    // What is in no tree or in a shadow tree isn't there for the walk, and neither is what holds no text.
+    p.execute("document.body.innerHTML = '<input id=a><button></button><select></select><textarea id=b></textarea><div id=h></div><p>after</p>'; h.attachShadow({ mode: 'open' }).innerHTML = '<input>'; window.loose = document.createElement('input')")?
+    assert form_controls(p.host.doc, p.host.doc.root) == 2 && kept_controls(mut p) == 2
+    // More than an entry keeps: the count gives up, and the walk ends with the last that is kept. Those that are never
+    // kept don't end it.
+    p.execute("document.body.innerHTML = '<input type=password>'.repeat(300) + '<input value=v>'.repeat(300)")?
+    assert form_controls(p.host.doc, p.host.doc.root) == std.u64.MAX && kept_controls(mut p) == 256
+    }
+}
+
+test "history: a full entry allocates no list of surplus controls" {
+    provide { jsjit.RunGenerated.Off } {
+    let used: Vec<u64> = []
+    for count in [MAX_FORM_STATE + 1, MAX_FORM_STATE * 16] {
+        let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+        defer p.close()
+        let _ = p.set_content("<input value=v>".repeat(count.to_u64()), "https://history.test/one")
+        p.wait(.Load, 2000)?
+        // Measure only the save, replacing an equally full entry each time.
+        save_form_state(mut p.host)
+        let before = std.perf.heap_bytes()
+        save_form_state(mut p.host)
+        used.push(std.perf.heap_bytes() - before)
+        let .Some(j) = p.host.journals.get_view(0) else { assert false; return }
+        let .Some(e) = j.entry(0, j.at) else { assert false; return }
+        assert e.form.len() == MAX_FORM_STATE
+    }
+    assert used[1] == used[0]
+    }
+}

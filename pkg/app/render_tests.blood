@@ -977,3 +977,18 @@ test "an svg with visible overflow reaches past line and layer bounds" {
     }
     }
 }
+
+test "a frame that a transform moves into view is painted" {
+    provide { jsjit.RunGenerated.Off } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let frame = "<!doctype html><body style='margin:0'><iframe srcdoc='<body style=background:blue>' style='position:absolute;top:10px;width:40px;height:40px;border:0;"
+        let want = render(Job { width: 60, height: 60, html: .Some("${frame}left:10px'></iframe>") })
+        assert want.ok()
+        for place in ["left:510px;transform:translateX(-500px)'></iframe>", "left:-490px;transform:translateX(500px)'></iframe>"] {
+            let got = render(Job { width: 60, height: 60, html: .Some("$frame$place") })
+            assert got.ok()
+            assert got.body == want.body
+        }
+    }
+    }
+}

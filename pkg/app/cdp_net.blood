@@ -366,8 +366,15 @@ priv fn log_failure(mut c: Cdp, raw: u64, kind: net.ErrorKind, message: str, err
     c.emit(.Log, "Log.entryAdded", "{\"entry\":{\"source\":\"network\",\"level\":\"error\",\"text\":${q("Failed to load resource: $error")},\"timestamp\":${num(at)},\"url\":${q(url)},\"networkRequestId\":\"$name\"}}")
 }
 
-priv fn request_started(mut c: Cdp, mut p: web.Page, id: net.ReqId, req: net.Request, held: bool, at: f64) {
+// The batch is already out of the tap. Even showing a request can wait for
+// cookies and time out every hold, including the one we're about to publish.
+priv fn hold_expired(p: web.Page, id: net.ReqId) -> bool {
+    p.host.io.tap.strict_interception && !p.host.io.tap.held.any({ r => r.0 == id })
+}
+
+priv fn request_started(mut c: Cdp, mut p: web.Page, id: net.ReqId, req: net.Request, was_held: bool, at: f64) {
     let raw = id.raw
+    let held = was_held && !hold_expired(p, id)
     if !c.net.synchronous && p.host.tools.sync_net.reported.remove(raw) is .Some(owner) {
         let home = c.frame_of_doc(owner.1)
         c.net.reqs.insert(raw, ReqRec { id: "${c.id[..6]}.$raw", frame: home, loader: c.frames[home].loader.clone(),
@@ -459,9 +466,11 @@ priv fn request_started(mut c: Cdp, mut p: web.Page, id: net.ReqId, req: net.Req
     if held { match_fetch(c, mut rec, fetch_frame, service != 0) }
     c.net.reqs.insert(raw, move rec)
     if !held { return }
-    let blocked = false
-    for b in c.net.blocked { if glob(b, req.url) { blocked = true } }
-    if blocked { answer_failed(mut p, id, "net::ERR_BLOCKED_BY_CLIENT"); return }
+    for b in c.net.blocked {
+        if !glob(b, req.url) { continue }
+        if !hold_expired(p, id) { answer_failed(mut p, id, "net::ERR_BLOCKED_BY_CLIENT") }
+        return
+    }
     if !pause_request(mut c, mut p, id) { go_on(mut c, mut p, id, .None) }
 }
 

@@ -63,10 +63,15 @@ priv fn next_pause(mut c: Cdp, raw: u64, response: bool) -> Option<(u32, str)> {
 }
 
 priv fn pause_request(mut c: Cdp, mut p: web.Page, id: net.ReqId) -> bool {
+    // An expired hold is already resolved. Returning false would dispatch it.
+    if hold_expired(p, id) { return true }
+    let .Some(rec) = c.net.reqs.get_view(id.raw) else { return false }
+    if !rec.fetch.any({ m => m.request }) { return false }
+    let request = shown_request(c, mut p, rec.req, true, true)
+    if hold_expired(p, id) { return true }
     let .Some((session, job)) = next_pause(mut c, id.raw, false) else { return false }
     let .Some(r) = c.net.reqs.get_view(id.raw) else { return false }
     let fid = c.frames[frame_for_clients(c, c.request_home(id.raw))].id.clone()
-    let request = shown_request(c, mut p, r.req, true, true)
     let params = "{\"requestId\":\"$job\",\"request\":$request,\"frameId\":\"$fid\",\"resourceType\":\"${r.kind}\",\"networkId\":\"${r.id}\"}"
     c.emit_to(session, "Fetch.requestPaused", params)
     true

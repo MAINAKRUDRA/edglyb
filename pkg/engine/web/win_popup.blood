@@ -123,11 +123,11 @@ priv fn decides_itself(h: Host, doc: u32) -> bool {
     let v: view View = frame_view(h, doc)
     h.o.scripts && v.scripts.realm != NO_SLOT && !v.sandbox_scripts && !v.retired && !v.blank
 }
-priv fn send_to(mut h: Host, doc: u32, url: str, referer_policy: str = "", sandbox_guard: bool = true) {
+priv fn send_to(mut h: Host, doc: u32, url: str, referer_policy: str = "", sandbox_guard: bool = true, form: Option<SentForm> = .None) {
     if is_unloading(h, doc) { return }
     let target = frame_current(h, doc)
     if sandbox_guard && !may_navigate_target(mut h, h.nav_source(), target) { return }
-    let source = NavigationSource { doc: h.nav_source(), url: h.doc.url.clone(), policy: base.own(referer_policy) }
+    let source = NavigationSource { doc: h.nav_source(), url: h.doc.url.clone(), policy: base.own(referer_policy), form: form.clone() }
     let itself = decides_itself(h, doc)
     h.view_at(doc) { v =>
         v.script_urls.clear()
@@ -566,6 +566,8 @@ priv fn hollow(mut p: Page, d: u32) {
     p.host.view_at(d) { v => {
         v.gone = true
         v.retired = true
+        v.refresh = .None
+        v.script_urls.clear()
         v.scripts = Scripts {}
         v.spec = Speculation {}
         v.labels = LabelIndex {}

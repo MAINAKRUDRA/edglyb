@@ -239,6 +239,8 @@ pub struct View {
     /// It hears `beforeunload` or `unload` now, and has heard that it goes: win_unload.blood.
     /// `javascript:` addresses it was sent to.
     script_urls: Vec<(str, NavigationSource)> = []
+    /// Identify this document when reporting a redirect from another frame.
+    form_page: u64 = 0
     /// The frame has been laid out by its parent; until then its size is a guess.
     sized: bool = false
     /// What scripts have written so far to documents without a window, by the document.
@@ -265,6 +267,7 @@ pub struct View {
     pub parser: Vec<html.Parser> = []
     /// Nodes below this index have been looked at for things to load.
     pub seen: u32 = 0
+    priv handled_referrers: Set<u32> = Set.new()
     /// Bytes of a document that isn't parsed as it comes: images, text, JSON.
     pub body: std.bytes.Bytes
     pub shape: Shape = .Html
@@ -636,4 +639,12 @@ pub fn Stages.add(mut s: Stages, name: str, us: u64) {
     }
     s.names.push(base.own(name))
     s.us.push(us)
+}
+
+/// A named frame queues only GET forms. NavigationSource carries the
+/// referrer and policy; avoid embedding a full network request in every View.
+priv struct SentForm {
+    secure: bool
+    origin: str
+    policies: str
 }

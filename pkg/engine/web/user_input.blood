@@ -633,8 +633,10 @@ pub fn Page.take_navigation(mut p: Page, doc: u32) -> Option<net.Request> {
     }
     let back = p.host.at
     p.host.enter(doc)
+    let form = take_frame_form(mut p.host.view)
     let ix = p.host.view.scripts.realm
     p.host.enter(back)
+    if form.is_some() { return move form }
     if ix == NO_SLOT || ix >= p.runtimes.len_linear() { return .None }
     let nav = std.mem.replace(mut p.runtimes[ix].host.events.navigation, .None)
     let .Some(pair) = nav else { return .None }

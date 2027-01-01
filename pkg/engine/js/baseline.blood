@@ -2136,15 +2136,7 @@ priv fn Lower.entry_routine(mut c:Lower) {
     let found = c.m.label()
     let absent = c.m.label()
     let refuse = c.m.label()
-    c.tag(R10,RAX)
-    c.m.alu_imm(jsjit.CMP,false,R10,TAG_OBJECT.to_u32())
-    c.m.jump(NOT_EQUAL,refuse)
-    c.m.mov(false,RAX,RAX)
-    c.m.alu(jsjit.CMP,true,RAX,RCX)
-    c.m.jump(NOT_BELOW,refuse)
-    c.m.load_byte(R10,cell(RAX,4))
-    c.m.alu(jsjit.CMP,false,R10,R11)
-    c.m.jump(NOT_EQUAL,refuse)
+    // The caller has checked the object and class, and passed its cell in EAX.
     c.tag(R10,RSI)
     c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
     c.m.jump(BELOW,refuse)
@@ -2385,9 +2377,10 @@ priv fn Lower.inline_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u
         Q_SET_ADD | Q_SET_HAS | Q_MAP_SET | Q_MAP_GET | Q_MAP_HAS => {
             // What is there already; new keys are added by the interpreter.
             let set = q == Q_SET_ADD || q == Q_SET_HAS
-            c.m.slot(true,RAX,this)
+            c.object(this,miss)
+            c.m.cmp_byte(cell(RAX,4),if set { CLASS_SET } else { CLASS_MAP })
+            c.m.jump(NOT_EQUAL,miss)
             c.m.slot(true,RSI,x)
-            c.m.imm32(R11,(if set { CLASS_SET } else { CLASS_MAP }).to_u32())
             c.call(ENTRY)
             c.m.jump(BELOW,miss)
             if q == Q_SET_HAS || q == Q_MAP_HAS { c.finish(NOT_EQUAL,dst,0) }
@@ -2409,6 +2402,7 @@ priv fn Lower.inline_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u
             }
         }
         Q_INDEX_OF | Q_INCLUDES => {
+            c.want(this,STRING_HI,miss)
             c.m.slot(true,RAX,x)
             c.m.slot(true,RSI,this)
             c.call(FIND_TEXT)
@@ -2448,6 +2442,7 @@ priv fn Lower.inline_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u
                 c.m.alu_load(jsjit.CMP,true,R10,cell(R11,(1+slot-inline)*8))
             }
             c.m.jump(NOT_EQUAL,miss)
+            c.want(x,STRING_HI,miss)
             c.m.slot(true,RSI,x)
             c.m.imm32(R11,rt.proto(REGEXP_STATICS).ix())
             c.call(SEARCH)

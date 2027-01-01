@@ -219,6 +219,21 @@ t('Fetch sessions: Blood stores cookies only from the accepted response', async 
   }
 });
 
+t('CORS hides a fulfilled response without suppressing eligible cookies', async ({ context, page, base, other, eq }) => {
+  await page.goto(base + '/');
+  const s = await cdp(context, page, [{urlPattern:'*/cookie-cors'}]);
+  for (const credentials of ['omit', 'same-origin', 'include']) {
+    const start = pause(s);
+    const visible = page.evaluate(([url, credentials]) => fetch(url, {credentials}).then(() => true, () => false),
+      [other + '/cookie-cors', credentials]);
+    await s.send('Fetch.fulfillRequest', {
+      requestId:(await start).requestId, responseCode:200, responseHeaders:[{name:'Set-Cookie', value:'accepted=1; Path=/'}],
+    });
+    eq(await visible, false);
+    eq((await context.cookies(other)).map(c => c.name), credentials === 'include' ? ['accepted'] : []);
+  }
+});
+
 async function authHandoff({context, page, eq}, start, source, leave) {
   const sessions = [await context.newCDPSession(page), await context.newCDPSession(page)];
   for (const s of sessions) await s.send('Fetch.enable', {patterns:[{urlPattern:'*/auth*'}], handleAuthRequests:true});

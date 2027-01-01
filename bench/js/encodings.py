@@ -79,6 +79,7 @@ for c, a, f in SOME:
     add(f'm.test_byte({c},4)', f'testb $4,{a}')
     add(f'm.lea(10,{c})', f'leaq {a},%r10')
     add(f'm.load_byte(6,{c})', f'movzbl {a},%esi')
+    add(f'm.load_half(6,{c})', f'movzwl {a},%esi')
     add(f'm.jump_mem({c})', f'jmpq *{a}')
 for r in (0, 1, 6, 10, 11):
     add(f'm.imm32({r},4660)', f'movl $4660,{name(r,False)}')
@@ -99,7 +100,7 @@ for x in (0, 1):
         add(f'm.from_double({r},{x})', f'movq %xmm{x},%{R[r]}')
     for y in (0, 1): add(f'm.compare_double({y},{x})', f'ucomisd %xmm{x},%xmm{y}')
     add(f'm.sqrt(0,{x})', f'sqrtsd %xmm{x},%xmm0')
-add('m.ret()', 'retq'); add('m.stc()', 'stc')
+add('m.ret()', 'retq'); add('m.stc()', 'stc'); add('m.compare_bytes()', 'repe cmpsb')
 for w in (True, False):
     for r in (0, 10):
         add(f'm.bit({b(w)},{r},30)', f'bt{"q" if w else "l"} $30,{name(r,w)}')

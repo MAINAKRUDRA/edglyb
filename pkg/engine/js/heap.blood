@@ -798,6 +798,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
         let c = rt.atoms[i]
         if c != 0 && rt.heap[c] & HF_MARK == 0 { rt.atoms[i] = DEAD_ATOM }
     }
+    forget_dead_constructors(mut rt)
     sweep(mut rt, partial)
     rt.gc_count += 1
     // I_JSON_* shape caches refer to append-only rt.shapes (permanently marked in mark_roots) and are epoch-guarded.

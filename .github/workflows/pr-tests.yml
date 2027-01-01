@@ -110,6 +110,8 @@ jobs:
           export BLOOD_SYSROOT
           BLOOD_CC="$GITHUB_WORKSPACE/packaging/glibc/clang"
           export BLOOD_CC
+          # And ThinLTO, as the release has it (programs.yml): the tests below run what people get.
+          export BLOOD_LTO=thin
           ./install.sh build
           test -x "$HOME/.local/bin/blood-browser"
           "$HOME/.local/bin/blood-browser" version

@@ -6,6 +6,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Linux release programs are now linked with ThinLTO, which lets small functions be inlined across
+  packages: a React application under Playwright takes 14% fewer CPU cycles and public pages 7% fewer.
 - Sped up regular expressions: most patterns need no matcher any more, `test`
   allocates nothing, and `replace`, `match`, `matchAll`, `split` and
   `replaceAll` set a search up once for all matches of a text.

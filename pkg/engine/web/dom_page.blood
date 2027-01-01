@@ -49,7 +49,7 @@ pub fn Document_body(d: dom.Document, this: base.NodeId) -> base.NodeId {
     c
 }
 
-pub fn Document_set_body(mut rt: js.Runtime, this: base.NodeId, v: base.NodeId) fails { js.Throw } {
+pub fn Document_set_body(mut rt: js.Runtime, this: base.NodeId, v: base.NodeId) needs { jsjit.RunGenerated } fails { js.Throw } {
     if v.is_none() || !(rt.host.doc.is_element(v, base.atom.BODY) || rt.host.doc.is_element(v, base.atom.FRAMESET)) {
         fail dom_error(mut rt, "HierarchyRequestError", "The new body must be a body or frameset element")
     }
@@ -102,7 +102,7 @@ pub fn Document_title(d: dom.Document, this: base.NodeId) -> str {
     if t.is_none() { "" } else { squeeze(child_text(d, t)) }
 }
 
-pub fn Document_set_title(mut rt: js.Runtime, this: base.NodeId, v: str) {
+pub fn Document_set_title(mut rt: js.Runtime, this: base.NodeId, v: str) needs { jsjit.RunGenerated } {
     let t = title_element(rt.host.doc, this)
     if t.is_none() {
         let e = Document_document_element(rt.host.doc, this)

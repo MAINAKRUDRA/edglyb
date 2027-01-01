@@ -92,6 +92,7 @@ test "the limit of calls per second holds for MCP, not for scripts and typed com
 }
 
 test "controls are found by name on a page that was never laid out" {
+    provide { jsjit.RunGenerated.Off } {
     let html = "<!doctype html><label>Email <input></label><button>Go</button><a href=/z>Help</a>"
     let asks = [("textbox","Email"),("button","Go"),("link","Help")]
     for ask in asks {
@@ -112,9 +113,11 @@ test "controls are found by name on a page that was never laid out" {
         let _ = q.set_content(html, "https://names.test/")
         assert tool_tree(mut c, mut q, "find", args)?.contains("${ask.0} \"${ask.1}\"")
     }
+    }
 }
 
 test "a late link ref follows its ancestor's visibility without a preceding listing" {
+    provide { jsjit.RunGenerated.Off } {
     let c = runtime_test_cdp()
     c.frames[0].id = "a".repeat(32)
     c.frames[0].loader = "b".repeat(32)
@@ -132,9 +135,11 @@ test "a late link ref follows its ancestor's visibility without a preceding list
     assert hidden.starts_with("No matches.") && !hidden.contains("More")
     let _ = p.evaluate("document.querySelector('#group').removeAttribute('aria-hidden');1")?
     assert row == tool_tree(mut c, mut p, "find", by_ref)?
+    }
 }
 
 test "a list of elements says where it was cut" {
+    provide { jsjit.RunGenerated.Off } {
     let c = Cdp {
         id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
         net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
@@ -180,9 +185,11 @@ test "a list of elements says where it was cut" {
     let _ = p.evaluate("for(const b of [...document.querySelectorAll('button')].slice($rows))b.remove();1")?
     let kept = tool_tree(mut c, mut p, "elements", end)?
     assert "$kept$stop" == full
+    }
 }
 
 test "a list goes on to the last reference of a tab" {
+    provide { jsjit.RunGenerated.Off } {
     let c = Cdp {
         id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
         net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
@@ -207,9 +214,11 @@ test "a list goes on to the last reference of a tab" {
     assert whole.contains("e100000 button")
     assert whole.ends_with("e99881 button \"Next\" id=\"last\"\nCut after 100000 refs. Open a new tab to list the rest.\n")
     assert tool_tree(mut c, mut p, "elements", next)? == whole
+    }
 }
 
 test "a list tells that the end of a long page was not searched" {
+    provide { jsjit.RunGenerated.Off } {
     let c = Cdp {
         id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
         net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
@@ -231,9 +240,11 @@ test "a list tells that the end of a long page was not searched" {
     assert scan.nodes.len() == 1 && scan.nodes[0] == target.node && scan.cut == ""
     let single = tool_tree(mut c, mut p, "find", args)?
     assert single.contains("e1 button") && !single.contains("Cut after")
+    }
 }
 
 test "a text finds one control when only its own words or its label match too" {
+    provide { jsjit.RunGenerated.Off } {
     // The page, the text, and the id of the one match, or how many are left when the call is to be refused.
     let cases = [
         ("<button id=w><span>Sign in</span></button>", "Sign in", "w"),
@@ -269,9 +280,11 @@ test "a text finds one control when only its own words or its label match too" {
         if got != t.2 { wrong.push("${t.0}: wanted ${t.2}, got $got; ") }
     }
     assert wrong == ""
+    }
 }
 
 test "fill sets dates, sliders and colors, and refuses what they can't hold" {
+    provide { jsjit.RunGenerated.Off } {
     // The control, the value given, and what it holds after; "!" when the call is to fail.
     let cases = [
         ("type=date", "2027-01-15", "2027-01-15"), ("type=time", "09:30", "09:30"), ("type=datetime-local", "2027-01-15T09:30", "2027-01-15T09:30"),
@@ -313,9 +326,11 @@ test "fill sets dates, sliders and colors, and refuses what they can't hold" {
         if failed && told != "\"\"" { wrong.push("${t.0} was refused and still told $told; ") }
     }
     assert wrong == ""
+    }
 }
 
 test "check fails when the page keeps the control as it was" {
+    provide { jsjit.RunGenerated.Off } {
     let wrong = ""
     // The control, the state asked for, and what it holds after; "!" when the call is to fail.
     for t in [("type=checkbox", "true", "true"), ("type=checkbox checked", "false", "false"), ("type=radio", "true", "true"),
@@ -337,9 +352,11 @@ test "check fails when the page keeps the control as it was" {
         if got != t.2 { wrong.push("${t.0} asked for ${t.1}: wanted ${t.2}, got $got; ") }
     }
     assert wrong == ""
+    }
 }
 
 test "check succeeds when a canceled click removes the checkbox's frame" {
+    provide { jsjit.RunGenerated.Off } {
     let c = Cdp {
         id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
         net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
@@ -357,9 +374,11 @@ test "check succeeds when a canceled click removes the checkbox's frame" {
     tool_action(mut c, mut p, "check", args, nodes[0])?
     p.host.enter(p.top)
     assert p.evaluate("document.querySelector('iframe') === null")? == "true"
+    }
 }
 
 test "select reports the value left by the page after the change event" {
+    provide { jsjit.RunGenerated.Off } {
     for t in [
         ("", "B", false),
         ("onchange='this.selectedIndex=0'", "A", true),
@@ -390,9 +409,11 @@ test "select reports the value left by the page after the change event" {
         assert replied
         assert p.evaluate("Array.from(document.querySelectorAll('option')).filter(o=>o.selected).map(o=>o.value).join('')")? == q(t.1)
     }
+    }
 }
 
 test "select skips verification after navigation replaces the document" {
+    provide { jsjit.RunGenerated.Off } {
     let c = runtime_test_cdp()
     let p = web.Page.open(net.Handle.offline()?, web.PageOptions { scripts: true, visuals: true })
     defer p.close()
@@ -406,9 +427,11 @@ test "select skips verification after navigation replaces the document" {
         let result = tool_step(mut c, mut p)? ?? fail invalid_arg("Expected a select reply")
         assert !result.failed
     }
+    }
 }
 
 test "MCP forms and select treat options inside a disabled optgroup as disabled" {
+    provide { jsjit.RunGenerated.Off } {
     let c = Cdp {
         id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
         net: NetLog { reqs: Map.new() }, streams: Map.new(), cover: Coverage { used: Set.new() }
@@ -443,6 +466,7 @@ test "MCP forms and select treat options inside a disabled optgroup as disabled"
     assert opt_b.len() == 1
     option_click(mut p, opt_b[0])?
     assert p.evaluate("document.querySelector('#s').value")? == "\"d\""
+    }
 }
 
 test "tab continuations record a read without the previous tab binding" {

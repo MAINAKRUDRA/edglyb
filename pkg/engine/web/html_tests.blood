@@ -212,9 +212,10 @@ test "HTML: media playback is unavailable" {
 test "HTML: dialog close, popover toggles and exclusive details" {
     let rt = js.Runtime.new()?
     defer rt.close()
-    html_fixture(mut rt, "<dialog id=d><form method=dialog><button id=b value=yes>OK</button></form></dialog><div id=p popover></div><details id=m name=g open></details><details name=g id=n><summary id=s>open</summary></details>")
+    html_fixture(mut rt, "<dialog id=d><form method=dialog><button id=b value=yes>OK</button><button id=v>OK</button></form></dialog><div id=p popover></div><details id=m name=g open></details><details name=g id=n><summary id=s>open</summary></details>")
     check_html(mut rt, "d.showModal(); d.open && d.closedBy==='closerequest'")?
     check_html(mut rt, "b.click(); !d.open && d.returnValue==='yes'")?
+    check_html(mut rt, "d.returnValue='preset'; d.show(); v.click(); !d.open && d.returnValue==='preset'")?
     check_html(mut rt, "p.togglePopover() && p.togglePopover(true) && !p.togglePopover(false)")?
     check_html(mut rt, "s.click(); n.open && !m.open")?
 }

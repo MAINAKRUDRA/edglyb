@@ -744,7 +744,7 @@ priv fn selfhost_native(mut rt: Runtime, frame: Frame, op: u32) -> Value needs {
         if selfhost_suits(rt, callback) && (!sort || sorts_here(rt, rt.stack[frame.args - 1], callback)) { return EMPTY }
     }
     let f = rt.stack[frame.base + 3]
-    native_window(mut rt, f, frame.args, frame.argc, UNDEFINED, true, true)?
+    native_window(mut rt, f, frame.args, frame.argc, UNDEFINED, .Text)?
 }
 
 /// The instructions, where compiled code doesn't do them itself.

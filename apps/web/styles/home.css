@@ -257,5 +257,8 @@ html:not(.js) :is(.copy, [role=tablist]) { display: none; }
 
 .edglyb-footer-word { display: block; width: 100%; text-align: center; font-family: var(--sans); font-size: clamp(36px, 12vw, 160px); letter-spacing: -.06em; line-height: 1.2; color: #aeb7c5; }
 .edglyb-desktop-notice { width: calc(100% - 32px); }
+.cosmo-credit { display: inline-flex; align-items: center; gap: 12px; margin-top: 20px; color: #c8cbd1; font-size: 12px; letter-spacing: .02em; }
+.cosmo-credit img { width: 52px; height: 52px; object-fit: contain; border: 1px solid #333840; border-radius: 8px; }
+.cosmo-credit strong { display: block; color: #fff; font-size: 13px; font-weight: 600; }
 .hero h1 { overflow-wrap: anywhere; }
 .close .fill img { width: 180px; border-radius: 20px; }

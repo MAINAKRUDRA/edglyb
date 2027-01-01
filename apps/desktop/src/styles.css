@@ -494,11 +494,13 @@ h1 span {
   color: #545b68;
 }
 .brand-footer small {
-  margin-left: auto;
   letter-spacing: 0;
   font-size: 9px;
   color: #555c69;
 }
+.cosmo-credit { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; letter-spacing: 0; font-size: 10px; line-height: 1.3; }
+.cosmo-credit img { width: 40px; height: 40px; object-fit: contain; border: 1px solid #363b44; border-radius: 7px; }
+.cosmo-credit strong { color: #c9cdd5; font-weight: 600; }
 .statusbar {
   position: fixed;
   inset: auto 0 0;

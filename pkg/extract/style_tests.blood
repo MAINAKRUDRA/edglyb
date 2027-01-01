@@ -306,3 +306,16 @@ test "position alone does not hide a reader label but an empty clip does" {
         assert text(d, .Some(clipped), Options {}) == "Open"
     }
 }
+
+test "reader labels shifted up or left use opposite inset signs on opposing sides" {
+    for pos in ["relative", "absolute", "fixed"] {
+        for (hidden, visible) in [
+            ("top:-999px", "top:999px"), ("right:999px", "right:-999px"),
+            ("bottom:999px", "bottom:-999px"), ("left:-999px", "left:999px")
+        ] {
+            let d = page("<p><span class=sr-only>Hidden</span><span class=sr-only>Visible</span></p>")
+            let s = styled(mut d, ".sr-only{position:$pos}.sr-only:first-child{$hidden}.sr-only:last-child{$visible}")
+            assert text(d, .Some(s), Options {}) == "Visible"
+        }
+    }
+}

@@ -390,7 +390,12 @@ priv fn reader_label_shown(styles: Option<view css.Styles>, n: base.NodeId) -> b
     }
     if c.position is .Relative | .Absolute | .Fixed {
         for side in 0..4 {
-            if c.inset[side] is .Len(l) && l is .Px(x) && x <= -999.0 { return false }
+            // Insets run clockwise from top. Only shifts up or left suggest a
+            // hidden label; content farther down or right may be scrollable.
+            if c.inset[side] is .Len(l) && l is .Px(x) {
+                let shift = if side == 0 || side == 3 { x } else { -x }
+                if shift <= -999.0 { return false }
+            }
         }
     }
     if st.texts[c.text].indent is .Px(x) && x <= -999.0 { return false }

@@ -332,10 +332,17 @@ pub fn Page.catch_up(mut p: Page) -> bool needs { jsjit.RunGenerated } { script_
 /// that relocate it there (NixOS and the like).
 pub fn zone_roots(zoneinfo_dir: str) -> Vec<str> {
     let roots: Vec<str> = Vec.with_capacity<str>(3)
-    if !zoneinfo_dir.is_empty() { roots.push(zoneinfo_dir.clone()) }
+    if zoneinfo_dir.starts_with("/") { roots.push(zoneinfo_dir.clone()) }
     roots.push("/usr/share/zoneinfo")
     roots.push("/etc/zoneinfo")
     roots
+}
+
+/// Check both the requested path and any target read from tzdata.zi.
+priv fn zone_leaf(name: str) -> bool {
+    if name.is_empty() || name.len() > 255 || name.ends_with("/") || name.starts_with("/") { return false }
+    for c in name.chars() { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ':' || c == '_' || c == '-' || c == '+' || c == '/') { return false } }
+    true
 }
 
 /// Minimal installations may ship IANA links only in the source index.
@@ -365,7 +372,7 @@ priv fn zone_link(mut p: Page, root: str, name: str) -> Option<Vec<u8>> {
     for line in text.split("\n") {
         if line.starts_with("L ") && line.ends_with(suffix) {
             let fields = line.split(" ")
-            if fields.len() != 3 || fields[1].contains(".") || fields[1].starts_with("/") { return .None }
+            if fields.len() != 3 || !zone_leaf(fields[1]) { return .None }
             let target = fields[1].clone()
             if p.read_file("$root/$target") is .Some(data) { return .Some(data.clone()) }
             return .None
@@ -379,8 +386,7 @@ pub fn Page.set_zone(mut p: Page, name: str) -> bool {
     let zone = js.date.Zone.utc()
     let label = base.own(name)
     if name != "" && name != "UTC" {
-        if name.len() > 255 || name.starts_with("/") { return false }
-        for c in name.chars() { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ':' || c == '_' || c == '-' || c == '+' || c == '/') { return false } }
+        if !zone_leaf(name) { return false }
         if js.zone_offset(name) is .Some(m) {
             // `GMT+5:30` and the like go by the offset alone: +05:30.
             let far = if m < 0 { -m } else { m }

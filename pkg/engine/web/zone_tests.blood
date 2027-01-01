@@ -26,3 +26,17 @@ test "zone_roots keeps a relocation that reuses a standard name last" {
     assert roots[1] == "/usr/share/zoneinfo"
     assert roots[2] == "/etc/zoneinfo"
 }
+
+test "zone_roots never reads a relative TZDIR from the working directory" {
+    let roots = zone_roots("fixture")
+    assert roots.len() == 2
+    assert roots[0] == "/usr/share/zoneinfo"
+}
+
+test "zone paths and link targets must be relative file names" {
+    assert zone_leaf("America/New_York")
+    assert !zone_leaf("../UTC")
+    assert !zone_leaf("/UTC")
+    assert !zone_leaf("UTC/")
+    assert !zone_leaf("UTC\u{0}")
+}

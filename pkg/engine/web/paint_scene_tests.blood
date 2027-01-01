@@ -74,3 +74,28 @@ test "paint containment clips tables and cells but not internal rows or groups" 
     }
     }
 }
+
+test "paint containment clips the table contents but not its collapsed border" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals:true, scripts:true, width:240.0, height:200.0 })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><style>body{margin:0}table{border-collapse:collapse;table-layout:fixed;width:80px;border:10px solid blue;contain:paint}td{padding:0}</style><table><tr><td><div style='width:900px;height:40px;background:red'></div></td></tr></table>", "https://a.test/")
+    let _ = try p.wait(.Load, 200)
+    let b = p.host.paint(base.Rect { x:0.0,y:0.0,w:240.0,h:200.0 }, base.WHITE)
+    for y in 0..10 { assert b.px[(y * 240 + 30) * 4] == 0 && b.px[(y * 240 + 30) * 4 + 2] == 255 }
+    assert b.px[(20 * 240 + 120) * 4 + 1] == 255
+    }
+}
+
+test "a crop inside a paint container sees the shadow of text in an anonymous block" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { visuals:true, scripts:true, width:240.0, height:200.0 })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><body style='margin:0'><div style='width:140px;height:120px;font:bold 24px/30px Arial;text-shadow:0 65px red;contain:paint'>TEST<div style='height:5px'></div></div>", "https://a.test/")
+    let _ = try p.wait(.Load, 200)
+    let b = p.host.paint(base.Rect { x:0.0,y:60.0,w:130.0,h:40.0 }, base.WHITE)
+    let ink = false
+    for i in 0..5200 { if b.px[i*4+1] < 200 { ink = true } }
+    assert ink
+    }
+}

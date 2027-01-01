@@ -413,7 +413,17 @@ priv fn paint_inside(mut p: Painter, mut db: fonts.FontDb, v: View, b: u32) {
         if v.tree.boxes[b].kind is .Replaced { paint_replaced(mut p, mut db, v, b) }
         if v.tree.boxes[b].kind is .Marker { paint_marker(mut p, mut db, v, b) }
         walk(mut p, mut db, v, b, .Blocks)
-        if v.tree.boxes[b].kind is .Table { paint_collapsed(mut p, v, b) }
+    }
+    // Collapsed borders belong to the table, not to its clipped contents.
+    if v.tree.boxes[b].kind is .Table && text_style(v, b).border_collapse is .Collapse {
+        if clip { restore(mut p) }
+        paint_collapsed(mut p, v, b)
+        if clip {
+            save(mut p)
+            clip_box(mut p, overflow_box(v, b))
+        }
+    }
+    if !p.cull.is_empty() {
         walk(mut p, mut db, v, b, .Floats)
         paint_lines(mut p, mut db, v, b)
         walk(mut p, mut db, v, b, .Foreground)
@@ -474,8 +484,8 @@ priv fn walk_block(mut p: Painter, mut db: fonts.FontDb, v: View, c: u32, phase:
         paint_lines(mut p, mut db, v, c)
     }
     if v.tree.boxes[c].first != NONE { walk(mut p, mut db, v, c, phase) }
-    if phase is .Blocks && v.tree.boxes[c].kind is .Table { paint_collapsed(mut p, v, c) }
     if clip { restore(mut p) }
+    if phase is .Blocks && v.tree.boxes[c].kind is .Table { paint_collapsed(mut p, v, c) }
     if phase is .Outlines { paint_outline(mut p, v, c) }
 }
 

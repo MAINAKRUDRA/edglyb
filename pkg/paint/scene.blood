@@ -368,7 +368,9 @@ priv fn measure_ink(tree: layout.Tree, st: css.Styles, mut sc: Scene) {
         let s: view css.ComputedStyle = used_style(sc,st,tree.boxes[b].style)
         let boxed = !(tree.boxes[b].kind is .Inline | .Text)
         let part = tree.boxes[b].kind is .TableRow | .TableGroup | .TableColumn || (tree.boxes[b].kind is .Table && s.contain & 4 == 0)
-        if boxed && !part && b != 0 && (b != sc.viewport_overflow || s.contain & 4 != 0) { inner = clip_axes(s, inner, r) }
+        // Match clips(): an anonymous wrapper borrows its parent's style, not its clip.
+        let anonymous = tree.boxes[b].node.is_none() && tree.boxes[b].pseudo is .None
+        if boxed && !anonymous && !part && b != 0 && (b != sc.viewport_overflow || s.contain & 4 != 0) { inner = clip_axes(s, inner, r) }
         if tree.boxes[b].kind is .Marker | .Replaced { inner = inner.union(grow(r, st.texts[s.text].size)) }
         let own = if boxed { own_ink(s, r) } else { EMPTY }
         sc.ink[b] = sc.ink[b].union(own).union(inner)

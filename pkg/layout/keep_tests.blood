@@ -130,6 +130,29 @@ test "a shifted block can lose a fractional pixel between cancelling heights" {
         d.append(block,n)
         d.set_attr(n,base.atom.STYLE,style)
     }
+    shift_spacer(mut d,spacer)
+}
+
+test "nested fixed heights hide a peak even when each local offset is small" {
+    let d = dom.Document.new()
+    let root = d.create_element("div")
+    d.append(d.root,root)
+    let spacer = d.create_element("div")
+    d.append(root,spacer)
+    d.set_attr(spacer,base.atom.STYLE,"height:1px")
+    // Each border box and each local offset fits the coarse grid.
+    // Only the shared formatting context sees Y cross 262144.
+    let parent = root
+    for _ in 0..9 {
+        let n = d.create_element("div")
+        d.append(parent,n)
+        d.set_attr(n,base.atom.STYLE,"padding-top:32768px;height:1px")
+        parent = n
+    }
+    shift_spacer(mut d,spacer)
+}
+
+priv fn shift_spacer(mut d:dom.Document, spacer:base.NodeId) needs { std.test.Asserts } {
     let e = css.Engine.new(css.Media {})
     let db = fonts.FontDb.new()
     let o = Options { viewport:base.Size { w:300.0,h:200.0 },retain:true }

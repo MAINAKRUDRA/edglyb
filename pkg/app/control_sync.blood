@@ -60,7 +60,7 @@ priv fn sync_disable(mut c: Cdp, mut p: web.Page, session: u32, detach: bool) {
     p.host.tools.sync_net.windows.with_value_mut(i, { mut policy =>
         for k in 0..policy.sessions.len() {
             if policy.sessions[k].ix != session { continue }
-            if detach { let _ = policy.sessions.remove(k) }
+            if detach { let _ = try policy.sessions.remove(k) }
             else { policy.sessions[k].fetch = web.FetchPolicy {} }
             break
         }

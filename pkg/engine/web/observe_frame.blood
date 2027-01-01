@@ -101,6 +101,8 @@ priv fn resize_frames(mut h: Host) {
 }
 /// At the end of every task of a document with scripts.
 pub fn after_task(mut rt: js.Runtime) {
+    // Inspector node handles may escape between calls without a JS wrapper.
+    if rt.host.tools.on { rt.host.view.markup_target = base.NO_NODE }
     // Deactivate IndexedDB transactions after the microtask checkpoint.
     rt.host.platform.realm.idb_turn = rt.host.platform.realm.idb_turn.wrapping_add(1)
     // Nobody read styles for a long time: a whole pass will be cheaper than this list.

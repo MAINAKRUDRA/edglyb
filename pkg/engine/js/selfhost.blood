@@ -743,22 +743,8 @@ priv fn selfhost_native(mut rt: Runtime, frame: Frame, op: u32) -> Value needs {
         let callback = if frame.argc > 0 { rt.stack[frame.args] } else { UNDEFINED }
         if selfhost_suits(rt, callback) && (!sort || sorts_here(rt, rt.stack[frame.args - 1], callback)) { return EMPTY }
     }
-    if rt.depth >= rt.max_depth || (rt.recursion_guard && rt.depth >= rt.native_limit) {
-        fail rt.range_error("Maximum call stack size exceeded")
-    }
-    let raw = rt.hidden(rt.stack[frame.args - 2], 5).bits
-    let saved = rt.new_target
-    rt.new_target = UNDEFINED
-    rt.depth += 1
-    rt.no_gc += 1
-    let ok = jsjit.RunGenerated.native(mut rt, (raw & 4095).to_u32(), (raw >> 12).to_u32() & 65535, frame.args, frame.argc)
-    rt.no_gc -= 1
-    rt.depth -= 1
-    rt.new_target = saved
-    if !ok { fail Throw { v: rt.exc } }
-    let result = rt.ret
-    rt.ret = UNDEFINED
-    result
+    let f = rt.stack[frame.base + 3]
+    native_window(mut rt, f, frame.args, frame.argc, UNDEFINED, true, true)?
 }
 
 /// The instructions, where compiled code doesn't do them itself.

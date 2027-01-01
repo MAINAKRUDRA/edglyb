@@ -800,7 +800,13 @@ const LEFTOVER: u64 = 8_388_608
 
 @inline
 priv fn worth_collecting(rt: Runtime, words: u64) -> bool {
-    words * 8 >= LEFTOVER && words * 32 >= rt.live_bytes
+    if words * 8 >= LEFTOVER && words * 32 >= rt.live_bytes { return true }
+    // A native can call script again before the pending full collection. Once a budget
+    // is pinned, sweep a substantial callback before its tail becomes old too. Count a
+    // sweep in this entry, not one further in (don't repeat it at each level on return).
+    if !rt.full_due || words == 0 { return false }
+    let swept_here = rt.sifted_from == rt.entry.handed && rt.sifted_to > rt.entry.handed
+    (swept_here || words * 16 >= rt.gc_at) && passed_over(rt)
 }
 
 @inline

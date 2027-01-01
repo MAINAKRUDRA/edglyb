@@ -35,7 +35,7 @@ process.on('exit',()=>fs.rmSync(dir,{recursive:true,force:true}));
 function blood(bin,mode,tier=''){
   const first=attempt(bin,mode,tier);
   // A stalled host looks like a hang. Only a second one counts.
-  return first==='timeout'&&!/gc=|trials=1000000|arena=\d\b/.test(tier)?attempt(bin,mode,tier):first;
+  return first==='timeout'&&!/gc=|trials=1000000|arena=/.test(tier)?attempt(bin,mode,tier):first;
 }
 let took=0;
 function attempt(bin,mode,tier){
@@ -146,7 +146,7 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
       // A known trap says nothing about this setting. The others still count.
       const name=pinned===undefined&&trap(text);
       if(name){r.trap=name;continue;}
-      if(text==='timeout'&&/gc=|trials=1000000|arena=\d\b/.test(t))return {kind:'slow',...r,compiled:text};
+      if(text==='timeout'&&/gc=|trials=1000000|arena=/.test(t))return {kind:'slow',...r,compiled:text};
       if(r.compiled===undefined||r.compiled===r.interpreter){r.compiled=text;plan=t;}
       if(text!==r.interpreter)(r.settings??=[]).push(t||'default');
     }

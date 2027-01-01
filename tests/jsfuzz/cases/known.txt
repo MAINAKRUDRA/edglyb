@@ -7,6 +7,7 @@ compiler/C2b-stack.js                      answer          C2: f.call(...) in ta
 compiler/C3-ropes-of-short-pieces.js       answer          C3: compiled + makes a rope of any two strings, however short (with W2)
 compiler/C3b-flatten-again.js              answer,timeout  C3: the same, flattened again for every append
 compiler/C3c-past-the-deadline.js          answer,timeout  C3: the same, and flattening does not look at the script deadline
+compiler/C3d-warm-function.js              answer,timeout  C3: twenty-seven doublings in a function that is warm, at defaults
 compiler/C4-depth-through-callbacks.js     answer          C4: recursion through a callback ends at another depth; accepted if W7 and W1 confirm that it is bounded
 engine/E1-eval-code-kept.js                answer,timeout  E1: code from eval is kept for the life of the page
 engine/E1b-new-function-kept.js            answer,timeout  E1: the same for new Function

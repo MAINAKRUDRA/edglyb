@@ -2,15 +2,53 @@
 
 ## Now: the trunk 69e870d
 
-**Running unattended** since 1 January: ~/fuzz-runs/69e870d/a on ~/builds/blood-browser-69e870d, started by
+**Running unattended** since 1 January: ~/fuzz-runs/69e870d/a, started again at about 01:25 UTC by
 
-    TESTING=~/builds/blood-browser-69e870d EVAL_JOBS=3 STRESS_JOBS=3 tests/jsfuzz/campaign.sh \
-      ~/builds/blood-browser-69e870d ~/fuzz-runs/69e870d/a 1300000000
+    TESTING=~/builds/blood-browser-04c1b20-testing PROBE=~/builds/jsprobe-04c1b20-testing EVAL_JOBS=3 STRESS_JOBS=3 \
+      tests/jsfuzz/campaign.sh ~/builds/blood-browser-69e870d ~/fuzz-runs/69e870d/a 1300000000
 
-eval (3 workers), stress (3) and pages (1). Until the testing build is there stress runs the plain binary: retirement and poison=1
-(six of eleven settings) are real, gc= and arena= are ignored. ~/fuzz-runs/take-testing.sh waits up to 12 hours for
-blood-browser-04c1b20* and jsprobe-04c1b20* in ~/builds, runs the recorded cases on them (69e870d/regress-testing.txt), gives them to
-the stress part, adds jsprobe and writes 69e870d/testing.txt. ~/fuzz-runs/cf816c4/b is stopped.
+### Triage at 01:07 UTC: nothing new in the tier
+
+45,411 programs in the three settings, 21,241 under stress, 2,280 page scenarios, 10,400 in jsprobe. Recorded cases on the testing
+build: cases 90, failing 0.
+
+| Differences | What they are |
+|---:|---|
+| 39 | C4: only the recorded recursion depth differs (30 in eval, 9 in jsprobe; with and without gc=, arena= and poison=1) |
+| 3 | C3: the heap limit, in the tier only |
+| 5 | slow, not wrong: programs with up to 200 functions in an arena of 14 or 40. Given time all five give the interpreter's answer (11, 12, 11, 32 and 96 s). Such timeouts count as slow from now on |
+
+No difference with gc= has another cause than C4.
+
+Of the two slow programs 1300019186 is C3 and slow only when compiled early. **1300028817 is slow at defaults too**, 21,850 M
+instructions against 419 M, with the right answer, and it is C3 as well: a loop that doubles a string after it has become warm.
+The rule of retirement has no part in it, flattening happens in one exit. The shortest, now cases/compiler/C3d-warm-function.js:
+
+    (()=>{function twice(g,n){for(let i=0;i<n;i++)g+=g;return g}for(let i=0;i<9;i++)twice(1,20);const g=twice("foo",27);return g.length+g.slice(0,5)})()
+
+interpreter "402653184foofo", 63 M instructions / baseline and exit=0: RangeError: JavaScript heap limit exceeded, 21,803 M.
+
+Two small things in the engine, in both modes, seen in page 1300002082: after history.back() a restored text field has its caret at
+the start, in Chrome at the end; and the navigation entry says `navigate`, in Chrome `back_forward`. Not reduced, no case.
+
+### Planted defects on 69e870d (04c1b20): 16 of 18 noticed
+
+| N | Guard left out | Noticed |
+|---:|---|---:|
+| 0 | none, the control | 0 of 600 in value |
+| 1, 9 | overflow of +, order of handlers | 7 and 124 of 600 |
+| 22, 23 | realm checks of the two stubs, in jsprobe | 47 and 119 of 240 |
+| 24, 25 | addresses after a reset, own and another heap's | 240 and 5 of 600 |
+| 26 | entry only in the function's own realm, in jsprobe | none of 240 |
+| 27 | generation compared before an entry | none of 600, nor of 300 with realms, frames and arena |
+| 29 | C5 put back | none of 600, 5 of 300 with `callbacks` alone |
+| 31, 32, 33 | epochs of inline caches: hit, added property, getter | 13, 7 and 2 of 600 |
+| 34, 35, 36 | epochs in the lookup table: read, add, instanceof | 43, 20 and 4 of 600 |
+| 37 | the same for for-in | none of 600, 19 of 300 with `lookup` alone |
+| 38, 40 | watched object in an add, >>> above int32 | 14 and 3 of 600 |
+
+27 may be covered by tier_current, which asks the same before a turn; another heap would have to reset the arena during a
+side exit. Detached calls, which show 29, have three times their weight again.
 
 What the move showed:
 

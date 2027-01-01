@@ -110,5 +110,9 @@
  "direct/three-realms.js": {
   "from": "node",
   "answer": "256507,400232,205557,256582,400307,205632,256657,340127,205707,36772,340202,205782"
+ },
+ "compiler/C3d-warm-function.js": {
+  "from": "node",
+  "answer": "402653184foofo"
  }
 }

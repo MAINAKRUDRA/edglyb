@@ -14,7 +14,7 @@
 #  without comparing the generation, 29 a built-in text hands its native whatever lies
 #  before the arguments (C5). 0 is the control.
 #   defects.sh START COUNT DIR [DEFECTS...]
-export WEIGHTS=${WEIGHTS-'{"lookup":40,"ropes":25,"sets":25,"instance":20,"convert":25,"cases":20,"forms":25,"handlers":18,"nested":15,"chain":15,"later":15}'}
+export WEIGHTS=${WEIGHTS-'{"lookup":40,"ropes":25,"sets":25,"instance":20,"convert":25,"cases":20,"forms":25,"handlers":18,"nested":15,"chain":15,"later":15,"getters":15,"adds":15,"callbacks":30,"sorts":10}'}
 here=$(dirname "$0"); start=$1 count=$2 out=$3; shift 3
 for d in ${@:-0 1 9 24 25 27 29 31 32 33 34 35 36 37 38 40}; do
   export SETTINGS=seed TIERS="defect=$d heat=3;defect=$d heat=1 exit=0;defect=$d heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1 arena=40;defect=$d heat=1 arena=9"

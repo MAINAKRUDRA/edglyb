@@ -499,7 +499,7 @@ pub fn Page.html(mut p: Page) -> str { html.serialize(p.host.doc, p.host.doc.roo
 pub fn Page.outer_html(p: Page, node: base.NodeId) -> str { html.serialize(p.host.doc, node, true) }
 
 pub fn Page.title(p: Page) -> str {
-    let t = p.host.doc.find(p.host.doc.root, base.atom.TITLE)
+    let t = p.host.doc.title_of(p.host.doc.root)
     if t.is_none() { return "" }
     collapse(p.host.doc.text_content(t))
 }

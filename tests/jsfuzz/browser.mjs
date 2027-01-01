@@ -14,6 +14,7 @@ import {fileURLToPath} from 'node:url';
 import {program} from './programs.mjs';
 import {generate} from './generate.mjs';
 import {ast, edits} from './reduce.mjs';
+import {trap} from './traps.mjs';
 
 const BROWSER=process.env.BROWSER, STRESS=process.env.STRESS;
 // Another binary or mode in place of the tier, as for defects.patch.
@@ -60,7 +61,7 @@ function frames(){
 async function node(src,ms){
   const show=v=>JSON.stringify(v)??'null';
   try{
-    let v=vm.runInNewContext(src,{length:0,setTimeout,...(src.startsWith('//realms')?frames():{})},{timeout:ms});
+    let v=vm.runInNewContext(src,{length:0,setTimeout,queueMicrotask,...(src.startsWith('//realms')?frames():{})},{timeout:ms});
     if(typeof v?.then==='function'){
       let timer;
       v=await Promise.race([v,new Promise((_,no)=>{timer=setTimeout(()=>no(Error('never settles')),500);})]).finally(()=>clearTimeout(timer));
@@ -133,6 +134,9 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
     const list=pinned!==undefined?[pinned]:settings[0]==='seed'?[plans[seed%plans.length]]:settings;
     for(const t of list){
       const text=blood(TIERED,MODE,t);
+      // A known trap says nothing about this setting. The others still count.
+      const name=pinned===undefined&&trap(text);
+      if(name){r.trap=name;continue;}
       if(text==='timeout'&&/gc=|trials=1000000|arena=\d\b/.test(t))return {kind:'slow',...r,compiled:text};
       if(r.compiled===undefined||r.compiled===r.interpreter){r.compiled=text;plan=t;}
       if(text!==r.interpreter)(r.settings??=[]).push(t||'default');
@@ -165,6 +169,7 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
   }
   const kind=r.compiled!==undefined&&r.compiled!==r.interpreter?'compiler':
     r.stress!==undefined&&r.stress!==r.interpreter?'stress':engine?'engine':'ok';
+  if(r.trap&&kind==='ok')return {kind:'trap-'+r.trap,engine,...r};
   return {kind,engine,...r,plan,...(STRESS?{rough}:{})};
 }
 const make=seed=>{
@@ -250,7 +255,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
       if(r.kind==='compiler'&&plain(r.compiled)===plain(r.interpreter))r.kind='compiler-notes';
       stats.results[r.kind]=(stats.results[r.kind]||0)+1;
       if(r.kind==='slow'&&(r.compiled==='timeout'||r.stress==='timeout'))r.kind='ok';
-      if(!['ok','invalid','depth','flaky','compiler-depth'].includes(r.kind))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
+      if(!['ok','invalid','depth','flaky','compiler-depth'].includes(r.kind)&&!r.kind.startsWith('trap-'))fs.appendFileSync(mine+'/failures.jsonl',JSON.stringify({...p,...r})+'\n');
       if(stats.done%50===0)save();
       // V8 gives contexts back late. Start afresh before that adds up.
       if(++turns===1000){save();await chrome?.close();process.exit(75);}

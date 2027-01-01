@@ -10,6 +10,7 @@ import vm from 'node:vm';
 import {fork, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {program} from './programs.mjs';
+import {trap} from './traps.mjs';
 export const plans=(process.env.TIERS?process.env.TIERS.split(';'):['none','heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1','heat=1 exit=0','heat=1 window=2 exit=20000 trials=2 cooldown=20','exit=0',
   'gc=61 heat=1 exit=0','arena=9 heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1','arena=3 heat=1','gc=97 arena=14 heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1','arena=40 heat=1 exit=0']);
 const shim=`const document = { createElement() { let r = $262.createRealm(); const f = { contentWindow: r.global, isConnected: true, remove() {}, set srcdoc(html) { const code = html.slice(8, -9); Promise.resolve().then(() => { r = $262.createRealm(); f.contentWindow = r.global; r.evalScript(code); f.onload(); }); } }; return f; }, body: { append() {} } };
@@ -40,7 +41,7 @@ function batch(dir,list,mode,tier){
     fs.writeFileSync(dir+'/list',list.slice(from).map((p,i)=>[`${dir}/${from+i}.js`,'eval','','',''].join('\t')).join('\n')+'\n');
     const r=spawnSync(process.env.PROBE,[dir+'/list'],{encoding:'utf8',timeout:120000,killSignal:'SIGKILL',env:{PATH:process.env.PATH,BLOOD_JS_JIT:mode,BLOOD_JS_TIER:tier},maxBuffer:1<<28});
     for(const l of r.stdout.split('\n').slice(0,-1))out.push(JSON.parse(l.slice(l.indexOf('\t')+1)).replace(/^result: /,''));
-    if(out.length<list.length){if(r.status===0)throw Error('short output');out.push('crash:'+(r.signal||r.status)+':'+r.stderr.slice(0,200));}
+    if(out.length<list.length){if(r.status===0)throw Error('short output');out.push('crash:'+(r.signal||r.status)+':'+r.stderr.slice(0,300));}
   }
   return out;
 }
@@ -51,7 +52,7 @@ export async function compare(dir,list,tier,withNode=true){
   for(let i=0;i<list.length;i++){
     const r={interpreter:a[i],compiled:b[i]};
     if(withNode)r.node=await node(list[i].src);
-    r.kind=limit(a[i])||b[i]==='limit'?'limit':a[i]!==b[i]?'compiler':withNode&&!a[i].includes('Maximum call stack')&&!/^error:|^pending/.test(r.node)&&cut(a[i])!==cut(r.node)?'engine':'ok';
+    r.kind=trap(b[i])?'trap-'+trap(b[i]):limit(a[i])||b[i]==='limit'?'limit':a[i]!==b[i]?'compiler':withNode&&!a[i].includes('Maximum call stack')&&!/^error:|^pending/.test(r.node)&&cut(a[i])!==cut(r.node)?'engine':'ok';
     out.push(r);
   }
   return out;

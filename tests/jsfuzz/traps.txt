@@ -1,0 +1,3 @@
+# Traps that are known, for the campaign: name, then a pattern for the text of the trap. They are counted as
+# trap-NAME and kept apart; what else a program shows still counts. Take a line out when its fix is in the trunk.
+C6  bounds_check in engine:js\.tier_calls

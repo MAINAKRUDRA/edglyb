@@ -101,9 +101,7 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
         "Emulation.canEmulate" => return .Some("{\"result\":true}")
         "Emulation.setFocusEmulationEnabled" => {
             let was = p.host.out_of_sight()
-            for s in mut p.host.tools.sessions {
-                if s.ix == session && s.window == c.window { s.force_focus = j_bool(v,"enabled",false) }
-            }
+            p.host.tools.emulate_focus(c.window, session, j_bool(v,"enabled",false))
             tell_visibility(mut p, was)
         }
         "Emulation.setScrollbarsHidden" | "Emulation.resetPageScaleFactor" => {}

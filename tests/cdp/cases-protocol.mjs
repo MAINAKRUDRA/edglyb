@@ -581,3 +581,25 @@ t('opener and popup have separate focus emulation', async ({ cdp, eq }) => {
   await cdp.send('Emulation.setFocusEmulationEnabled', {enabled:false}, sessionId);
   eq(await state(), [false,true]);
 });
+
+t('two sessions hold visibility independently but the last command sets focus', async ({ cdp, eq }) => {
+  const p = await cdp.page();
+  const other = await cdp.page();
+  const attach = async () => (await cdp.send('Target.attachToTarget', {targetId:p.targetId, flatten:true})).sessionId;
+  const a = p.sessionId, b = await attach();
+  const set = (id, enabled) => cdp.send('Emulation.setFocusEmulationEnabled', {enabled}, id);
+  const detach = sessionId => cdp.send('Target.detachFromTarget', {sessionId});
+  const read = async expression => (await p.send('Runtime.evaluate', {expression, returnByValue:true})).result.value;
+  await read("window.changes=[];document.addEventListener('visibilitychange',()=>changes.push(document.visibilityState));true");
+  const check = async (hidden, focus, events = []) =>
+    eq(await read('[document.hidden,document.hasFocus(),changes.splice(0)]'), [hidden, focus, events]);
+  await set(a, true); await set(b, true); await check(false, true, ['visible']);
+  await set(a, false); await check(false, false);
+  await set(b, true); await check(false, true);
+  await set(a, true); await set(b, false); await check(false, false);
+  await set(a, true); await check(false, true);
+  await set(b, true); await detach(b); await check(false, false);
+  await set(a, true); await detach(await attach()); await check(false, true);
+  await set(a, false); await check(true, false, ['hidden']);
+  await cdp.send('Target.closeTarget', {targetId:other.targetId});
+});

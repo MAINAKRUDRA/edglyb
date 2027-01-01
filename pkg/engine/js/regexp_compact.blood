@@ -435,16 +435,3 @@ priv fn restore(mut out: [i64; 20], mut regs: [u32; 12], caps: u32, f: u64) {
     let v: u32 = f.to_u32()
     if k < caps { out[k.to_u64()] = if v == NONE { -1 } else { v.to_i64() } } else { regs[(k - caps).to_u64()] = v }
 }
-
-/// The first match in the text `lo..hi` of `xs` without a limit on steps, for callers that only want patterns
-/// it suits.
-@inline(never)
-pub fn Regex.exec_linear_latin(r: Regex, xs: [u8], lo: u64, hi: u64, start: u64, mut out: [i64; 20]) -> bool {
-    let end = r.first(xs, lo, hi, start, false, mut out)
-    if end != STOPPED { return end == MATCHED }
-    let caps: Vec<i64> = []
-    let s = Scratch.new()
-    if search(r, xs[lo..hi], out[0].to_u64(), false, mut caps, mut s, STEPS) != .Match { return false }
-    for i in 0..caps.len() { out[i] = caps[i] }
-    true
-}

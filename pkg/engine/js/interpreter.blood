@@ -1168,7 +1168,7 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGen
                             let v = quick_call(mut rt,q,base+b,c)?
                             if !v.is_empty() { rt.stack[dst] = v; continue }
                         } else if (rt.heap[f.ix() + 2] & (NATIVE_NODE_METHOD.to_u64() << 36)) != 0 {
-                            let v = node_call(mut rt, f, base + b, c)
+                            let v = node_call(mut rt, f, rt.stack[base + b + 1], base + b + 2, c)?
                             if !v.is_empty() { rt.stack[dst] = v; continue }
                         }
                     }

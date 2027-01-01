@@ -594,6 +594,22 @@ priv fn hot_call(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u32,
 @overflow(wrap)
 priv fn hot_native(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u32, given: u32, dst: u32, pc: u32) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
     let raw = rt.heap[f.ix() + 2]
+    if raw & (NATIVE_NODE_METHOD.to_u64() << 36) != 0 {
+        // A projected method is neither a forwarding call nor a quick-table
+        // intrinsic. It cannot call back. Leave the scratch window untouched
+        // until we know that the original native really needs it.
+        rt.frames[rt.frames.len() - 1].pc = pc + 1
+        rt.fuel -= 1
+        let args = if given != 0 { given } else { window + 2 }
+        let v = node_call(mut rt, f, this, args, argc)?
+        if !v.is_empty() { rt.stack[dst] = v; return CALL_ANSWERED }
+        rt.stack[window] = f
+        rt.stack[window + 1] = this
+        if given != 0 { rt.stack[window + 2] = rt.stack[given] }
+        let result = native_window(mut rt, f, window + 2, argc)?
+        rt.stack[dst] = result
+        return CALL_ANSWERED
+    }
     let place = ((raw & 4095) << 7) | ((raw >> 12) & 65535)
     let q = if raw & 4095 < 32 && (raw >> 12) & 65535 < 128 { rt.quick[place] } else { 0 }
     if q == Q_PROJECT || q == Q_FILTER || q == Q_SPLIT || (q >= Q_SELFHOSTED && jsjit.RunGenerated.enabled()) { return CALL_LEFT }
@@ -614,18 +630,6 @@ priv fn hot_native(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u3
     if q != 0 && q < Q_SELFHOSTED {
         let v = quick_call(mut rt, q, window, argc)?
         if !v.is_empty() { rt.stack[dst] = v; return CALL_ANSWERED }
-    } else {
-        if (raw & (NATIVE_NODE_METHOD.to_u64() << 36)) != 0 && !rt.worlds && rt.realm == rt.host.bindings.realm &&
-            (raw >> 40) == rt.realm.to_u64() && rt.depth < rt.max_depth && (!rt.recursion_guard || rt.depth < rt.native_limit) &&
-            rt.fuel > 4 && !rt.terminated && !rt.out_of_memory && rt.live_bytes + rt.debt <= rt.heap_limit {
-            let v = web.node_method(mut rt, this, rt.heap[f.ix() + 4].to_u32(), window + 2, argc)
-            if !v.is_empty() {
-                rt.fuel -= 4
-                rt.ret = UNDEFINED
-                rt.stack[dst] = v
-                return CALL_ANSWERED
-            }
-        }
     }
     let result = native_window(mut rt, f, window + 2, argc)?
     rt.stack[dst] = result

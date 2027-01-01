@@ -344,3 +344,17 @@ test "accessor frames return to the right instruction across growth, throws and 
         head.count
     """, "1500")?
 }
+
+test "wide property operands name the full destination, receiver and site" {
+    verify_script("""
+        const o = { n: 0, get x() { return this.n * 2 }, set x(v) { this.n = v; return 100 } };
+        const sites = 'if(o.skip){' + 'o.n;'.repeat(270) + '}';
+        let locals = '';
+        for (let i = 0; i < 270; i++) locals += 'let v' + i + '=' + i + ';';
+        for (const prefix of [sites, locals, sites + locals]) {
+            const fun = Function('o', 'v', prefix + 'const rhs=(o.x=v);return o.x+rhs;');
+            for (let i = 0; i < 20; i++) if (fun(o, i) !== 3*i) throw Error(i);
+        }
+        o.n
+    """, "19")?
+}

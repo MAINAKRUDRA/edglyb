@@ -39,7 +39,8 @@ From its machine code, for a MOV of 59:
 ## Named properties
 
 A short GET or PUT on an object that doesn't hit a data slot goes to `hot_property`, not back to instruction dispatch.
-It saves the continuation before calling out. A real miss uses the same lookup and cache fill as `interpret_all`.
+Wide GET and PUT go there with all their operands, including register and site numbers above 255. The helper
+saves the continuation before calling out. A real miss uses the same lookup and cache fill as `interpret_all`.
 An accessor hit re-reads the pair: the site's four secondary entries remember displaced accessor locations as well as
 data. Own offsets follow the receiver's current storage; a change to the watched chain invalidates prototype addresses.
 
@@ -48,6 +49,10 @@ or setter of this realm can instead enter a script frame like a method. GET rece
 PUT lends its source as the argument and discards the return in the first register of the frame just popped.
 The loop reloads the top frame and register slice in either case: the stack may have grown, and execution may now
 be in the accessor. A lookup through `super` keeps the base distinct from the receiver and uses the general lookup.
+
+Once in `interpret_all`, a frame larger than the register window doesn't try `hot_run` before each instruction.
+One out-of-window operand after another would otherwise cost two dispatches apiece. A smaller callee can still
+enter the fast loop, which may return to that caller.
 
 ## Things the compiler does
 

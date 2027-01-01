@@ -313,6 +313,8 @@ priv const WIDE_SET_TOP: u32 = 213
 priv const WIDE_ARRAY: u32 = 164
 priv const WIDE_ENV: u32 = 212
 priv const WIDE_TRY: u32 = 182
+priv const WIDE_GET: u32 = 158
+priv const WIDE_PUT: u32 = 159
 priv const WIDE_SUPER_GET: u32 = 214
 priv const WIDE_SUPER_SET: u32 = 215
 priv const WIDE_SUPER_BASE: u32 = 251
@@ -406,18 +408,42 @@ priv fn hot_make(mut rt: Runtime, pc: u32, base: u32) -> u32 fails { Throw } {
     size
 }
 
-/// Complete a short named property instruction that didn't find a data slot. On return
-/// the top frame points either past the instruction or into the function it called.
+/// Complete a named property instruction. Short instructions have ruled out a data hit;
+/// wide ones name registers or sites beyond 255, so decode and probe those here.
+/// The continuation is either past the instruction or in the function it called.
 @inline(never)
 @overflow(wrap)
 priv fn hot_property(mut rt: Runtime, pc: u32) fails { Throw } {
     let ins = rt.code[pc]
     let last = rt.frames.len() - 1
     let frame = rt.frames[last]
-    rt.frames[last].pc = pc + 1
-    let o = rt.stack[frame.base + ((ins >> 16) & 255)]
-    let dst = frame.base + ((ins >> 8) & 255)
-    property_other(mut rt, frame.first_site + (ins >> 24), o, dst, ins & 255 == GET, rt.funcs[frame.func].strict, true)?
+    let get = ins & 127 == GET
+    let a = (ins >> 8) & 255
+    let b = (ins >> 16) & 255
+    let c = ins >> 24
+    let size = 1u32
+    if ins & 128 != 0 {
+        a = rt.code[pc + 1]
+        b = rt.code[pc + 2]
+        c = rt.code[pc + 3]
+        size = 4
+    }
+    rt.frames[last].pc = pc + size
+    let o = rt.stack[frame.base + b]
+    let dst = frame.base + a
+    let site = frame.first_site + c
+    if size == 4 {
+        let slot = cached_slot(mut rt, site, o, get)
+        if slot != 0 && slot != NIL {
+            if get { rt.stack[dst] = Value { bits: rt.heap[slot] } } else { rt.heap[slot] = rt.stack[dst].bits }
+            return
+        }
+    }
+    let at = if o.is_object() { accessor_address(rt, site, o) } else { 0 }
+    let strict = rt.funcs[frame.func].strict
+    if at == 0 { property_miss(mut rt, site, o, dst, get, strict)?; return }
+    let v = accessor_hit(mut rt, site, at, o, rt.stack[dst], get, strict, dst)?
+    if get && !v.is_empty() { rt.stack[dst] = v }
 }
 
 /// What `hot_call` did: nothing yet, pushed a frame, or put the result in its register.
@@ -905,6 +931,14 @@ priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 fails { Throw } 
                 if !x.is_number() { return pc.to_u32() }
                 regs[a] = x
                 pc += 1
+            }
+            WIDE_GET | WIDE_PUT => {
+                hot_property(mut rt, pc.to_u32())?
+                let f: view Frame = rt.frames[rt.frames.len() - 1]
+                base = f.base
+                first_site = f.first_site
+                pc = f.pc.to_u64()
+                regs = rt.stack.items.slice_mut(base.to_u64(), base.to_u64() + WINDOW)
             }
             GET => {
                 let a = (ins >> 8) & 255

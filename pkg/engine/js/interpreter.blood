@@ -364,7 +364,9 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
     let base = frame.base
     let pc = frame.pc
     loop {
-        if !rt.host.tools.recording_coverage && rt.fuel > 1 {
+        // Once a large frame has left the register window, keep it here. Re-entering for
+        // every operand outside the window would dispatch each wide instruction twice.
+        if rt.top - base <= WINDOW && !rt.host.tools.recording_coverage && rt.fuel > 1 {
             // The usual cases of the frequent instructions: see hot.blood. It hands back what it can't finish.
             pc = hot_run(mut rt, pc, entry)?
             if pc == HOT_DONE { return std.mem.replace(mut rt.ret, UNDEFINED) }
@@ -854,31 +856,33 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
             GET | PUT => {
                 c += frame.first_site
                 let o = rt.stack[base + b]
-                // The primary own-property cache is the overwhelmingly common
-                // framework-object case. `fill_site` writes a nonzero inline
-                // offset only for an own data property in the receiver (with
-                // bit 4 of `watched` set when read-only), so it cannot be an
-                // accessor/sentinel address. Finish this hit directly instead
-                // of routing through generic slot logic.
-                if o.is_object() && rt.sites[c].inline_offset != 0 &&
-                    rt.sites[c].shapes[0] == rt.heap[o.ix()].to_u32() &&
-                    (op == GET || rt.sites[c].watched & 16 == 0) {
-                    let at = o.ix() + rt.sites[c].inline_offset.to_u32()
-                    if op == GET { rt.stack[dst] = Value { bits: rt.heap[at] } }
-                    else { rt.heap[at] = rt.stack[dst].bits }
-                    continue
+                let s: view Site = rt.sites[c]
+                let at = 0u32
+                let slot = 0u32
+                if o.is_object() && s.inline_offset != 0 && s.shapes[0] == rt.heap[o.ix()].to_u32() &&
+                    (op == GET || s.watched & 16 == 0) {
+                    // Only an inline own data entry can set inline_offset.
+                    slot = o.ix() + s.inline_offset.to_u32()
+                } else if o.is_object() && s.holder != 0 && s.inherited == rt.heap[o.ix()].to_u32() && s.epoch == rt.epoch {
+                    // Don't look up a primary accessor again after checking its shape and epoch.
+                    if s.slot == OWN_ACCESS { at = own_address(rt, o.ix(), s.holder) }
+                    else if s.slot == ACCESS_SLOT { at = s.holder }
+                    else if op == GET { slot = s.holder }
+                } else {
+                    slot = cached_slot(mut rt, c, o, op == GET)
+                    if slot == NIL { at = accessor_address(rt, c, o) }
                 }
-                let slot = if o.is_object() && rt.sites[c].holder != 0 &&
-                    rt.sites[c].inherited == rt.heap[o.ix()].to_u32() && rt.sites[c].epoch == rt.epoch {
-                    if rt.sites[c].slot >= ACCESS_SLOT { NIL } else if op == GET { rt.sites[c].holder } else { 0 }
-                } else { cached_slot(mut rt, c, o, op == GET) }
-                if slot != 0 && slot != NIL {
+                if at != 0 {
+                    rt.frames[fi].pc = pc
+                    let v = accessor_hit(mut rt, c, at, o, rt.stack[dst], op == GET, rt.funcs[frame.func].strict)?
+                    if op == GET { rt.stack[dst] = v }
+                } else if slot != 0 {
                     if op == GET { rt.stack[dst] = Value { bits: rt.heap[slot] } } else { rt.heap[slot] = rt.stack[dst].bits }
                 } else if o.is_string() && op == GET && rt.sites[c].key == js.sym.LENGTH {
                     rt.stack[dst] = Value.uint(rt.str_len(o).to_u64())
                 } else {
                     rt.frames[fi].pc = pc
-                    property_other(mut rt, c, o, dst, op == GET, rt.funcs[frame.func].strict, false)?
+                    property_miss(mut rt, c, o, dst, op == GET, rt.funcs[frame.func].strict)?
                 }
             }
             CALL | NEW | DIRECT | BARE_CALL | INVOKE => {
@@ -1171,21 +1175,10 @@ priv fn interpret_all(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
     UNDEFINED
 }
 
-/// GET or PUT after ruling out a data hit. The caller has published the continuation pc.
-/// Only the fast loop can resume in a new accessor frame instead of the current one.
+/// GET or PUT after ruling out both data and accessor hits.
 @inline(never)
-priv fn property_other(mut rt: Runtime, site: u32, o: Value, dst: u32, get: bool, strict: bool, hot: bool) fails { Throw } {
+priv fn property_miss(mut rt: Runtime, site: u32, o: Value, dst: u32, get: bool, strict: bool) fails { Throw } {
     let k = rt.sites[site].key
-    let at = if o.is_object() { accessor_address(rt, site, o) } else { 0 }
-    if at != 0 {
-        if get && k == js.sym.LENGTH {
-            let n = typed_length_quick(rt, at, o)
-            if !n.is_empty() { rt.stack[dst] = n; return }
-        }
-        let v = accessor_hit(mut rt, site, at, o, rt.stack[dst], get, strict, if hot { dst } else { NIL })?
-        if get && !v.is_empty() { rt.stack[dst] = v }
-        return
-    }
     if get {
         let v = rt.get(o, k)?
         rt.stack[dst] = v

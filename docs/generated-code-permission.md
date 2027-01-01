@@ -68,6 +68,23 @@ inside it, make it an operation of the service, as `RunGenerated.sync_network` i
 the page (`page.sync_hook`). Do not provide `jsjit.RunGenerated.Off` inside the hook: everything it calls
 would stay in the interpreter for good. No code of the application provides `Off`; keep it so.
 
+### Where `Off` is provided
+
+Nowhere in `pkg/app` or in the engine's own code. A search for `RunGenerated.Off` may find only:
+
+| Where | Why |
+|---|---|
+| tests (`test` blocks and their callbacks) | they check the engine, and have no right to executable memory |
+| `RunGenerated.Off` itself (`pkg/engine/js/generated.blood`) | keeps a native under the provider it was called with |
+| `bench/js/main.blood`, `tests/test262/main.blood` | the root's choice when the tier is not asked for |
+| `plain` in `bench/js/baseline.blood`, `realms` in `bench/js/lifetime.blood` | the interpreter's answer, which the compiled one is compared with |
+| `bench/js/dom`, `bench/memory` | probes of the interpreter and of memory |
+| `tests/apps`, `canvas`, `fetchapi`, `layout/sites`, `platform`, `relayout`, `sites`, `wasm` | roots of test programs |
+
+Anywhere else it takes the compiled tier from every script below it. `tests/jsfuzz/reach.mjs BROWSER` runs one hot
+loop through 21 entry points (message ports, listeners, observers, custom elements, other windows) and
+says which of them reach compiled code: all should.
+
 ### Do not call `std.perf.rss_bytes` in the engine
 
 Use `jsjit.RunGenerated.resident_bytes()`. The reason is below.

@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- Old, on main and b12ede6 alike. A page hides a frame and asks the document in it what is at a point: the answer is still from the
+     layout before, until something lays the page out. The title says both answers. Chrome: "none none". -->
+<body><iframe id=f srcdoc="<body>in"></iframe><script>
+f.onload = () => {
+  const at = () => { const e = f.contentDocument.elementFromPoint(5, 5); return e ? e.localName : "none"; };
+  document.body.offsetHeight; at();
+  f.style.display = "none";
+  const first = at(); document.body.offsetHeight;
+  document.title = first + " " + at();
+};
+</script>

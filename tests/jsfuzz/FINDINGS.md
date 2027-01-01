@@ -1,6 +1,48 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Now: programs at the edges of an instruction's numbers, on the trunk 7ebedb8
+## Now: two pull requests from main e620d27
+
+### PR 1181, hit testing by an index, b12ede6: no wrong hit, one change it doesn't mention
+
+hits.mjs makes a page and 8 to 17 steps, and asks after each step what is at about 100 points, before and after a forced layout: elementFromPoint,
+elementsFromPoint and caretPositionFromPoint of the document, shadow roots and frames; between steps DOM.getNodeForLocation, mouse moves,
+presses and wheels of DevTools with :hover, focus and selection, Playwright's click, visibility by IntersectionObserver, going back. Every
+third page has up to 700 siblings in scrollers, turned and pinned boxes, and steps that only scroll, turn or restack.
+
+10,400 pages with 129,964 steps against main, and no wrong hit:
+
+- 1,110 of them, 13,820 steps, asked right after each change and then left two frames before the next: **0 differences**. This is how hits.mjs runs now.
+- The 9,290 before had no such pause, and a page that depends on whether a frame came between two steps (content-visibility: auto, scrolling that is
+  adjusted, focus on what was hidden, a transition on the real clock) can differ because b12ede6 is quicker. 64 pages did. 28 are the caret below. The
+  other seeds of the two long runs were run again 6 or 7 times: both sides give the same answers, or the difference goes with stopped animations or the pause.
+  Seed 100819 still differs 1 time in 6, in what is read right after going back, before the first frame.
+- **The caret after a press beside text.** main takes the nearest text, also that of a closed `<details>`, which nobody sees; b12ede6 doesn't, and Chrome
+  doesn't either. All 28 such pages are equal without details, and the 7,018 pages made without details have none. Better than main, but the commit
+  (66e19f57) only says that it is faster. cases/pages/caret-in-closed-details.json.
+
+Answers before and after a forced layout differ on as many pages with b12ede6 as with main (96 and 95 of 10,400): see "Old" below.
+
+### PR 1182, frames that nobody hears, b2afbb1: as it says
+
+frames.mjs makes scripts of 5 to 10 moments and compares what a page sees in which order, over 15 runs where it differs. 1,091 scripts, 4,377 runs, about
+9,800 frames each on main and b2afbb1. Stamps never go back, no two frames
+with callbacks share a tick, and no stamp is ahead of the clock. In two scripts a callback runs in the tick of a ResizeObserver or an
+IntersectionObserver, on main and b2afbb1 alike.
+
+11 scripts have another order. In those that hold (8 of 11), a callback comes a tick earlier and so before something that isn't a frame's: a
+`resize` of DevTools, `selectionchange`, or the first `scroll` of a smooth scroll that began in the same task. In the others both orders are seen on main
+too, or didn't come back in 22 runs. Of 6,470 callbacks 389 came more than 8 ms earlier than on main and 146 later; those of main waited 3.8 ms, those of b2afbb1 3.2.
+
+One effect to know: a callback asked for after `resize` can run in the tick of that event, 21 of 25 times and never on main or in Chrome, when the
+engine had just made a frame of its own. It isn't a second frame: DevTools' own task fires this `resize`. cases/pages/callback-after-resize.mjs.
+
+### Old, on main as well
+
+- A page hides a frame: elementFromPoint of the document in it answers from the layout before. cases/pages/hidden-frame-keeps-its-layout.html.
+- Emulation.setDeviceMetricsOverride fires `resize` twice, Chrome once.
+- On 167 first views 52 pages are like Chrome's at every point; 3.6% of 46,364 answers differ, and 42% of the 3,340 places of the caret.
+
+## Before: programs at the edges of an instruction's numbers, on the trunk 7ebedb8
 
 edges.mjs, 20,011 programs, each in main and in 7ebedb8 with the tier off, and in 7ebedb8 at defaults and with heat=1 exit=0. Every
 difference comes from a method call whose window is at register 254 or 255, in functions with about 236 to 251 variables and temporaries.

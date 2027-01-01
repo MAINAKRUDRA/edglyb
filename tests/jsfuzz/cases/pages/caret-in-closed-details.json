@@ -1,0 +1,6 @@
+{
+ "about": "PR 1181 changes it, for the better. A press beside the text of a page puts the caret into the nearest text. main takes the text of a closed details for that, which nobody sees: 'details0:4-4'. b12ede6 gives 'html1:0-0', Chrome 'body2:1-1'. Run: A=main B=branch node hits.mjs replay cases/pages/caret-in-closed-details.json",
+ "html": "<!doctype html><title>t</title><style id=s></style><body>    <details>more</details></body>",
+ "points": [[499, 399]],
+ "steps": [{"press": [437, 230], "twice": false}]
+}

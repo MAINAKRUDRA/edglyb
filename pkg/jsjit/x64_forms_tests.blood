@@ -1279,3 +1279,69 @@ test "clang encodings, forms 1200 to 1224" {
     m.test_imm(6,4660); assert same(mut m,0x1234c6f7,0x0,6) // testl $4660,%esi
     m.test_imm(10,4660); assert same(mut m,0x1234c2f741,0x0,7) // testl $4660,%r10d
 }
+
+test "clang encoding: movl $4660,(%rip)" {
+    let m = X64.new()
+    let next = m.label()
+    m.store_imm(pooled(next),4660)
+    m.bind(next)
+    assert m.resolve()
+    let expected:[u8;10] = [0xc7,0x5,0x0,0x0,0x0,0x0,0x34,0x12,0x0,0x0]
+    assert m.bytes.len() == expected.len()
+    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+}
+
+test "clang encoding: addq $127,(%rip)" {
+    let m = X64.new()
+    let next = m.label()
+    m.alu_mem(0,true,pooled(next),127)
+    m.bind(next)
+    assert m.resolve()
+    let expected:[u8;8] = [0x48,0x83,0x5,0x0,0x0,0x0,0x0,0x7f]
+    assert m.bytes.len() == expected.len()
+    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+}
+
+test "clang encoding: subl $128,(%rip)" {
+    let m = X64.new()
+    let next = m.label()
+    m.alu_mem(5,false,pooled(next),128)
+    m.bind(next)
+    assert m.resolve()
+    let expected:[u8;10] = [0x81,0x2d,0x0,0x0,0x0,0x0,0x80,0x0,0x0,0x0]
+    assert m.bytes.len() == expected.len()
+    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+}
+
+test "clang encoding: cmpl $4660,(%rip)" {
+    let m = X64.new()
+    let next = m.label()
+    m.cmp_id(pooled(next),4660)
+    m.bind(next)
+    assert m.resolve()
+    let expected:[u8;10] = [0x81,0x3d,0x0,0x0,0x0,0x0,0x34,0x12,0x0,0x0]
+    assert m.bytes.len() == expected.len()
+    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+}
+
+test "clang encoding: cmpb $255,(%rip)" {
+    let m = X64.new()
+    let next = m.label()
+    m.cmp_byte(pooled(next),255)
+    m.bind(next)
+    assert m.resolve()
+    let expected:[u8;7] = [0x80,0x3d,0x0,0x0,0x0,0x0,0xff]
+    assert m.bytes.len() == expected.len()
+    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+}
+
+test "clang encoding: testb $1,(%rip)" {
+    let m = X64.new()
+    let next = m.label()
+    m.test_byte(pooled(next),1)
+    m.bind(next)
+    assert m.resolve()
+    let expected:[u8;7] = [0xf6,0x5,0x0,0x0,0x0,0x0,0x1]
+    assert m.bytes.len() == expected.len()
+    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }
+}

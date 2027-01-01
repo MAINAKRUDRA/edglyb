@@ -255,7 +255,7 @@ priv fn fetch_command(mut c: Cdp, mut p: web.Page, session: u32, cmd: i64, metho
             resume_paused(mut c, mut p, id, v)?
         }
         "Fetch.continueResponse" => fail cdp_params("Expected a response pause")
-        "Fetch.continueRequest" => continue_request(mut c, mut p, id, move req, v)?
+        "Fetch.continueRequest" => continue_request(mut c, mut p, id, req, v)?
         "Fetch.fulfillRequest" => {
             let status = j_num(v, "responseCode", 200.0)
             if !(status >= 100.0 && status <= 999.0) { fail cdp_params("Invalid http status code or phrase") }
@@ -313,11 +313,12 @@ priv fn fetch_command(mut c: Cdp, mut p: web.Page, session: u32, cmd: i64, metho
     .Some("{}")
 }
 
-priv fn continue_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, move req: net.Request, v: std.json.Value) fails { CdpError } {
+priv fn continue_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, old: net.Request, v: std.json.Value) fails { CdpError } {
+    let req = old.clone()
     if j_has(v, "url") {
         let url = j_str(v, "url")
         if origin_of(req.url) != origin_of(url) { req.clear_origin_credentials() }
-        req.url = move url
+        req.url = url.clone()
     }
     if j_has(v, "method") { req.method = j_str(v, "method") }
     if j_has(v, "headers") {
@@ -338,9 +339,10 @@ priv fn continue_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, move req: n
     // An ordinary synchronous timeout sends the tap's copy directly.
     let i = p.host.io.tap.held.find_index({ item => item.0 == id }) ?? fail cdp_params("Invalid InterceptionId.")
     p.host.io.tap.held[i].1 = req.clone()
+    let kept = req.clone()
     edit(mut c.net.reqs, id.raw, { mut r =>
         r.paused = ""
-        r.req = req.clone()
+        r.req = kept.clone()
         for m in mut r.fetch {
             if m.session == r.owner { m.response = j_bool(v, "interceptResponse", m.response) }
         }

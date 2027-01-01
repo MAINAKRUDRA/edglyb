@@ -382,13 +382,19 @@ priv fn in_document(d: dom.Document, n: base.NodeId) -> bool { n.is_some() && n.
 /// A removed frame can stay parked with its loads. Cancel its intercepted
 /// loads before a listener can hand them on, even when the page owns the pause.
 priv fn cancel_frame_pauses(mut c: Cdp, mut p: web.Page, doc: u32) {
-    let ids = std.slice.to_vec(p.host.io.tap.gate.paused.keys_view())
-    for held in p.host.io.tap.held { ids.push(held.0.raw) }
-    for raw in ids {
-        let .Some(load) = p.host.loads.get_view(raw) else { continue }
-        if load.doc != doc || p.host.network.persistent.contains(raw) { continue }
-        finish_pause(mut c, raw)
-        p.host.io.cancel(net.ReqId { raw })
+    // Preflight uses its own interception id but belongs to the original load.
+    let ids: Vec<(net.ReqId, net.ReqId)> = []
+    for held in p.host.io.tap.held { ids.push((held.0, held.1.probe ?? held.0)) }
+    for raw in p.host.io.tap.gate.paused.keys_view() {
+        let id = net.ReqId { raw }
+        let source = if c.net.reqs.get_view(raw) is .Some(r) { r.req.probe ?? id } else { id }
+        ids.push((id, source))
+    }
+    for (id, source) in ids {
+        let .Some(load) = p.host.loads.get_view(source.raw) else { continue }
+        if load.doc != doc || p.host.network.persistent.contains(source.raw) { continue }
+        finish_pause(mut c, id.raw)
+        p.host.io.cancel(id)
     }
 }
 

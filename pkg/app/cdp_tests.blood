@@ -216,6 +216,64 @@ test "only removal cancels a frame's paused load while keepalive and page reques
     }
 }
 
+test "a paused preflight follows the original load's document and keepalive policy" {
+    let commands = std.sync.Channel.unbounded<net.Cmd>()
+    defer commands.release()
+    let p = fetch_test_page(commands.sink())
+    defer p.close()
+    let c = runtime_test_cdp()
+    c.frames.push(FrameRec { doc: 1, id: "panel", loader: "panel", parent: 0 })
+    c.sess.push(PageSess { ix: 1, sid: "page" })
+    let events = p.host.io.rx.sink()
+    defer events.release()
+    let pattern = std.json.Value.parse("{\"patterns\":[{\"urlPattern\":\"*/check\"},{\"urlPattern\":\"*/next\"},{\"urlPattern\":\"*/reply\",\"requestStage\":\"Response\"}]}")?
+    let _ = fetch_command(mut c, mut p, 1, 1, "Fetch.enable", pattern)?
+    let parent = p.host.io.fresh_id()
+    let keep = p.host.io.fresh_id()
+    let other = p.host.io.fresh_id()
+    let waiting = p.host.io.fresh_id()
+    let saved = p.host.io.fresh_id()
+    for id in [parent, keep, other, waiting, saved] {
+        p.host.loads.insert(id.raw, web.Pending { doc: if id == other { 0 } else { 1 }, what: .Bound { api: 0, token: 0 } })
+    }
+    let _ = p.host.network.persistent.insert(keep.raw)
+    let child = p.host.io.start(net.Request { url: "http://127.0.0.1/check", probe: .Some(parent), credentials: .Omit })
+    for id in [keep, other] {
+        let _ = p.host.io.start(net.Request { url: "http://127.0.0.1/next", probe: .Some(id), credentials: .Omit })
+    }
+    let _ = p.host.network.persistent.insert(saved.raw)
+    let reply = p.host.io.start(net.Request { url: "http://127.0.0.1/reply", probe: .Some(waiting), credentials: .Omit })
+    let survivor = p.host.io.start(net.Request { url: "http://127.0.0.1/reply", probe: .Some(saved), credentials: .Omit })
+    net_notes(mut c, mut p)
+    for id in [reply, survivor] {
+        assert commands.try_recv() is .Ok(.Start { id: sent, .. }) && sent == id
+        let head = net.Head { status: 204, status_text: "No Content", url: "http://127.0.0.1/reply", headers: [], redirected: false, protocol: "http/1.1" }
+        let _ = events.send(.Head { id, head: move head })
+        let _ = events.send(.Done { id, bytes: [] })
+        assert p.host.io.next(0).is_none() && p.host.io.next(0).is_none()
+    }
+    net_notes(mut c, mut p)
+    drop_frame(mut c, mut p, 1)
+    let aborted: Vec<net.ReqId> = []
+    while move p.host.io.next(0) is .Some(.Failed { id, kind: .Aborted, .. }) { aborted.push(id) }
+    assert aborted.len() == 2 && aborted.contains(child) && aborted.contains(reply)
+    net_notes(mut c, mut p)
+    let refused: Vec<net.ReqId> = []
+    while move commands.try_recv() is .Ok(.PreflightAnswer { parent: key, status: 0, .. }) { refused.push(key) }
+    assert refused.len() == 2 && refused.contains(parent) && refused.contains(waiting)
+    let _ = fetch_command(mut c, mut p, 1, 2, "Fetch.disable", .Null)?
+    let sent: Vec<net.ReqId> = []
+    while move commands.try_recv() is .Ok(.Start { req, .. }) {
+        if req.probe is .Some(key) { sent.push(key) }
+    }
+    assert sent.len() == 2 && sent.contains(keep) && sent.contains(other)
+    assert p.host.io.next(0) is .Some(.Head { id, head }) && id == survivor && head.status == 204
+    assert p.host.io.next(0) is .Some(.Done { id, .. }) && id == survivor
+    net_notes(mut c, mut p)
+    assert commands.try_recv() is .Ok(.PreflightAnswer { parent: key, status: 204, .. }) && key == saved
+    assert commands.try_recv().is_err() && p.host.io.next(0).is_none()
+}
+
 test "CDP page memory defaults to 768 MiB and accepts explicit budgets from 256 to 1536 MiB" {
     assert cdp_config(["serve", "--cdp"], "")?.page.memory_limit == 768 * 1_048_576
     for mb in [256u64, 767, 768, 1024, 1536] {

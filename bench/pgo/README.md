@@ -51,12 +51,16 @@ AMD EPYC VM, user mode:
 | the same: wall time, sum of the medians of 26 steps, 9 launches | 2,896 ms | 2,535 ms | 0.88 |
 | The 518 public pages of `train.mjs`, seven at a time: instructions | 53.7 G | 49.9 G | 0.93 |
 | the same: cycles, three runs each, alternating | 32.0 to 33.0 G | 29.8 to 30.5 G | 0.93 |
-| Build time | 550 s | 474 s | |
 | Peak memory of the build | 21.7 GB | 22.2 GB | |
 | Program size | 28.8 MB | 31.7 MB | 1.10 |
+| Build step of the release workflow, linux-x64 (`jog-max-8vcpu`) | 2 min 33 s | 4 min 37 s | |
+| the same, linux-arm64 (`ubuntu-24.04-arm`) | 12 min 5 s | 19 min 29 s | |
+| Build step of the pull-request tests | 1 min 10 s to 2 min 22 s | 2 min 56 s | |
 
 The application is the one of issue #75 (its `bench.mjs`, with a step timer
-around each Playwright action). The profile on top of ThinLTO took another 3%
+around each Playwright action). The build steps are one run of each workflow
+with ThinLTO against the runs before it on other commits, so they say what to
+expect and no more. The profile on top of ThinLTO took another 3%
 of that application's instructions and none of its cycles when both were
 measured on a later tree, so the releases do without it. macOS and the Windows
 cross-build are not measured and are built as before.

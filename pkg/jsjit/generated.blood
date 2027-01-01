@@ -27,6 +27,7 @@ pub shareable service PageProcess {
     fn profiling() -> bool
     fn tuning() -> Tuning
     fn generation() -> u64
+    fn place(size: u64) -> u64
     fn publish(bytes: [u8]) -> u64
     fn reset()
     /// `std.perf.rss_bytes`, which wires a private extern service of its own.
@@ -37,6 +38,13 @@ pub layer PageProcess.Live: PageProcess needs { Process, Code } {
     @inline(always) fn profiling() -> bool { Process.setting(1) != 0 }
     @inline(always) fn tuning() -> Tuning { Process.tuning() }
     @inline(always) fn generation() -> u64 { Process.generation() }
+    fn place(size: u64) -> u64 {
+        if Process.setting(0) == 0 { return 0 }
+        let a = take_arena()
+        let at = Arena.place(mut a, size)
+        put_arena(a)
+        at
+    }
     fn publish(bytes: [u8]) -> u64 {
         if Process.setting(0) == 0 { return 0 }
         let a = take_arena()

@@ -304,6 +304,54 @@ test "clang encodings, forms 240 to 360" {
     m.alu_store(4,true,indexed(2,10,0),10); assert same(mut m,0xd214214e,0x0,4) // andq %r10,(%rdx,%r10,8)
     m.alu_load(7,true,10,indexed(2,10,0)); assert same(mut m,0xd2143b4e,0x0,4) // cmpq (%rdx,%r10,8),%r10
     m.alu_store(7,true,indexed(2,10,0),10); assert same(mut m,0xd214394e,0x0,4) // cmpq %r10,(%rdx,%r10,8)
+    m.slot(true,0,0); assert same(mut m,0x478b48,0x0,4) // {disp8} movq 0(%rdi),%rax
+    m.slot(false,0,0); assert same(mut m,0x478948,0x0,4) // {disp8} movq %rax,0(%rdi)
+    m.slot(true,0,15); assert same(mut m,0x78478b48,0x0,4) // movq 120(%rdi),%rax
+    m.slot(false,0,15); assert same(mut m,0x78478948,0x0,4) // movq %rax,120(%rdi)
+    m.slot(true,0,16); assert same(mut m,0x80878b48,0x0,7) // movq 128(%rdi),%rax
+    m.slot(false,0,16); assert same(mut m,0x80878948,0x0,7) // movq %rax,128(%rdi)
+    m.slot(true,0,200); assert same(mut m,0x640878b48,0x0,7) // movq 1600(%rdi),%rax
+    m.slot(false,0,200); assert same(mut m,0x640878948,0x0,7) // movq %rax,1600(%rdi)
+    m.slot(true,6,0); assert same(mut m,0x778b48,0x0,4) // {disp8} movq 0(%rdi),%rsi
+    m.slot(false,6,0); assert same(mut m,0x778948,0x0,4) // {disp8} movq %rsi,0(%rdi)
+    m.slot(true,6,15); assert same(mut m,0x78778b48,0x0,4) // movq 120(%rdi),%rsi
+    m.slot(false,6,15); assert same(mut m,0x78778948,0x0,4) // movq %rsi,120(%rdi)
+    m.slot(true,6,16); assert same(mut m,0x80b78b48,0x0,7) // movq 128(%rdi),%rsi
+    m.slot(false,6,16); assert same(mut m,0x80b78948,0x0,7) // movq %rsi,128(%rdi)
+    m.slot(true,6,200); assert same(mut m,0x640b78b48,0x0,7) // movq 1600(%rdi),%rsi
+    m.slot(false,6,200); assert same(mut m,0x640b78948,0x0,7) // movq %rsi,1600(%rdi)
+    m.slot(true,8,0); assert same(mut m,0x478b4c,0x0,4) // {disp8} movq 0(%rdi),%r8
+    m.slot(false,8,0); assert same(mut m,0x47894c,0x0,4) // {disp8} movq %r8,0(%rdi)
+    m.slot(true,8,15); assert same(mut m,0x78478b4c,0x0,4) // movq 120(%rdi),%r8
+    m.slot(false,8,15); assert same(mut m,0x7847894c,0x0,4) // movq %r8,120(%rdi)
+    m.slot(true,8,16); assert same(mut m,0x80878b4c,0x0,7) // movq 128(%rdi),%r8
+    m.slot(false,8,16); assert same(mut m,0x8087894c,0x0,7) // movq %r8,128(%rdi)
+    m.slot(true,8,200); assert same(mut m,0x640878b4c,0x0,7) // movq 1600(%rdi),%r8
+    m.slot(false,8,200); assert same(mut m,0x64087894c,0x0,7) // movq %r8,1600(%rdi)
+    m.slot(true,10,0); assert same(mut m,0x578b4c,0x0,4) // {disp8} movq 0(%rdi),%r10
+    m.slot(false,10,0); assert same(mut m,0x57894c,0x0,4) // {disp8} movq %r10,0(%rdi)
+    m.slot(true,10,15); assert same(mut m,0x78578b4c,0x0,4) // movq 120(%rdi),%r10
+    m.slot(false,10,15); assert same(mut m,0x7857894c,0x0,4) // movq %r10,120(%rdi)
+    m.slot(true,10,16); assert same(mut m,0x80978b4c,0x0,7) // movq 128(%rdi),%r10
+    m.slot(false,10,16); assert same(mut m,0x8097894c,0x0,7) // movq %r10,128(%rdi)
+    m.slot(true,10,200); assert same(mut m,0x640978b4c,0x0,7) // movq 1600(%rdi),%r10
+    m.slot(false,10,200); assert same(mut m,0x64097894c,0x0,7) // movq %r10,1600(%rdi)
+    m.slot(true,11,0); assert same(mut m,0x5f8b4c,0x0,4) // {disp8} movq 0(%rdi),%r11
+    m.slot(false,11,0); assert same(mut m,0x5f894c,0x0,4) // {disp8} movq %r11,0(%rdi)
+    m.slot(true,11,15); assert same(mut m,0x785f8b4c,0x0,4) // movq 120(%rdi),%r11
+    m.slot(false,11,15); assert same(mut m,0x785f894c,0x0,4) // movq %r11,120(%rdi)
+    m.slot(true,11,16); assert same(mut m,0x809f8b4c,0x0,7) // movq 128(%rdi),%r11
+    m.slot(false,11,16); assert same(mut m,0x809f894c,0x0,7) // movq %r11,128(%rdi)
+    m.slot(true,11,200); assert same(mut m,0x6409f8b4c,0x0,7) // movq 1600(%rdi),%r11
+    m.slot(false,11,200); assert same(mut m,0x6409f894c,0x0,7) // movq %r11,1600(%rdi)
+    m.slot(true,15,0); assert same(mut m,0x7f8b4c,0x0,4) // {disp8} movq 0(%rdi),%r15
+    m.slot(false,15,0); assert same(mut m,0x7f894c,0x0,4) // {disp8} movq %r15,0(%rdi)
+    m.slot(true,15,15); assert same(mut m,0x787f8b4c,0x0,4) // movq 120(%rdi),%r15
+    m.slot(false,15,15); assert same(mut m,0x787f894c,0x0,4) // movq %r15,120(%rdi)
+    m.slot(true,15,16); assert same(mut m,0x80bf8b4c,0x0,7) // movq 128(%rdi),%r15
+    m.slot(false,15,16); assert same(mut m,0x80bf894c,0x0,7) // movq %r15,128(%rdi)
+    m.slot(true,15,200); assert same(mut m,0x640bf8b4c,0x0,7) // movq 1600(%rdi),%r15
+    m.slot(false,15,200); assert same(mut m,0x640bf894c,0x0,7) // movq %r15,1600(%rdi)
     m.inc(true,0); assert same(mut m,0xc0ff48,0x0,3) // incq %rax
     m.dec(true,0); assert same(mut m,0xc8ff48,0x0,3) // decq %rax
     m.not(true,0); assert same(mut m,0xd0f748,0x0,3) // notq %rax
@@ -334,6 +382,10 @@ test "clang encodings, forms 240 to 360" {
     m.alu_imm(4,true,0,4294967280); assert same(mut m,0xf0e08348,0x0,4) // andq $-16,%rax
     m.alu_imm(5,true,0,1); assert same(mut m,0x1e88348,0x0,4) // subq $1,%rax
     m.alu_imm(5,true,0,127); assert same(mut m,0x7fe88348,0x0,4) // subq $127,%rax
+}
+
+test "clang encodings, forms 360 to 480" {
+    let m = X64.new()
     m.alu_imm(5,true,0,128); assert same(mut m,0x802d48,0x0,6) // subq $128,%rax
     m.alu_imm(5,true,0,2147483647); assert same(mut m,0x7fffffff2d48,0x0,6) // subq $2147483647,%rax
     m.alu_imm(5,true,0,4294967168); assert same(mut m,0x80e88348,0x0,4) // subq $-128,%rax
@@ -382,10 +434,6 @@ test "clang encodings, forms 240 to 360" {
     m.alu_imm(4,true,6,4294967280); assert same(mut m,0xf0e68348,0x0,4) // andq $-16,%rsi
     m.alu_imm(5,true,6,1); assert same(mut m,0x1ee8348,0x0,4) // subq $1,%rsi
     m.alu_imm(5,true,6,127); assert same(mut m,0x7fee8348,0x0,4) // subq $127,%rsi
-}
-
-test "clang encodings, forms 360 to 480" {
-    let m = X64.new()
     m.alu_imm(5,true,6,128); assert same(mut m,0x80ee8148,0x0,7) // subq $128,%rsi
     m.alu_imm(5,true,6,2147483647); assert same(mut m,0x7fffffffee8148,0x0,7) // subq $2147483647,%rsi
     m.alu_imm(5,true,6,4294967168); assert same(mut m,0x80ee8348,0x0,4) // subq $-128,%rsi
@@ -458,6 +506,10 @@ test "clang encodings, forms 360 to 480" {
     m.neg(true,11); assert same(mut m,0xdbf749,0x0,3) // negq %r11
     m.shift(4,true,11,48); assert same(mut m,0x30e3c149,0x0,4) // shlq $48,%r11
     m.shift_cl(4,true,11); assert same(mut m,0xe3d349,0x0,3) // shlq %cl,%r11
+}
+
+test "clang encodings, forms 480 to 600" {
+    let m = X64.new()
     m.shift(5,true,11,48); assert same(mut m,0x30ebc149,0x0,4) // shrq $48,%r11
     m.shift_cl(5,true,11); assert same(mut m,0xebd349,0x0,3) // shrq %cl,%r11
     m.shift(7,true,11,48); assert same(mut m,0x30fbc149,0x0,4) // sarq $48,%r11
@@ -506,10 +558,6 @@ test "clang encodings, forms 360 to 480" {
     m.alu_mem(0,true,at(7,24),3); assert same(mut m,0x318478348,0x0,5) // addq $3,24(%rdi)
     m.alu_mem(0,true,at(7,24),1000); assert same(mut m,0x3e818478148,0x0,8) // addq $1000,24(%rdi)
     m.alu_mem(7,true,at(7,24),0); assert same(mut m,0x187f8348,0x0,5) // cmpq $0,24(%rdi)
-}
-
-test "clang encodings, forms 480 to 600" {
-    let m = X64.new()
     m.alu_mem(7,true,at(7,24),3); assert same(mut m,0x3187f8348,0x0,5) // cmpq $3,24(%rdi)
     m.alu_mem(7,true,at(7,24),1000); assert same(mut m,0x3e8187f8148,0x0,8) // cmpq $1000,24(%rdi)
     m.inc_mem(true,at(9,336)); assert same(mut m,0x15081ff49,0x0,7) // incq 336(%r9)
@@ -582,6 +630,10 @@ test "clang encodings, forms 480 to 600" {
     m.move_if(2,false,10,0); assert same(mut m,0xd0420f44,0x0,4) // cmovbl %eax,%r10d
     m.move_if(4,false,10,0); assert same(mut m,0xd0440f44,0x0,4) // cmovel %eax,%r10d
     m.move_if(5,false,10,0); assert same(mut m,0xd0450f44,0x0,4) // cmovnel %eax,%r10d
+}
+
+test "clang encodings, forms 600 to 720" {
+    let m = X64.new()
     m.move_if(15,false,10,0); assert same(mut m,0xd04f0f44,0x0,4) // cmovgl %eax,%r10d
     m.mov(false,0,8); assert same(mut m,0xc08944,0x0,3) // movl %r8d,%eax
     m.test(false,0,8); assert same(mut m,0xc08544,0x0,3) // testl %r8d,%eax
@@ -630,10 +682,6 @@ test "clang encodings, forms 480 to 600" {
     m.store(false,at(9,0),0); assert same(mut m,0x18941,0x0,3) // movl %eax,(%r9)
     m.load(false,0,at(9,336)); assert same(mut m,0x150818b41,0x0,7) // movl 336(%r9),%eax
     m.store(false,at(9,336),0); assert same(mut m,0x150818941,0x0,7) // movl %eax,336(%r9)
-}
-
-test "clang encodings, forms 600 to 720" {
-    let m = X64.new()
     m.load(false,0,at(4,24)); assert same(mut m,0x1824448b,0x0,4) // movl 24(%rsp),%eax
     m.store(false,at(4,24),0); assert same(mut m,0x18244489,0x0,4) // movl %eax,24(%rsp)
     m.load(false,0,at(5,0)); assert same(mut m,0x458b,0x0,3) // movl (%rbp),%eax
@@ -706,6 +754,10 @@ test "clang encodings, forms 600 to 720" {
     m.store(false,at(4,24),6); assert same(mut m,0x18247489,0x0,4) // movl %esi,24(%rsp)
     m.load(false,6,at(5,0)); assert same(mut m,0x758b,0x0,3) // movl (%rbp),%esi
     m.store(false,at(5,0),6); assert same(mut m,0x7589,0x0,3) // movl %esi,(%rbp)
+}
+
+test "clang encodings, forms 720 to 840" {
+    let m = X64.new()
     m.load(false,6,at(12,0)); assert same(mut m,0x24348b41,0x0,4) // movl (%r12),%esi
     m.store(false,at(12,0),6); assert same(mut m,0x24348941,0x0,4) // movl %esi,(%r12)
     m.load(false,6,at(12,200)); assert same(mut m,0xc824b48b41,0x0,8) // movl 200(%r12),%esi
@@ -754,10 +806,6 @@ test "clang encodings, forms 600 to 720" {
     m.alu_store(0,false,indexed(2,0,0),6); assert same(mut m,0xc23401,0x0,3) // addl %esi,(%rdx,%rax,8)
     m.alu_load(4,false,6,indexed(2,0,0)); assert same(mut m,0xc23423,0x0,3) // andl (%rdx,%rax,8),%esi
     m.alu_store(4,false,indexed(2,0,0),6); assert same(mut m,0xc23421,0x0,3) // andl %esi,(%rdx,%rax,8)
-}
-
-test "clang encodings, forms 720 to 840" {
-    let m = X64.new()
     m.alu_load(7,false,6,indexed(2,0,0)); assert same(mut m,0xc2343b,0x0,3) // cmpl (%rdx,%rax,8),%esi
     m.alu_store(7,false,indexed(2,0,0),6); assert same(mut m,0xc23439,0x0,3) // cmpl %esi,(%rdx,%rax,8)
     m.alu_load(0,false,6,indexed(2,10,0)); assert same(mut m,0xd2340342,0x0,4) // addl (%rdx,%r10,8),%esi
@@ -830,6 +878,10 @@ test "clang encodings, forms 720 to 840" {
     m.alu_store(7,false,indexed(2,0,0),10); assert same(mut m,0xc2143944,0x0,4) // cmpl %r10d,(%rdx,%rax,8)
     m.alu_load(0,false,10,indexed(2,10,0)); assert same(mut m,0xd2140346,0x0,4) // addl (%rdx,%r10,8),%r10d
     m.alu_store(0,false,indexed(2,10,0),10); assert same(mut m,0xd2140146,0x0,4) // addl %r10d,(%rdx,%r10,8)
+}
+
+test "clang encodings, forms 840 to 960" {
+    let m = X64.new()
     m.alu_load(4,false,10,indexed(2,10,0)); assert same(mut m,0xd2142346,0x0,4) // andl (%rdx,%r10,8),%r10d
     m.alu_store(4,false,indexed(2,10,0),10); assert same(mut m,0xd2142146,0x0,4) // andl %r10d,(%rdx,%r10,8)
     m.alu_load(7,false,10,indexed(2,10,0)); assert same(mut m,0xd2143b46,0x0,4) // cmpl (%rdx,%r10,8),%r10d
@@ -878,10 +930,6 @@ test "clang encodings, forms 720 to 840" {
     m.alu_imm(7,false,0,127); assert same(mut m,0x7ff883,0x0,3) // cmpl $127,%eax
     m.alu_imm(7,false,0,128); assert same(mut m,0x803d,0x0,5) // cmpl $128,%eax
     m.alu_imm(7,false,0,2147483647); assert same(mut m,0x7fffffff3d,0x0,5) // cmpl $2147483647,%eax
-}
-
-test "clang encodings, forms 840 to 960" {
-    let m = X64.new()
     m.alu_imm(7,false,0,4294967168); assert same(mut m,0x80f883,0x0,3) // cmpl $-128,%eax
     m.alu_imm(7,false,0,4294967280); assert same(mut m,0xf0f883,0x0,3) // cmpl $-16,%eax
     m.mul_imm(false,0,0,56); assert same(mut m,0x38c06b,0x0,3) // imull $56,%eax,%eax
@@ -954,6 +1002,10 @@ test "clang encodings, forms 840 to 960" {
     m.alu_imm(1,false,8,127); assert same(mut m,0x7fc88341,0x0,4) // orl $127,%r8d
     m.alu_imm(1,false,8,128); assert same(mut m,0x80c88141,0x0,7) // orl $128,%r8d
     m.alu_imm(1,false,8,2147483647); assert same(mut m,0x7fffffffc88141,0x0,7) // orl $2147483647,%r8d
+}
+
+test "clang encodings, forms 960 to 1080" {
+    let m = X64.new()
     m.alu_imm(1,false,8,4294967168); assert same(mut m,0x80c88341,0x0,4) // orl $-128,%r8d
     m.alu_imm(1,false,8,4294967280); assert same(mut m,0xf0c88341,0x0,4) // orl $-16,%r8d
     m.alu_imm(4,false,8,1); assert same(mut m,0x1e08341,0x0,4) // andl $1,%r8d
@@ -1002,10 +1054,6 @@ test "clang encodings, forms 840 to 960" {
     m.alu_imm(1,false,11,127); assert same(mut m,0x7fcb8341,0x0,4) // orl $127,%r11d
     m.alu_imm(1,false,11,128); assert same(mut m,0x80cb8141,0x0,7) // orl $128,%r11d
     m.alu_imm(1,false,11,2147483647); assert same(mut m,0x7fffffffcb8141,0x0,7) // orl $2147483647,%r11d
-}
-
-test "clang encodings, forms 960 to 1080" {
-    let m = X64.new()
     m.alu_imm(1,false,11,4294967168); assert same(mut m,0x80cb8341,0x0,4) // orl $-128,%r11d
     m.alu_imm(1,false,11,4294967280); assert same(mut m,0xf0cb8341,0x0,4) // orl $-16,%r11d
     m.alu_imm(4,false,11,1); assert same(mut m,0x1e38341,0x0,4) // andl $1,%r11d
@@ -1078,6 +1126,10 @@ test "clang encodings, forms 960 to 1080" {
     m.cmp_id(at(7,24),4660); assert same(mut m,0x1234187f81,0x0,7) // cmpl $4660,24(%rdi)
     m.cmp_byte(at(7,24),18); assert same(mut m,0x12187f80,0x0,4) // cmpb $18,24(%rdi)
     m.test_byte(at(7,24),4); assert same(mut m,0x41847f6,0x0,4) // testb $4,24(%rdi)
+}
+
+test "clang encodings, forms 1080 to 1200" {
+    let m = X64.new()
     m.lea(10,at(7,24)); assert same(mut m,0x18578d4c,0x0,4) // leaq 24(%rdi),%r10
     m.load_byte(6,at(7,24)); assert same(mut m,0x1877b60f,0x0,4) // movzbl 24(%rdi),%esi
     m.load_half(6,at(7,24)); assert same(mut m,0x1877b70f,0x0,4) // movzwl 24(%rdi),%esi
@@ -1126,10 +1178,6 @@ test "clang encodings, forms 960 to 1080" {
     m.push(6); assert same(mut m,0x56,0x0,1) // pushq %rsi
     m.pop(6); assert same(mut m,0x5e,0x0,1) // popq %rsi
     m.jump_reg(6); assert same(mut m,0xe6ff,0x0,2) // jmpq *%rsi
-}
-
-test "clang encodings, forms 1080 to 1174" {
-    let m = X64.new()
     m.imm32(10,4660); assert same(mut m,0x1234ba41,0x0,6) // movl $4660,%r10d
     m.push(10); assert same(mut m,0x5241,0x0,2) // pushq %r10
     m.pop(10); assert same(mut m,0x5a41,0x0,2) // popq %r10
@@ -1189,6 +1237,7 @@ test "clang encodings, forms 1080 to 1174" {
     m.compare_double(0,0); assert same(mut m,0xc02e0f66,0x0,4) // ucomisd %xmm0,%xmm0
     m.compare_double(1,0); assert same(mut m,0xc82e0f66,0x0,4) // ucomisd %xmm0,%xmm1
     m.sqrt(0,0); assert same(mut m,0xc0510ff2,0x0,4) // sqrtsd %xmm0,%xmm0
+    m.clear_double(0); assert same(mut m,0xc0570f,0x0,3) // xorps %xmm0,%xmm0
     m.int_to_double(true,1,0); assert same(mut m,0xc82a0f48f2,0x0,5) // cvtsi2sdq %rax,%xmm1
     m.double_to_int(true,0,1); assert same(mut m,0xc12c0f48f2,0x0,5) // cvttsd2si %xmm1,%rax
     m.int_to_double(false,1,0); assert same(mut m,0xc82a0ff2,0x0,4) // cvtsi2sdl %eax,%xmm1
@@ -1201,6 +1250,10 @@ test "clang encodings, forms 1080 to 1174" {
     m.double_to_int(false,6,1); assert same(mut m,0xf12c0ff2,0x0,4) // cvttsd2si %xmm1,%esi
     m.to_double(1,6); assert same(mut m,0xce6e0f4866,0x0,5) // movq %rsi,%xmm1
     m.from_double(6,1); assert same(mut m,0xce7e0f4866,0x0,5) // movq %xmm1,%rsi
+}
+
+test "clang encodings, forms 1200 to 1224" {
+    let m = X64.new()
     m.int_to_double(true,1,10); assert same(mut m,0xca2a0f49f2,0x0,5) // cvtsi2sdq %r10,%xmm1
     m.double_to_int(true,10,1); assert same(mut m,0xd12c0f4cf2,0x0,5) // cvttsd2si %xmm1,%r10
     m.int_to_double(false,1,10); assert same(mut m,0xca2a0f41f2,0x0,5) // cvtsi2sdl %r10d,%xmm1
@@ -1210,6 +1263,7 @@ test "clang encodings, forms 1080 to 1174" {
     m.compare_double(0,1); assert same(mut m,0xc12e0f66,0x0,4) // ucomisd %xmm1,%xmm0
     m.compare_double(1,1); assert same(mut m,0xc92e0f66,0x0,4) // ucomisd %xmm1,%xmm1
     m.sqrt(0,1); assert same(mut m,0xc1510ff2,0x0,4) // sqrtsd %xmm1,%xmm0
+    m.clear_double(1); assert same(mut m,0xc9570f,0x0,3) // xorps %xmm1,%xmm1
     m.ret(); assert same(mut m,0xc3,0x0,1) // retq
     m.stc(); assert same(mut m,0xf9,0x0,1) // stc
     m.compare_bytes(); assert same(mut m,0xa6f3,0x0,2) // repe cmpsb

@@ -22,6 +22,7 @@ priv layer Generated: jsjit.RunGenerated needs { jsjit.PageProcess, Machine } {
     @inline(always) fn profiling() -> bool { jsjit.PageProcess.profiling() }
     @inline(always) fn tuning() -> jsjit.Tuning { jsjit.PageProcess.tuning() }
     @inline(always) fn generation() -> u64 { jsjit.PageProcess.generation() }
+    fn place(size:u64) -> u64 { jsjit.PageProcess.place(size) }
     fn publish(bytes:[u8]) -> u64 { jsjit.PageProcess.publish(bytes) }
     fn reset() { jsjit.PageProcess.reset() }
     fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], latin:[u8], wide:[u16]) -> u64 {

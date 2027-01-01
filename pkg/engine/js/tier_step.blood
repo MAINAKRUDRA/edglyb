@@ -54,7 +54,7 @@ priv fn step_rest(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fai
         if op == SWITCH { return switch_target(rt,rt.stack[dst],next,b,c) }
         if op == NATIVE_ITER || op == NATIVE_MASK || op == NATIVE_LOOP || op == LOOP_ENV || op == LOOP_GT { return STEP_OTHER }
     }
-    if s.learn && (op == DEL || op == FOR_KEYS || op == ENUM_NEXT) { learn(mut rt,s) }
+    if s.learn && (op == DEL || op == FOR_KEYS || op == ENUM_NEXT || op == DEFINE) { learn(mut rt,s) }
     match op {
         LOOP_LT | STEP_LOCAL | AWAIT_VALUE | REJECT_ASYNC | PAUSE | PAUSE_DELEGATE | MOV | LOAD | ARG |
         JMP | JF | JT | JNULL | JDEF | JEMPTY | SCOPED | SET_SCOPED | ENUM_NEXT | DIRECT | RET | RESUME | RAISE => { return STEP_OTHER }
@@ -272,6 +272,12 @@ priv fn step_index(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated } fa
     if s.learn && !rt.stack[base+c].is_int() { learn(mut rt,s) }
     let list = rt.stack[base+b]
     let place = rt.stack[base+c]
+    if place.is_string() && list.is_object() && rt.heap[place.ix()] & HF_ATOM == 0 {
+        // Compiled code knows interned keys only. The register keeps this one,
+        // the same text: what comes next with this key needn't leave.
+        let k = rt.key_of(place)
+        if !k.is_index() { place = Value { bits:k.bits }; rt.stack[base+c] = place }
+    }
     if read && place.is_int() && place.as_int() >= 0 && rt.class_of(list) == CLASS_HOST && !rt.worlds && rt.realm == rt.host.bindings.realm {
         let v = web.fast_host_index(mut rt,list.ix(),place.ix())
         if !v.is_empty() { rt.stack[dst] = v; return next }

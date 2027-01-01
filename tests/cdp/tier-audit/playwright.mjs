@@ -1,0 +1,13 @@
+// Playwright's page.coverage and utility world, tier off against on. node pw.mjs BROWSER
+import { spawn } from 'node:child_process'; import { createInterface } from 'node:readline'; import { put, srv, base, sleep } from './dev.mjs';
+import { chromium } from 'playwright-core';
+put('/p.js', `function inner(x){return x+1} function never(){return 1} function outer(n){let t=0;for(let i=0;i<n;i++)t=inner(t);return t} class K{constructor(){this.v=1} get g(){return this.v}} function useK(){return new K().g} function late(){return inner(2)}
+window.go=()=>{for(let i=0;i<400;i++){outer(20);useK()}return outer(3)};go();setInterval(go,1)`);
+const url = put('/p.html', '<!doctype html><script src=/p.js></script><button id=b onclick="late();this.textContent=outer(5)">x</button><input id=i><ul><li>a<li>b<li>c</ul>');
+async function one(mode, tier) { const child = spawn(process.argv[2], ['--remote-debugging-port=0', 'about:blank'], { env: { PATH: process.env.PATH, HOME: '/tmp', BLOOD_JS_JIT: mode, BLOOD_JS_TIER: tier }, stdio: ['ignore', 'ignore', 'pipe'] }); let ws; for await (const l of createInterface({ input: child.stderr })) { const m = /listening on (ws:\S+)/.exec(l); if (m) { ws = m[1]; break } } child.stderr.resume();
+  const b = await chromium.connectOverCDP(ws); const ctx = await b.newContext(); const p = await ctx.newPage(); const o = []; const cov = e => e.map(x => x.url.replace(base, '') + x.functions.map(f => f.functionName + f.isBlockCoverage + f.ranges.map(r => `${r.startOffset}-${r.endOffset}=${r.count}`)).join(' '));
+  await p.coverage.startJSCoverage(); await p.goto(url); await sleep(100); await p.click('#b'); o.push(cov(await p.coverage.stopJSCoverage())); await sleep(200);
+  await p.coverage.startJSCoverage({ resetOnNavigation: false }); await sleep(50); o.push(cov(await p.coverage.stopJSCoverage()));
+  for (let i = 0; i < 60; i++) { await p.fill('#i', 'v' + i); if (i % 20 == 0) o.push(await p.inputValue('#i'), await p.locator('li').allTextContents(), await p.getByRole('button').textContent()) } o.push(await p.evaluate(() => [window.go(), typeof __playwright_utility_script__, Object.keys(window).filter(k => /play|inject/i.test(k)).length]));
+  const e = await p.evaluate(() => { const f = (a, b) => a.b.c; for (let i = 0; i < 300; i++) f({ b: { c: 1 } }); f({}) }).catch(e => e.message.split('\n')[0]); o.push(e); await b.close(); child.kill('SIGKILL'); return JSON.stringify(o) }
+const r = await Promise.all([['0', ''], ['baseline', ''], ['baseline', 'heat=1 exit=0']].map(w => one(...w).catch(e => 'ERROR ' + e.message))); console.log(r[0].slice(0, 1500)); console.log('same:', r.every(x => x === r[0])); if (!r.every(x => x === r[0])) console.log(r.slice(1).join('\n').slice(0, 3000)); srv.close(); process.exit(0);

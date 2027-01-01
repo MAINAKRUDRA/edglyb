@@ -3,3 +3,4 @@
 #                         or /PATTERN/ for a text that may differ (\s for spaces)
 tier  recursion  C4: recursion through a callback that the tier runs as bytecode goes deeper than in the interpreter; only if it goes deeper
 tier  /Derived\sconstructor\sreturned\sa\sprimitive\\n\s*at\snew\s[^(]*\([^)]*\)/  C8: the position of this TypeError is where compiled code left the last time before the return
+tier  /super\(\)\shas\snot\sbeen\scalled\\n\s*at\snew\s[^(]*\([^)]*\)/  C8b: the same for the ReferenceError of a derived constructor that never calls super()

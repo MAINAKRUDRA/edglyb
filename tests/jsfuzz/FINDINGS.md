@@ -1,6 +1,61 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Now: the candidate t8, cfc64450, on the trunk 7ebedb8
+## Now: programs at the edges of an instruction's numbers, on the trunk 7ebedb8
+
+edges.mjs, 20,011 programs, each in main and in 7ebedb8 with the tier off, and in 7ebedb8 at defaults and with heat=1 exit=0. Every
+difference comes from a method call whose window is at register 254 or 255, in functions with about 236 to 251 variables and temporaries.
+cfc6445 has all of C9, C10 and C11 too.
+
+### C10. A method with one argument gets an old one. Open, in the interpreter, since b19d707
+
+    (0,eval)("(o=>{let "+Array.from({length:244},(_,i)=>"v"+i)+",r;for(let k=0;k<4;k++)r=o.m(k);return r})")({m(x){for(;0;);return x}})
+
+main: 3. 7ebedb8, tier off or on: 0, and no error. An INVOKE with its window at 254 has its argument in register 256. hot_run writes it with
+`regs[(window + 2) & 255] = regs[given & 255]`, to register 0, and the callee copies it from `rt.stack[args]`, register 256, which
+still has the argument of an earlier call. Window 254 has to leave, or write to rt.stack. Register 0 is the completion value of a script:
+after `7; var x = f()` at these sizes it is undefined (also for a call at window 255, that is C9's line for `this`).
+cases/compiler/C10-argument-in-register-256.js.
+
+### C11. `g.call(x, k)` in compiled code writes its result to another register. Open, in the tier, since 781fa66 at the latest
+
+    f=(0,eval)("((g,k)=>{let "+Array.from({length:247},(_,i)=>"v"+i)+";return g.call(0,k)})");
+    b=0;for(k=0;k<300;k++)b+=f(x=>{for(;0;);return x},k)!==k;b
+
+main and the tier off: 0. At defaults: 145 of 300 wrong, and no error. call_site lets a window of 255 pass, and for Function.prototype.call it hands on
+`window+1`: `c.transfer(0,window+1,d.a,argc-1,0)`. transfer packs that into 8 bits, `window | (dst<<8)`, and 256 runs into the
+destination. It has to refuse 255 there. cases/compiler/C11-call-in-register-255.js.
+
+### By family
+
+The widths: a short instruction has three operands of 8 bits; where one doesn't fit, or for a jump, the wide form has three of 32. The right
+operand of a binary operator is a register below 128, a small integer from 128 on (less than 128 in the short form), a constant with bit 30,
+another register with bit 31. LOAD has a constant's number in 16 bits before it goes wide.
+
+| family | widths | programs | differences |
+| --- | --- | --- | --- |
+| registers, 114 to 132, 236 to 266, 500 to 516, 1,012 to 1,026 variables in 8 kinds of functions | 8 bits; 7 for a right operand; the loop's 256 registers | 8,400 | 168, all with method calls |
+| the same without method calls | | 4,074 | 0 |
+| arguments to 65,540, by spread and in 18 ways of calling; parameters to 300 | count in 8 bits; spread makes a list | 3,020 | 0 |
+| arguments and parameters written out to 65,540 | wide CALL; ARG with 8 bits, then wide | 420 | 0 |
+| constants, names, sites, members, cases, parts, patterns, 42 kinds, to 4,098 | constants 16 bits, sites and closures 8, then wide; switch tables 32 | 1,623 | 0 |
+| 37 of them from 65,534 to 65,540 | the same | 185 | 0 |
+| jumps over up to 65,536 statements, about 131,000 instructions | 32 bits always; the tier refuses functions over 65,536 words | 312 | 0 |
+| nesting to 300 | scope level 8 bits, 7 when written | 722 | 0 |
+| handlers, 3 to 3,000 in one function | 32 bits | 186 | 0 |
+| text, arrays, objects, to 4,294,967,296 | no operands | 1,069 | 0 |
+
+A file for --script may have 1 MiB; 107 programs are larger and ran as the script of a page.
+
+Main and 7ebedb8 both refuse a function with more than 384 nested expressions or statements, which is about 190 blocks or loops, when it is first
+called ("Statement nesting limit"). So blocks and loops are tested to 190 only; functions, parentheses and arrays to 300. Node has no such limit at 300.
+
+`forEach` on an array of 16,777,216 holes runs into the 5 s limit with the tier, and takes 3.3 s without it.
+
+### C8b. C8 for a constructor without super()
+
+The ReferenceError names where compiled code left last. Known, beside C8, in accept-known.txt and cases/known.txt.
+
+## Before: the candidate t8, cfc64450, on the trunk 7ebedb8
 
 Nothing that 7ebedb8 doesn't have. C9 is in both.
 

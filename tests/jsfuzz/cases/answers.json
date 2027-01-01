@@ -126,5 +126,17 @@
  "engine/E5b-species-each-method.js": {
   "from": "Chrome",
   "answer": "map:true filter:true slice:true splice:true concat:true flat:true flatMap:true"
+ },
+ "compiler/C9-receiver-in-register-256.js": {
+  "from": "node",
+  "answer": ""
+ },
+ "compiler/C10-argument-in-register-256.js": {
+  "from": "node",
+  "answer": ""
+ },
+ "compiler/C11-call-in-register-255.js": {
+  "from": "node",
+  "answer": ""
  }
 }

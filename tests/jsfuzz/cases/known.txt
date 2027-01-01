@@ -5,6 +5,7 @@
 # case                                     how             why
 compiler/C4-depth-through-callbacks.js     answer          C4: recursion through a callback ends at another depth; accepted if W7 and W1 confirm that it is bounded
 compiler/C8-position-of-a-bad-return.js    answer          C8: the TypeError for a primitive from a derived constructor names where compiled code left last; only its stack shows it
+compiler/C8b-position-without-super.js     answer          C8b: the same for the ReferenceError of a derived constructor that never calls super()
 engine/E1-eval-code-kept.js                answer,timeout  E1: code from eval is kept for the life of the page
 engine/E1b-new-function-kept.js            answer,timeout  E1: the same for new Function
 engine/E2-new-target-other-window.js       answer          E2: a constructor of another window doesn't see new.target

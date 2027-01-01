@@ -11,7 +11,7 @@ test("address bar resolves domains, searches, and local development servers", ()
   assert.equal(destination("localhost:3000"), "http://localhost:3000/");
   assert.equal(
     destination("business strategy"),
-    "https://duckduckgo.com/?q=business%20strategy",
+    "https://www.google.com/search?q=business%20strategy",
   );
   assert.equal(destination("example.com:8443"), "https://example.com:8443/");
   assert.equal(destination(""), null);
@@ -47,6 +47,6 @@ test("corrupted persisted data cannot introduce unsafe links or unbounded histor
 test("settings use explicit supported values and keep restore opt-in", () => {
   assert.deepEqual(
     settings({ search: "__proto__", model: "bad model; rm", restore: "true" }),
-    { search: "duckduckgo", restore: false, model: "llama3.2:3b" },
+    { search: "google", restore: false, model: "llama3.2:3b" },
   );
 });

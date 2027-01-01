@@ -15,7 +15,7 @@ function webURL(value) {
     return null;
   }
 }
-function destination(input, engine = "duckduckgo") {
+function destination(input, engine = "google") {
   if (typeof input !== "string" || input.length > 8192)
     throw new Error("Enter a shorter address.");
   const value = input.trim();
@@ -42,11 +42,11 @@ function destination(input, engine = "duckduckgo") {
     );
     if (url) return url;
   }
-  return (SEARCH[engine] || SEARCH.duckduckgo) + encodeURIComponent(value);
+  return (SEARCH[engine] || SEARCH.google) + encodeURIComponent(value);
 }
 function settings(input = {}) {
   return {
-    search: Object.hasOwn(SEARCH, input.search) ? input.search : "duckduckgo",
+    search: Object.hasOwn(SEARCH, input.search) ? input.search : "google",
     restore: input.restore === true,
     model:
       typeof input.model === "string" &&

@@ -7,7 +7,7 @@ on:
     branches: ['feat/edglyb-desktop', 'main', 'bench/layout-sites-tools']
     paths: ['apps/desktop/**', '.github/workflows/edglyb-desktop.yml']
 permissions:
-  contents: read
+  contents: write
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -64,3 +64,13 @@ jobs:
             apps/desktop/dist/*.dmg
             apps/desktop/dist/*.AppImage
           if-no-files-found: error
+      - name: Publish Windows installer
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feat/edglyb-desktop'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0 dist/Edglyb-Browser-Setup-0.1.0.exe \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Edglyb Browser 0.1.0 for Windows" \
+            --notes "Windows desktop browser preview with Google search, tabs, bookmarks, downloads, local AI summaries, and research exports. Installer is unsigned; Windows may display a publisher warning."

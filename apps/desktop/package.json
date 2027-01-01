@@ -33,6 +33,7 @@
       "output": "dist"
     },
     "win": {
+      "artifactName": "Edglyb-Browser-Setup-${version}.${ext}",
       "target": [
         "nsis"
       ]

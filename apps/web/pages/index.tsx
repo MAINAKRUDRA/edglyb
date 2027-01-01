@@ -76,7 +76,7 @@ export default function Home({ tabs, install, works, missing, data, docs, links 
               <span>GitHub</span>
             </a>
             <button type="button" className="theme" data-theme aria-label="Switch between light and dark"><i /></button>
-            <a className="pill small" href="#install">Install</a>
+            <a className="pill small" href={`${site.repo}/releases/download/v0.1.0/Edglyb-Browser-Setup-0.1.0.exe`}>Download for Windows</a>
           </div>
         </div>
       </header>
@@ -84,15 +84,15 @@ export default function Home({ tabs, install, works, missing, data, docs, links 
         <section className="edglyb-desktop-notice" aria-label="Edglyb desktop preview">
           <h2>Edglyb for business owners and teams</h2>
           <p>The new desktop workspace brings tabs, bookmarks, local AI summaries and research tools together. The engine documentation below describes the separate automation component, not desktop performance.</p>
-          <a href={`${site.repo}/tree/${site.branch}/apps/desktop`}>Explore the desktop source preview →</a>
-          <p><a href={`${site.repo}/actions/workflows/edglyb-desktop.yml`}>Get preview builds on GitHub →</a> · GitHub sign-in required. Preview installers are unsigned.</p>
+          <a className="pill" href={`${site.repo}/releases/download/v0.1.0/Edglyb-Browser-Setup-0.1.0.exe`}>Download Edglyb Browser for Windows</a>
+          <p>Windows 10/11 · Version 0.1.0 preview · Unsigned installer. Windows may show a publisher warning. <a href={`${site.repo}/tree/${site.branch}/apps/desktop`}>View source</a>.</p>
         </section>
         <div className="hero">
           <div className="col">
             <p className="eyebrow">Edglyb Browser automation</p>
             <h1>Research with focus.<br /><em>Automate with Edglyb.</em></h1>
             <p className="lead">A separate lightweight engine for scraping and automation, available alongside Edglyb Browser. It supports Playwright, Puppeteer and Selenium. Edglyb desktop uses Chromium; these engine details do not describe the desktop app.</p>
-            <p className="buttons"><a className="pill" href="#install">Install it</a><a className="pill line" href="/docs">Read the docs</a></p>
+            <p className="buttons"><a className="pill" href={`${site.repo}/releases/download/v0.1.0/Edglyb-Browser-Setup-0.1.0.exe`}>Download for Windows</a><a className="pill line" href="/docs">Read the docs</a></p>
             <div className="panel">
               <div className="work"><Tabs name="example" label="Examples" panels={tabs} /></div>
             </div>

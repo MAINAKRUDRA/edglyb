@@ -85,20 +85,20 @@ priv fn dns_words(line: str) -> Vec<str> {
 }
 
 priv fn dns_read_conf(mut d: Dns, text: str) {
-    let unscoped: u64 = 0
-    let saw_scoped = false
     for line in text.lines() {
         let w = dns_words(line)
         if w.len() < 2 { continue }
         if w[0] == "nameserver" && d.servers.len() < 3 {
-            // A zone (`fe80::1%eth0`) is dropped: the socket has no interface to give it.
+            // SocketAddr cannot represent an interface. Let the OS handle
+            // the entire ordered list, including failover from a silent router.
             let end = w[1].find("%") ?? w[1].len()
-            let scoped = end < w[1].len()
-            if scoped { saw_scoped = true }
             let a = base.own(w[1][0..end])
             if (try std.sys.IpAddr.parse_bytes(a)).ok() is .Some(ip) {
+                if end < w[1].len() {
+                    if !(ip is .V6(_)) || end + 1 == w[1].len() { continue }
+                    d.use_system = true
+                }
                 d.servers.push(std.sys.SocketAddr.from_ip(ip, 53))
-                if !scoped { unscoped += 1 }
             }
         } else if w[0] == "search" || w[0] == "domain" {
             d.search.clear()
@@ -109,7 +109,7 @@ priv fn dns_read_conf(mut d: Dns, text: str) {
             }
         }
     }
-    d.use_system = (saw_scoped && unscoped == 0) || (std.os.target() is .MacOs && unscoped == 0)
+    if std.os.target() is .MacOs && d.servers.is_empty() { d.use_system = true }
     if d.servers.is_empty() { d.servers.push(std.sys.SocketAddr.localhost(53)) }
 }
 

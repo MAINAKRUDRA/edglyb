@@ -49,7 +49,7 @@ priv fn creator_document(h: Host, doc: u32, stop_at_opaque: bool) -> u32 {
         let up = if v.creator != NO_SLOT { v.creator } else { v.parent }
         if up == NO_SLOT || (stop_at_opaque && v.opaque_origin) { break }
         let url: view str = frame_tree(h, at).url
-        if !(url is "about:blank" | "about:srcdoc" | "") && !url.starts_with("about:blank#") && !url.starts_with("about:srcdoc#") { break }
+        if !(v.blank && initial_blank_url(url)) && !(url is "about:blank" | "about:srcdoc" | "") && !url.starts_with("about:blank#") && !url.starts_with("about:srcdoc#") { break }
         at = up
     }
     at
@@ -78,7 +78,17 @@ priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
 
 priv fn frame_for(mut rt: js.Runtime, n: base.NodeId) -> u32 {
     if !connected(rt.host.doc, n) { return NO_SLOT }
-    if rt.host.view.frames.get_view(n.ix) is .Some(i) { return i.to_owned() }
+    if rt.host.view.frames.get_view(n.ix) is .Some(i) {
+        let id = i.to_owned()
+        // Discovery can already have allocated later siblings in this subtree.
+        // A replacement document has a new id but retains its existing browsing context.
+        if rt.host.view.loading_blank != NO_SLOT && id > rt.host.view.loading_blank &&
+            rt.host.parked[id].view.context == id && rt.host.parked[id].view.blank && !rt.host.parked[id].view.scripts.loaded { return NO_SLOT }
+        return id
+    }
+    // A later sibling in append(a,b) has not yet had its connection step.
+    // Let that step allocate its document and dispatch its own load.
+    if rt.host.view.loading_blank != NO_SLOT { return NO_SLOT }
     // A script can observe a parser-created iframe before the next scan.
     if rt.host.o.scripts || rt.host.o.visuals { add_frame(mut rt.host, n) }
     else if has_html(rt.host.doc, n, "srcdoc") || ha(rt.host.doc, n, "src") == "" {
@@ -136,6 +146,41 @@ pub fn Window_frame_element(mut rt: js.Runtime) -> js.Value needs { jsjit.RunGen
     let ref = peer_export(mut rt, node)
     peer_leave(mut rt, back)
     peer_import(mut rt, ref)?
+}
+
+/// A query keeps an initial blank URL blank, but a fragment navigates.
+priv fn initial_blank_url(url: str) -> bool {
+    if url.contains("#") { return false }
+    return std.text.eq_ignore_ascii_case(url[..url.find("?") ?? url.len()], "about:blank")
+}
+
+priv fn complete_blank(mut v: View) {
+    v.phase = .Complete
+    v.scripts.dom_ready = true
+    v.scripts.interactive = true
+    v.scripts.loaded = true
+    v.load_over = true
+    v.blank = true
+}
+
+priv fn load_blank_frames(mut rt: js.Runtime, first: u32) needs { jsjit.RunGenerated } {
+    let end = rt.host.documents()
+    for id in first..end {
+        let v: view View = rt.host.parked[id].view
+        if v.parent != rt.host.at || v.retired || !v.blank || v.asleep || v.scripts.loaded { continue }
+        let owner = v.owner
+        if !rt.host.doc.is_element(owner, base.atom.IFRAME) || !connected(rt.host.doc, owner) { continue }
+        let src: view str = attr_or_empty(rt.host.doc, owner, base.atom.SRC).trim_view()
+        if !src.is_empty() && !initial_blank_url(src) { continue }
+        complete_blank(mut rt.host.parked[id].view)
+        rt.host.view.layout_dirty = true
+        let previous = rt.host.view.loading_blank
+        rt.host.view.loading_blank = id
+        let _ = fire_event(mut rt, node_target(rt.host.doc, owner), "load", false, false, false)
+        rt.host.view.loading_blank = previous
+        // Without page scripts, maybe_complete already notified the parent via left_frame.
+        if rt.host.o.scripts { load_ended(mut rt.host) }
+    }
 }
 
 priv fn retire_frame(mut h: Host, n: base.NodeId) {

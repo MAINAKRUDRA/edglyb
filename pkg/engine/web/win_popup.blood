@@ -105,12 +105,7 @@ priv fn open_top(mut h: Host, opener: bool, name: str, size: base.Size, alone: b
     if opener { h.doc.base_url = move base_url }
     h.set_content("", "about:blank")
     // The document a window starts with is complete from the start, and has no load event.
-    h.view.phase = .Complete
-    h.view.scripts.dom_ready = true
-    h.view.scripts.interactive = true
-    h.view.scripts.loaded = true
-    h.view.load_over = true
-    h.view.blank = true
+    complete_blank(mut h.view)
     h.enter(from)
     journal_begin(mut h, ix, "about:blank", .None)
     ix

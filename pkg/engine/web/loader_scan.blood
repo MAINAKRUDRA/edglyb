@@ -643,6 +643,8 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
     v.secure_context = h.view.secure_context || mixed_client(h).starts_with("https:")
     v.asleep = asleep
     v.refused = refused
+    let inline_blank = h.doc.is_element(n, base.atom.IFRAME) && initial_blank_url(url)
+    if inline_blank && text.is_none() { text = .Some("") }
     // What has no address of its own keeps to the rules of the page that made it.
     if text is .Some(_) || url.starts_with("data:") || url.starts_with("blob:") {
         v.csp = h.view.csp.clone()
@@ -660,7 +662,7 @@ priv fn add_frame(mut h: Host, n: base.NodeId) {
     h.view.frames.insert(n.ix, ix)
     h.view.pending += 1
     journal_begin(mut h, ix, url, if url == "about:srcdoc" { text.clone() } else { .None })
-    if url == "about:blank" { h.parked[ix].view.blank = true }
+    if url == "about:blank" || inline_blank { h.parked[ix].view.blank = true }
     h.enter(ix)
     if text is .Some(t) {
         h.view.referrer = document_referrer_policy(referrer, url, nav_policy)

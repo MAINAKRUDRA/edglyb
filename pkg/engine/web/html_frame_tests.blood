@@ -278,3 +278,128 @@ test "HTML: an answer for a frame that is long gone doesn't find its lists empty
     assert p.evaluate("loads")? == "120"
     }
 }
+
+test "HTML: inserting a blank iframe fires one load before append returns" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        var log = [], last;
+        for (let src of [null, '', 'about:blank']) {
+            let frame = document.createElement('iframe');
+            if (src !== null) frame.src = src;
+            frame.onload = () => log.push(frame.contentDocument.readyState);
+            document.body.append(frame);
+            log.push('returned');
+            frame.addEventListener('load', () => log.push('late'));
+            last = frame;
+        }
+        log.join()
+        """)? == "\"complete,returned,complete,returned,complete,returned\""
+    let _ = p.evaluate("last.srcdoc='<p>next</p>'; 1")?
+    p.wait(.Function("last.contentDocument.body?.textContent==='next' && log.includes('late')"), 1000)?
+    assert p.evaluate("log.join()")? == "\"complete,returned,complete,returned,complete,returned,complete,late\""
+    }
+}
+
+test "HTML: a blank iframe load can remove its owner or navigate it before append returns" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        var parentBox = document.createElement('div');
+        parentBox.innerHTML = '<iframe></iframe><iframe></iframe>';
+        var [first, second] = parentBox.children, events = [];
+        first.onload = () => { events.push('first'); first.remove() };
+        second.onload = () => {
+            events.push(second.contentDocument.URL);
+            if (second.contentDocument.URL === 'about:blank') second.srcdoc = 'new';
+        };
+        document.body.append(parentBox);
+        events.push('returned');
+        events.join()
+        """)? == "\"first,about:blank,returned\""
+    p.wait(.Function("events.length===4"), 1000)?
+    assert p.evaluate("events[3]")? == "\"about:srcdoc\""
+    }
+}
+
+test "HTML: initial blank iframe matches case and query but not a fragment" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        ['ABOUT:blank','about:BLANK','about:blank?q','about:blank#x'].map(src=>{
+            let f=document.createElement('iframe'), seen='later';
+            f.src=src;
+            f.onload=()=>seen=f.contentDocument.URL;
+            document.body.append(f);
+            return seen;
+        }).join()
+        """)? == "\"about:blank,about:BLANK,about:blank?q,later\""
+    }
+}
+
+test "HTML: reading the next blank frame does not lose its initial load" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        var log=[];
+        for (const together of [true,false]) {
+            const box=document.createElement('div'), a=document.createElement('iframe'), b=document.createElement('iframe');
+            a.onload=()=>log.push('a',!!b.contentWindow);
+            b.onload=()=>log.push('b');
+            if(together){box.append(a,b);document.body.append(box)}else document.body.append(a,b);
+            log.push('returned');
+        }
+        setTimeout(()=>log.push('later'),20);
+        log.join()
+        """)? == "\"a,false,b,returned,a,false,b,returned\""
+    p.wait(.Function("log.includes('later')"),1000)?
+    assert p.evaluate("log.join()")? == "\"a,false,b,returned,a,false,b,returned,later\""
+    }
+}
+
+test "HTML: an existing frame stays accessible on blank navigation during initial load" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        var answers=[];
+        for (const self of [true,false]) {
+            const a=document.createElement('iframe'), b=self?a:document.createElement('iframe');
+            if(!self) document.body.append(b);
+            a.addEventListener('load',()=>{
+                for(let i=0;i<2;i++){
+                    b.src='about:blank';
+                    answers.push(!!b.contentWindow,!!b.contentDocument);
+                }
+                b.contentDocument.write('<p>ok</p>');
+                answers.push(b.contentDocument.body.textContent);
+            },{once:true});
+            document.body.append(a);
+        }
+        answers.join()
+        """)? == "\"true,true,true,true,ok,true,true,true,true,ok\""
+    }
+}
+
+test "HTML: initial blank load leaves another frame pending with page scripts off" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: false, visuals: true })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<body><iframe src='/held'></iframe></body>", "https://events.test/")
+    assert p.host.view.pending == 1 && p.host.view.phase is .Interactive
+    assert p.evaluate("""
+        var seen = 0, f = document.createElement('iframe');
+        f.onload = () => seen++;
+        document.body.append(f);
+        seen
+        """)? == "1"
+    assert p.host.view.pending == 1 && p.host.view.phase is .Interactive
+    object_answer(mut p, "https://events.test/held", "https://events.test/held", "text/html", "<p>done</p>")
+    assert p.host.view.pending == 0 && p.host.view.phase is .Complete
+    }
+}

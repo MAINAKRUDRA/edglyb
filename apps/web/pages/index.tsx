@@ -87,6 +87,7 @@ export default function Home({ tabs, install, works, missing, data, drop, docs, 
           <h2>Edglyb for business owners and teams</h2>
           <p>The new desktop workspace brings tabs, bookmarks, local AI summaries and research tools together. The engine documentation below describes the separate automation component, not desktop performance.</p>
           <a href={`${site.repo}/tree/${site.branch}/apps/desktop`}>Explore the desktop source preview →</a>
+          <p><a href={`${site.repo}/actions/workflows/edglyb-desktop.yml`}>Get preview builds on GitHub →</a> · GitHub sign-in required. Preview installers are unsigned.</p>
         </section>
         <div className="hero">
           <div className="col">

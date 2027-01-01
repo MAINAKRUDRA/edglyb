@@ -226,7 +226,7 @@ priv fn take_notes(c: Cdp, mut p: web.Page) -> Vec<net.TapNote> {
     mine
 }
 
-priv fn net_notes(mut c: Cdp, mut p: web.Page) {
+priv fn net_notes(mut c: Cdp, mut p: web.Page) needs { jsjit.RunGenerated } {
     let notes = take_notes(c, mut p)
     for note in move notes {
         match move note {
@@ -621,7 +621,7 @@ priv fn send_headers(c: Cdp, p: web.Page) {
     p.host.io.send(.SetHeaders(move all))
 }
 
-priv fn network_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: std.json.Value) -> Option<str> fails { CdpError } {
+priv fn network_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: std.json.Value) -> Option<str> needs { jsjit.RunGenerated } fails { CdpError } {
     match method {
         "Network.enable" | "Network.disable" => {
             if j_bool(v, "enableDurableMessages", false) { c.net.durable = true }

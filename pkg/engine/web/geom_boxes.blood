@@ -161,11 +161,11 @@ pub fn Element_get_bounding_client_rect(mut rt: js.Runtime, this: base.NodeId) -
     let r = bounding_rect(mut rt.host, this)
     new_rect(mut rt, r, CLS_DOM_RECT)
 }
-pub fn Element_get_client_rects(mut rt: js.Runtime, this: base.NodeId) -> Handle {
+pub fn Element_get_client_rects(mut rt: js.Runtime, this: base.NodeId) -> Handle needs { jsjit.RunGenerated } {
     let rects = client_rects(mut rt.host, this)
     new_rect_list(mut rt, rects)
 }
-pub fn new_rect_list(mut rt: js.Runtime, rects: Vec<base.Rect>) -> Handle {
+pub fn new_rect_list(mut rt: js.Runtime, rects: Vec<base.Rect>) -> Handle needs { jsjit.RunGenerated } {
     let list: Vec<js.Value> = []
     for r in rects {
         let one = new_rect(mut rt, r, CLS_DOM_RECT)

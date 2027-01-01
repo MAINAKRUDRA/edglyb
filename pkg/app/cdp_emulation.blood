@@ -1,7 +1,7 @@
 /// The `Emulation` domain.
 namespace app
 
-priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: std.json.Value) -> Option<str> fails { CdpError } {
+priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str, v: std.json.Value) -> Option<str> needs { jsjit.RunGenerated } fails { CdpError } {
     match method {
         "Emulation.setDeviceMetricsOverride" => {
             let w = j_num(v, "width", 0.0)
@@ -160,7 +160,7 @@ priv fn emulation_command(mut c: Cdp, mut p: web.Page, session: u32, method: str
 }
 
 /// Give the page another viewport. Frames follow when they're laid out.
-priv fn resize(mut c: Cdp, mut p: web.Page, w: f32, h: f32, scale: f32) {
+priv fn resize(mut c: Cdp, mut p: web.Page, w: f32, h: f32, scale: f32) needs { jsjit.RunGenerated } {
     if p.host.o.width == w && p.host.o.height == h && p.host.o.scale == scale { return }
     p.host.o.width = w
     p.host.o.height = h
@@ -203,7 +203,7 @@ priv fn set_agent(mut p: web.Page, agent: str, language: str, platform: str) {
     p.host.tools.platform = base.own(platform)
 }
 
-priv fn set_online(mut c: Cdp, mut p: web.Page, on: bool) {
+priv fn set_online(mut c: Cdp, mut p: web.Page, on: bool) needs { jsjit.RunGenerated } {
     if p.host.tools.offline == !on { return }
     p.host.tools.offline = !on
     for i in 0..c.frames.len() {

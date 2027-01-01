@@ -400,6 +400,8 @@ pub enum Load {
 }
 
 pub struct Pending {
+    /// Permit response delivery only for a fetch initiated by automation.
+    client_fetch: bool = false
     pub cause: Cause = Cause {}
     pub doc: u32
     pub what: Load
@@ -410,7 +412,7 @@ pub struct Pending {
     pub mute: bool = false
 }
 
-pub struct BoundEvent { pub cause: Cause = Cause {}, pub doc: u32, pub api: u32, pub token: u32, pub event: net.Event }
+pub struct BoundEvent { client_fetch: bool = false, pub cause: Cause = Cause {}, pub doc: u32, pub api: u32, pub token: u32, pub event: net.Event }
 
 /// An image by URL, shared by every document of the page. Its pixels are decoded only when an
 /// output shows it: `Host.pictures`.

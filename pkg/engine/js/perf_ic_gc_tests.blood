@@ -288,6 +288,7 @@ test "Object.assign and object spread/rest fast paths and edge cases" {
 }
 
 test "displaced accessors keep their receiver and follow changes to the pair and chain" {
+    provide { jsjit.RunGenerated.Off } {
     verify_script("""
         function read(o) { return o.x }
         function write(o, v) { 'use strict'; return o.x = v }
@@ -312,9 +313,11 @@ test "displaced accessors keep their receiver and follow changes to the pair and
         Object.setPrototypeOf(a, {x: 100});
         answer + read(a) + read(b) + read(c) + read(d)
     """, "181")?
+    }
 }
 
 test "accessor frames return to the right instruction across growth, throws and super" {
+    provide { jsjit.RunGenerated.Off } {
     verify_script("""
         class A {
             get value() {
@@ -353,9 +356,11 @@ test "accessor frames return to the right instruction across growth, throws and 
         }
         head.count
     """, "1500")?
+    }
 }
 
 test "wide property operands name the full destination, receiver and site" {
+    provide { jsjit.RunGenerated.Off } {
     verify_script("""
         const o = { n: 0, get x() { return this.n * 2 }, set x(v) { this.n = v; return 100 } };
         const sites = 'if(o.skip){' + 'o.n;'.repeat(270) + '}';
@@ -367,4 +372,5 @@ test "wide property operands name the full destination, receiver and site" {
         }
         o.n
     """, "19")?
+    }
 }

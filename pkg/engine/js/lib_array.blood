@@ -129,7 +129,7 @@ priv fn holds(rt: Runtime, o: u32, key: Key, v: Value) -> bool {
 }
 
 /// Add the elements of `v` to `out`, an array that no script has seen. The caller asked `spreads_plainly`.
-priv fn spread_plainly(mut rt: Runtime, out: Value, v: Value) fails { Throw } {
+priv fn spread_plainly(mut rt: Runtime, out: Value, v: Value) needs { jsjit.RunGenerated } fails { Throw } {
     let n = rt.array_len(v.ix())
     // The clock turns as for the steps of an iterator.
     rt.fuel -= (n / 4).to_i32()

@@ -25,9 +25,11 @@ test "post-body constructor errors use the calling realm" {
 }
 
 test "a function first called from another realm makes objects of its own realm" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     let g = rt.create_realm()?
     rt.define_global("other", g)
     assert rt.eval_script("var f=other.eval('(function(){return {v:1}})'); Object.getPrototypeOf(f())===other.Object.prototype", "literal.js")? == TRUE
+    }
 }

@@ -113,6 +113,7 @@ test "alloc_slow reuses earlier retired runs beyond the last 8 instead of growin
 }
 
 test "weak maps: values that are keys of others stay as long as the chain is held, from either end" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     // Entered from the front, from the back, and across two maps, longer than the rounds before entries are indexed.
@@ -135,4 +136,5 @@ test "weak maps: values that are keys of others stay as long as the chain is hel
         heads.map(h => { let n0 = 0; for (let k = h; k; k = m.get(k) || n.get(k)) n0++; return n0 }).join() + ' ' + refs.map(r => r.deref() === undefined).join()
         """, "test.js")?
     assert (rt.to_text(v)?) == "300,300 false,false,true,true"
+    }
 }

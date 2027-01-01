@@ -81,7 +81,7 @@ priv const WAYS: [Way; 61] = [
 ]
 
 /// The ways that end too early, with how far they got, or nothing.
-priv fn shallow() -> str fails { Throw, std.sys.IoError } {
+priv fn shallow() -> str needs { jsjit.RunGenerated } fails { Throw, std.sys.IoError } {
     let rt = Runtime.new()?
     defer rt.close()
     rt.recursion_guard = true
@@ -94,10 +94,13 @@ priv fn shallow() -> str fails { Throw, std.sys.IoError } {
 }
 
 test "no way of calling a function takes more native frames than it has to" {
+    provide { jsjit.RunGenerated.Off } {
     assert shallow()? == ""
+    }
 }
 
 test "a list and a tree of a thousand levels are walked through call" {
+    provide { jsjit.RunGenerated.Off } {
     let rt = Runtime.new()?
     defer rt.close()
     rt.recursion_guard = true
@@ -114,4 +117,5 @@ test "a list and a tree of a thousand levels are walked through call" {
         len.call(list)===1000 && walk.call(tree,x=>x)===1000 && new Derived().sum(2000)===2001000
         ""","walk.js")? == TRUE
     assert rt.depth == 0 && rt.top == 0 && rt.frames.is_empty() && rt.handlers.is_empty()
+    }
 }

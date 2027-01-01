@@ -31,7 +31,7 @@ priv const SWEEP: str = r#"(()=>{
 
 priv const ANSWERS: str = r#"["true|1","true|1true|1","global|152","global|152global|152","m070","m070m070","m1711","m1711m1711","m1751","m1751m1751","b","bb","r73,4","r73,4r73,4","global|342","global|342global|342","C15","C15C15","C34","C34C34","g7751","g7751g7751","7|152","7|1527|152","m1751","m1751m1751"]"#
 
-priv fn swept() -> str fails { std.sys.IoError } {
+priv fn swept() -> str needs { jsjit.RunGenerated } fails { std.sys.IoError } {
     let rt = Runtime.new()?
     defer rt.close()
     let v = rt.eval_script(SWEEP, "window.js") catch { Throw { v } => return rt.format_uncaught(v) }
@@ -39,5 +39,7 @@ priv fn swept() -> str fails { std.sys.IoError } {
 }
 
 test "calls whose window crosses register 256 keep their receiver and arguments" {
+    provide { jsjit.RunGenerated.Off } {
     assert swept()? == ANSWERS
+    }
 }

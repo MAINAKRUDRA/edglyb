@@ -349,7 +349,7 @@ priv fn hot_top(heap: [u64], shapes: [Shape], units: [Unit], unit: u32, env: Val
 /// Returns the length of the instruction at `pc`.
 @inline(never)
 @overflow(wrap)
-priv fn hot_make(mut rt: Runtime, pc: u32, base: u32) -> u32 fails { Throw } {
+priv fn hot_make(mut rt: Runtime, pc: u32, base: u32) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
     let ins = rt.code[pc]
     let a = (ins >> 8) & 255
     let b = (ins >> 16) & 255
@@ -413,7 +413,7 @@ priv fn hot_make(mut rt: Runtime, pc: u32, base: u32) -> u32 fails { Throw } {
 /// The continuation is either past the instruction or in the function it called.
 @inline(never)
 @overflow(wrap)
-priv fn hot_property(mut rt: Runtime, pc: u32) fails { Throw } {
+priv fn hot_property(mut rt: Runtime, pc: u32) needs { jsjit.RunGenerated } fails { Throw } {
     let ins = rt.code[pc]
     let last = rt.frames.len() - 1
     let frame = rt.frames[last]
@@ -579,7 +579,7 @@ priv fn hot_call(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u32,
 /// `native_limit`, which is far below the limit of script frames, and a recursion through them would end early.
 @inline(never)
 @overflow(wrap)
-priv fn hot_native(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u32, given: u32, dst: u32, pc: u32) -> u32 fails { Throw } {
+priv fn hot_native(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u32, given: u32, dst: u32, pc: u32) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
     let raw = rt.heap[f.ix() + 2]
     let place = ((raw & 4095) << 7) | ((raw >> 12) & 65535)
     let q = if raw & 4095 < 32 && (raw >> 12) & 65535 < 128 { rt.quick[place] } else { 0 }
@@ -621,7 +621,7 @@ priv fn hot_native(mut rt: Runtime, f: Value, this: Value, window: u32, argc: u3
 
 /// `+` of values that aren't both numbers, into register `dst`. The frame goes on at `next`.
 @inline(never)
-priv fn hot_plus(mut rt: Runtime, x: Value, y: Value, dst: u32, next: u32) fails { Throw } {
+priv fn hot_plus(mut rt: Runtime, x: Value, y: Value, dst: u32, next: u32) needs { jsjit.RunGenerated } fails { Throw } {
     let last = rt.frames.len() - 1
     rt.frames[last].pc = next
     let v = binary(mut rt, 0, x, y)?
@@ -649,7 +649,7 @@ priv fn hot_next(mut heap: [u64], state: Value, next: Value, c: u32) -> Value {
 /// `obj[key]` beyond dense arrays, as in `interpret_all`, or EMPTY when the general rules are needed.
 @inline(never)
 @overflow(wrap)
-priv fn hot_index(mut rt: Runtime, obj: Value, key: Value) -> Value {
+priv fn hot_index(mut rt: Runtime, obj: Value, key: Value) -> Value needs { jsjit.RunGenerated } {
     if obj.is_object() {
         let class = (rt.heap[obj.ix()] >> 32).to_u8()
         if key.is_int() {
@@ -683,7 +683,7 @@ priv const HOT_DONE: u32 = 0xFFFF_FFFF
 /// Runs until the activation at `entry` returns. Short callbacks never need more than the fast loop, and don't pay
 /// for entering the other one.
 @inline(never)
-priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
+priv fn dispatch(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     // Without fuel the next call or back edge polls, which the full loop does.
     if !rt.host.tools.recording_coverage && rt.fuel > 1 {
         let pc = hot_run(mut rt, rt.frames[rt.frames.len() - 1].pc, entry)?
@@ -698,7 +698,7 @@ priv fn dispatch(mut rt: Runtime, entry: u64) -> Value fails { Throw } {
 /// Returns that instruction's place, whose frame is the topmost one then, or HOT_DONE.
 @inline(never)
 @overflow(wrap)
-priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 fails { Throw } {
+priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
     let tags = Tags { int: INT_BITS.black_box(), int_high: INT_HIGH.black_box(), object: OBJECT_HIGH.black_box() }
     let pc = start.to_u64()
     let realm = rt.realm

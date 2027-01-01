@@ -60,6 +60,18 @@ read-only file system and no capabilities, and never needs `--privileged`, a
 larger `/dev/shm` or a seccomp profile. Give it 1 GB of memory or more;
 `compose.yaml` sets a limit of 4 GB.
 
+Compose pulls the official image on each `docker compose up -d` and
+recreates services when the image changes. A restart alone keeps the old
+image. Nothing updates inside the container.
+
+To keep your own build, set **both** `BLOOD_BROWSER_IMAGE=blood-browser`
+and `BLOOD_BROWSER_PULL_POLICY=never` in `.env` before starting Compose.
+Build it first with the command above. Use `--no-cache` to refresh the
+latest download or `--build-arg VERSION=v0.1.13` to build a specific release.
+For a registry pin, set the image to a published tag (for example
+`ghcr.io/context-dot-dev/blood-browser:0.1.13`, no leading v) or digest
+and the policy to `missing`, or `never` for offline use with a cached image.
+
 For more scripts than Latin, Greek and Cyrillic, build with
 `--build-arg FONTS="fonts-noto-cjk fonts-noto-core"`. To compile inside
 Docker instead, use `docker build -f packaging/source.Dockerfile`, which takes

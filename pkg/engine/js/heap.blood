@@ -779,6 +779,23 @@ priv fn shed_syntax(mut rt: Runtime) {
     rt.shed_at = rt.metadata_bytes + SYNTAX_KEPT
 }
 
+/// A full collection that kept most of a substantial allocation burst
+/// is likely to repeat expensive marking for little gain. Give the next
+/// burst extra room, but only while both memory limits are far away.
+priv fn budget_after_growth(mut rt: Runtime, previous: u64, debt: u64, size: u64) {
+    let live = rt.live_bytes
+    if rt.gc_stress || debt < rt.gc_min || live < rt.gc_min || live.saturating_sub(previous) <= debt / 2 { return }
+    let limit = page_limit(rt)
+    if size == 0 || size >= limit / 2 { return }
+    let cap = std.num.min(limit, rt.heap_limit)
+    let budget = live + std.num.min(live / 2, 8_388_608)
+    if live + budget >= cap - cap / 4 { return }
+    rt.gc_at = budget
+    // RSS includes native allocations. Without room for those too, the
+    // process growth check can request the very same full collection.
+    rt.gc_size = std.num.max(rt.gc_size, std.num.min(limit / 2, size + 67_108_864))
+}
+
 priv fn collection(mut rt: Runtime, partial: bool) needs { jsjit.RunGenerated } {
     let t0 = std.perf.now_ns()
     if !partial { shed_syntax(mut rt) }
@@ -799,6 +816,8 @@ priv fn collection(mut rt: Runtime, partial: bool) needs { jsjit.RunGenerated } 
         let c = rt.atoms[i]
         if c != 0 && rt.heap[c] & HF_MARK == 0 { rt.atoms[i] = DEAD_ATOM }
     }
+    let previous = rt.live_bytes
+    let debt = rt.debt
     sweep(mut rt, partial)
     rt.gc_count += 1
     // I_JSON_* shape caches refer to append-only rt.shapes (permanently marked in mark_roots) and are epoch-guarded.
@@ -809,6 +828,7 @@ priv fn collection(mut rt: Runtime, partial: bool) needs { jsjit.RunGenerated } 
     if !partial { rt.gc_at = std.num.max(rt.gc_min, rt.live_bytes) }
     let size = jsjit.RunGenerated.resident_bytes() ?? 0
     rt.gc_size = enough(size)
+    if !partial { budget_after_growth(mut rt, previous, debt, size) }
     rt.gc_ns += std.perf.now_ns() - t0
     // A partial collection counts the older generation as live, even
     // when it is no longer reachable after the native returns. A full

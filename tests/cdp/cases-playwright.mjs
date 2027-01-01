@@ -98,6 +98,28 @@ t('navigation preserves the response streamed during pagehide', async ({ context
   }
 });
 t('goto fails when nobody listens', async ({ page, ok }) => { const e = await page.goto('http://127.0.0.1:1/').catch(e => e); ok(/ERR_CONNECTION_REFUSED|ERR_UNSAFE_PORT/.test(e.message), e.message); });
+t('a failed goto leaves nothing of the old page', async ({ page, base, eq, ok }) => {
+  await page.goto(base + '/');
+  for (let i = 0; i < 2; i++) {
+    const e = await page.goto(base + '/drop').catch(e => e); ok(/ERR_EMPTY_RESPONSE/.test(e.message), e.message);
+    eq(await page.evaluate(() => location.href), 'chrome-error://chromewebdata/');
+    eq(await page.title(), '127.0.0.1');
+    ok(/ERR_EMPTY_RESPONSE/.test(await page.textContent('body')));
+    eq(await page.evaluate(() => { try { return localStorage.length; } catch (e) { return e.name; } }), 'SecurityError');
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const { entries, currentIndex } = await cdp.send('Page.getNavigationHistory');
+  eq(entries[currentIndex].url, base + '/drop');
+  eq((await cdp.send('Page.getFrameTree')).frameTree.frame.unreachableUrl, base + '/drop');
+  await page.goBack(); eq(await page.title(), 'Home');
+  await page.goto(base + '/second'); eq(await page.title(), 'Second');
+});
+t('an aborted goto keeps the page', async ({ page, base, eq, ok }) => {
+  await page.goto(base + '/');
+  await page.route('**/second', r => r.abort('aborted'));
+  const e = await page.goto(base + '/second').catch(e => e); ok(/ERR_ABORTED/.test(e.message), e.message);
+  eq(await page.title(), 'Home'); eq(page.url(), base + '/');
+});
 t('goto times out', async ({ page, base, ok }) => { const e = await page.goto(base + '/hang', { timeout: 300 }).catch(e => e); ok(/Timeout 300ms exceeded/.test(e.message), e.message); });
 t('goto until commit and networkidle', async ({ page, base, eq }) => { await page.goto(base + '/slow?ms=50', { waitUntil: 'commit' }); await page.goto(base + '/fetcher', { waitUntil: 'networkidle' }); eq(await page.textContent('#out'), 'x,y,z'); });
 t('goto a 500 page', async ({ page, base, eq }) => { eq((await page.goto(base + '/error')).status(), 500); });

@@ -551,9 +551,7 @@ priv fn forget(mut c:Ctx,b:u32) {
 priv fn entangled(c:Ctx,b:u32) -> bool {
     let at = b
     while at != NONE && at != 0 {
-        let l = c.st(at)
-        if l.column_count > 0 || !(l.column_width is .Auto) || c.w[at].flags & (W_RUBY | W_ANNOTATION) != 0 ||
-            !(c.tx(at).mode is .HorizontalTb) { return true }
+        if c.w[at].flags & (W_RUBY | W_ANNOTATION) != 0 || !(c.tx(at).mode is .HorizontalTb) { return true }
         if !c.grid_of.is_empty() && c.t.boxes[at].kind is .Grid && c.grid_of.lookup(c.w[at].ls) is .Some(g) &&
             (c.grids[g].columns.subgrid || c.grids[g].rows.subgrid) { return true }
         at = c.t.boxes[at].parent
@@ -561,11 +559,49 @@ priv fn entangled(c:Ctx,b:u32) -> bool {
     false
 }
 
+priv fn in_columns(l:LStyle) -> bool { l.column_count > 0 || !(l.column_width is .Auto) }
+
+/// The outermost box around `b`, or `b`, that breaks its contents into columns: nothing in there can be laid out
+/// again apart from the rest. NONE without one.
+priv fn columns_around(c:Ctx,b:u32) -> u32 {
+    let out = NONE
+    let at = b
+    while at != NONE && at != 0 {
+        if c.t.boxes[at].kind is .Block && in_columns(c.st(at)) { out = at }
+        if c.has(at,W_OOF | W_GONE) { break }
+        at = c.t.boxes[at].parent
+    }
+    out
+}
+
+/// What is in `b` has to be laid out from the start: breaking it into columns has moved and resized it.
+priv fn forget_inside(mut c:Ctx,b:u32) {
+    let at = c.t.boxes[b].first
+    while at != NONE && at != b {
+        c.w[at].flow = 0
+        if c.w[at].measure != NONE { c.measures[c.w[at].measure].out = std.f32.NAN }
+        if c.t.boxes[at].first != NONE { at = c.t.boxes[at].first; continue }
+        while at != b && at != NONE && c.t.boxes[at].next == NONE { at = c.t.boxes[at].parent }
+        if at != b && at != NONE { at = c.t.boxes[at].next }
+    }
+}
+
 /// Forget the sizes of `b`'s ancestors up to an independent one whose
 /// container may turn out not to notice, and queue that one.
 priv fn climb(mut c:Ctx,mut todo:Vec<Redo>,b:u32) {
     if entangled(c,b) { c.unsure = true; return }
-    seek(mut c,mut todo,c.t.boxes[b].parent)
+    let up = c.t.boxes[b].parent
+    if up != NONE { widen(mut c,mut todo,up) }
+}
+
+/// `seek`, from the columns around `from` if there are any.
+priv fn widen(mut c:Ctx,mut todo:Vec<Redo>,from:u32) {
+    let all = columns_around(c,from)
+    if all != NONE {
+        let at = from
+        while at != all && at != NONE { forget(mut c,at); at = c.t.boxes[at].parent }
+    }
+    seek(mut c,mut todo,if all != NONE { all } else { from })
 }
 
 /// The same from `from` on, that box included.
@@ -663,10 +699,11 @@ priv fn resume(mut c:Ctx,s:css.Styles,mut db:fonts.FontDb,dirty:Vec<(u32,LStyle)
     for x in dirty {
         let b = x.0
         let z = c.st(b).to_owned()
+        if in_columns(x.1) { forget_inside(mut c,b) }
         // It got other contents and is what it was itself: its own size may be all there is to ask.
         if x.1 == z && !c.has(b,W_OOF) {
             if entangled(c,b) { c.unsure = true; return }
-            seek(mut c,mut todo,b)
+            widen(mut c,mut todo,b)
             continue
         }
         forget(mut c,b)

@@ -54,3 +54,7 @@ test "sizes off the grid of layout units come out as from a cold layout further 
     assert continued("p{margin:0.01em 0;padding:3.33%;line-height:1.1111}","margin-top:0.77em") > 0
     assert continued("p{vertical-align:0.37px;font-size:13.7px} div{padding-top:0.3%}","height:0.1px") > 0
 }
+
+test "a change inside columns lays out those columns and nothing around them" {
+    assert continued(".root>div:nth-child(21){column-count:2}","height:53px") >= 39
+}

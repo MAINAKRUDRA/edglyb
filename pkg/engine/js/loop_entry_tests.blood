@@ -40,3 +40,51 @@ test "a non-callable at the very end of the heap reports a TypeError" {
     assert rt.call_open(run, UNDEFINED, [o])? == TRUE
     }
 }
+
+// Use the built-in's own callback boundary. Going through native_window
+// would poll again on the way out and hide a missed return check.
+test "the last allocation of a warm callback is checked before its caller continues" {
+    provide { jsjit.RunGenerated.Off } {
+    let bad = ""
+    for way in ["forEach", "sort", "replace", "getter"] {
+        let rt = Runtime.new()?
+        defer rt.close()
+        let f = rt.eval_script("""
+            function f(){ let a = [1,2,3,4]; return 1 }
+            const obj = Object.defineProperty({}, 'x', {get:f});
+            f(); f
+            """, "callback.js")?
+        let obj = rt.eval_script("obj", "object.js")?
+        let key = rt.key("x")
+        let s = rt.str("a")
+        let array = rt.new_array([TRUE])
+        let base = rt.push(f)
+        let order = sort_callback(rt, f)
+        // Consume the remainder of the current region. Only the literal in
+        // f needs another one; the number returned afterwards costs nothing.
+        if rt.bump < rt.bump_end { let _ = rt.new_list(rt.bump_end - rt.bump - 1) }
+        rt.set_heap_limit(rt.live_bytes + rt.debt)
+        rt.no_gc += 1
+        let result = try {
+            if way == "forEach" { let _ = array_callback(mut rt, array, 1, 24, Args { base, argc: 1 })? }
+            else if way == "sort" { let _ = sort_order(mut rt, order, TRUE, FALSE)? }
+            else if way == "replace" { let _ = rx_plain_replace(mut rt, s, s, f, false)? }
+            else { let _ = rt.get(obj, key)? }
+        }
+        rt.no_gc -= 1
+        if !result.is_err() || !rt.terminated { bad = "$bad $way" }
+    }
+    assert bad == ""
+    }
+}
+
+test "a compiled callback clears a preceding parse failure" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let f = rt.eval_script("function f(){ try { eval(')') } catch(e) {} } f(); f", "nested.js")?
+    assert (try rt.eval_script(")", "invalid.js")).is_err() && rt.unparsed
+    let _ = rt.call(f, UNDEFINED, [])?
+    assert !rt.unparsed
+    }
+}

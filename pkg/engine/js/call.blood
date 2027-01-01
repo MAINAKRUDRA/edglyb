@@ -347,12 +347,7 @@ priv fn enters_directly(rt: Runtime, f: Value, this: Value) -> bool {
 @overflow(wrap)
 priv fn enter_directly(mut rt: Runtime, f: Value, this: Value, args: [Value], rooted_callback: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let open = std.mem.replace(mut rt.open, false)
-    // Four for the call and four for the return.
-    rt.fuel -= 8
-    if rt.fuel <= 0 || rt.terminated || rt.out_of_memory || rt.live_bytes + rt.debt > rt.heap_limit {
-        rt.poll()?
-        rt.refuel()
-    }
+    rt.tick()?
     let n = rt.hidden(f, 0).ix()
     let top = rt.top
     let count = args.len().to_u32()
@@ -370,6 +365,7 @@ priv fn enter_directly(mut rt: Runtime, f: Value, this: Value, args: [Value], ro
     rt.depth += 1
     rt.new_target = UNDEFINED
     defer {
+        rt.unparsed = false
         rt.frames.truncate(depth)
         rt.handlers.truncate(handler)
         rt.realm = realm
@@ -404,7 +400,10 @@ priv fn enter_directly(mut rt: Runtime, f: Value, this: Value, args: [Value], ro
         pc: rt.funcs[n].start + copied.to_u32(), base, first_site: rt.funcs[n].first_site, func: n, dst: 0, argc: count, args: top + 2
         handler: handler.to_u32(), flags: 0, realm, new_target: UNDEFINED
     })
-    run_frames(mut rt, depth, handler)?
+    let result = run_frames(mut rt, depth, handler)?
+    // As in execute: even the final instruction may have crossed a limit.
+    rt.tick()?
+    result
 }
 
 priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Value, rooted_callback: bool = false) -> Value needs { jsjit.RunGenerated } fails { Throw } {

@@ -8,7 +8,10 @@ All notable changes to Blood Browser are documented in this file.
 
 - Made the first layout of a page run once, by loading the fonts its text uses
   before solving it, and made a continued layout pass over blocks that did not
-  change. A small change to a large page costs up to nine times less.
+  change. A small change to a large page costs up to eight times less.
+- Sped up regular expressions: most patterns need no matcher any more, `test`
+  allocates nothing, and `replace`, `match`, `matchAll`, `split` and
+  `replaceAll` set a search up once for all matches of a text.
 - Sped up case-insensitive attribute selector matching by comparing without
   allocating lower-case copies of the element and selector values.
 - Reduced script memory use by allocating property-key and top-level name

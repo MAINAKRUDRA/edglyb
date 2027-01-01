@@ -119,3 +119,17 @@ test "worlds: scripts a world inserts run in the page's world" {
         ("", "inserted + b.fromPage", "3undefined")
     ])? == ""
 }
+
+test "worlds: innerHTML folding respects wrappers held only by a parked world" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><div id=t></div>")
+    assert in_world(mut rt, "util", "var host=document.getElementById('t'); host.id") == "t"
+    assert in_world(mut rt, "", "t.innerHTML='<p>a</p>'; 1") == "1"
+    let size = rt.host.doc.nodes.len()
+    assert in_world(mut rt, "", "t.innerHTML='<p>b</p>'; t.textContent") == "b"
+    assert rt.host.doc.nodes.len() == size
+    assert in_world(mut rt, "util", "var old=host.firstChild; old.textContent") == "b"
+    assert in_world(mut rt, "", "t.innerHTML='<p>c</p>'; t.textContent") == "c"
+    assert in_world(mut rt, "util", "old!==host.firstChild && !old.isConnected && old.textContent==='b'") == "true"
+}

@@ -386,9 +386,11 @@ priv fn learn_instance(mut rt: Runtime, o: Value, f: Value) {
     if p.flags & (ACCESSOR | WRITABLE | CONFIGURABLE) != 0 { return }
     let goal = rt.val(rt.slot_at(f.ix(), shape, p.slot))
     if !goal.is_object() { return }
-    // Nobody but Function.prototype may have the method, and that only the original.
+    // Watching the chain catches shape changes, not a new value in the
+    // same slot. Only the immutable intrinsic can justify a cached answer.
     let chain = look_chain(mut rt, f.ix(), js.sym.AT_HAS_INSTANCE)
-    if !chain.known || !chain.found || chain.flags & ACCESSOR != 0 || quick_number_of(rt, rt.val(chain.address)) != Q_HAS_INSTANCE { return }
+    if !chain.known || !chain.found || chain.flags & (ACCESSOR | WRITABLE | CONFIGURABLE) != 0 ||
+        quick_number_of(rt, rt.val(chain.address)) != Q_HAS_INSTANCE { return }
     let at = rt.shapes[rt.shape_of(o.ix())].proto
     let found = false
     for _ in 0..16 {

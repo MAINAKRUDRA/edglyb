@@ -1,6 +1,52 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Now: the trunk 781fa66
+## Now: the trunk e082f91
+
+### C7. `f.call(...)` takes a native frame again. Open, with W8
+
+    (()=>{let d=0;function f(n){d=n;return f.call(null, n + 1)}try{f(1)}catch{}return d})()
+
+main and 781fa66: 15,997. e082f91: 321 with the tier off, and 319 in a listener at the default settings, where nothing is
+compiled. `hot_native` (pkg/engine/js/hot.blood:540) looks for Function.prototype.call only when the function has no quick
+number, and it has one, `Q_CALL`; so the call goes through the native path. The ways of calling that lose depth, of 165:
+f.call (sloppy, strict, in tail position, without arguments, of a method, of an arrow), `Parent.call(this)` in a
+constructor (5,333 to 332), `super.method.call` (7,999 to 160), and `[].forEach.call(list, f)` in a listener (213 to 160).
+f.apply, Reflect.*, bound functions, new, super, getters, proxies, conversions, iterators, generators and async functions
+go as deep as before. cases/compiler/C7*.js; not in known.txt, so regress.sh fails until it is fixed.
+
+### The acceptance run
+
+`tests/jsfuzz/accept.sh CANDIDATE BASE [MINUTES]` works on ordinary browser binaries and needs node 22 and tests/cdp
+installed. By default, on this box with 8 cores and nothing else running:
+
+| candidate, base | result | time |
+| --- | --- | --- |
+| 781fa66, main | accepted: 14,500 + 9,500 programs, 165 ways, 1,400 graphs, 160 pages; 8 times C4 | 317 s |
+| e082f91, main | not accepted: 79 programs and 9 ways, all shown C7 | 319 s and 63 s to shorten |
+
+Two runs make the same programs (HASH=1 prints their hash). It reported the planted defects 9, 31, 34, 50, 51 and 52 in a
+run of one or one and a half minutes, and not 22, which needs `exit=0`: this is a gate for a trunk, not a
+replacement for the campaigns on a testing build.
+
+### What a collection keeps: no difference
+
+Graphs of weak maps, WeakRefs, registries and DOM trees against a model of what has to live, on 64c8981 (e082f91 with
+testing.patch) and on the plain build: 161,680 in jsprobe, 25,047 in eval, 10,572 with two worlds through playwright. One
+in jsprobe hit its time limit on the full machine and passed three times alone. With gc=1 heat=1 exit=0, 41 of 117 stress
+runs don't end in time and prove nothing; the 348 in the other three settings are fine.
+
+All planted collector defects are noticed: 46 and 51 by everything, 47 by 2 wrong answers of 2,000 in jsprobe only, 48 and
+50 by eval, 49 and 52 only by the pages with two worlds.
+
+### The interpreter's new loop against main's
+
+About 73,000 programs with the tier off: only depths, all of C7's kind. Goes on in ~/fuzz-runs/e082f91/b.
+
+### Planted defects on 781fa66 (94d2a15): 18 of 20 noticed
+
+41, 42 and 45 only by the recorded cases, 29 by the cases. Not noticed: 26 and 27, guards that no program can reach.
+
+## Before: the trunk 781fa66
 
 **Running unattended** since 1 January, 01:48 UTC: ~/fuzz-runs/781fa66/a (3 eval, 3 stress, 1 pages), first seed 1600000000. Until the
 testing build is there stress uses the plain browser. ~/fuzz-runs/take-testing-781.sh waits up to 24 hours for blood-browser-94d2a15*

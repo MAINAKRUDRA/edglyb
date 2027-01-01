@@ -1,0 +1,3 @@
+# Differences that accept.sh counts and does not fail for.
+#   GROUP  NAME  WHY      NAME is that of a way (spaces as _), a seed, or `recursion` for a whole class
+tier  recursion  C4: recursion through a callback that the tier runs as bytecode goes deeper than in the interpreter; only if it goes deeper

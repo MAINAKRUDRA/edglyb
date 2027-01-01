@@ -233,13 +233,13 @@ function probeRun(bin, dir, files, tier) {
 }
 /// Leave out whole phases, then operations, as long as `still` says it shows. The model is not asked again:
 /// steps to nodes that are missing now are left out with them.
-function smaller(phases, still) {
+export async function smaller(phases, still) {
   const fix = ps => { const made = new Set, out = []; for (const p of ps) { const ops = p.ops.filter(o => { if (o[0] === 'new') { made.add(o[1]); return true; } if (o[0] === 'shadow' || o[0] === 'content') { if (!made.has(o[1])) return false; made.add(o[2]); return true; } return o.slice(1).every((x, k) => typeof x !== 'number' || (o[0] === 'tie' || o[0] === 'cut') && k === 2 || (o[0] === 'page' ? made.has(x) : made.has(x))); }); out.push({ ...p, ops }); } return remodel(out); };
   for (let changed = true; changed;) {
     changed = false;
-    for (let k = phases.length - 1; k >= 0; k--) { const t = fix(phases.filter((_, i) => i !== k)); if (t.length && still(t)) { phases = t; changed = true; } }
-    for (let size = 64; size >= 1; size >>= 1) for (let k = 0; k < phases.length; k++) for (let i = phases[k].ops.length - size; i >= 0; i -= size) { const t = fix(phases.map((p, q) => q === k ? { ...p, ops: [...p.ops.slice(0, i), ...p.ops.slice(i + size)] } : p)); if (still(t)) { phases = t; changed = true; } }
-    for (let k = 0; k < phases.length; k++) for (const c of [{ under: 'none' }, { junk: 0 }, { after: 0 }, { turns: 1 }, { has: [] }]) { if (JSON.stringify({ ...phases[k], ...c }) === JSON.stringify(phases[k])) continue; const t = phases.map((p, q) => q === k ? { ...p, ...c } : p); if (still(t)) { phases = t; changed = true; } }
+    for (let k = phases.length - 1; k >= 0; k--) { const t = fix(phases.filter((_, i) => i !== k)); if (t.length && await still(t)) { phases = t; changed = true; } }
+    for (let size = 64; size >= 1; size >>= 1) for (let k = 0; k < phases.length; k++) for (let i = phases[k].ops.length - size; i >= 0; i -= size) { const t = fix(phases.map((p, q) => q === k ? { ...p, ops: [...p.ops.slice(0, i), ...p.ops.slice(i + size)] } : p)); if (await still(t)) { phases = t; changed = true; } }
+    for (let k = 0; k < phases.length; k++) for (const c of [{ under: 'none' }, { junk: 0 }, { after: 0 }, { turns: 1 }, { has: [] }]) { if (JSON.stringify({ ...phases[k], ...c }) === JSON.stringify(phases[k])) continue; const t = phases.map((p, q) => q === k ? { ...p, ...c } : p); if (await still(t)) { phases = t; changed = true; } }
   }
   return phases;
 }
@@ -288,7 +288,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // reduce SEED [dom|js] TIER [KIND]
     const d = scratch(), tier = out === 'jsfuzz-weak' ? 'off' : out, run = ps => { fs.writeFileSync(d + '/p.js', source(ps, !!PROBE)); return judge(PROBE ? probeRun(PROBE, d, [d + '/p.js'], tier)[0] : browse(BROWSER, d + '/p.js', tier), BASEPROBE ? probeRun(BASEPROBE, d, [d + '/p.js'], 'off')[0] : BASE ? browse(BASE, d + '/p.js', 'off') : undefined); };
     let ps = graph(+first, count === 'dom'); const want = run(ps); console.error(want); if (want.kind === 'ok') process.exit(1);
-    const until = Date.now() + 1000 * (process.env.SECONDS || 90); ps = smaller(ps, t => Date.now() < until && run(t).kind === want.kind);
+    const until = Date.now() + 1000 * (process.env.SECONDS || 90); ps = await smaller(ps, t => Date.now() < until && run(t).kind === want.kind);
     console.error(run(ps)); for (const p of ps) console.log(JSON.stringify(p)); fs.writeFileSync(process.env.SAVE || '/tmp/weak-min.js', source(ps, !!PROBE));
   } else if (id === undefined) {
     fs.mkdirSync(out, { recursive: true }); let crashes = 0;

@@ -16,6 +16,8 @@ pub trait Unit {
     fn find_text(xs: [Self], from: u64, to: u64, want: [u16]) -> u64;
     /// The first place from `from` of a pattern that is literal text, or the end.
     fn literal(r: Regex, xs: [Self], from: u64) -> u64;
+    /// The first place from `from` a match can start at, for a pattern with a `head` and a class to seek.
+    fn head(r: Regex, xs: [Self], from: u64) -> u64;
     /// The first unit from `from` a match can start with, for a pattern with `byte_pair`, or the end.
     fn either(r: Regex, xs: [Self], from: u64) -> u64;
 }
@@ -53,29 +55,81 @@ priv fn any_literal<T: Unit>(r: Regex, xs: [T], from: u64) -> u64 {
     T.find_text(xs, from, xs.len(), r.text.view_of()[a..a + r.literal.to_u64()])
 }
 
-/// The vector search costs more to set up than looking at a few places does.
+priv const ONES: u64 = 0x0101_0101_0101_0101
+priv const TOPS: u64 = 0x8080_8080_8080_8080
+
+/// Eight bytes from `at`, which must be inside, with zeros past the end.
+@inline
 @overflow(wrap)
-priv fn u8_literal(r: Regex, xs: [u8], from: u64) -> u64 {
-    let want: [u8] = r.literal_bytes
-    let size: u64 = xs.len()
-    if want.len() > size - from { return size }
-    let first: u8 = want[0]
+priv fn word_at(xs: [u8], at: u64) -> u64 {
+    let n: u64 = xs.len()
+    if at + 8 <= n { return std.bytes.load_u64_le(xs, at) }
+    if n >= 8 { return std.bytes.load_u64_le(xs, n - 8) >> ((at + 8 - n) * 8) }
+    let w: u64 = 0
+    for i in at..n { w = w | (xs[i].to_u64() << ((i - at) * 8)) }
+    w
+}
+
+/// Whether the head stands at `at`, from where there is room for it.
+@inline
+@overflow(wrap)
+priv fn has_head(r: Regex, xs: [u8], at: u64) -> bool {
+    if (word_at(xs, at) & r.head_mask) != r.head_word { return false }
+    for k in 8..r.head.len() { if (xs[at + k] & r.head_masks[k]) != r.head[k] { return false } }
+    true
+}
+
+/// The first place from `from` where the head stands, or the end. In steps of 32 places, then of eight:
+/// most subjects are shorter than what a vector search needs to be worth its preparation.
+@overflow(wrap)
+priv fn find_head(r: Regex, xs: [u8], from: u64) -> u64 {
+    let n: u64 = xs.len()
+    let m: u64 = r.head.len()
+    if from > n || m > n - from { return n }
+    let last: u64 = n - m
+    let first: u8 = r.head[0]
+    let mask: u8 = r.head_masks[0]
     let i: u64 = from
-    let last: u64 = size - want.len()
-    let near: u64 = if last - from > 24 { from + 8 } else { last + 1 }
-    while i < near {
-        if xs[i] == first && xs[i..i + want.len()].eq(want) { return i }
-        i += 1
+    if n - i >= 32 {
+        let a: simd<u8, 32> = std.simd.u8x32.splat(first)
+        let b: simd<u8, 32> = std.simd.u8x32.splat(mask)
+        let y: simd<u8, 32> = std.simd.u8x32.splat(r.head[m - 1])
+        let z: simd<u8, 32> = std.simd.u8x32.splat(r.head_masks[m - 1])
+        while i + 32 <= n && i <= last {
+            let hit: u32 = ((std.simd.u8x32.load_slice(xs, i) & b) == a).bitmask()
+            if hit != 0 && i + m + 31 <= n { hit = hit & ((std.simd.u8x32.load_slice(xs, i + m - 1) & z) == y).bitmask() }
+            while hit != 0 {
+                let at: u64 = i + hit.trailing_zeros().to_u64()
+                if at > last { return n }
+                if has_head(r, xs, at) { return at }
+                hit = hit & (hit - 1)
+            }
+            i += 32
+        }
     }
-    if i > last { return size }
-    std.bytes.find(xs, i, size, want)
+    let want: u64 = first.to_u64() * ONES
+    let some: u64 = mask.to_u64() * ONES
+    while i <= last {
+        // A byte that is `first` under the mask becomes zero; the lowest one found is always one.
+        let x: u64 = (word_at(xs, i) & some) ^ want
+        let hit: u64 = (x - ONES) & ~x & TOPS
+        while hit != 0 {
+            let at: u64 = i + (hit.trailing_zeros() >> 3)
+            if at > last { return n }
+            if has_head(r, xs, at) { return at }
+            hit = hit & (hit - 1)
+        }
+        i += 8
+    }
+    n
 }
 
 @inline
 priv fn any_run<T: Unit>(r: Regex, class: u32, xs: [T], from: u64) -> u64 { T.run(r, class, xs, from, xs.len()) }
 
 impl Unit for u8 {
-    fn literal(r: Regex, xs: [u8], from: u64) -> u64 { if r.literal_bytes.is_empty() { xs.len() } else { u8_literal(r, xs, from) } }
+    fn literal(r: Regex, xs: [u8], from: u64) -> u64 { if r.headed { find_head(r, xs, from) } else { xs.len() } }
+    fn head(r: Regex, xs: [u8], from: u64) -> u64 { find_head(r, xs, from) }
 
     fn either(r: Regex, xs: [u8], from: u64) -> u64 {
         let pair: u32 = r.byte_pair - 1
@@ -181,6 +235,7 @@ impl Unit for u8 {
 
 impl Unit for u16 {
     fn literal(r: Regex, xs: [u16], from: u64) -> u64 { any_literal(r, xs, from) }
+    fn head(r: Regex, xs: [u16], from: u64) -> u64 { any_run(r, r.seek_class, xs, from) }
     fn either(r: Regex, xs: [u16], from: u64) -> u64 { any_run(r, r.seek_class, xs, from) }
 
     @inline

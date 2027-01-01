@@ -6,8 +6,9 @@ driver builds just the pure regexp files and base under out/regexp.
 
 - `blood test --release --engine native pkg/engine -k regexp`: parser, matcher,
   allocation budget on warmed scratch, GC, runtime and interpreter tests.
-- `tests/regexp/run.sh matrix`: **44,129/44,129** against Node. Includes 139
-  hand-picked cases, quantifier/capture combinations, every byte in long
+- `tests/regexp/run.sh matrix`: **53,619/53,619** against Node. Includes 139
+  hand-picked cases, literals in either case around every step of their search,
+  quantifier/capture combinations, every byte in long
   scans, and all aliases from the Unicode tables. Both this and random
   mode compare syntax acceptance, match/no-match, and both offsets of
   every capture (including absent captures). Both input widths run on

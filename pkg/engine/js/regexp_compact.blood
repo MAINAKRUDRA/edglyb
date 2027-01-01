@@ -47,15 +47,15 @@ priv fn fits_compact(r: Regex) -> bool {
 @inline
 pub fn Regex.takes(r: Regex, wide: bool) -> bool { r.linear && !(wide && (r.flags.unicode || r.flags.unicode_sets)) }
 
-/// Whether the pattern is nothing but text in Latin-1.
+/// Whether the pattern is nothing but text in Latin-1, in either case where case doesn't matter.
 @inline
-pub fn Regex.is_literal(r: Regex) -> bool { !r.literal_bytes.is_empty() }
+pub fn Regex.is_literal(r: Regex) -> bool { r.headed }
 
-/// Where the text of a pattern that `is_literal` first stands from `start` on: twice the same number for nowhere.
+/// Where a pattern that `is_literal` first matches from `start` on: twice the same number for nowhere.
 @inline
 pub fn Regex.find_literal(r: Regex, xs: [u8], start: u64) -> (u64, u64) {
-    let hit = if start > xs.len() { xs.len() } else { u8_literal(r, xs, start) }
-    if hit == xs.len() { (hit, hit) } else { (hit, hit + r.literal.to_u64()) }
+    let hit = find_head(r, xs, start)
+    if hit >= xs.len() { (0, 0) } else { (hit, hit + r.head.len()) }
 }
 
 /// Steps after which a search is better off remembering where it has been.
@@ -104,7 +104,7 @@ pub fn Regex.compact<T: Unit>(r: Regex, xs: [T], start: u64, sticky: bool, mut o
                     if origin == size { return MISSED }
                 },
                 .Class => {
-                    origin = if r.byte_pair != 0 { T.either(r, xs, origin) } else { T.run(r, r.seek_class, xs, origin, size) }
+                    origin = if r.head.len() > 1 { T.head(r, xs, origin) } else if r.byte_pair != 0 { T.either(r, xs, origin) } else { T.run(r, r.seek_class, xs, origin, size) }
                     if origin == size && !r.seek_end { return MISSED }
                 },
             }
@@ -444,6 +444,12 @@ priv fn restore(mut out: [i64; 20], mut regs: [u32; 12], caps: u32, f: u64) {
 
 /// `compact` over Latin-1 without a limit on steps, for callers that only want patterns it suits.
 pub fn Regex.exec_linear_latin(r: Regex, input: [u8], start: u64, sticky: bool, mut out: [i64; 20]) -> bool {
+    if r.headed && !sticky {
+        let (a, b) = r.find_literal(input, start)
+        out[0] = a.to_i64()
+        out[1] = b.to_i64()
+        return a != b
+    }
     let end = r.compact(input, start, sticky, mut out, easy_steps(input.len()))
     if end != STOPPED { return end == MATCHED }
     let caps: Vec<i64> = []

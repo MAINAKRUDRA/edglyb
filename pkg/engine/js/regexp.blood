@@ -76,9 +76,17 @@ pub struct Regex {
     inner_offset: u64 = 0
     inner_fixed: bool = false
     seek: Seek
-    /// Length of a pattern that is nothing but literal text, or 0. As bytes too if they are.
+    /// Length of a pattern that is nothing but literal text, or 0.
     literal: u32 = 0
-    literal_bytes: Vec<u8>
+    /// What a match begins with in Latin-1, as far as each unit is settled but for some bits, which is
+    /// all that case makes of most letters: the units under `head_masks`, and the masks. The first
+    /// eight of both as words.
+    head: Vec<u8>
+    head_masks: Vec<u8>
+    head_word: u64 = 0
+    head_mask: u64 = 0
+    /// The head is the whole pattern.
+    headed: bool = false
     /// For `Seek.Text`: the text every match starts with, in `text`. For `Seek.Unit`: the one unit.
     seek_from: u32
     seek_len: u32
@@ -120,7 +128,7 @@ pub fn check(pattern: [u16], flags: str) fails { Error } {
 
 /// Bytes a program holds, roughly.
 pub fn Regex.weight(r: Regex) -> u64 {
-    let n = 512 + (r.code.len() + r.frontier.len()) * 16 + r.loops.len() * 48 + r.literal_bytes.len() + r.text.len() * 2 + r.refs.len() * 4 + r.bits.len() * 8
+    let n = 512 + (r.code.len() + r.frontier.len()) * 16 + r.loops.len() * 48 + r.head.len() * 2 + r.text.len() * 2 + r.refs.len() * 4 + r.bits.len() * 8
         + r.shuffle.len() + r.wide.len() * 12 + r.ranges.len() * 4 + r.tables.len() + (r.canon_from.len() + r.canon_to.len()) * 4
     for t in r.tries { n += 96 + t.nodes.len() * 12 + (t.chars.len() + t.to.len()) * 4 }
     n

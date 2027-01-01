@@ -44,6 +44,13 @@ priv fn compact<T: js.regexp.Unit>(r: js.regexp.Regex, x: [T], start: u64, wide:
     result
 }
 
+/// What the search for a literal says, or "" for another pattern.
+priv fn literal(r: js.regexp.Regex, x: [u8], start: u64) -> str {
+    if !r.is_literal() || r.flags.sticky { return "" }
+    let (a, b) = r.find_literal(x, start)
+    if a == b { "N" } else { "M $a $b" }
+}
+
 /// What the simulation says, or "" for a pattern without a program for it.
 priv fn simulated<T: js.regexp.Unit>(r: js.regexp.Regex, x: [T], start: u64, mut s: js.regexp.Scratch, mut caps: Vec<i64>) -> str {
     match r.simulated(x, start, mut caps, mut s) {
@@ -99,6 +106,8 @@ priv fn compare(p: [u16], f: str, x: [u16], start: u64, reps: u64, mut s: js.reg
         if other != result { return "utf16=$result latin1=$other" }
         let same = compact(r, bytes.view_of(), start, false)
         if !same.is_empty() && same != result { return "latin1=$result compact=$same" }
+        let found = literal(r, bytes.view_of(), start)
+        if !found.is_empty() && found != result { return "latin1=$result literal=$found" }
     }
     result
 }

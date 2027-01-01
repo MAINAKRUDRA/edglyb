@@ -11,6 +11,7 @@ const titles = {
   downloads: "Downloads",
   settings: "Your preferences",
   automation: "AI & research",
+  profiles: "Edglyb profiles",
 };
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -106,6 +107,9 @@ function render(state) {
       ? "Loading page…"
       : `${state.tabs.length} tab${state.tabs.length === 1 ? "" : "s"} · Ready when you are`;
   $("#version").textContent = state.version;
+  const selectedProfile = state.profiles.find((p) => p.id === state.profileId);
+  $("#profile-button").textContent = (selectedProfile?.name || "P").charAt(0).toUpperCase();
+  $("#profile-button").title = `Profile: ${selectedProfile?.name || "Personal"}`;
   $("#engine-name").textContent = {
     duckduckgo: "DuckDuckGo",
     google: "Google",
@@ -157,6 +161,35 @@ function renderPanel() {
   body.replaceChildren();
   if (!name) return;
   $("#panel-title").textContent = titles[name];
+  if (name === "profiles") {
+    body.append(el("p", "Separate tabs, bookmarks, history, settings, and website sign-ins for each profile. Profiles stay on this computer; Google account sync is not included.", "panel-description"));
+    for (const profile of current.profiles) {
+      const row = el("div", undefined, "record");
+      const select = button(`${profile.name}${profile.id === current.profileId ? " · Current" : ""}`, () => fire("switch-profile", profile.id));
+      select.disabled = profile.id === current.profileId;
+      row.append(select);
+      body.append(row);
+    }
+    const create = el("form");
+    const label = el("label", "Add a profile", "field");
+    const input = el("input");
+    input.placeholder = "Work, team, or personal";
+    input.maxLength = 50;
+    input.required = true;
+    label.append(input);
+    const add = el("button", "Create and switch", "primary");
+    create.append(label, add);
+    create.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try { const id = await cmd("create-profile", input.value); fire("switch-profile", id); } catch {}
+    });
+    body.append(create);
+    const rename = button("Rename current profile", async () => {
+      const name = prompt("Profile name", current.profiles.find((p) => p.id === current.profileId)?.name || "");
+      if (name !== null) { try { await cmd("rename-profile", name); lastPanel = ""; renderPanel(); } catch {} }
+    });
+    body.append(rename);
+  }
   if (["bookmarks", "history"].includes(name)) {
     if (name === "history")
       body.append(

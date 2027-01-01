@@ -11,6 +11,7 @@ const {
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 const { pathToFileURL } = require("node:url");
 const { execFile } = require("node:child_process");
 const { destination, webURL, settings, cleanStore } = require("./policy.cjs");
@@ -20,6 +21,8 @@ if (process.env.EDGLYB_TEST_PROFILE)
   app.setPath("userData", process.env.EDGLYB_TEST_PROFILE);
 let win,
   profile,
+  profileId = "default",
+  profileList = [],
   store = cleanStore(),
   active,
   panel = "",
@@ -28,6 +31,17 @@ let win,
   busy = false;
 const tabs = new Map();
 const shellURL = pathToFileURL(path.join(__dirname, "index.html")).href;
+const profileArg = process.argv.find((arg) => /^--edglyb-profile=[a-f0-9-]{36}$/.test(arg));
+const requestedProfile = profileArg?.split("=")[1];
+function registryPath() { return path.join(app.getPath("userData"), "profiles.json"); }
+function saveProfiles() {
+  const file = registryPath();
+  fs.writeFileSync(file + ".tmp", JSON.stringify(profileList), { mode: 0o600 });
+  fs.renameSync(file + ".tmp", file);
+}
+function profileSession() {
+  return session.fromPartition(profileId === "default" ? "persist:edglyb-web" : `persist:edglyb-profile-${profileId}`);
+}
 const TEXT_SCRIPT =
   'document.body ? document.body.innerText.slice(0, 24000) : ""';
 function save() {
@@ -55,6 +69,8 @@ function state() {
     bookmarks: store.bookmarks,
     history: store.history,
     settings: store.settings,
+    profiles: profileList,
+    profileId,
     downloads,
     automation: { configured: !!store.bloodPath, busy },
     version: app.getVersion(),
@@ -107,7 +123,7 @@ function addTab(url = null) {
     throw new Error("Close a tab before opening more (30-tab limit).");
   const view = new WebContentsView({
     webPreferences: {
-      session: session.fromPartition("persist:edglyb-web"),
+      session: profileSession(),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -383,6 +399,7 @@ async function command(action, value) {
           "downloads",
           "settings",
           "automation",
+          "profiles",
         ].includes(value) && panel !== value
           ? value
           : "";
@@ -402,6 +419,31 @@ async function command(action, value) {
       save();
       emit();
       break;
+    case "create-profile": {
+      const name = String(value || "").trim().slice(0, 50);
+      if (!name || profileList.length >= 20) throw new Error("Enter a profile name (up to 20 profiles).");
+      const id = randomUUID();
+      profileList.push({ id, name });
+      saveProfiles();
+      return id;
+    }
+    case "rename-profile": {
+      const name = String(value || "").trim().slice(0, 50);
+      if (!name) throw new Error("Enter a profile name.");
+      profileList.find((p) => p.id === profileId).name = name;
+      saveProfiles(); emit();
+      break;
+    }
+    case "switch-profile": {
+      const id = String(value);
+      if (!profileList.some((p) => p.id === id)) throw new Error("Unknown profile.");
+      if (busy) throw new Error("Finish the current research task first.");
+      if (id === profileId) break;
+      save();
+      app.relaunch({ args: process.argv.slice(1).filter((arg) => !arg.startsWith("--edglyb-profile=")).concat(id === "default" ? [] : [`--edglyb-profile=${id}`]) });
+      app.quit();
+      break;
+    }
     case "clear-history":
       store.history = [];
       save();
@@ -416,7 +458,7 @@ async function command(action, value) {
         cancelId: 0,
       });
       if (answer.response === 1) {
-        const s = session.fromPartition("persist:edglyb-web");
+        const s = profileSession();
         await s.clearStorageData();
         await s.clearCache();
       }
@@ -521,12 +563,20 @@ async function command(action, value) {
   return null;
 }
 app.whenReady().then(() => {
-  profile = path.join(app.getPath("userData"), "workspace.json");
+  try { profileList = JSON.parse(fs.readFileSync(registryPath(), "utf8")); } catch {}
+  if (!Array.isArray(profileList)) profileList = [];
+  profileList = profileList.filter((p) => p && (p.id === "default" || /^[a-f0-9-]{36}$/.test(p.id)) && typeof p.name === "string" && p.name.length <= 50).slice(0, 20);
+  if (!profileList.some((p) => p.id === "default")) profileList.unshift({ id: "default", name: "Personal" });
+  profileId = requestedProfile && profileList.some((p) => p.id === requestedProfile) ? requestedProfile : "default";
+  saveProfiles();
+  const profileDir = profileId === "default" ? app.getPath("userData") : path.join(app.getPath("userData"), "profiles", profileId);
+  fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  profile = path.join(profileDir, "workspace.json");
   try {
     store = cleanStore(JSON.parse(fs.readFileSync(profile, "utf8")));
   } catch {}
   const restored = store.settings.restore ? [...store.tabs] : [];
-  const s = session.fromPartition("persist:edglyb-web");
+  const s = profileSession();
   s.setPermissionCheckHandler(() => false);
   s.setPermissionRequestHandler(async (wc, permission, callback, details) => {
     if (

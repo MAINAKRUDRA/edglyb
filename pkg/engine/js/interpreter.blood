@@ -1261,6 +1261,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         OBJECT => { out = rt.new_object() }
         SPREAD => {
             let v = rt.stack[base + b]
+            if spreads_plainly(rt, v) { spread_plainly(mut rt, x, v)?; return }
             let it = rt.iterate(v)?
             append_rest(mut rt, x, it)?
             return

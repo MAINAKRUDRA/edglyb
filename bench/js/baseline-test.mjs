@@ -7,6 +7,9 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// Every run enters over a poisoned stack: see poison_entry in tier_driver.blood.
+process.env.BLOOD_JS_TIER = (process.env.BLOOD_JS_TIER ?? '') + ' poison=1';
+
 // Code outlives runtimes, and runtimes hold more than one realm.
 // `cases` leaves these out; any other word picks cases by name.
 if (!process.argv[3]) for (const mode of ['lifetime', 'realms'])
@@ -50,6 +53,17 @@ const cases = [
   ['constructor results', '(()=>{class P{constructor(v){this.v=v;if(v%5===0)return {v:-1}}}class Q{constructor(v){this.v=v;if(v%3===0)return}}function R(v){this.v=v;if(v%4===0)return 7;if(v%4===1)return [v]}class S extends P{constructor(v){super(v);this.w=this.v+1}}class T extends P{constructor(v){super(v);if(v%6===0)return {w:3}}}return ()=>{let t=0,e=0;for(let i=0;i<400;i++){t+=new P(i).v+new Q(i).v;const r=new R(i);t+=Array.isArray(r)?r[0]:r.v;t+=new S(i).w;const x=new T(i);t+=x.w===undefined?x.v:x.w;try{P(i)}catch(q){e++}}return t+":"+e}})()'],
   ['driver tail calls', '(()=>{function deep(n,a){if(n===0)return a;return n&1?deep(n-1,a+n):wide(n-1,a,1,2,3)}function wide(n,a,b,c,d){return deep(n,a+b+c+d)}function viaTry(n){try{return deep(n,0)}finally{n++}}class C{static go(n){return deep(n,n)}}return ()=>{let t=0;for(let i=0;i<120;i++)t+=deep(i,0)+viaTry(i)+C.go(i)+[i].map(x=>deep(x,1))[0];return t}})()'],
   ['another activation at the same depth', '(()=>{function a(o,i){let k=i*3;const v=b(o,i);return v+k+o.x}function b(o,i){let q=i+1;return q+o.y}function c(o,i){let z=i*7;return z-o.x+a(o,i)}const os=[{x:1,y:2},{y:1,x:2},{z:0,x:3,y:4},{w:0,x:5,y:6},{v:0,y:7,x:8},{u:0,x:9,y:1}];return ()=>{let t=0;for(let i=0;i<900;i++){t+=a(os[i%6],i);t+=b(os[i%5],i);t+=c(os[i%4],i)}return t}})()'],
+  // The tables of the tier end where the last compiled function needed them. Functions with higher numbers, and
+  // bytecode behind the end: as the caller below compiled code (C6 of the fuzzer), as callee, constructor, getter and callback.
+  ['new functions call a compiled one', '()=>{function hot(a){let s=0;for(let i=0;i<9;i++)s+=a;return s}let t=0;for(let i=0;i<200;i++)t=hot(1);const f=[];for(let i=0;i<400;i++)f.push(new Function("h","return h("+i+")"));for(const g of f)t+=g(hot);return t}'],
+  ['new functions call through a compiled one', '()=>{function leaf(a){return a&1?a+1:a-1}function hot(g,a){let s=0;for(let i=0;i<3;i++)s+=g(a+i);return s}let t=0;for(let i=0;i<200;i++)t+=hot(leaf,i);const f=[];for(let i=0;i<400;i++)f.push(new Function("h","g","const r=h(g,"+i+");return r+h(x=>x*2,"+i+")"));for(const g of f)t+=g(hot,leaf);return t}'],
+  ['a compiled one calls new functions', '()=>{function run(g,a){let s=a;for(let i=0;i<4;i++)s=g(s);return s}let t=0;for(let i=0;i<200;i++)t=run(x=>x+1,i);const f=[];for(let i=0;i<400;i++)f.push(new Function("a","if(a&1)return a+"+i+";return a-1"));for(const g of f)t+=run(g,3);return t}'],
+  ['a compiled one constructs new functions', '()=>{function make(C,a){let s=0;for(let i=0;i<4;i++)s+=new C(a+i).v;return s}function K(v){this.v=v}let t=0;for(let i=0;i<200;i++)t+=make(K,i);for(let i=0;i<400;i++)t+=make(new Function("v","this.v=v*"+(i%9)+";if(v%3===0)return {v:1}"),i);return t}'],
+  ['new constructors call a compiled one', '()=>{function hot(a){let s=0;for(let i=0;i<9;i++)s+=a;return s}for(let i=0;i<200;i++)hot(i);let t=0;for(let i=0;i<400;i++){const C=new Function("h","this.v=h("+i+");if(this.v&4)return {v:h(2)}");t+=new C(hot).v}return t}'],
+  ['a compiled one reads new getters', '()=>{function read(o){let s=0;for(let i=0;i<4;i++)s+=o.x;return s}let t=0;for(let i=0;i<200;i++)t+=read({get x(){let a=1;if(a)a=2;return a}});for(let i=0;i<400;i++)t+=read(Object.defineProperty({k:i},"x",{get:new Function("let a=this.k;if(a&1)a++;return a")}));return t}'],
+  ['new callbacks of built-ins', '()=>{const a=Array.from({length:70},(_,i)=>i);let t=0;for(let i=0;i<90;i++)a.forEach(x=>{if(x&1)t+=x});for(let i=0;i<300;i++){const f=new Function("x","i","if(x&1)return x*"+(i%5)+";return i");t+=a.map(f)[i%70]+a.reduce(new Function("p","x","if(x&1)return p+x;return p-"+(i%3)),0)}return t}'],
+  ['tables grow while functions are judged', '()=>{const f=[];for(let i=0;i<700;i++)f.push(new Function("a","s","let n=0;for(let i=0;i<6;i++){n+=a.x+s.indexOf(\\"b\\")+"+i+"}return n"));const os=[{x:1},{y:1,x:2},{get x(){return 3}},Object.create({x:4}),new Proxy({x:5},{})];let t=0;for(let r=0;r<40;r++)for(let i=0;i<700;i+=1+(r%7))t=(t+f[i](os[(i+r)%5],"abc"))%1000003;return t}'],
+  ['callbacks that are not compiled', '(()=>{const a=Array.from({length:70},(_,i)=>i);const fs=['+Array.from({length:240},(_,i)=>'(x,i)=>{if(x&1)n+=x*'+(i%7)+';else n-=i}').join(',')+'];let n=0,k=0;return ()=>{n=0;k=0;for(const f of fs){a.forEach(f);k++}return n+":"+k}})()'],
   ['poll', '()=>{let x=0;for(let i=0;i<4096;i++)x+=i;return x}'],
 ];
 
@@ -199,6 +213,8 @@ async function worker(n) {
       // Taken apart later, the text must not cost many times what it costs the interpreter.
       if (name === 'doubled text') assert.ok(+fields[2] < 8 * +fields[1], `${fields[2]} ns against ${fields[1]}`);
       if (name === 'poll') assert.ok(+fields[11] > 0);
+      // Each is asked about once and handed to the native, not called from the loop 70 times.
+      if (name.startsWith('callbacks that') && !/heat=[13]\b/.test(process.env.BLOOD_JS_TIER)) assert.ok(+fields[7] + +fields[8] + +fields[9] + +fields[10] < 4000, 'callbacks handed back: ' + fields.slice(6, 12));
       if (name.startsWith('tail call')) assert.ok(+fields[8] < 600, 'tail calls stay native');
       if (name === 'call') assert.ok(+fields[13] > 2000 && +fields[14] > 2000);
       console.log('ok', name);

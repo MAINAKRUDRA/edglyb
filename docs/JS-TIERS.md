@@ -246,6 +246,17 @@ construction, generators and async functions.
 A callee whose first_site is -1 is a built-in with internal text (JS-SELFHOST.md): a tail site pushes a frame for
 it, so error stacks keep the caller. Instructions from 144 on are its own and are lowered in selfhost.blood.
 
+## Checks against a changed entry
+
+Compiled code may read the native stack up to the number of frames at rsp+24 (one word further inside a routine) and
+nothing above. `poison=1` in BLOOD_JS_TIER makes the launcher copy the arguments below eleven words that are no
+addresses, so code that still expects an argument there faults. Both differential harnesses set it, and fail if no
+compiled code ran.
+
+The regions of the control row end where the last compiled function needed them. A function number or bytecode position
+that does not come from code that just ran is compared with TW_FUNCS or TW_TARGETS before it is an index: `descriptor`
+and `target_word` in the driver, both stubs, and `selfhost_published`.
+
 ## Still needed
 
 More polymorphic sites, callbacks from pkg/engine/web natives, and native

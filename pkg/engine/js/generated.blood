@@ -46,6 +46,9 @@ pub struct Tuning {
     pub window: u64 = 256
     /// Compilations with the sites of the day before a cooldown.
     pub trials: u64 = 4
+    /// For tests: enter through a stack where the words above the arguments
+    /// are no addresses, so that code which reads past them faults.
+    pub poison: bool = false
     /// Events in the interpreter before a function given up compiles again.
     pub cooldown: u64 = 65536
 }
@@ -64,6 +67,7 @@ pub fn Tuning.parse(text:str) -> Tuning {
             "window" => t.window = std.num.max(n,1)
             "trials" => t.trials = n
             "cooldown" => t.cooldown = n
+            "poison" => t.poison = n != 0
             _ => {}
         }
     }

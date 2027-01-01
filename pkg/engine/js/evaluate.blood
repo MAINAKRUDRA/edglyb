@@ -112,6 +112,14 @@ priv fn run_wrapper(mut rt: Runtime, move tree: js.ast.Program, name: str, indir
     rt.origin_row = 0
     rt.origin_column = 0
     let unit = rt.funcs[first].unit
+    // As in eval_program, the entry budget can reject a newly linked
+    // wrapper before compilation. No closure has escaped at that point.
+    defer {
+        if hit.is_none() && rt.funcs[first].start == NIL {
+            let freed = discard_body(mut rt.units[unit])
+            release_syntax(mut rt, freed)
+        }
+    }
     let lexical = rt.realms[rt.realm].lexical
     let result = if indirect {
         call_eval(mut rt, first, lexical, rt.global(), rt.units[unit].tree.strict)?

@@ -96,17 +96,14 @@ priv fn go_on(mut c: Cdp, mut p: web.Page, id: net.ReqId, change: Option<net.Req
 /// Only the final headers count. The network already handled any original
 /// Set-Cookie fields, while a supplied response has no such fields.
 priv fn store_response_cookies(io: net.Handle, req: net.Request, headers: Vec<net.Header>, received: Vec<net.Header> = []) -> bool {
-    let lines: Vec<(str, str)> = []
+    let lines: Vec<str> = []
     for field in headers {
         if field.name != "set-cookie" { continue }
-        if !can_auth(req) { return false }
         if !received.any({ old => old.name == field.name && old.value == field.value }) {
-            lines.push((req.url.clone(), field.value.clone()))
+            lines.push(field.value.clone())
         }
     }
-    if lines.is_empty() { return false }
-    io.send(.PutCookies(move lines))
-    true
+    !lines.is_empty() && net.inspector_cookies(io, req, move lines)
 }
 
 /// Give a held request an answer of our own, as if the network had.

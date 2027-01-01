@@ -1,5 +1,6 @@
 // Run with run.mjs --lib intercept. Each test has a new browser context.
 import { rejects } from 'node:assert/strict';
+import { serve } from './server.mjs';
 
 export const cases = [];
 const t = (name, fn) => cases.push({ name, fn });
@@ -222,16 +223,39 @@ t('Fetch sessions: Blood stores cookies only from the accepted response', async 
 t('CORS hides a fulfilled response without suppressing eligible cookies', async ({ context, page, base, other, eq }) => {
   await page.goto(base + '/');
   const s = await cdp(context, page, [{urlPattern:'*/cookie-cors'}]);
-  for (const credentials of ['omit', 'same-origin', 'include']) {
-    const start = pause(s);
-    const visible = page.evaluate(([url, credentials]) => fetch(url, {credentials}).then(() => true, () => false),
-      [other + '/cookie-cors', credentials]);
-    await s.send('Fetch.fulfillRequest', {
-      requestId:(await start).requestId, responseCode:200, responseHeaders:[{name:'Set-Cookie', value:'accepted=1; Path=/'}],
-    });
-    eq(await visible, false);
-    eq((await context.cookies(other)).map(c => c.name), credentials === 'include' ? ['accepted'] : []);
-  }
+  const peer = await serve();
+  try {
+    for (const [origin, credentials, expected] of [
+      [peer.base, 'omit', []], [peer.base, 'same-origin', []], [peer.base, 'include', ['accepted']],
+      [other, 'include', []],
+    ]) {
+      const start = pause(s);
+      const visible = page.evaluate(([url, credentials]) => fetch(url, {credentials}).then(() => true, () => false),
+        [origin + '/cookie-cors', credentials]);
+      await s.send('Fetch.fulfillRequest', {
+        requestId:(await start).requestId, responseCode:200,
+        responseHeaders:[{name:'Set-Cookie', value:'accepted=1; Path=/; SameSite=Lax'}],
+      });
+      eq(await visible, false);
+      eq((await context.cookies(origin)).map(c => c.name), expected);
+    }
+  } finally { peer.close(); }
+});
+
+t('cross-site response edits obey the same cookie restrictions as the network', async ({ context, page, base, other, eq }) => {
+  await page.goto(base + '/');
+  const fetchOpaque = path => page.evaluate(url => fetch(url, {mode:'no-cors', credentials:'include'}).then(r => r.type), other + path);
+  eq(await fetchOpaque('/set-cookie'), 'opaque');
+  eq(await context.cookies(other), []);
+  const s = await cdp(context, page, response('*/plain.txt'));
+  const start = pause(s);
+  const result = fetchOpaque('/plain.txt');
+  await s.send('Fetch.continueResponse', {
+    requestId:(await start).requestId, responseCode:200,
+    responseHeaders:[{name:'Set-Cookie', value:'edited=1; Path=/; SameSite=Lax'}],
+  });
+  eq(await result, 'opaque');
+  eq(await context.cookies(other), []);
 });
 
 async function authHandoff({context, page, eq}, start, source, leave) {

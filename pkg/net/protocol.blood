@@ -214,6 +214,8 @@ pub enum Cmd {
     Cookie { id: ReqId, url: str, set: str, top: str, above: Vec<str> = [] }
     /// Replace or add cookies from automation: `Set-Cookie` lines with a URL.
     PutCookies(Vec<(str, str)>)
+    /// Final inspector edits carry the same cookie context as a network response.
+    ResponseCookies { url: std.url.Url, lines: Vec<str>, rel: SiteRel, nav: bool, top: str, ancestor: bool }
     AllCookies(ReqId)
     /// Opt in to page-local cookie mutations, excluding replicated updates.
     WatchCookies

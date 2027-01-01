@@ -686,10 +686,11 @@ pub fn Runtime.safepoint(mut rt: Runtime) {
     } else if rt.gc_due || rt.gc_stress {
         if rt.no_gc == 0 { rt.collect() }
         else if rt.no_gc == rt.entry.level {
-            // A partial collection marks the whole heap too and only finds what was made since `entry`. When that is
-            // little the one that is due can wait until the natives are done: see `leave`.
-            if rt.gc_stress || fresh_words(rt) * 16 >= budget(rt, rt.settled) || heap_pressure(rt) { rt.collect_young() }
-            else { rt.gc_due = false }
+            // Marking the whole heap for a few new cells rarely pays. Allow at most one extra
+            // budget: text and buffer storage can grow without many cells, even in one callback.
+            if rt.gc_stress || fresh_words(rt) * 16 >= rt.gc_at || rt.debt / 2 >= rt.gc_at || heap_pressure(rt) {
+                rt.collect_young()
+            } else { rt.gc_due = false }
         }
     }
 }
@@ -817,6 +818,12 @@ priv fn leave(mut rt: Runtime, before: Entry) {
         // What collections under natives had to leave, or didn't look for. Only growth counts. Garbage in memory that
         // the heap has anyway is no reason to mark all that lives.
         if rt.debt > rt.gc_at || rt.grown > rt.grow_at || passed_over(rt) { rt.full_due = true }
+        // The callback can spend and refill the fuel on every turn, so the caller might
+        // never poll between callbacks. Give it the pending full collection on return.
+        if rt.full_due { rt.fuel = 0 }
+    } else if (rt.full_due || rt.debt > rt.gc_at || rt.grown > rt.grow_at) && fresh_words(rt) * 16 >= rt.gc_at {
+        // Still under a native, but the enclosing script can sweep earlier callbacks too.
+        rt.want_gc()
     }
 }
 

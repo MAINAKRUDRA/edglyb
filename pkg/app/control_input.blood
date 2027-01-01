@@ -289,7 +289,7 @@ priv fn option_click(mut p: web.Page, a: NodeAt) fails { DriverError } {
     let owner = NodeAt { doc: a.doc, node: select }
     control_scroll(mut p,owner)
     let _ = element_center(mut p,owner)?
-    if disabled { return }
+    if disabled { fail inactive() }
     let h = p.open_heap(a.doc) ?? fail no_window()
     let rt = h.ix
     let target = web.node_target(p.runtimes[rt].host.doc,select)

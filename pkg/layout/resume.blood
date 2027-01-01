@@ -5,6 +5,7 @@ namespace layout
 /// same run asked for one more layout.
 priv struct Solved {
     w:Vec<Work> = []
+    notes:Vec<Note> = []
     measures:Vec<Cached> = []
     history:Vec<Remembered> = []
     cuts:Vec<Cut> = []
@@ -68,7 +69,7 @@ priv fn keep_solved(mut c:Ctx) -> Solved {
     }
     let oof:Vec<(u32,u32)> = []
     for i in 0..c.oof.len() { oof.push((c.oof[i],if i < c.origins.len() { c.origins[i] } else { NONE })) }
-    Solved { w:std.mem.take(mut c.w),measures:std.mem.take(mut c.measures),history:std.mem.take(mut c.history),cuts:std.mem.take(mut c.cuts),
+    Solved { w:std.mem.take(mut c.w),notes:std.mem.take(mut c.notes),measures:std.mem.take(mut c.measures),history:std.mem.take(mut c.history),cuts:std.mem.take(mut c.cuts),
         oof:move oof,sticky:std.mem.take(mut c.sticky),widened:std.mem.take(mut c.widened),ls_of:std.mem.take(mut c.ls_of),anon:std.mem.replace(mut c.anon,Map.new()),live:c.t.frags.len(),odd,counted:c.counted,dead:c.dead,wide_tables:std.mem.replace(mut c.wide_tables,Map.new()),placed_heights:std.mem.replace(mut c.placed_heights,Map.new()),subgrid:std.mem.replace(mut c.subgrid,Map.new()),line_spans:std.mem.replace(mut c.line_spans,Map.new()),alts:std.mem.replace(mut c.alts,Map.new()),forgetful:std.mem.replace(mut c.forgetful,Set.new())
         reaches:std.mem.replace(mut c.reaches,Map.new()),orthogonal_widths:std.mem.replace(mut c.orthogonal_widths,Map.new()),gen_texts:std.mem.take(mut c.gen_texts),live_text:if c.resuming { c.live_text } else { c.t.text.len() }
         clipped_spans:std.mem.replace(mut c.clipped_spans,Map.new())
@@ -396,7 +397,7 @@ priv fn revive(mut t:Tree,s:css.Styles) -> Ctx {
     let shared = move held.shared
     let c = Ctx {
         resuming:true,loan_of:move loan_of,origins:move origins,sources:move held.sources
-        max_boxes:0,scale:shared.scale,t:move tree,w:move held.solved.w,measures:move held.solved.measures,history:move held.solved.history
+        max_boxes:0,scale:shared.scale,t:move tree,w:move held.solved.w,notes:move held.solved.notes,measures:move held.solved.measures,history:move held.solved.history
         ls:std.mem.take(mut shared.ls),ls_of:move ls_of,anon:move held.solved.anon,ts:move held.ts
         exprs:css.Styles { of_node:[],pool:[],texts:[],pseudos:Map.new(),exprs:s.exprs.clone(),strings:[],version:s.version }
         quirks:shared.quirks,quirky_lines:shared.quirky_lines,ifcs:move held.ifcs,items:move held.items,segs:move held.segs,runs:move held.runs
@@ -449,7 +450,7 @@ priv fn restyle_boxes(mut c:Ctx,d:dom.Document,s:css.Styles,mut db:fonts.FontDb,
         out.push(now)
         ids.push(NONE)
         if now == was { continue }
-        c.w[i].touched = true
+        c.notes[i].touched = true
         if now >= s.pool.len() || was >= s.pool.len() { c.why = "unowned box"; return false }
         let b = c.t.boxes[i]
         let lines = same_lines(mut c,s,mut db,s.pool[was].text,s.pool[now].text)
@@ -538,8 +539,7 @@ priv fn lines_moved(mut c:Ctx,s:css.Styles,b:u32,tx:u32) {
 priv fn table_side(c:Ctx,b:u32) -> bool { c.t.boxes[b].kind is .Table | .TableGroup | .TableRow | .TableCell | .TableColumn && c.tx(b).collapse_borders }
 
 priv fn forget(mut c:Ctx,b:u32) {
-    c.w[b].flow = 0
-    c.w[b].touched = true
+    lay_anew(mut c,b)
     if c.w[b].measure != NONE { c.measures[c.w[b].measure].out = std.f32.NAN }
     c.w[b].history = NONE
     if !c.forgetful.is_empty() { let _ = c.forgetful.remove(b) }
@@ -581,7 +581,7 @@ priv fn columns_around(c:Ctx,b:u32) -> u32 {
 priv fn forget_inside(mut c:Ctx,b:u32) {
     let at = c.t.boxes[b].first
     while at != NONE && at != b {
-        c.w[at].flow = 0
+        c.notes[at].flow = 0
         if c.w[at].measure != NONE { c.measures[c.w[at].measure].out = std.f32.NAN }
         if c.t.boxes[at].first != NONE { at = c.t.boxes[at].first; continue }
         while at != b && at != NONE && c.t.boxes[at].next == NONE { at = c.t.boxes[at].parent }

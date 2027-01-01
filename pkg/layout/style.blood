@@ -223,22 +223,18 @@ pub struct Work {
     /// Whose style a box without an element of its own shows: text, generated content, wrappers.
     priv by: u32 = NONE
     priv by_pseudo: css.Pseudo = .None
-    /// Whether `kept` holds, and on what grid: see keep.blood.
-    priv flow: u8 = 0
-    priv kept: Flowed = Flowed {}
-    /// How far the contents reach before the padding edge, to the left and the top.
-    priv before_x: f32 = 0.0
-    priv before_y: f32 = 0.0
-    /// Where the box was when its extent was last measured, and in what.
-    priv seen: base.Rect = base.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
-    priv seen_in: u32 = NONE
-    /// It was laid out or restyled since.
-    priv touched: bool = true
 }
 
-/// Where a block began in its formatting context, with which open margins, and how it left the context.
+/// What a continued solve wants to know of a box. Only pages that keep the solver's state have these.
 @derive(Copy)
-priv struct Flowed {
+priv struct Note {
+    /// Whether what follows holds, and on what grid: see keep.blood. Where a block began in its formatting context,
+    /// with which open margins, and how it left the context.
+    flow: u8 = 0
+    /// It was laid out or restyled since its extent was last measured.
+    touched: bool = true
+    /// No float came before it in the context, not even further up: lines are measured in another way then.
+    alone: bool = false
     x: f32 = 0.0
     /// Width and height that percentages are of.
     cw: f32 = 0.0
@@ -252,8 +248,11 @@ priv struct Flowed {
     end: f32 = 0.0
     end_pos: f32 = 0.0
     end_neg: f32 = 0.0
-    /// No float came before it in the context, not even further up: lines are measured in another way then.
-    alone: bool = false
+    /// How far the contents reach before the padding edge, to the left and the top.
+    before: base.Point = base.Point { x: 0.0, y: 0.0 }
+    /// Where the box was when its extent was last measured, and in what.
+    seen: base.Rect = base.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    seen_in: u32 = NONE
 }
 
 priv const YIELDS: u8 = 4
@@ -322,6 +321,10 @@ pub struct Ctx {
     pub scale:f32 = 1.0
     pub t: Tree
     pub w: Vec<Work>
+    /// By box, or empty.
+    priv notes:Vec<Note> = []
+    /// See Note.before.
+    priv before:Vec<base.Point> = []
     pub measures:Vec<Cached> = []
     pub history:Vec<Remembered> = []
     /// Boxes laid out so far, again counted again. See `Ctx.spent`.

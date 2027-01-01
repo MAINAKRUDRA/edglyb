@@ -7,7 +7,7 @@
 /// binary digits, which is so for nearly every page: sizes come in 64ths of a pixel, half-leadings in 128ths.
 namespace layout
 
-/// Work.flow: nothing known, or which shifts give the same sums.
+/// Note.flow: nothing known, or which shifts give the same sums.
 priv const FLOW_HERE:u8 = 1
 priv const FLOW_FINE:u8 = 2
 priv const FLOW_COARSE:u8 = 3
@@ -61,23 +61,23 @@ priv fn child_grain(c:Ctx,b:u32) -> u8 {
     let g = std.num.min(grain(x.y),grain(x.h))
     // What is inside of an independent box is summed in its own coordinates.
     if c.has(b,W_ROOT) || x.inline_level { return std.num.min(g,std.num.min(edge_grain(x.padding,x.margin),grain(c.w[b].ry))) }
-    std.num.min(g,if c.w[b].flow != 0 { c.w[b].flow } else { FLOW_HERE })
+    std.num.min(g,if b < c.notes.len() && c.notes[b].flow != 0 { c.notes[b].flow } else { FLOW_HERE })
 }
 
 /// Remember how `b` was laid out, from `y`, `pos` and `neg` on, unless floats had to do with it. `placed` says
 /// how many floats there were before.
 priv fn keep_flow(mut c:Ctx,f:Bfc,up:Cont,b:u32,x:f32,top:f32,y:f32,pos:f32,neg:f32,placed:u32) {
-    if !(c.keep || c.resuming) || c.quirks || c.start != 0 || f.placed != placed || !f.pend.is_empty() || f.low > f.least ||
+    if b >= c.notes.len() || c.quirks || c.start != 0 || f.placed != placed || !f.pend.is_empty() || f.low > f.least ||
         f.standard || f.remaining != NONE || !(c.tx(b).mode is .HorizontalTb) { return }
-    c.w[b].flow = grain_of(c,b)
-    c.w[b].kept = Flowed { x,cw:up.w,ph:up.ph,top,y,pos,neg,least:f.least,end:f.y,end_pos:f.pos,end_neg:f.neg,alone:f.floats.is_empty() }
+    c.notes[b] = Note { flow:grain_of(c,b),x,cw:up.w,ph:up.ph,top,y,pos,neg,least:f.least,end:f.y,end_pos:f.pos,end_neg:f.neg,alone:f.floats.is_empty(),..c.notes[b] }
 }
 
 /// Put `b` in its place without looking inside. False when it has to be laid out.
 priv fn pass_over(mut c:Ctx,mut f:Bfc,mut up:Cont,b:u32,x:f32,w:f32) -> bool {
-    let g = c.w[b].flow
-    if g == 0 || !c.resuming || f.standard || f.remaining != NONE || !f.pend.is_empty() || c.t.boxes[b].w != w { return false }
-    let k = c.w[b].kept
+    if !c.resuming { return false }
+    let k = c.notes[b]
+    let g = k.flow
+    if g == 0 || f.standard || f.remaining != NONE || !f.pend.is_empty() || c.t.boxes[b].w != w { return false }
     if k.alone != f.floats.is_empty() || k.x != x || k.cw != up.w || !same(k.ph,up.ph) || k.pos != f.pos || k.neg != f.neg { return false }
     let d = f.y - k.y
     if d != 0.0 {
@@ -98,7 +98,7 @@ priv fn pass_over(mut c:Ctx,mut f:Bfc,mut up:Cont,b:u32,x:f32,w:f32) -> bool {
         up.resolved = true
         up.top = k.top + d
     }
-    c.w[b].kept = Flowed { top:k.top + d,y:k.y + d,least:k.least + d,end:k.end + d,..k }
+    c.notes[b] = Note { top:k.top + d,y:k.y + d,least:k.least + d,end:k.end + d,..k }
     c.t.passed += 1
     true
 }
@@ -109,8 +109,17 @@ priv fn unsettle(mut c:Ctx,b:u32) {
     if !c.resuming { return }
     let at = c.t.boxes[b].parent
     while at != NONE {
-        c.w[at].flow = 0
+        c.notes[at].flow = 0
         if c.has(at,W_ROOT) { return }
         at = c.t.boxes[at].parent
+    }
+}
+
+/// `b` is laid out now.
+@inline
+priv fn lay_anew(mut c:Ctx,b:u32) {
+    if b < c.notes.len() {
+        c.notes[b].flow = 0
+        c.notes[b].touched = true
     }
 }

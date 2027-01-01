@@ -740,7 +740,7 @@ pub fn Ctx.layout_box(mut c: Ctx, b: u32, w: f32, h: f32, def: bool, cw: f32, ch
         return
     }
     unsettle(mut c,b)
-    c.w[b].touched = true
+    lay_anew(mut c,b)
     c.edges(b, cw)
     c.t.boxes[b].w = w
     c.work += 1
@@ -1366,8 +1366,7 @@ priv fn root_child(mut c: Ctx, mut f: Bfc, mut k: Cont, b: u32, cleared: bool) {
 /// An in-flow block whose margins and floats mix with its parent's.
 priv fn flow_block(mut c: Ctx, mut f: Bfc, mut up: Cont, b: u32, x: f32, w: f32, cleared: bool) {
     if !cleared && pass_over(mut c,mut f,mut up,b,x,w) { return }
-    c.w[b].flow = 0
-    c.w[b].touched = true
+    lay_anew(mut c,b)
     let from = (f.y,f.pos,f.neg,f.placed,f.least,f.pend.len())
     f.least = std.f32.INFINITY
     c.w[b].flags &= ~W_Y_DONE

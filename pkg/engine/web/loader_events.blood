@@ -123,6 +123,11 @@ priv fn document_mime(head: net.Head) -> (str, str) {
     (move kind, move charset)
 }
 
+/// No document commits for a download or a no-content response.
+priv fn keeps_page(head: net.Head) -> bool {
+    head.status == 204 || head.status == 205 || download_answer(head, false)
+}
+
 priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
     let is_doc = false
     if h.loads.get_view(id) is .Some(p) { is_doc = p.what is .Document }

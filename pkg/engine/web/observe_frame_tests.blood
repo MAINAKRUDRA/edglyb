@@ -761,3 +761,26 @@ test "focus repair counts change and focusout even across documents" {
     }
     }
 }
+
+test "a native microtask can request the next frame without entering script" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<input id=i><p id=x>text</p>")?
+    defer p.close()
+    let _ = p.pause_time()
+    p.execute("i.focus(); var log = []")?
+    assert p.step_time(FRAME_NS * 3)
+    p.execute("x.append('more')")?
+    let ix = p.host.view.scripts.realm
+    enter_heap(mut p, ix)
+    let result = run(mut p.runtimes[ix], "queueMicrotask(requestAnimationFrame.bind(window, () => log.push('inside'))); 1")
+    leave_heap(mut p, ix)
+    assert result == "1"
+    assert p.step_time(0)
+    p.execute("requestAnimationFrame(() => log.push('outside'))")?
+    assert p.step_time(0)
+    let same = p.evaluate("log.length")?
+    assert p.step_time(FRAME_NS)
+    assert p.evaluate("log.join()")? == "\"inside,outside\""
+    assert same == "0"
+    }
+}

@@ -75,7 +75,7 @@ pub struct Scheduler {
     priv heard_ticks: Map<u32,u64> = Map.new()
     /// Work a page could notice even if no script ran, as determined by run_frame.
     priv observable: bool = true
-    /// Changes on script entry and listener delivery. Shared across heaps.
+    /// Changes on script entry, listener delivery and nested callback requests. Shared across heaps.
     priv frame_activity: u64 = 0
     priv checking: bool = false
     priv turn: u64 = 0
@@ -147,7 +147,12 @@ pub fn Host.schedule(mut h: Host, kind: Callback, handle: u32, delay_ms: u32, re
         .Animation if turn != 0 && !h.hurry => turn + h.o.frame_ns
         // A callback may request the next frame after doing more than a frame of work.
         // Keep the deadline of the next tick. The pump coalesces missed ticks.
-        .Animation if !h.hurry && h.scheduler.frame_due != 0 && h.scheduler.frame_doc == h.at => h.scheduler.frame_due
+        .Animation if !h.hurry && h.scheduler.frame_due != 0 && h.scheduler.frame_doc == h.at => {
+            // Even a bound native can ask for this callback. Once a request
+            // waits for the next tick, no later request may take this one.
+            h.scheduler.note_activity()
+            h.scheduler.frame_due
+        }
         .Animation => {
             // Advancing changes the cadence, not the shared frame clock.
             // Independent deadlines split callbacks from a single turn.

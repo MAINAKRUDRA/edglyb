@@ -241,6 +241,24 @@ test "a class or ID name takes neither the main element nor an article out of th
     assert text(d, .None, o) == story
 }
 
+test "main-only keeps the article column next to an explicit sidebar" {
+    let o = Options { main_only: true }
+    for wrap in ["id=contentSidebar", "class=content-sidebar-wrap"] {
+        let d = page("<main><article><h1>Dinner</h1><div $wrap><div class=entry-content>Mix in the <a href='/sauce'>sauce</a>.</div><aside><a href='/shop'>Shop</a></aside></div></article></main>")
+        assert text(d, .None, o).contains("Mix in the sauce.")
+        let md = markdown(d, .None, o)
+        assert md.contains("Mix in the") && !md.contains("Shop")
+        let found = links(d, .None, o)
+        assert found.len() == 1 && found[0].text == "sauce"
+    }
+    for wrap in ["class=sidebar", "class='content-sidebar newsletter'", "class=content-sidebar-paywall", "id=contentSidebar role=complementary"] {
+        let d = page("<main>Story<div $wrap><div>Noise</div><aside>Side</aside></div></main>")
+        assert text(d, .None, o) == "Story"
+    }
+    let d = page("<main>Story<div class=content-sidebar><div>Noise<aside>Nested</aside></div></div></main>")
+    assert text(d, .None, o) == "Story"
+}
+
 test "links compare numeric ports before deciding origin and duplicates" {
     let d = page("<a href='https://example.org:0443/tea'>First</a><a href='/tea'>Second</a>")
     let ls = links(d, .None, Options {})

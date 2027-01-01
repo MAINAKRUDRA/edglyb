@@ -64,20 +64,27 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
         "Network.getCookies" => {
             let c = context_of(f, s, params)?
             let urls: Vec<str> = []
+            let cross: Vec<str> = []
             let given = j_at(params, "urls")
-            for i in 0..given.len() { if given.at_view(i) is .Some(u) { urls.push(u.as_str() ?? "") } }
             let target = f.sessions[s].target
             let top = if target < f.targets.len() { f.targets[target].url.clone() } else { "" }
-            if !given.is_array() {
-                urls.push(top.clone())
-                if target < f.targets.len() {
-                    for u in f.targets[target].frame_urls {
-                        if !urls.contains(u) { urls.push(u.clone()) }
+            if given.is_array() {
+                // Explicit URLs have no frame id. Use their site relative to the top page.
+                let site = net.cookie_site(top)
+                for i in 0..given.len() {
+                    if given.at_view(i) is .Some(u) {
+                        let url = u.as_str() ?? ""
+                        if net.cookie_site(url) != site { cross.push(move url) } else { urls.push(move url) }
                     }
                 }
+            } else if target < f.targets.len() {
+                urls = f.targets[target].frame_urls.clone()
+                if !urls.contains(top) { urls.push(top.clone()) }
+                cross = f.targets[target].cross_frame_urls.clone()
             }
             let all = live_jar(f, c)
-            all.retain { x => urls.any({ u => cookie_applies(x,u,top) }) }
+            all.retain { x => urls.any({ u => cookie_applies(x,u,top) }) ||
+                cross.any({ u => cookie_applies(x,u,top,true) }) }
             "{\"cookies\":${cookies_json(all)}}"
         }
         "Storage.setCookies" | "Network.setCookies" | "Network.setCookie" => {
@@ -131,7 +138,7 @@ priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Valu
 }
 
 priv fn database_frame(item: web.DatabaseImage) -> str {
-    "{\"op\":\"database\",\"origin\":${q(item.origin)},\"name\":${q(item.name)},\"body\":${q(item.body)}}"
+    "{\"op\":\"database\",\"origin\":${q(item.origin)},\"name\":${q(item.name)},\"parent\":${q(item.parent)},\"body\":${q(item.body)}}"
 }
 
 priv fn database_image(v: std.json.Value) -> web.DatabaseImage {
@@ -163,8 +170,11 @@ priv fn send_databases(mut f: Front, ctx: u64, t: u64) needs { std.sys.Poll, Sys
 priv fn share_database(mut f: Front, ctx: u64, from: u64, v: std.json.Value) needs { std.sys.Poll, Sys } {
     if !web.replace_image(mut f.contexts[ctx].databases, database_image(v)) { return }
     let msg = v.encode()
+    // Popups share their opener's database images and transport, even after it closes.
+    let sender = host_of(f, from)
     for i in 0..f.targets.len() {
-        if i != from && f.targets[i].live && f.targets[i].ctx == f.contexts[ctx].id { control(mut f, i, msg) }
+        if i == sender || f.targets[i].host.is_some() { continue }
+        if f.targets[i].ctx == f.contexts[ctx].id { to_page(mut f, i, FRAME_CTL, 0, msg) }
     }
 }
 

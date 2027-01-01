@@ -154,7 +154,8 @@ export async function check(b,sc,sides){
     fs.rmSync(dir,{recursive:true,force:true});
     const name=trap(r.trapText);if(name){r.kind='trap-'+name;return r;}
   }
-  r.kind=r.compiled!==r.interpreter?'compiler':r.chrome!==undefined&&r.chrome!==r.interpreter?'engine':'ok';
+  // More work than eight seconds of interpretation do.
+  r.kind=/step timed out/.test(r.interpreter)?'slow':r.compiled!==r.interpreter?'compiler':r.chrome!==undefined&&r.chrome!==r.interpreter?'engine':'ok';
   return r;
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)){

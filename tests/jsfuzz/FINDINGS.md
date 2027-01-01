@@ -1,8 +1,72 @@
 # Differential fuzzing of the compiled tier in the real browser
 
-## Now: the trunk 69e870d
+## Now: the trunk 781fa66
 
-**Running unattended** since 1 January: ~/fuzz-runs/69e870d/a, started again at about 01:25 UTC by
+**Running unattended** since 1 January, 01:48 UTC: ~/fuzz-runs/781fa66/a (3 eval, 3 stress, 1 pages), first seed 1600000000. Until the
+testing build is there stress uses the plain browser. ~/fuzz-runs/take-testing-781.sh waits up to 24 hours for blood-browser-94d2a15*
+and jsprobe-94d2a15* in ~/builds, runs regress.sh and the planted defects on them and gives them to stress and direct; results then are
+in ~/fuzz-runs/781fa66/{regress-testing,defects-cases,defects,defects-direct,testing}.txt.
+
+- C2 and C3 are fixed: regress.sh on the plain build says cases 81, failing 0, also with poison=1 in three settings, and their five
+  cases passed by themselves. They are off cases/known.txt, which keeps C4 and E1 to E5.
+- recheck of the 187 tier differences that cf816c4/a and b and 69e870d/a had recorded: 34 are equal now, 2 differ from node only, 151
+  still differ between the modes: 150 in notes only, and one in a recursion through a callback (C4).
+- 69e870d/a ended with 85,563 programs in eval, 61,970 under stress, 4,873 page scenarios and 28,800 in jsprobe: C2, C3 and C4 only.
+- 781fa66/first, about 7,400 programs in eval and 10,000 under stress with the new kinds (plain build): C4 only.
+- The testing patch is `fuzz-testing`, commit **94d2a15**, directly on 781fa66: blood check of engine, jsjit, app and test262 passes,
+  blood test of pkg/engine/js and pkg/jsjit 461 of 461.
+
+### P1. Most callbacks of the host are never compiled
+
+Not a wrong answer but a large cost. Natives of the host run under `provide { jsjit.RunGenerated.Off }` (gen_dom.blood and the other
+gen_*.blood, bind.blood, peer_dispatch in html_proxy.blood); only modules with `direct` in NativeMod keep the provider. So script that
+such a native calls is interpreted until the native returns, however hot. `node tests/jsfuzz/reach.mjs BROWSER` runs one loop of 2 x
+3,000,000 turns through each way in and counts instructions; on 781fa66, millions, tier off and on:
+
+| Way in | off | on |
+|---|---:|---:|
+| the script itself, setTimeout, queueMicrotask, promise, requestAnimationFrame, load of a frame, Resize- and IntersectionObserver, NodeList.forEach | 2,980 | 558 |
+| MessageChannel, window.postMessage | 2,979 | 2,979 |
+| dispatchEvent, element.click(), AbortController.abort() | 2,980 | 2,980 |
+| MutationObserver, connectedCallback, attributeChangedCallback | 2,980 | 2,980 |
+| a script element added by script, ReadableStream pull, URLSearchParams.forEach | 2,980 | 2,980 |
+| a function of another window | 2,986 | 2,986 |
+
+MessageChannel is how React's scheduler runs its work. Shortest:
+
+    const m = new MessageChannel; m.port1.onmessage = () => { f(); }; m.port2.postMessage(1)      // f hot: never compiled
+
+It probably also explains the page scenarios where a step timed out in Blood and not in Chrome (seven of the ten engine differences of
+69e870d/a pages). The one looked into, 1300000213, makes some 450,000 nested dispatches by count of its source, and its listeners are
+interpreted in both modes. Such pages count as slow from now on. For the fuzzer it means that listeners and functions of frames were
+compared interpreted in both modes: no evidence about the tier.
+
+### The two defects nobody noticed
+
+- **27, generation compared before an entry.** It takes another window that fills the arena while compiled code of this one waits in a
+  step that the driver runs itself (a getter, a callback of a native, a conversion) and then goes on from. The kind `reenter` does
+  that, with arena=9, 14 or 40. But nothing shows it today, because of P1: the other window is reached only through the bridge, and there
+  it compiles nothing (3 publications against 64 for the same code in the page itself). Keep the guard: once the bridge keeps the
+  provider it is the only thing between this window and addresses that are gone. `reenter` is in the campaign for that day.
+- **26, entry only in the function's own realm.** By reading, every change of frame sets the current realm to that of the function, so
+  the guard never turns anything away. Programs that would show it: functions of two realms in one runtime that call each other
+  directly, return and throw through each other, which only the test262 host has (direct.mjs).
+- To test both readings, `defect=126` and `defect=127` leave nothing out and trap in `guard_was_needed` when the guard turns an entry
+  away. 126 is in the settings of direct, 127 in those of stress; neither has run yet, they need the new build.
+
+New in testing.patch as well, not run yet: 41 facts about dead constructors stay (H1), 42 short ropes inside longer ones (C3), 43 and 44
+pop without its flag and its hole check, 45 f.call(...) as a tail call (C2).
+
+New kinds: `reenter`, `ends` (push and pop on frozen, sealed, fixed, holey, subclassed arrays and array-likes), `dying` (instanceof with
+constructors that die), `lengths` (strings around 12, 256, 512 and 1,024 units). V8 lets pop() on an empty frozen array pass, where the
+specification throws as Blood does; `ends` avoids it.
+
+Of the node differences of 69e870d/a three were reduced and none is a bug: how often a comparator is called, one that contradicts itself,
+the text of a message. A fourth is equal now; the one in jsprobe (20334603) was not reduced.
+
+## Before: the trunk 69e870d
+
+**Stopped**, ran from 1 January, 01:25 UTC: ~/fuzz-runs/69e870d/a, started by
 
     TESTING=~/builds/blood-browser-04c1b20-testing PROBE=~/builds/jsprobe-04c1b20-testing EVAL_JOBS=3 STRESS_JOBS=3 \
       tests/jsfuzz/campaign.sh ~/builds/blood-browser-69e870d ~/fuzz-runs/69e870d/a 1300000000

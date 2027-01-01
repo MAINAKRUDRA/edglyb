@@ -332,14 +332,9 @@ priv fn weigh(mut rt: Runtime) needs { jsjit.RunGenerated } fails { Throw } {
 /// running realm, runs to its end at once, and its receiver is what it will see.
 @inline
 priv fn enters_directly(rt: Runtime, f: Value, this: Value) -> bool {
-    let n = rt.hidden(f, 0).ix()
-    let info: view Func = rt.funcs[n]
-    if info.start == NIL || info.index == 0 || info.async_fn || info.generator || rt.units[info.unit].realm != rt.realm { return false }
-    match info.kind {
-        .Normal | .Method | .Getter | .Setter => info.strict || this.is_object() || this.is_nullish()
-        .Arrow => true
-        _ => false
-    }
+    let info: view Func = rt.funcs[rt.heap[f.ix() + 2].to_u32()]
+    info.direct != 0 && info.realm == rt.realm &&
+        (info.direct & 7 != DIRECT_SLOPPY || this.is_object() || this.is_nullish())
 }
 
 /// `apply`, `execute` and `push_frame` in one for such a call: the most frequent way from a native into a
@@ -348,7 +343,7 @@ priv fn enters_directly(rt: Runtime, f: Value, this: Value) -> bool {
 priv fn enter_directly(mut rt: Runtime, f: Value, this: Value, args: [Value], rooted_callback: bool) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let open = std.mem.replace(mut rt.open, false)
     rt.tick()?
-    let n = rt.hidden(f, 0).ix()
+    let n = rt.heap[f.ix() + 2].to_u32()
     let top = rt.top
     let count = args.len().to_u32()
     let base = top + 2 + count
@@ -393,8 +388,9 @@ priv fn enter_directly(mut rt: Runtime, f: Value, this: Value, args: [Value], ro
     rt.top = end.to_u32()
     // A collection keeps what is below `top` and wipes the rest. All of the call is there: see `apply`.
     if rooted_callback && rt.no_gc == rt.entry.level && (rt.gc_due || rt.full_due || rt.gc_stress) { rt.safepoint() }
-    if rt.funcs[n].kind is .Arrow { rt.stack[base + 2] = if rt.units[rt.funcs[n].unit].tree.is_module { UNDEFINED } else { rt.global() } }
-    else if this.is_nullish() && !rt.funcs[n].strict { rt.stack[base + 2] = rt.global() }
+    let kind = rt.funcs[n].direct & 7
+    if kind == DIRECT_MODULE_ARROW { rt.stack[base + 2] = UNDEFINED }
+    else if kind == DIRECT_ARROW || (kind == DIRECT_SLOPPY && this.is_nullish()) { rt.stack[base + 2] = rt.global() }
     record_hit(mut rt, n)
     rt.frames.push(Frame {
         pc: rt.funcs[n].start + copied.to_u32(), base, first_site: rt.funcs[n].first_site, func: n, dst: 0, argc: count, args: top + 2

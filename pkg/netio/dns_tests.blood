@@ -173,6 +173,12 @@ test "Windows system resolver returns a numeric IPv4 address through Winsock" {
     }
 }
 
+test "system worker preserves both families and rejects incomplete policy input" {
+    let a = system_addresses("2001:db8::1\n127.0.0.1")
+    assert a.len() == 2 && a[0].text() == "2001:db8::1" && a[1].text() == "127.0.0.1"
+    assert system_addresses("1.1.1.1\nbad").is_empty()
+}
+
 test "system DNS keeps both address families for policy checks and expires cached misses" {
     provide { std.sys.Dns.Memory } {
         let d = blank_dns(std.crypto.SipKey.from_bytes([0; 16]))
@@ -315,10 +321,4 @@ test "timeout retries are bounded, while definitive NXDOMAIN finishes" {
     assert l.take(dns_error(a, 3), 0) is .Waiting
     assert l.take(dns_error(aaaa, 3), 0) is .Done
     assert l.addrs().is_empty()
-}
-
-test "system worker preserves both families and rejects incomplete policy input" {
-    let a = system_addresses("2001:db8::1\n127.0.0.1")
-    assert a.len() == 2 && a[0].text() == "2001:db8::1" && a[1].text() == "127.0.0.1"
-    assert system_addresses("1.1.1.1\nbad").is_empty()
 }

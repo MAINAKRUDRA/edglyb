@@ -42,5 +42,5 @@ node bench/sites/geometry.mjs --rec /tmp/rec --before /path/old --after /path/ne
 
 compares every rectangle of every element and line of text, and all scroll and
 client sizes, after loading and after each of 40 seeded edits. It loads the
-document that the page's scripts had made, without scripts and animations, so
+document that the page's scripts had made, without those scripts and animations, so
 that both builds lay out the same tree. Nothing may differ.

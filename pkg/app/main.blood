@@ -8,9 +8,10 @@ pub fn main() -> u8 {
     let mode = std.sys.Env.var("BLOOD_JS_JIT") ?? ""
     let enabled = (mode == "baseline" || mode == "profile") && std.os.target() is .Linux && std.os.uname_arch() is .Some(.X86_64) && jsjit.Native.permitted() == 1
     let knobs = jsjit.Tuning.parse(std.sys.Env.var("BLOOD_JS_TIER") ?? "")
-    provide { std.Unsafe } { provide { Enter, jsjit.Code, jsjit.Process } { provide { jsjit.PageProcess.Live, Machine.Live, Generated } {
+    provide { std.Unsafe } { provide { Enter, jsjit.Code, jsjit.Process } { provide { jsjit.PageProcess.Live, Machine.Live } {
+        if !enabled { return provide { Interpreted } { run(entered) } }
         jsjit.begin_process(enabled,mode == "profile",knobs)
-        run(entered)
+        provide { Generated } { run(entered) }
     } } }
     }
 }

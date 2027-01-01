@@ -24,7 +24,6 @@ pub fn begin_process(on: bool, profile: bool, knobs: Tuning) needs { Process } {
 /// natives re-provide `RunGenerated` each time they run. Neither layer has
 /// state: see process.c.
 pub shareable service PageProcess {
-    fn enabled() -> bool
     fn profiling() -> bool
     fn tuning() -> Tuning
     fn generation() -> u64
@@ -35,7 +34,6 @@ pub shareable service PageProcess {
 }
 
 pub layer PageProcess.Live: PageProcess needs { Process, Code } {
-    @inline(always) fn enabled() -> bool { Process.setting(0) != 0 }
     @inline(always) fn profiling() -> bool { Process.setting(1) != 0 }
     @inline(always) fn tuning() -> Tuning { Process.tuning() }
     @inline(always) fn generation() -> u64 { Process.generation() }

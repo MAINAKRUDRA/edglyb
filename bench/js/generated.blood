@@ -18,14 +18,13 @@ pub layer Machine.Live: Machine needs { Enter } {
 
 /// The layer of pkg/app/generated.blood, for this root.
 priv layer Generated: jsjit.RunGenerated needs { jsjit.PageProcess, Machine } {
-    @inline(always) fn enabled() -> bool { jsjit.PageProcess.enabled() }
+    fn enabled() -> bool { true }
     @inline(always) fn profiling() -> bool { jsjit.PageProcess.profiling() }
     @inline(always) fn tuning() -> jsjit.Tuning { jsjit.PageProcess.tuning() }
     @inline(always) fn generation() -> u64 { jsjit.PageProcess.generation() }
     fn publish(bytes:[u8]) -> u64 { jsjit.PageProcess.publish(bytes) }
     fn reset() { jsjit.PageProcess.reset() }
     fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], latin:[u8], wide:[u16]) -> u64 {
-        if !jsjit.PageProcess.enabled() { return 0 }
         Machine.run(fp,mut regs,mut heap,fuel,mut control,mut frames,latin,wide)
     }
     fn resident_bytes() -> Option<u64> { jsjit.PageProcess.resident_bytes() }

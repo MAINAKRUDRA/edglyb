@@ -127,7 +127,7 @@ operations reach the interpreter would be refused (`cannot provide ...: package 
 | Where | What |
 |---|---|
 | `pkg/engine/js/generated.blood` | the service `jsjit.RunGenerated` and its layer `Off` |
-| `pkg/app/generated.blood` | `Generated`, the layer of a page; it has no state, which would travel as a hidden argument through every call |
+| `pkg/app/generated.blood` | `Generated` and `Interpreted`, the layers of a page with the tier on and off; neither has state, which would travel as a hidden argument through every call |
 | `pkg/jsjit/generated.blood` | `PageProcess`, what a page's layer may ask of its process, over the extern services |
 | `pkg/jsjit/process.c` | the state of the process: whether the tier is on, its tuning, the generation number, the arena's chunks |
 | `pkg/app/main.blood` | provides them and calls `jsjit.begin_process` once, from `BLOOD_JS_JIT` and `BLOOD_JS_TIER`; `bench/js` and `tests/test262` do the same for their roots |
@@ -151,6 +151,10 @@ Blood 0.0.21:
 service, and Blood charges `.Ffi` and `.Unsafe` to every layer whose operations can reach that call. The
 collector makes it, so the engine could not provide `Off` around a native. Under `Off` the reading is a
 fixed small number: the heap limit applies in tests, the resident limit does not.
+
+**The root chooses between two layers.** `enabled` is a constant in each, so the interpreter is compiled once
+without any of the tier and once with it. One instance that asks at run time was tried: the test sits in the
+interpreter's loop and cost the React flow 3 % with the tier off and 1 % with it on.
 
 **No layer has state.** A field of a layer, even one flag, is reached through a pointer that every function
 able to reach the interpreter then takes and passes on, tier on or off. So the settings, the generation

@@ -32,6 +32,7 @@ test "X-Frame-Options: values split at commas outside quotes" {
 }
 
 test "a frame whose page refuses is empty and foreign, and still loads" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<iframe id=f></iframe>")?
     defer p.close()
     let d = p.host.view.frames.keys_view()[0]
@@ -46,6 +47,7 @@ test "a frame whose page refuses is empty and foreign, and still loads" {
     assert framing_refused(p.host, head).is_none()
     p.host.enter(0)
     assert framing_refused(p.host, head).is_none()
+    }
 }
 
 priv fn answer(status: u16, kind: str, disposition: str) -> net.Head {
@@ -54,6 +56,7 @@ priv fn answer(status: u16, kind: str, disposition: str) -> net.Head {
 }
 
 test "a frame saves attachments and types it can't show, unless its sandbox forbids it" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<iframe id=f></iframe>")?
     defer p.close()
     let child = p.host.view.frames.lookup(p.host.view.frames.keys_view()[0]) ?? 0
@@ -68,9 +71,11 @@ test "a frame saves attachments and types it can't show, unless its sandbox forb
     p.host.view.no_downloads = false
     p.host.enter(0)
     assert !saves_answer(p.host, answer(200, "application/zip", "attachment"))
+    }
 }
 
 test "a file for a frame is let go of by the page, whatever its server says of framing" {
+    provide { jsjit.RunGenerated.Off } {
     for disposition in ["attachment", "attachment ; filename=x.html"] {
         let p = input_page("<iframe id=f></iframe>")?
         defer p.close()
@@ -99,5 +104,6 @@ test "a file for a frame is let go of by the page, whatever its server says of f
         assert p.host.saves_frame(early.raw, head) && !p.host.saves_frame(early.raw, head)
         assert !p.host.backlog.any({ e => e is .Head { id: whose, .. } && whose.raw == early.raw })
         assert !p.host.loads.contains(early.raw) && p.host.active == 0
+    }
     }
 }

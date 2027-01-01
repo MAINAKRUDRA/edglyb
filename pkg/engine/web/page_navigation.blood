@@ -34,7 +34,7 @@ priv fn take_frame_form(mut v: View) -> Option<net.Request> {
     .Some(move req)
 }
 
-priv fn pending_navigation(mut p: Page) -> bool {
+priv fn pending_navigation(mut p: Page) -> bool needs { jsjit.RunGenerated } {
     // Only a connected DevTools client can take over navigation via
     // Page.take_navigation. Preload scripts and passive exception collection
     // alone must not strand the page on an intermediate document.
@@ -98,7 +98,7 @@ priv fn pending_navigation(mut p: Page) -> bool {
 }
 
 /// Put a new empty document in the frame of the current one, and enter it.
-priv fn replace_frame(mut p: Page, redirects: u32, url: str) {
+priv fn replace_frame(mut p: Page, redirects: u32, url: str) needs { jsjit.RunGenerated } {
     // Keep the old realm's node ids separate from the replacement. Transfer
     // its pending parent load rather than finishing the parent twice.
     let old = p.host.at

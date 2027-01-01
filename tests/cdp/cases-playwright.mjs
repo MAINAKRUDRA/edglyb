@@ -98,6 +98,64 @@ t('navigation preserves the response streamed during pagehide', async ({ context
   }
 });
 t('goto fails when nobody listens', async ({ page, ok }) => { const e = await page.goto('http://127.0.0.1:1/').catch(e => e); ok(/ERR_CONNECTION_REFUSED|ERR_UNSAFE_PORT/.test(e.message), e.message); });
+t('a failed goto leaves nothing of the old page', async ({ page, base, eq, ok }) => {
+  await page.goto(base + '/');
+  for (let i = 0; i < 2; i++) {
+    const e = await page.goto(base + '/drop').catch(e => e); ok(/ERR_EMPTY_RESPONSE/.test(e.message), e.message);
+    eq(await page.evaluate(() => location.href), 'chrome-error://chromewebdata/');
+    eq(await page.title(), '127.0.0.1');
+    ok(/ERR_EMPTY_RESPONSE/.test(await page.textContent('body')));
+    eq(await page.evaluate(() => { try { return localStorage.length; } catch (e) { return e.name; } }), 'SecurityError');
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const { entries, currentIndex } = await cdp.send('Page.getNavigationHistory');
+  eq(entries[currentIndex].url, base + '/drop');
+  eq((await cdp.send('Page.getFrameTree')).frameTree.frame.unreachableUrl, base + '/drop');
+  await page.goBack(); eq(await page.title(), 'Home');
+  await page.goto(base + '/second'); eq(await page.title(), 'Second');
+});
+t('script reloads retry a failed page and redirected retries replace it', async ({ page, eq }) => {
+  let ready = false;
+  const site = createServer((req, res) => {
+    if (req.url === '/start') return res.writeHead(302, { location: '/retry' }).end();
+    if (req.url === '/retry' && !ready) return req.socket.destroy();
+    res.setHeader('content-type', 'text/html');
+    res.end(req.url === '/' ? '<title>Home</title>' : '<title>Recovered</title>');
+  });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  try {
+    const base = `http://127.0.0.1:${site.address().port}`;
+    const cdp = await page.context().newCDPSession(page);
+    const snapshot = () => cdp.send('Page.getNavigationHistory');
+    for (const reload of [() => location.reload(), () => history.go(0)]) {
+      ready = false;
+      await page.goto(base + '/');
+      for (let i = 0; i < 2; i++) {
+        const result = await cdp.send('Page.navigate', { url: base + '/start' });
+        eq(result.errorText, 'net::ERR_EMPTY_RESPONSE');
+        await page.waitForFunction(() => location.protocol === 'chrome-error:');
+      }
+      const before = await snapshot();
+      eq(before.entries[before.currentIndex - 1].url, base + '/');
+      ready = true;
+      await page.evaluate(reload);
+      await page.waitForFunction(() => document.title === 'Recovered');
+      const after = await snapshot();
+      eq(after.currentIndex, before.currentIndex);
+      eq(after.entries[after.currentIndex].url, base + '/retry');
+      await page.goBack();
+      eq(await page.title(), 'Home');
+    }
+  } finally { site.closeAllConnections(); site.close(); }
+});
+
+t('an aborted goto keeps the page', async ({ page, base, eq, ok }) => {
+  await page.goto(base + '/');
+  await page.route('**/second', r => r.abort('aborted'));
+  const e = await page.goto(base + '/second').catch(e => e); ok(/ERR_ABORTED/.test(e.message), e.message);
+  eq(await page.title(), 'Home'); eq(page.url(), base + '/');
+});
 t('goto times out', async ({ page, base, ok }) => { const e = await page.goto(base + '/hang', { timeout: 300 }).catch(e => e); ok(/Timeout 300ms exceeded/.test(e.message), e.message); });
 t('goto until commit and networkidle', async ({ page, base, eq }) => { await page.goto(base + '/slow?ms=50', { waitUntil: 'commit' }); await page.goto(base + '/fetcher', { waitUntil: 'networkidle' }); eq(await page.textContent('#out'), 'x,y,z'); });
 t('goto a 500 page', async ({ page, base, eq }) => { eq((await page.goto(base + '/error')).status(), 500); });
@@ -233,6 +291,20 @@ t('hover tracks the emulated viewport across resizes and frames', async ({ page,
 t('drag with the mouse', async ({ page, base, eq }) => { await page.goto(base + '/mouse'); await page.mouse.move(10, 10); await page.mouse.down(); await page.mouse.move(60, 70); await page.mouse.up(); eq(await page.evaluate(() => log.filter(l => /mouse(down|up)/.test(l))), ['mousedown@10,10/0', 'mouseup@60,70/0']); });
 t('mouse wheel', async ({ page, base, ok }) => { await page.goto(base + '/tall'); await page.mouse.move(50, 50); await page.mouse.wheel(0, 200); await page.waitForFunction(() => scrollY >= 200); ok(true); });
 t('submit a form', async ({ page, base, ok }) => { await page.goto(base + '/form'); await page.fill('#name', 'Z'); await page.selectOption('#size', 'l'); await page.click('#go'); await page.waitForURL('**/submit**'); ok(page.url().includes('name=Z') && page.url().includes('size=l'), page.url()); });
+t('a form sends what attribute changes made of its fields', async ({ page, base, eq }) => {
+  await page.goto(base + '/form');
+  await page.setContent(`<form action="${base}/submit" dir="rtl"><input id="typed" name="typed" value="old" dirname="way">
+    <input type="radio" name="plan" value="free"><input type="radio" name="plan" value="pro" checked><button>Send</button></form>`);
+  await page.fill('#typed', 'new');
+  await page.evaluate(() => {
+    document.querySelector('#typed').setAttribute('type', 'hidden');
+    document.querySelector('[value=free]').setAttribute('checked', 'checked');
+  });
+  eq(await page.isChecked('[value=pro]'), false);
+  await page.click('button');
+  await page.waitForURL('**/submit**');
+  eq(new URL(page.url()).search, '?typed=new&way=rtl&plan=free');
+});
 t('focus and blur', async ({ page, base, eq }) => { await page.goto(base + '/form'); await page.focus('#name'); eq(await page.evaluate(() => document.activeElement.id), 'name'); await page.locator('#name').blur(); eq(await page.evaluate(() => document.activeElement.tagName), 'BODY'); });
 t('setInputFiles', async ({ page, base, eq }) => { await page.goto(base + '/form'); await page.setInputFiles('#file', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hey') }); eq(await page.$eval('#file', async e => [e.files[0].name, await e.files[0].text()]), ['a.txt', 'hey']); fs.writeFileSync('/tmp/cdp-up2.txt', 'disk'); await page.setInputFiles('#file', '/tmp/cdp-up2.txt'); eq(await page.$eval('#file', e => e.files[0].text()), 'disk'); });
 t('dispatchEvent', async ({ page, base, eq }) => { await page.goto(base + '/button'); await page.dispatchEvent('#b', 'click'); eq(await page.textContent('#b'), 'clicked 1'); });

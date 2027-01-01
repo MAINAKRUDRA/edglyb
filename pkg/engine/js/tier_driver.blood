@@ -70,6 +70,9 @@ priv const TF_SETTLED:u64 = 0x1_0000_0000
 priv const ROW_CONTROL:u64 = 0
 priv const ROW_DECODED:u64 = 1
 priv const ROW_TRIAL_NS:u64 = 2
+/// Shared routines by realm: what they hold, then their addresses.
+priv const ROW_COMMON:u64 = 3
+priv const COMMON_WORDS:u64 = 3+ROUTINES.to_u64()
 
 /// Descriptor of a function for the call stub, eight words.
 priv const TD_WORDS:u64 = 8
@@ -104,7 +107,7 @@ pub fn init_tier(mut rt:Runtime) {
     rt.tier.push(Vec.filled<u64>(TW_FUNCTIONS,0))
     rt.tier[ROW_CONTROL][TW_FUNCS_AT] = TW_FUNCTIONS
     rt.tier[ROW_CONTROL][TW_TARGETS_AT] = TW_FUNCTIONS
-    for _ in 0..2 { rt.tier.push([]) }
+    for _ in 0..3 { rt.tier.push([]) }
 }
 
 /// Room for function `n` and all bytecode there is. Counters stay where the
@@ -196,24 +199,72 @@ priv fn poison_entry(mut m:jsjit.X64) {
 }
 priv const POISON_WORDS:u64 = 11
 
-/// Publish into the arena everybody shares. When it is full, begin a new
-/// generation: every heap notices, forgets its addresses and compiles
-/// what it still runs. Several refusals in a row end compilation here.
-priv fn publish_function(mut rt:Runtime, bytes:[u8]) -> u64 needs { jsjit.RunGenerated } {
+/// The stubs and the realm's routines, if they are not there yet. Code for
+/// functions jumps to them directly.
+priv fn publish_common(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
+    if rt.tier[ROW_CONTROL][TW_CALL_STUB] == 0 && !publish_stubs(mut rt) { return false }
+    let facts = routine_facts(rt)
+    if common_at(rt,facts) != NIL { return true }
+    let plan = baseline_routines(rt)
+    if plan.instructions == 0 { return false }
+    let p = jsjit.RunGenerated.publish(plan.asm64.bytes)
+    if p == 0 { return false }
+    for x in facts { rt.tier[ROW_COMMON].push(x) }
+    for r in 0u32..ROUTINES {
+        let off = plan.asm64.labels[plan.start+r]
+        rt.tier[ROW_COMMON].push(if off == NIL { 0 } else { p+off.to_u64() })
+    }
+    true
+}
+
+/// Where this realm's routines begin in their row.
+priv fn common_at(rt:Runtime, facts:[u64]) -> u32 {
+    let at = 0u64
+    while at+COMMON_WORDS <= rt.tier[ROW_COMMON].len() {
+        if rt.tier[ROW_COMMON][at] == facts[0] && rt.tier[ROW_COMMON][at+1] == facts[1] && rt.tier[ROW_COMMON][at+2] == facts[2] { return at.to_u32() }
+        at += COMMON_WORDS
+    }
+    NIL
+}
+
+/// Their addresses; empty when they are not published.
+priv fn common_routines(rt:Runtime) -> Vec<u64> {
+    let at = if rt.tier.len() <= ROW_COMMON { NIL } else { common_at(rt,routine_facts(rt)) }
+    let out:Vec<u64> = []
+    if at != NIL { for r in 0..ROUTINES.to_u64() { out.push(rt.tier[ROW_COMMON][at.to_u64()+3+r]) } }
+    out
+}
+
+/// Compile a function and publish it into the arena everybody shares. When
+/// that is full, begin a new generation: every heap notices, forgets its
+/// addresses and compiles what it still runs. Several refusals in a row end
+/// compilation here. Address 0 with instructions: no room for it.
+priv fn publish_function(mut rt:Runtime, f:Func, trace:bool, n:u32) -> (Baseline,u64) needs { jsjit.RunGenerated } {
     while rt.tier[ROW_CONTROL][TW_FAILURES] < PUBLISH_TRIES {
-        if rt.tier[ROW_CONTROL][TW_LAUNCHER] != 0 || publish_stubs(mut rt) {
-            let p = jsjit.RunGenerated.publish(bytes)
-            if p != 0 {
-                rt.tier[ROW_CONTROL][TW_FAILURES] = 0
-                return p
-            }
+        let ready = publish_common(mut rt)
+        let start = std.perf.now_ns()
+        let plan = baseline_compile(rt,f,trace,n)
+        rt.tier[ROW_CONTROL][TW_COMPILE_NS] += std.perf.now_ns()-start
+        // A chunk is never split: a larger function stays interpreted.
+        if plan.instructions == 0 || plan.asm64.bytes.len() > jsjit.ARENA_CHUNK { return (move plan,0) }
+        let at = if ready { jsjit.RunGenerated.place(plan.asm64.bytes.len()) } else { 0u64 }
+        if at != 0 && !plan.asm64.link(at) {
+            // The system put the chunks more than 2 GB apart. Once more, with
+            // copies of everything shared in the chunk of today.
+            forget_common(mut rt)
+            rt.tier[ROW_CONTROL][TW_FAILURES] += 1
+            continue
+        }
+        if at != 0 && jsjit.RunGenerated.publish(plan.asm64.bytes) == at {
+            rt.tier[ROW_CONTROL][TW_FAILURES] = 0
+            return (move plan,at)
         }
         jsjit.RunGenerated.reset()
         forget_tier(mut rt)
         rt.tier[ROW_CONTROL][TW_GENERATION] = jsjit.RunGenerated.generation()
         rt.tier[ROW_CONTROL][TW_FAILURES] += 1
     }
-    0
+    (Baseline {},0)
 }
 
 /// Drop every native address and what was counted for it. Functions that
@@ -228,6 +279,12 @@ pub fn forget_tier(mut rt:Runtime) {
     for i in TW_FUNCTIONS..rt.tier[ROW_CONTROL].len() { rt.tier[ROW_CONTROL][i] = 0 }
     for i in 0..rt.tier[ROW_TRIAL_NS].len() { rt.tier[ROW_TRIAL_NS][i] = 0 }
     rt.tier[ROW_CONTROL][TW_LAUNCHER] = 0
+    forget_common(mut rt)
+}
+
+/// The next function to compile gets new stubs and routines.
+priv fn forget_common(mut rt:Runtime) {
+    rt.tier[ROW_COMMON].clear()
     rt.tier[ROW_CONTROL][TW_CALL_STUB] = 0
     rt.tier[ROW_CONTROL][TW_RETURN_STUB] = 0
 }
@@ -265,16 +322,13 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
         if trace { refuse_trial(mut rt,n,5) }
         return
     }
-    let start = std.perf.now_ns()
-    let plan = baseline_compile(rt,f,trace,n)
-    let elapsed = std.perf.now_ns()-start
-    rt.tier[ROW_CONTROL][TW_COMPILE_NS] += elapsed
+    let start = rt.tier[ROW_CONTROL][TW_COMPILE_NS]
+    let (plan,p) = publish_function(mut rt,f,trace,n)
+    let elapsed = rt.tier[ROW_CONTROL][TW_COMPILE_NS]-start
     if plan.instructions == 0 {
         if trace { refuse_trial(mut rt,n,7) }
         return
     }
-    // A chunk is never split: a larger function stays interpreted.
-    let p = if plan.asm64.bytes.len() > jsjit.ARENA_CHUNK { 0u64 } else { publish_function(mut rt,plan.asm64.bytes) }
     if p == 0 {
         if trace { refuse_trial(mut rt,n,8) }
         return

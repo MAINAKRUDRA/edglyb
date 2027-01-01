@@ -603,3 +603,26 @@ t('two sessions hold visibility independently but the last command sets focus', 
   await set(a, false); await check(true, false, ['hidden']);
   await cdp.send('Target.closeTarget', {targetId:other.targetId});
 });
+
+t('a worker session cannot clear the focus of its page', async ({ cdp, eq }) => {
+  const p = await cdp.page();
+  const read = async expression => (await p.send('Runtime.evaluate', {expression, returnByValue:true})).result.value;
+  await p.send('Target.setAutoAttach', {autoAttach:true, waitForDebuggerOnStart:false, flatten:true});
+  await read("window.worker=new Worker(URL.createObjectURL(new Blob(['onmessage=e=>postMessage(1)'],{type:'text/javascript'})));true");
+  const {sessionId, targetInfo} = (await p.wait('Target.attachedToTarget')).params;
+  eq(targetInfo.type, 'worker');
+  const other = await cdp.page();
+  const state = () => read('[document.hidden,document.hasFocus()]');
+  eq(await state(), [true,false]);
+  await p.send('Emulation.setFocusEmulationEnabled', {enabled:true});
+  eq(await state(), [false,true]);
+  for (const enabled of [false,true]) {
+    await cdp.send('Emulation.setFocusEmulationEnabled', {enabled}, sessionId);
+    eq(await state(), [false,true]);
+  }
+  await p.send('Target.detachFromTarget', {sessionId});
+  eq(await state(), [false,true]);
+  await p.send('Emulation.setFocusEmulationEnabled', {enabled:false});
+  eq(await state(), [true,false]);
+  await cdp.send('Target.closeTarget', {targetId:other.targetId});
+});

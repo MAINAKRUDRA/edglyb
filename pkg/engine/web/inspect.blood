@@ -170,6 +170,8 @@ pub fn Host.out_of_sight(h: Host) -> bool {
 /// Visibility is held by every requesting session. Focus follows the
 /// last command, even when it repeats an earlier enable.
 pub fn Tools.emulate_focus(mut t: Tools, window: u32, session: u32, enabled: bool) {
+    // Worker and child-frame sessions do not own page focus.
+    if !t.sessions.any({ s => s.window == window && s.ix == session }) { return }
     for s in mut t.sessions {
         if s.window != window { continue }
         if s.ix == session { s.keep_visible = enabled }

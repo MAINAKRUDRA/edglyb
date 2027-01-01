@@ -407,6 +407,8 @@ pub enum Load {
 }
 
 pub struct Pending {
+    /// POST waiting for its document response.
+    upload: Option<net.Request> = .None
     /// Permit response delivery only for a fetch initiated by automation.
     client_fetch: bool = false
     pub cause: Cause = Cause {}

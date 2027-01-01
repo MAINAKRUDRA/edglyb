@@ -184,6 +184,8 @@ function bench() {
     console.log(label, Math.round(blood / reps), Math.round(ns / reps))
   })
 }
+// A word as a pattern that matches it and nothing else: brackets and backslashes escaped.
+const literal = text => text.replace(/[\\[\]]/g, '\\$&')
 // Literals at every place around the steps of the search for what a match begins with, among
 // characters that are the same but for the bit that case changes.
 function heads() {
@@ -195,8 +197,8 @@ function heads() {
     let x = ''
     while (x.length < size) x += near[(at = (at * 31 + 17) % 65521) % near.length]
     const put = (at & 1) ? word.toUpperCase().length === word.length ? word.toUpperCase() : word : word.toLowerCase()
-    add(word.replace(/[[\]]/g, '\\$&'), f, x.slice(0, size - room) + ((at & 6) ? put : put.slice(1)) + x.slice(size - room), at % 5 ? 0 : Math.min(3, size))
-    add('(' + word.replace(/[[\]]/g, '\\$&') + ')\\w*', f, x.slice(0, size - room) + put + x.slice(size - room))
+    add(literal(word), f, x.slice(0, size - room) + ((at & 6) ? put : put.slice(1)) + x.slice(size - room), at % 5 ? 0 : Math.min(3, size))
+    add('(' + literal(word) + ')\\w*', f, x.slice(0, size - room) + put + x.slice(size - room))
   }
 }
 

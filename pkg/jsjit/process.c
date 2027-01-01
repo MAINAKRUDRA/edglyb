@@ -1,7 +1,15 @@
-#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
+
+// Mirror the two repr(C) types in generated.blood on every target.
+struct entry { uint64_t generation, offset, address; };
+struct result { uint64_t value, ok; };
+
+#if defined(__linux__) && defined(__x86_64__) && !defined(__ILP32__) && !defined(BB_NO_JIT)
+#include <stdatomic.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 // The root claims one OS thread once, before starting any workers. Never
 // transfer ownership (not even on thread exit or a reused thread ID).
@@ -49,11 +57,9 @@ void bb_process_put(const uint64_t *in, size_t n) {
     ready();
 }
 
-// Mirrors the two repr(C) types in generated.blood. Only jsjit.publish
-// constructs an entry, after sealing the pages. A reset changes the live
-// generation before any other entry can run, even if a base is reused.
-struct entry { uint64_t generation, offset, address; };
-struct result { uint64_t value, ok; };
+// Only jsjit.publish constructs an entry, after sealing its pages. A reset
+// changes the live generation before any other entry can run, even if a
+// base is reused.
 struct result bb_code_invoke(const struct entry *code) {
     if (__builtin_expect(!live || live != code->generation, 0)) return (struct result){0};
     ++depth;
@@ -61,12 +67,6 @@ struct result bb_code_invoke(const struct entry *code) {
     --depth;
     return (struct result){value, 1};
 }
-
-// Keep platform-specific flags and unsupported-host stubs at the ABI
-// boundary. The root still uses the existing kernel's permission probe.
-#if defined(__linux__) && defined(__x86_64__) && !defined(__ILP32__) && !defined(BB_NO_JIT)
-#include <sys/mman.h>
-#include <unistd.h>
 
 uint64_t bb_code_map(uint64_t size) {
     if (state != EDITING || sysconf(_SC_PAGESIZE) != 4096) return UINT64_MAX;
@@ -96,6 +96,11 @@ int32_t bb_code_release(uint64_t at, uint64_t size) {
     return 0;
 }
 #else
+void bb_generated_allow(int32_t on) {}
+int32_t bb_generated_allowed(void) { return 0; }
+int32_t bb_process_take(uint64_t *out, size_t n) { return 0; }
+void bb_process_put(const uint64_t *in, size_t n) {}
+struct result bb_code_invoke(const struct entry *code) { return (struct result){0}; }
 uint64_t bb_code_map(uint64_t size) { return UINT64_MAX; }
 int32_t bb_code_writable(uint64_t at, uint64_t size) { return 0; }
 void bb_code_copy(uint64_t at, const uint8_t *bytes, size_t size) {}

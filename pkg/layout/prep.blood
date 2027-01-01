@@ -333,7 +333,8 @@ priv fn prepare_words(mut c:Ctx,mut p:Prep,doc:dom.Document,s:css.Styles,mut db:
     let tx = c.st(b).text
     if tx != c.st(x).text || tx >= p.group.len() { return false }
     let t = c.ts[tx]
-    if t.rtl || !(t.ws is .Normal) || text_at(c,s,tx).small_caps || !(t.transform is .None) || !(t.word_break is .Normal) { return false }
+    // Upright letters in vertical lines advance by their height.
+    if t.rtl || !(t.mode is .HorizontalTb) || !(t.ws is .Normal) || text_at(c,s,tx).small_caps || !(t.transform is .None) || !(t.word_break is .Normal) { return false }
     let group = p.group[tx]
     if group >= p.faces.len() || p.faces[group].is_empty() { return false }
     let text = doc.at(c.t.boxes[x].node).text

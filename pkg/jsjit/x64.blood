@@ -219,6 +219,12 @@ pub fn X64.zero_extend(mut m:X64, dst:u8, src:u8) { m.form(0,false,true,0xb6,dst
 /// movzx dst32,byte [from]
 @inline
 pub fn X64.load_byte(mut m:X64, dst:u8, from:Mem) { m.form_mem(0,false,true,0xb6,dst,from) }
+/// movzx dst32,word [from]
+@inline
+pub fn X64.load_half(mut m:X64, dst:u8, from:Mem) { m.form_mem(0,false,true,0xb7,dst,from) }
+/// repe cmpsb: compare RCX bytes at RSI and RDI. Zero flag: all equal.
+@inline
+pub fn X64.compare_bytes(mut m:X64) { m.put(0xa6f3,2) }
 /// cmovcc dst,src
 @inline
 pub fn X64.move_if(mut m:X64, cc:u8, wide:bool, dst:u8, src:u8) { m.form(0,wide,true,0x40|cc,dst,src) }

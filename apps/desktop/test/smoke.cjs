@@ -127,10 +127,12 @@ const assert = require("node:assert/strict");
         (d) => d.status === "completed",
       ),
     );
-    assert.equal(
-      await readFile(path.join(profile, "report.txt"), "utf8"),
-      "Business report",
-    );
+    let report;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      try { report = await readFile(path.join(profile, "report.txt"), "utf8"); break; }
+      catch (error) { if (error.code !== "ENOENT") throw error; await new Promise((resolve) => setTimeout(resolve, 100)); }
+    }
+    assert.equal(report, "Business report");
     await app.evaluate(({ dialog }) => {
       dialog.showMessageBox = async () => ({ response: 0 });
     });

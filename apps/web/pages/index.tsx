@@ -83,7 +83,7 @@ export default function Home({ tabs, install, works, missing, data, docs, links 
       <main id="main">
         <section className="edglyb-desktop-notice" aria-label="Edglyb desktop preview">
           <h2>Edglyb for business owners and teams</h2>
-          <p>The new desktop workspace brings tabs, bookmarks, local AI summaries and research tools together. The engine documentation below describes the separate automation component, not desktop performance.</p>
+          <p>Browse with Chromium, search with Google from the address bar, keep tabs and bookmarks, and use local AI summaries. The engine documentation below describes the separate automation component, not desktop performance.</p>
           <a className="pill" href={`${site.repo}/releases/download/v0.1.0/Edglyb-Browser-Setup-0.1.0.exe`}>Download Edglyb Browser for Windows</a>
           <p>Windows 10/11 · Version 0.1.0 preview · Unsigned installer. Windows may show a publisher warning. <a href={`${site.repo}/tree/${site.branch}/apps/desktop`}>View source</a>.</p>
         </section>
@@ -131,8 +131,8 @@ export default function Home({ tabs, install, works, missing, data, docs, links 
 
         <Comparison data={data} href={links.bench} />
 
-        <Section id="support" title="What works," accent="and what doesn’t yet."
-          lead="The inherited automation engine is still evolving. These lists come from the project’s own records, and the docs say more about each."
+        <Section id="support" title="Automation engine:" accent="what works and what doesn’t yet."
+          lead="These are limitations of the separate inherited CLI engine. Edglyb desktop uses Chromium for regular web browsing, including standard media support; DRM, conferencing, banking and broad site compatibility remain unverified. Sites may still block automation."
           aside={<a className="pill line" href={links.limits}>Known limits</a>}>
           <div className="cards two">
             <article className="card list"><h3>Works</h3><ul className="solid">{works.map((i) => <li key={i.name}><b>{i.name}</b> {i.text}</li>)}</ul></article>

@@ -1,0 +1,24 @@
+<!doctype html><body><script>
+'use strict';
+const out = [];
+const paths = {
+  plain: (f) => f(), forEach: (f) => { [1].forEach(f); }, map: (f) => { [1].map(f); }, reduce: (f) => { [1].reduce(f, 0); }, sort2: (f) => { [2, 1].sort(f); },
+  sort40: (f) => { Array.from({ length: 40 }, (_, i) => i).sort(f); }, Map: (f) => { new Map([[1, 1]]).forEach(f); }, replace: (f) => { 'x'.replace(/x/, f); }, reviver: (f) => { JSON.parse('1', f); },
+  getter: (f) => { ({ get x() { f(); return 1; } }).x; }, valueOf: (f) => { +{ valueOf() { f(); return 1; } }; }, bound: (f) => { [1].forEach(f.bind(null)); }, call: (f) => { f.call(1); }, apply: (f) => { Reflect.apply(f, 1, []); },
+  proxy: (f) => { new Proxy({}, { get() { f(); return 1; } }).x; }, from: (f) => { Array.from([1], f); }, construct: (f) => { class A { constructor() { f(); } } new A(); }, generator: (f) => { for (const x of (function* () { f(); yield 1; })()); },
+  event: (f) => { const t = new EventTarget(); t.addEventListener('x', f); t.dispatchEvent(new Event('x')); }, forEachCall: (f) => { [].forEach.call([1], f); }, tag: (f) => { f`x`; }, async: (f) => { (async () => { f(); })(); },
+};
+function measure(name, steps) {
+  let deepest = 0, error = '', level = 0;
+  const step = () => { level++; if (level > deepest) deepest = level; try { steps[level % steps.length](step); } finally { level--; } return 0; };
+  // Asynchronous functions keep the error for themselves, listeners report it: note it where it is thrown.
+  try { step(); error = 'none'; } catch (e) { error = (e instanceof RangeError ? 'RangeError: ' : 'NOT RangeError ' + e?.name) + e?.message; }
+  return [deepest, error];
+}
+const seen = {}; let at = ''; addEventListener('error', (e) => { globalThis.done ??= 'at ' + at + ': ' + e.message + ' ' + e.lineno; e.preventDefault(); });
+const note = (name, steps, times) => { at = name; const r = new Set(); let err = new Set(); for (let i = 0; i < times; i++) { const [d, e] = measure(name, steps); r.add(d); err.add(e); } seen[name] = [[...r].join('/'), [...err].join(' | ')]; };
+const mixes = {}; for (const [n, p] of Object.entries(paths)) { mixes[n] = [p]; if (n !== 'plain') mixes['forEach+' + n] = [paths.forEach, p]; }
+mixes['all but event'] = Object.entries(paths).filter(([n]) => n !== 'event' && n !== 'async').map(([, p]) => p); mixes['9 forEach+replace'] = [...Array(9).fill(paths.forEach), paths.replace]; mixes['40 plain+getter'] = [...Array(40).fill(paths.plain), paths.getter];
+globalThis.names = Object.keys(mixes);
+globalThis.run = (n, times) => { note(n, mixes[n], times); return JSON.stringify(seen[n]); };
+</script></body>

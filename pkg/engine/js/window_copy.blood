@@ -45,10 +45,13 @@ pub fn copy_window(mut heaps: Vec<Runtime>, source: Runtime) -> bool {
     rt.index_protos = source.index_protos
     rt.quick = source.quick.clone()
     rt.absent = source.absent
+    rt.lookup = source.lookup
     rt.debt = source.debt
     rt.live_bytes = source.live_bytes
     rt.metadata_bytes = source.metadata_bytes
     rt.gc_due = source.gc_due
+    rt.settled = source.settled
+    rt.grown = source.grown
     rt.roots = source.roots.clone()
     rt.free_roots = source.free_roots.clone()
     rt.symbol_registry = source.symbol_registry.clone()

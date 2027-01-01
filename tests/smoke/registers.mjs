@@ -1,6 +1,7 @@
 // Every way of calling from a function with 240 to 263 variables. The short form of an instruction has one byte for a
 // register, so what belongs to a call lies on both sides of register 256 in these: callee, receiver, arguments, result.
-// Each has to give what it gives with 240, each time, and leave the variables alone. With and without the numeric tier.
+// Each has to give what it gives with 240, each time, and leave the variables alone. With the tier off, with the numeric
+// worker and with all of it compiled.
 import { spawn } from 'node:child_process';
 
 const script = `(()=>{const bad=[],ref={};
@@ -30,11 +31,11 @@ for(const strict of ['','"use strict";'])for(const name in ways)for(const form o
 return bad.length?bad.length+': '+bad.slice(0,8).join(' ; '):Object.keys(ref).length+' alike'})()`;
 
 export async function registers(bin, check) {
-  for (const jit of ['0', '1']) {
-    const child = spawn(bin, ['eval', '--html', '', '--script', script], { env: { ...process.env, BLOOD_JS_JIT: jit }, stdio: ['ignore', 'pipe', 'pipe'] });
+  for (const [jit, tier] of [['0', ''], ['1', ''], ['baseline', 'heat=1 exit=0']]) {
+    const child = spawn(bin, ['eval', '--html', '', '--script', script], { env: { ...process.env, BLOOD_JS_JIT: jit, BLOOD_JS_TIER: tier }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (x) => { out += x; }); child.stderr.on('data', (x) => { out += x; });
     await new Promise((done) => child.on('close', done));
-    check(`js: calls from functions of about 256 registers, BLOOD_JS_JIT=${jit}`, out.trim() === '"210 alike"', out.slice(0, 1500));
+    check(`js: calls from functions of about 256 registers, ${jit === '0' ? 'interpreted' : jit === '1' ? 'numeric' : 'compiled'}`, out.trim() === '"210 alike"', out.slice(0, 1500));
   }
 }

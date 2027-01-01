@@ -111,6 +111,8 @@ pub struct Def {
     pub kind: DefKind = .Method
     /// Collections may run while it does: see the rules above.
     pub safe: bool = false
+    /// It also has text in selfhost.blood, and its cell room to become a closure over that.
+    pub text: bool = false
     /// Property attributes, if not those of a built-in method.
     pub flags: u32 = 5
 }
@@ -119,7 +121,7 @@ pub struct Def {
 @derive(Copy)
 pub struct Job { pub client: bool = false, pub cause: web.Cause = web.Cause {}, pub kind: u8, pub a: Value, pub b: Value, pub c: Value, pub d: Value, pub realm: u32 }
 
-@derive(Copy)
+@repr(C) @derive(Copy)
 pub struct Frame {
     /// First register owned by this frame before tail argument shuffling.
     pub window: u32 = NIL
@@ -168,8 +170,7 @@ pub linear struct Runtime {
     pub stack: Vec<Value>
     /// First free place of `stack` while a native runs.
     pub top: u32
-    pub base: u32
-    pub pc: u32
+    pub tier: Vec<Vec<u64>> = []
     pub frames: Vec<Frame>
     // Packed fixed-stride kernel plans (`KERNEL_WORDS` u32s per entry, including
     // generation owner and slot). Keeping `Kernel`'s scalar fields out of `Runtime`'s
@@ -177,11 +178,20 @@ pub linear struct Runtime {
     priv kernels: Vec<u32> = []
     priv packet: Vec<u64> = []
     pub code: Vec<u32>
-    pub call_positions: Vec<(u32, u32)> = []
+    // Reuse the word-vector type in Runtime. High 32 bits: PC; low: source offset.
+    pub call_positions: Vec<u64> = []
     pub sites: Vec<Site> = []
     pub handlers: Vec<Handler> = []
     pub consts: Vec<Value>
     pub funcs: Vec<Func>
+    /// Two words by function number, 0 until they are known: see `closure` and `push_new`.
+    priv births: Vec<u64> = []
+    /// Shape of functions that have their `prototype`, and where it is beside the cell, + 1.
+    priv maker_shape: u32 = 0
+    priv maker_slot: u32 = 0
+    /// Shape of an array without properties, and the realm it is for, + 1.
+    priv array_shape: u32 = 0
+    priv array_realm: u32 = 0
     /// Last precise coverage epoch by function number. Empty until recorded.
     pub coverage_hits: Vec<u64> = []
     pub units: Vec<Unit>
@@ -289,6 +299,11 @@ pub linear struct Runtime {
     priv full_due: bool = false
     pub debt: u64
     pub gc_at: u64
+    /// Bytes of cells and text that the last full collection left.
+    priv settled: u64 = 0
+    /// How far the heap has grown for small cells since the last collection, and how far it may.
+    priv grown: u64 = 0
+    priv grow_at: u64 = 4194304
     pub gc_min: u64
     /// Allocations outside cell storage that live as long as their compilation unit.
     pub metadata_bytes: u64 = 0
@@ -341,6 +356,8 @@ pub linear struct Runtime {
     pub random: u64
     /// Set from supplied TZif bytes before running scripts. UTC unless configured.
     pub date_zone: js.date.Zone = js.date.Zone.utc()
+    /// First word of the table that compiled code looks properties up in (lookup.blood), or 0.
+    pub lookup: u32 = 0
 }
 
 // -- Arguments ------------------------------------------------------------------------------------
@@ -506,7 +523,7 @@ pub fn Runtime.new_array(mut rt: Runtime, items: [Value]) -> Value {
 
 /// An array of length `n`, all holes, with room for them.
 pub fn Runtime.new_array_sized(mut rt: Runtime, n: u32) -> Value {
-    let shape = rt.root_shape(rt.proto(P_ARRAY).ix(), CLASS_ARRAY, 1, 0)
+    let shape = plain_array(mut rt)
     let o = rt.new_cell(shape)
     rt.set_array_len(o, n)
     if n > 0 && n <= 0x0010_0000 {
@@ -766,7 +783,7 @@ pub fn Runtime.install(mut rt: Runtime, o: Value, m: u32, defs: [Def]) {
         }
         let flags = if d.safe { NATIVE_SAFE } else { 0 }
         if d.kind is .Method {
-            let f = native_cell(mut rt, m, d.id, d.len, flags, name, [])
+            let f = if d.text { native_cell(mut rt, m, d.id, d.len, flags, name, [UNDEFINED; 4]) } else { native_cell(mut rt, m, d.id, d.len, flags, name, []) }
             rt.define_flags(o, key, f, d.flags)
             continue
         }

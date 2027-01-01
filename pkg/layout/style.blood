@@ -63,6 +63,8 @@ pub struct LStyle {
     pub column_width: css.Dim = .Auto
     pub column_rule: f32 = 0.0
     pub span_all: bool = false
+    /// `break-inside` keeps it in one column.
+    pub whole: bool = false
     pub contain: u8 = 0
     /// `content-visibility: auto`: its contents don't count while it is far from what shows.
     pub sleeps: bool = false
@@ -445,7 +447,7 @@ pub fn Ctx.style_of(mut c: Ctx, s: css.Styles, i: u32) -> u32 {
         justify_content: p.justify_content, align_content: p.align_content, align_items: p.align_items
         align_self: p.align_self, justify_items: p.justify_items, justify_self: p.justify_self, safe: p.safe
         row_gap: p.row_gap, column_gap: p.column_gap, column: p.grid_column, row: p.grid_row
-        column_count: p.column_count, column_width: p.column_width, column_rule: side_width(p.column_rule,c.scale), span_all: p.column_span_all
+        column_count: p.column_count, column_width: p.column_width, column_rule: side_width(p.column_rule,c.scale), span_all: p.column_span_all, whole: css.stays_whole(s,i)
         // A size container is measured without its contents, or queries about its size would chase each other.
         contain: p.contain | (if p.container_type == 2 { 17 } else if p.container_type == 1 { 16 } else { 0 }), clone: p.decoration_clone
         sleeps: p.content_visibility_auto, room: if p.contain & 17 != 0 || p.container_type != 0 || p.content_visibility_auto { css.contained_size(s,i) } else { base.Size { w: 0.0, h: 0.0 } }

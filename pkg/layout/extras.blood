@@ -69,14 +69,19 @@ pub fn Ctx.layout_columns(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32) -> f32 {
         // A wrapper around all of it breaks where its children do.
         let host = b
         let base:f32 = 0.0
+        // What the wrappers have below the last child stays with it.
+        let foot:f32 = 0.0
+        let spread:f32 = 0.0
         loop {
             let inner = wrapper(c,host)
             if inner == NONE { break }
             base += c.t.boxes[inner].y
+            foot += c.bp_y(inner) - c.top_edge(inner)
             host = inner
         }
         top -= base
         end -= base
+        let rows = c.t.boxes[host].kind is .Flex | .Grid
         let first = c.t.boxes[host].first
         let cursor = top
         while first != NONE {
@@ -98,12 +103,25 @@ pub fn Ctx.layout_columns(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32) -> f32 {
                 }
                 at = box.next
             }
+            if host != b {
+                let i = first
+                while i != NONE {
+                    let row = column_row(c,i,NONE,rows,foot)
+                    let above = if i == first { fmax(row.1 - cursor,0.0) } else { 0.0 }
+                    // A paragraph that lines can be taken from needs room for its first two, and for its last ones
+                    // with what is below them. Anything else moves in one piece.
+                    let split = if rows { NONE } else { break_inside(c,i,std.f32.INFINITY) }
+                    if split == NONE { minimum = fmax(minimum,above + row.2) }
+                    else { minimum = fmax(minimum,fmax(above + c.t.lines[c.t.boxes[i].lines_from + 2].y,row.2 - c.t.lines[split].y)) }
+                    i = row.0
+                }
+            }
             if at != NONE { last = fmax(edge,fmax(last,c.t.boxes[at].y - c.t.boxes[at].margin.t)) }
             else { last = fmax(last,end) }
             let limit = fmax(minimum,(last - cursor) / n)
             // Whole blocks often cannot pack into the average height. Find
             // the first feasible height without laying out any contents again.
-            if n > 1.0 && first != at && c.t.boxes[first].next != at {
+            if n > 1.0 && first != at && (host != b || c.t.boxes[first].next != at) {
                 // Search integral layout units so a feasible exact boundary
                 // is used both for the fragments and their bounding box.
                 limit = (limit * 64.0).ceil() / 64.0
@@ -111,14 +129,18 @@ pub fn Ctx.layout_columns(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32) -> f32 {
                 for pass in 0..24 {
                     if hi <= limit { break }
                     let trial = ((limit + hi) * 32.0).floor() / 64.0
-                    if fits_columns(c,first,at,cursor,trial,n) { hi = trial } else { limit = trial + 0.015625 }
+                    if fits_columns(c,first,at,cursor,trial,n,rows,foot) { hi = trial } else { limit = trial + 0.015625 }
                 }
                 limit = fmax(limit,hi)
             }
             if !h.is_nan() && h > used {
                 limit = if at == NONE && c.has(b,W_FILL_AUTO) { h - used } else { fmin(limit,h - used) }
             }
-            used += column_set(mut c,first,at,cursor,top + used,limit,step,dx,end)
+            let set = column_set(mut c,first,at,cursor,top + used,limit,step,dx,end,rows,foot)
+            // Columns of a given height that fill one by one are filled to the end by a wrapper that goes on.
+            let full = host != b && set.1 > 0.0 && at == NONE && c.has(b,W_FILL_AUTO) && !h.is_nan() && h > used
+            used += if full { fmax(set.0,limit) } else { set.0 }
+            spread = fmax(spread,set.1)
             if at == NONE { break }
             let m = c.t.boxes[at].margin
             cursor = c.t.boxes[at].y + c.t.boxes[at].h + m.b
@@ -130,12 +152,23 @@ pub fn Ctx.layout_columns(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32) -> f32 {
                 cursor = fmin(cursor,c.t.boxes[first].y - c.t.boxes[first].margin.t)
             }
         }
+        // From right to left the last column is where the wrappers begin.
+        if step < 0.0 && host != b {
+            let from = dx + spread * step
+            let x = c.t.boxes[host].first
+            while x != NONE {
+                if !c.has(x,W_OOF) { c.t.boxes[x].x -= from }
+                x = c.t.boxes[x].next
+            }
+            x = host
+            while c.t.boxes[x].parent != b { x = c.t.boxes[x].parent }
+            c.t.boxes[x].x += from
+        }
         // The wrappers' boxes go around all their parts.
         while host != b {
-            if n > 1.0 {
+            if spread > 0.0 {
                 c.t.boxes[host].h = fmax(top + used,0.0)
-                if step < 0.0 { c.t.boxes[host].x = c.t.boxes[host].x - dx }
-                c.t.boxes[host].w = fmax(c.t.boxes[host].w,w)
+                c.t.boxes[host].w += spread * step.abs()
             }
             if c.w[host].measure != NONE { c.measures[c.w[host].measure].out = std.f32.NAN }
             top += c.t.boxes[host].y
@@ -160,7 +193,7 @@ pub fn Ctx.layout_columns(mut c:Ctx,b:u32,w:f32,h:f32,ph:f32) -> f32 {
     used
 }
 
-/// The only child in the flow, when it's a plain block around other blocks.
+/// The only child in the flow, when it's a box around others that columns can divide between them.
 priv fn wrapper(c:Ctx,b:u32) -> u32 {
     let only = NONE
     let x = c.t.boxes[b].first
@@ -171,9 +204,32 @@ priv fn wrapper(c:Ctx,b:u32) -> u32 {
         }
         x = c.t.boxes[x].next
     }
-    if only == NONE || !(c.t.boxes[only].kind is .Block) || c.has(only,W_INLINE | W_ROOT | W_FLOAT) || spanner(c,only) { return NONE }
-    if !(c.st(only).height is .Auto) || c.bp_y(only) != 0.0 || c.t.boxes[only].first == NONE { return NONE }
-    x = c.t.boxes[only].first
+    if only == NONE || c.t.boxes[only].first == NONE || c.has(only,W_INLINE | W_FLOAT | W_BUTTON | W_FIELDSET | W_LEGEND | W_RUBY | W_ANNOTATION | W_GONE) || spanner(c,only) { return NONE }
+    let s = c.st(only)
+    let multicol = s.column_count > 0 || !(s.column_width is .Auto)
+    if !(s.height is .Auto) || s.whole || multicol || s.line_clamp > 0 || c.contained(only) || c.turned(only) { return NONE }
+    // A box that scrolls or cuts off its contents stays in one piece.
+    if !(s.overflow_x is .Visible | .Clip) || !(s.overflow_y is .Visible | .Clip) { return NONE }
+    let first = c.t.boxes[only].first
+    match c.t.boxes[only].kind {
+        .Block => {}
+        .Flex | .Grid => { if !rows_in_order(c,only) { return NONE } }
+        .Table => { if c.tx(only).collapse_borders || !(c.t.boxes[first].kind is .TableGroup) || c.t.boxes[first].next != NONE { return NONE } }
+        .TableGroup => {
+            x = first
+            while x != NONE {
+                let cell = c.t.boxes[x].first
+                while cell != NONE {
+                    // One that spans rows ties them together.
+                    if c.t.boxes[cell].h > c.t.boxes[x].h + EPS { return NONE }
+                    cell = c.t.boxes[cell].next
+                }
+                x = c.t.boxes[x].next
+            }
+        }
+        _ => return NONE
+    }
+    x = first
     while x != NONE {
         if spanner(c,x) { return NONE }
         x = c.t.boxes[x].next
@@ -181,21 +237,64 @@ priv fn wrapper(c:Ctx,b:u32) -> u32 {
     only
 }
 
+/// Whether the items of a flex or grid container come one below or beside the other as they do in the tree.
+priv fn rows_in_order(c:Ctx,b:u32) -> bool {
+    let x = c.t.boxes[b].first
+    let top = -std.f32.INFINITY
+    while x != NONE {
+        let row = column_row(c,x,NONE,true,0.0)
+        while x != row.0 {
+            if !c.has(x,W_OOF) {
+                if c.t.boxes[x].y < top - EPS { return false }
+                top = fmax(top,row.1)
+            }
+            x = c.t.boxes[x].next
+        }
+    }
+    true
+}
+
+/// What moves to the next column in one piece: `x`, with the items beside it when the box around them has
+/// `rows`. Answers what comes after it, its top and its height, with `foot` below the last one.
+priv fn column_row(c:Ctx,x:u32,end:u32,rows:bool,foot:f32) -> (u32,f32,f32) {
+    let y = c.t.boxes[x].y
+    let next = c.t.boxes[x].next
+    if c.has(x,W_OOF) { return (next,y,0.0) }
+    let low = y + c.t.boxes[x].h
+    while rows && next != end && next != NONE {
+        if !c.has(next,W_OOF) {
+            if c.t.boxes[next].y >= low - EPS { break }
+            low = fmax(low,c.t.boxes[next].y + c.t.boxes[next].h)
+        }
+        next = c.t.boxes[next].next
+    }
+    if foot > 0.0 {
+        let at = next
+        while at != NONE && c.has(at,W_OOF) { at = c.t.boxes[at].next }
+        if at == NONE { low += foot }
+    }
+    (next,y,low - y)
+}
+
 priv fn spanner(c:Ctx,x:u32) -> bool { c.st(x).span_all && !c.has(x,W_OOF | W_FLOAT) }
 
 /// A spanner ends one independent set of columns. Track the flow-thread
 /// origin separately from the height already consumed by previous sets.
-priv fn column_set(mut c:Ctx,first:u32,end:u32,origin:f32,y:f32,limit:f32,step:f32,initial:f32,tail:f32) -> f32 {
+/// Answers the height and how many columns there are after the first.
+priv fn column_set(mut c:Ctx,first:u32,end:u32,origin:f32,y:f32,limit:f32,step:f32,initial:f32,tail:f32,rows:bool,foot:f32) -> (f32,f32) {
     let x = first
     let start = origin
     let used:f32 = 0.0
     let dx = initial
+    let row = (first,0.0f32,0.0f32)
     while x != end && x != NONE {
         let old = c.t.boxes[x].y
         let height = c.t.boxes[x].h
+        let head = x == row.0
+        if head { row = column_row(c,x,end,rows,foot) }
         if !c.has(x,W_OOF) {
-            if old > start + EPS && old + height > start + limit + 0.001 {
-                let split = break_inside(c,x,start + limit - old)
+            if head && row.1 > start + EPS && row.1 + row.2 > start + limit + 0.001 {
+                let split = if rows { NONE } else { break_inside(c,x,start + limit - old) }
                 if split != NONE {
                     let before = c.t.lines[split].y
                     let part = old - start
@@ -228,6 +327,8 @@ priv fn column_set(mut c:Ctx,first:u32,end:u32,origin:f32,y:f32,limit:f32,step:f
                     x = c.t.boxes[x].next
                     continue
                 }
+                // A gap or margin that ends here takes up what is left of the column.
+                used = fmax(used,fmin(limit,row.1 - start))
                 start = old
                 dx += step
             }
@@ -259,7 +360,10 @@ priv fn column_set(mut c:Ctx,first:u32,end:u32,origin:f32,y:f32,limit:f32,step:f
         }
         x = c.t.boxes[x].next
     }
-    used
+    let spread = if step == 0.0 { 0.0 } else { ((dx - initial) / step).round() }
+    // Room below the last child, as a least height leaves it, goes on in the next column.
+    if end == NONE && limit > EPS && tail - start > limit + 0.01 { spread += fmin((((tail - start) - 0.01) / limit).floor(),1023.0) }
+    (used,spread)
 }
 
 
@@ -430,25 +534,27 @@ priv fn ruby_width(mut c:Ctx,b:u32) -> f32 {
     fmax(sum-over.0-over.1,0.0)
 }
 
-priv fn fits_columns(c:Ctx,first:u32,end:u32,origin:f32,height:f32,n:f32) -> bool {
+priv fn fits_columns(c:Ctx,first:u32,end:u32,origin:f32,height:f32,n:f32,rows:bool,foot:f32) -> bool {
     let count:f32 = 1.0
     let at = first
     let top = origin
     while at != end && at != NONE {
-        let item = c.t.boxes[at]
-        if !c.has(at,W_OOF) && item.y > top + EPS && item.y + item.h > top + height + 0.001 {
+        let row = column_row(c,at,end,rows,foot)
+        let low = row.1 + row.2
+        if !c.has(at,W_OOF) && row.1 > top + EPS && low > top + height + 0.001 {
             // A long paragraph can need more than one more column.
             loop {
+                let split = if rows { NONE } else { break_inside(c,at,top + height - row.1) }
+                let next = if split == NONE { row.1 } else { row.1 + c.t.lines[split].y }
+                if next <= top + EPS { break }
                 count += 1.0
                 if count > n { return false }
-                let split = break_inside(c,at,top + height - item.y)
-                let next = if split == NONE { item.y } else { item.y + c.t.lines[split].y }
-                let stuck = next <= top + EPS
                 top = next
-                if stuck || split == NONE || item.y + item.h <= top + height + 0.001 { break }
+                // One that moved in one piece can still be too tall for the column it came to.
+                if low <= top + height + 0.001 { break }
             }
         }
-        at = item.next
+        at = row.0
     }
     true
 }

@@ -1,0 +1,138 @@
+namespace layout
+
+/// Two columns of 100 with 10 between them around a box with `style`, that has a child of each height in it.
+/// Tells the height of the columns, then the box, then where each child is.
+priv fn wrapped(columns:str,style:str,child:str,heights:[f32]) -> str {
+    let d = dom.Document.new()
+    let a = d.create_element("div")
+    let b = d.create_element("div")
+    d.append(d.root,a)
+    d.append(a,b)
+    d.set_attr(a,base.atom.STYLE,"columns:2;column-gap:10px;width:210px;$columns")
+    d.set_attr(b,base.atom.STYLE,style)
+    let kids:Vec<base.NodeId> = []
+    for h in heights {
+        let k = d.create_element("div")
+        d.append(b,k)
+        d.set_attr(k,base.atom.STYLE,"height:${h}px;$child")
+        kids.push(k)
+    }
+    let e = css.Engine.new(css.Media {})
+    e.set_sheets([css.parse_sheet("div{display:block}","")])
+    let s = e.style_all(mut d)
+    let db = fonts.FontDb.new()
+    let t = run(d,s,mut db,Map.new(),Options { viewport:base.Size { w:800.0,h:600.0 } })
+    let whole = t.page_rect(t.of_node[a.ix])
+    let box = t.page_rect(t.of_node[b.ix])
+    let out = "${whole.h.to_i32()} ${box.x.to_i32()},${box.w.to_i32()},${box.h.to_i32()}"
+    for k in kids {
+        let r = t.page_rect(t.of_node[k.ix])
+        out.push(" ${r.x.to_i32()}:${r.y.to_i32()}")
+    }
+    out
+}
+
+// The numbers are Chrome's.
+test "columns divide what is in a box with padding or a border" {
+    let six = [10.0f32,10.0,10.0,10.0,10.0,10.0]
+    assert wrapped("","","",six) == "30 0,210,30 0:0 0:10 0:20 110:0 110:10 110:20"
+    assert wrapped("","padding:5px","",six) == "35 0,210,35 5:5 5:15 5:25 115:0 115:10 115:20"
+    assert wrapped("","border:1px solid","",six) == "31 0,210,31 1:1 1:11 1:21 111:0 111:10 111:20"
+    assert wrapped("","padding-top:20px","",six) == "40 0,210,40 0:20 0:30 110:0 110:10 110:20 110:30"
+    // The last child keeps the padding below it.
+    assert wrapped("","padding-bottom:20px","",six) == "40 0,210,40 0:0 0:10 0:20 0:30 110:0 110:10"
+    assert wrapped("","padding-bottom:50px","",[10.0f32,10.0,10.0]) == "60 0,210,60 0:0 0:10 110:0"
+    assert wrapped("","padding:5px","",[10.0f32,30.0,10.0,20.0,10.0]) == "45 0,210,45 5:5 5:15 115:0 115:10 115:30"
+    assert wrapped("height:40px;column-fill:auto","padding:5px","",six) == "40 0,210,40 5:5 5:15 5:25 115:0 115:10 115:20"
+    assert wrapped("direction:rtl","padding:5px","",six) == "35 0,210,35 115:5 115:15 115:25 5:0 5:10 5:20"
+    assert wrapped("direction:rtl","","",six) == "30 0,210,30 110:0 110:10 110:20 0:0 0:10 0:20"
+}
+
+test "a box that fits in one column is no wider than that" {
+    assert wrapped("","border:1px solid","",[10.0f32]) == "12 0,100,12 1:1"
+    assert wrapped("direction:rtl","padding:5px","",[10.0f32]) == "20 110,100,20 115:5"
+}
+
+test "columns divide the rows of a flex or grid container" {
+    let six = [10.0f32,10.0,10.0,10.0,10.0,10.0]
+    assert wrapped("","display:flex;flex-direction:column","",six) == "30 0,210,30 0:0 0:10 0:20 110:0 110:10 110:20"
+    assert wrapped("","display:flex;flex-direction:column;gap:4px;padding:5px","",six) == wrapped("","display:grid;row-gap:4px;padding:5px","",six)
+    assert wrapped("","display:grid;gap:6px","",six) == "45 0,210,45 0:0 0:16 0:32 110:0 110:16 110:32"
+    assert wrapped("","display:flow-root","",six) == "30 0,210,30 0:0 0:10 0:20 110:0 110:10 110:20"
+    // What is side by side stays so, even when only one of them is too tall.
+    assert wrapped("","display:grid;grid-template-columns:50px 50px","",[10.0f32,10.0,10.0,10.0]) == "10 0,210,10 0:0 50:0 110:0 160:0"
+    assert wrapped("","display:grid;grid-template-columns:50px 50px;align-items:start","contain:size",[20.0f32,20.0,5.0,30.0]).ends_with(" 0:0 50:0 110:0 160:0")
+    assert wrapped("","display:flex;flex-wrap:wrap","width:50px",[12.0f32,12.0,12.0,12.0]) == "12 0,210,12 0:0 50:0 110:0 160:0"
+}
+
+test "columns leave some boxes in one piece" {
+    let six = [10.0f32,10.0,10.0,10.0,10.0,10.0]
+    for style in ["overflow:hidden","overflow:auto","break-inside:avoid","display:grid;break-inside:avoid-column","page-break-inside:avoid"] {
+        assert wrapped("",style,"",six) == "60 0,100,60 0:0 0:10 0:20 0:30 0:40 0:50"
+    }
+}
+
+test "columns divide the rows of a table" {
+    let d = dom.Document.new()
+    let a = d.create_element("div")
+    let t = d.create_element("i")
+    let g = d.create_element("i")
+    d.append(d.root,a)
+    d.append(a,t)
+    d.append(t,g)
+    d.set_attr(t,base.atom.STYLE,"display:table")
+    d.set_attr(g,base.atom.STYLE,"display:table-row-group")
+    let cells:Vec<base.NodeId> = []
+    for i in 0..4 {
+        let r = d.create_element("i")
+        let c = d.create_element("i")
+        d.append(g,r)
+        d.append(r,c)
+        d.set_attr(r,base.atom.STYLE,"display:table-row")
+        d.set_attr(c,base.atom.STYLE,"display:table-cell;height:10px;width:20px")
+        cells.push(c)
+    }
+    let e = css.Engine.new(css.Media {})
+    e.set_sheets([css.parse_sheet("div{display:block;columns:2;column-gap:10px;width:210px}","")])
+    let s = e.style_all(mut d)
+    let db = fonts.FontDb.new()
+    let out = run(d,s,mut db,Map.new(),Options { viewport:base.Size { w:800.0,h:600.0 } })
+    assert out.page_rect(out.of_node[a.ix]).h == 20.0
+    let places = [out.page_rect(out.of_node[c.ix]) for c in cells]
+    assert places[1].x == 0.0 && places[1].y == 10.0
+    assert places[2].x == 110.0 && places[2].y == 0.0
+    assert places[3].x == 110.0 && places[3].y == 10.0
+}
+
+test "a box in columns keeps its padding with the lines beside it" {
+    // How many lines each paragraph has, then the height of the columns and the width of the box in Chrome.
+    let cases:Vec<(str,Vec<u32>,str)> = [
+        ("padding:5px",[1],"20 100"), ("border:1px solid",[1],"12 100"), ("padding-bottom:50px",[1,1,1],"60 210")
+        ("padding:5px",[3],"25 210"), ("padding:5px",[4],"25 210"), ("padding:5px",[5],"35 210"), ("padding:5px",[7],"45 210")
+        ("padding-bottom:20px",[3],"30 210"), ("padding:5px",[2,3],"35 210"), ("",[3],"20 210")
+    ]
+    for t in cases {
+        let d = dom.Document.new()
+        let a = d.create_element("div")
+        let b = d.create_element("div")
+        d.append(d.root,a)
+        d.append(a,b)
+        d.set_attr(a,base.atom.STYLE,"columns:2;column-gap:10px;width:210px;line-height:10px")
+        d.set_attr(b,base.atom.STYLE,t.0)
+        for lines in t.1 {
+            let p = d.create_element("div")
+            d.append(b,p)
+            for i in 0..lines {
+                let text = d.create_text("a")
+                d.append(p,text)
+                if i + 1 < lines { let br = d.create_element("br"); d.append(p,br) }
+            }
+        }
+        let e = css.Engine.new(css.Media {})
+        e.set_sheets([css.parse_sheet("div{display:block}","")])
+        let s = e.style_all(mut d)
+        let db = fonts.FontDb.new()
+        let out = run(d,s,mut db,Map.new(),Options { viewport:base.Size { w:800.0,h:600.0 } })
+        assert "${out.page_rect(out.of_node[a.ix]).h.to_i32()} ${out.page_rect(out.of_node[b.ix]).w.to_i32()}" == t.2
+    }
+}

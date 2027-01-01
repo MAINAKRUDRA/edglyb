@@ -22,4 +22,6 @@ pub fn Styles.viewport_gutter(s: Styles, root: base.NodeId, width: f32) -> (f32,
 }
 
 /// `overflow-anchor: none`: neither this nor what is in it says where a scrolled page has to stay.
+pub fn stays_whole(s: Styles, id: u32) -> bool { id < s.resolved.len() && read_field(s.resolved[id].props, prop.BREAK_INSIDE) is .Some(.Kw(kw.AVOID | kw.AVOID_COLUMN)) }
+
 pub fn keeps_no_anchor(s: Styles, id: u32) -> bool { id < s.resolved.len() && read_field(s.resolved[id].props, prop.OVERFLOW_ANCHOR) is .Some(.Kw(kw.NONE)) }

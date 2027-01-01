@@ -402,19 +402,30 @@ priv fn enter_directly(mut rt: Runtime, f: Value, this: Value, args: [Value], ro
     result
 }
 
-priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Value, rooted_callback: bool = false) -> Value needs { jsjit.RunGenerated } fails { Throw } {
-    if rt.class_of(f) == CLASS_FUNCTION && target.is_undefined() && enters_directly(rt, f, this) {
-        return enter_directly(mut rt, f, this, args, rooted_callback)?
-    }
-    let open = std.mem.replace(mut rt.open, false)
+/// An open call has to consume its permission for collection in apply.
+@inline
+priv fn closed_call(rt: Runtime) -> bool { !rt.open }
+
+/// The same resource boundary for a call through apply and a projected
+/// native getter. Empty fuel means poll and refuel, not necessarily fail.
+@inline
+priv fn check_call_entry(mut rt: Runtime, script: bool, argc: u64) needs { jsjit.RunGenerated } fails { Throw } {
     // Scripts count their own steps. What a native costs can't be known, so ask the clock before one.
-    if rt.class_of(f) == CLASS_FUNCTION { rt.tick()? } else { rt.poll()?; if rt.fuel <= 0 { rt.refuel() } }
-    if rt.depth >= rt.max_depth || rt.top.to_u64() + args.len() + 2 > rt.max_stack {
+    if script { rt.tick()? } else { rt.poll()?; if rt.fuel <= 0 { rt.refuel() } }
+    if rt.depth >= rt.max_depth || rt.top.to_u64() + argc + 2 > rt.max_stack {
         fail rt.range_error("Maximum call stack size exceeded")
     }
     if rt.recursion_guard && rt.depth >= rt.native_limit {
         fail rt.range_error("Maximum call stack size exceeded")
     }
+}
+
+priv fn apply(mut rt: Runtime, f: Value, this: Value, args: [Value], target: Value, rooted_callback: bool = false) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    if rt.class_of(f) == CLASS_FUNCTION && target.is_undefined() && enters_directly(rt, f, this) {
+        return enter_directly(mut rt, f, this, args, rooted_callback)?
+    }
+    let open = std.mem.replace(mut rt.open, false)
+    check_call_entry(mut rt, rt.class_of(f) == CLASS_FUNCTION, args.len())?
     if !open { rt.no_gc += 1 }
     let top = rt.top
     let saved = rt.new_target

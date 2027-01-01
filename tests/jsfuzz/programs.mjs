@@ -19,7 +19,8 @@ export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion
   later:9, realms:9, arena:7, frames:5, shadow:7,
   lookup:16, ropes:9, sets:9, instance:8, convert:9, cases:8, forms:9, handlers:7, getters:9, adds:9,
   callbacks:26, sorts:14, walks:6,
-  promises:12, asyncgen:9, delegate:9, privates:12, proxies:12, through:12, apps:16, syntax:10, bytes:7, matches:6, shorts:14 };
+  promises:12, asyncgen:9, delegate:9, privates:12, proxies:12, through:12, apps:16, syntax:10, bytes:7, matches:6, shorts:14,
+  reenter:10, ends:10, dying:7, lengths:9 };
 
 // What every realm of a `realms` program has a copy of, under its own tag.
 // Each answer depends on the realm the function belongs to.
@@ -574,6 +575,52 @@ for (let t = 0; t < 3; t++) { try { ${f}(0); } catch (e) { mix(e instanceof Rang
         say(`for (let i = 0; i < ${pick([3, 6, 14])}; i++) { try { mix(${d}(${depth}, i)); } catch (e) { note(e); } ${chance(1, 2) ? `${F}[i] = ${mk}(${n} + i);` : ''} }`);
         break;
       }
+      case 'reenter': {
+        // Another window compiles many functions while compiled code of this one waits in a step
+        // that the driver runs itself and goes on from: a getter on that window, a callback of a
+        // native, a conversion. With arena= the addresses that this window goes on with are old.
+        cx.helpers = true; cx.realms = true;
+        const w = fresh('w'), f = fresh('re'), i = fresh('i'), n = pick([4, 12, 40]), c = inner(cx, { fuel: 20, funs: [], ctors: [], loop: i }); c.reads.push(i);
+        say(`let ${w}f = document.createElement("iframe"); document.body.append(${w}f); let ${w} = ${w}f.contentWindow;`);
+        say(`${w}.eval(${JSON.stringify(`var made = 0, kept = []; function grow(x) { let t = 0; const g = []; for (let k = 0; k < ${n}; k++) g.push(new Function("x", "const o = { v: x, w: " + (made++ % 97) + " }; let t = 0; for (let j = 0; j < 4; j++) { t = (t * 3 + o.v + o.w + j) | 0; o.v = t & 255; } return t;")); for (let r = 0; r < 3; r++) for (const q of g) t = (t + q(x + r)) | 0; kept = g; return t; }
+function old(x) { let t = x | 0; for (const q of kept) t = (t ^ q(t & 31)) | 0; return t; } Object.defineProperty(globalThis, "grown", { configurable: true, get() { return grow(2); }, set(v) { made += grow(v) & 1; } }); var box = { valueOf() { return grow(3) & 255; }, toString() { return "k" + (grow(1) & 3); } };`)});`);
+        const near = fresh('re'), step = () => pick([`${w}.grown`, `(${w}.grown = ${i})`, `[${i}, 1].map(q => ${w}.grow(q))[1]`, `+${w}.box`, `(${w}.box * 2)`, `(${w}.box < ${i})`, `("" + ${w}.box).length`, `({ k1: 4, k2: 5 })[${w}.box]`, `[2, 1].sort((a, b) => (${w}.grow(a) & 0) + a - b)[0]`, `JSON.stringify({ toJSON() { return ${w}.grow(${i}) & 7; } }).length`, `"ab".replace("a", () => ${w}.grow(1) & 7).length`, `${near}g.v`, `[3].reduce((a, b) => a + (${w}.grow(b) & 15), 1)`, `${w}.old(${i})`]);
+        say(`function ${near}(a) { const l = [a, 2]; l[0] = l[0] * 3 + l[1]; return l[0] | 0; } const ${near}g = { get v() { return ${w}.grow(4) & 1023; } };`);
+        say(`function ${f}(n) { const own = { s: 1 }; let t = 0; for (let ${i} = 0; ${i} < n; ${i}++) { ${chance(1, 2) ? `if (${i} % ${pick([2, 5])} === 0) ` : ''}t = (t + (${step()} | 0)) | 0; own.s = (own.s * 3 + ${near}(${i}) + (${E(c, 2)} | 0)) | 0; ${chance(1, 3) ? `t ^= ${step()} | 0; t = (t + ${near}(t & 7)) | 0;` : ''} } return (t + own.s) | 0; }`);
+        cx.funs.push({ name: f, n: 0, cost: 400, on: (pk, a, k) => `${f}(${int(4)})` });
+        cx.turn = Array.from({ length: 2 + int(4) }, () => `for (let r = 0; r < ${pick([2, 5, 12])}; r++) { try { mix(${f}(${pick([3, 20, 40])})); mix(${w}.old(r)); } catch (e) { note(e); } } ${pick(['', 'await sleep();', 'junk(60000);'])}`).join('\n');
+        break;
+      }
+      case 'ends': {
+        // push and pop on arrays of every state: holes that prototypes fill, and arrays that may not grow, shrink or change.
+        const f = fresh('en'), A = fresh('L'), i = fresh('i'), mk = k => pick([`[1, 2.5, "s", ${k}]`, '[1, , 3, , ]', '[, , ]', '[]', '[[1], { v: 2 }, null, undefined]', 'Array(5)', 'Array.from({ length: 20 }, (_, q) => q)', '[0.5, -0, NaN]', 'Object.freeze([1, 2, 3])', 'Object.seal([1, 2, 3])', 'Object.preventExtensions([1, 2, 3])', 'Object.defineProperty([1, 2, 3], "length", { writable: false })', 'Object.defineProperty([1, 2, 3], 2, { value: 7, configurable: false, writable: true })', 'Object.defineProperty([1, 2, 3], 2, { configurable: true, get() { mix(4); return 8; } })', 'Object.setPrototypeOf([1, , 3, , ], { 1: "p", 3: "q", pop: Array.prototype.pop, push: Array.prototype.push })', 'Object.setPrototypeOf([4, 5], null)', '(() => { const a = [1]; a[40] = 2; return a; })()', '(() => { const a = [1, 2, 3, 4]; a.length = 2; return a; })()', '{ length: 2, 0: "a", 1: "b", pop: Array.prototype.pop, push: Array.prototype.push }', 'new (class extends Array { pop() { return super.pop() ?? "none"; } })(1, 2, 3)', 'new (class extends Array {})(3)']);
+        say(`const ${A} = [${Array.from({ length: 3 + int(8) }, (_, k) => mk(k)).join(', ')}];`);
+        const ops = pick([['let v = a.pop(); return v;', 'return a.push(x);'], ['const v = a.pop(); return v === undefined ? a.length : v;', 'a.push(x, 1); return a[a.length - 1];'], ['a.pop(); a.pop(); return a.length;', 'a[a.length] = x; return a.length;'], ['let t = 0; while (a.length > 1 && t < 9) { a.pop(); t++; } return t + a.length;', 'return a.push() + a.push(x);']]);
+        ['p', 'u'].forEach((q, k) => { say(`function ${f}${q}(a, x) { ${pick(['', '"use strict"; '])}${ops[k]} }`); cx.funs.push({ name: f + q, n: 2, cost: 20, on: (pk, a, k) => `${f}${q}(${A}[${k.loop ? `(${k.loop} >>> 0) % ${A}.length` : int(3)}] || [], ${k.loop || 3})` }); });
+        cx.events = [...(cx.events || []), `Array.prototype[${int(4)}] = "P";`, `Object.defineProperty(Array.prototype, ${int(4)}, { configurable: true, get() { mix(2); return "G"; }, set(v) { mix(v); } });`, `delete Array.prototype[1];`, `Object.prototype[3] = "O";`, `Array.prototype.pop = function() { return this.length; };`, /* V8 lets pop() on an empty frozen array pass */ `if (${A}[1].length) ${pick(['Object.freeze', 'Object.seal', 'Object.preventExtensions'])}(${A}[1]);`, `${A}[${int(3)}] = ${mk(9)};`, `try { ${A}[${int(3)}].length = ${int(5)}; } catch (e) { note(e); }`, `delete ${A}[${int(3)}][1];`];
+        say(`for (let r = 0; r < ${pick([3, 8, 30])}; r++) { for (let ${i} = 0; ${i} < ${pick([30, 90])}; ${i}++) { const a = ${A}[${i} % ${A}.length]; try { mix(${f}p(a, ${i})); } catch (e) { note(e); } try { ${chance(1, 2) ? `if (${i} & 1) ` : ''}mix(${f}u(a, ${i})); } catch (e) { note(e); } mix(a.length); } ${cx.events.slice(-9).filter(() => chance(1, 3)).map((e, k) => `if (r === ${1 + k}) { ${e} }`).join(' ')} }`);
+        say(`for (const a of ${A}) mix(Array.prototype.join.call(a));`);
+        break;
+      }
+      case 'dying': {
+        // Constructors that die and whose cells come back as others, while the sites that asked about them stay.
+        const f = fresh('dy'), i = fresh('i'), o = fresh('o');
+        cx.helpers = true;
+        say(`function ${f}(o, c) { ${pick(['return o instanceof c ? 1 : 0;', 'if (o instanceof c) return 2; return 3;', 'return (o instanceof c) + (o instanceof Object) * 2;'])} } const ${o} = [{}, [], new (class {}), () => 1, Object.create({})];`);
+        const ctor = pick(['class { constructor(q) { this.q = q; } }', 'function(q) { this.q = q; }', 'class extends Object {}', '[class {}, function() {}, class extends Array {}][k % 3]']);
+        cx.turn = Array.from({ length: 2 + int(4) }, () => `for (let r = 0; r < ${pick([4, 20])}; r++) { for (let k = 0; k < ${pick([8, 40])}; k++) { const C = ${ctor}, x = new C(k); ${pick(['', 'class S extends C {} mix(' + f + '(new S, C));', `C.prototype = ${pick(['{}', `Object.getPrototypeOf(${o}[k % 5])`])}; mix(${f}(x, C));`])} for (let ${i} = 0; ${i} < ${pick([2, 6])}; ${i}++) { mix(${f}(x, C)); mix(${f}(${o}[(${i} + k) % 5], C)); } } ${pick(['junk(3000);', 'junk(60000);', ''])} } ${pick(['await sleep();', 'junk(60000);', 'await null;'])}`).join('\n');
+        break;
+      }
+      case 'lengths': {
+        // Strings on both sides of the lengths at which an engine copies, makes a rope or flattens one.
+        const f = fresh('le'), v = fresh('s'), i = fresh('i'), L = pick([[11, 12, 13, 15, 16, 17], [254, 255, 256, 257], [1022, 1023, 1024, 1025], [500, 512, 524, 1024, 2048], [1, 1023, 1, 1024, 5000]]), ch = () => pick(['"a"', '"\\u00e9"', '"\\u4e2d"', '"\\ud83d\\ude00"']);
+        say(`const ${v} = [${L.map(n => `${ch()}.repeat(${n})`).join(', ')}, "", "b", "0123456789"]; ${v}.push(${v}[0] + ${v}[1], ${v}[1] + ${v}[1] + ${v}[2], "p" + ${v}[2]);`);
+        const see = pick(['t.charCodeAt(t.length >> 1)', 't.length + t.charCodeAt(0)', '(t === b + a) + t.length', 't.indexOf("b") + t.length', 't.slice(-3) + t.length', '(t < a + "b") + t.length', '({ [t]: 1 })[a + b] + t.length', 't.split("b").length', '(t + t).length + (t + t).charCodeAt(t.length)', 't.at(-1) + t[1]']);
+        say(`function ${f}(a, b) { ${pick([`const t = a + b; return ${see};`, `let t = a; for (let j = 0; j < ${pick([3, 9])}; j++) t += b; return ${see};`, `let t = a; for (let j = 0; j < 5; j++) t = b + t; return ${see};`, `const t = \`\${a}\${b}\${a}\`; return ${see};`, `let t = a + b; ${see}; t += "b"; t = "b" + t + b; return ${see};`, `const u = b + a; const t = u + u; u.charCodeAt(1); return ${see} + "" + (u + "b").length;`])} }`);
+        cx.funs.push({ name: f, n: 2, cost: 60, on: (pk, a, k) => `${f}(${v}[${k.loop ? `(${k.loop} >>> 0) % ${v}.length` : int(6)}], ${v}[${int(6)}])` });
+        say(`for (let ${i} = 0; ${i} < ${pick([60, 200])}; ${i}++) try { mix(${f}(${v}[${i} % ${v}.length], ${v}[(${i} * 7 + 3) % ${v}.length])); } catch (e) { note(e); }`);
+        break;
+      }
       case 'shadow': {
         // Several realms inside one runtime, which is where code is shared between them.
         cx.realms = true; cx.helpers = true;
@@ -949,7 +996,7 @@ Number.prototype.pm = String.prototype.pm = Boolean.prototype.pm = Object.protot
   const kinds = [kindOf()];
   while (kinds.length < 3 && chance(3, 5)) kinds.push(kindOf());
   // At most one of the kinds that provide the asynchronous part.
-  { let one = 0; for (let k = kinds.length - 1; k >= 0; k--) if (['later', 'realms', 'frames', 'turns', 'shadow', 'promises', 'asyncgen'].includes(kinds[k]) && one++) kinds.splice(k, 1); }
+  { let one = 0; for (let k = kinds.length - 1; k >= 0; k--) if (['later', 'realms', 'frames', 'turns', 'shadow', 'promises', 'asyncgen', 'reenter', 'dying'].includes(kinds[k]) && one++) kinds.splice(k, 1); }
   if (kinds.includes('long')) kinds.length = 1;
   const parts = [];
   for (const k of kinds) { scene(k); top.push(hot(k)); }

@@ -12,10 +12,10 @@ index 823ddac..c4474f7 100644
          o.arena.with { mut a => jsjit.Arena.reset(mut a) }
          let _ = o.age.fetch_add(1u64,std.sync.Ordering.Relaxed)
 diff --git a/pkg/engine/js/baseline.blood b/pkg/engine/js/baseline.blood
-index b3db82e..7cfd6c1 100644
+index d8bfb20..3d18a15 100644
 --- a/pkg/engine/js/baseline.blood
 +++ b/pkg/engine/js/baseline.blood
-@@ -218,6 +218,8 @@ struct Lower {
+@@ -232,6 +232,8 @@ struct Lower {
      guess:Vec<u64> = []
      epoch:u32 = 0
      profile:bool = false
@@ -24,7 +24,7 @@ index b3db82e..7cfd6c1 100644
  }
  
  /// The label for leaving at this instruction, which hasn't done anything yet.
-@@ -356,7 +358,7 @@ priv fn Lower.binary(mut c:Lower, k:u32, x:Operand, y:Operand, dst:u32, target:u
+@@ -370,7 +372,7 @@ priv fn Lower.binary(mut c:Lower, k:u32, x:Operand, y:Operand, dst:u32, target:u
          return
      }
      match k {
@@ -33,7 +33,7 @@ index b3db82e..7cfd6c1 100644
          1 => { c.int_op(jsjit.SUB,RAX,y); c.m.jump(OVERFLOW,slow) }
          2 => {
              c.int_value(RSI,y)
-@@ -405,7 +407,7 @@ priv fn Lower.int_bits(mut c:Lower, k:u32, y:Operand, dst:u32) {
+@@ -419,7 +421,7 @@ priv fn Lower.int_bits(mut c:Lower, k:u32, y:Operand, dst:u32) {
          let done = c.m.label()
          let big = c.defer_to(LATER_UNSIGNED,k,y,y,dst,0,done)
          c.m.test(false,RAX,RAX)
@@ -42,7 +42,7 @@ index b3db82e..7cfd6c1 100644
          c.store_int(dst)
          c.m.bind(done)
      } else { c.store_int(dst) }
-@@ -485,7 +487,7 @@ priv fn Lower.known(mut c:Lower, list:Vec<Known>, read:bool, done:u32, other:u32
+@@ -499,7 +501,7 @@ priv fn Lower.known(mut c:Lower, list:Vec<Known>, read:bool, done:u32, other:u32
          let at = cell(RAX,e.offset*8)
          if e.address != 0 {
              c.m.cmp_id(control(14),c.epoch)
@@ -51,7 +51,7 @@ index b3db82e..7cfd6c1 100644
              at = word_at(e.address)
          } else if e.offset & OVERFLOW_OFFSET != 0 {
              c.m.load(false,RAX,cell(RAX,12))
-@@ -565,7 +567,7 @@ priv fn Lower.put(mut c:Lower, rt:Runtime, site:Site, src:u32, recv:u32) {
+@@ -579,7 +581,7 @@ priv fn Lower.put(mut c:Lower, rt:Runtime, site:Site, src:u32, recv:u32) {
          c.m.cmp_id(cell(RAX,0),site.inherited)
          c.m.jump(NOT_EQUAL,next)
          c.m.cmp_id(control(14),site.epoch)
@@ -60,7 +60,7 @@ index b3db82e..7cfd6c1 100644
          c.m.test_byte(cell(RAX,5),3) // HF_WATCHED | HF_LAZY
          c.m.jump(NOT_EQUAL,slow)
          c.m.store_imm(cell(RAX,0),site.slot)
-@@ -758,7 +760,7 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
+@@ -793,7 +795,7 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
              c.m.cmp_id(cell(RAX,0),w.x.bits.to_u32())
              c.m.jump(NOT_EQUAL,w.target)
              c.m.cmp_id(control(14),(w.x.bits>>32).to_u32())
@@ -69,7 +69,16 @@ index b3db82e..7cfd6c1 100644
              c.m.load(false,RAX,word_at(w.k))
              c.m.load(true,RAX,cell(RAX,8))
              c.m.slot(true,RSI,w.y.reg)
-@@ -1283,7 +1285,7 @@ priv fn Lower.read_routine(mut c:Lower, rt:Runtime, ask:bool) {
+@@ -1328,7 +1330,7 @@ priv fn Lower.plus_routine(mut c:Lower, rt:Runtime) {
+         c.m.bit(true,word,41) // HF_ROPE
+         c.m.hop(NOT_BELOW,flat)
+         c.m.alu_imm(jsjit.CMP,false,word,SHORT_ROPE)
+-        c.m.jump(NOT_ABOVE,no)
++        if c.defect != 42 { c.m.jump(NOT_ABOVE,no) }
+         c.m.bind(flat)
+     }
+     c.m.bit(true,R10,41)
+@@ -1504,7 +1506,7 @@ priv fn Lower.read_routine(mut c:Lower, rt:Runtime, ask:bool) {
      c.m.mov(true,R11,R10)
      c.m.shift(jsjit.SHR,true,R11,32)
      c.m.alu_load(jsjit.CMP,false,R11,control(14))
@@ -78,7 +87,7 @@ index b3db82e..7cfd6c1 100644
      c.m.bind(number)
      c.m.mov(false,RAX,R10)
      c.m.alu_imm(jsjit.AND,false,RAX,0x1fff_ffff)
-@@ -1354,9 +1356,9 @@ priv fn Lower.write_routine(mut c:Lower, rt:Runtime) {
+@@ -1575,9 +1577,9 @@ priv fn Lower.write_routine(mut c:Lower, rt:Runtime) {
      c.m.mov(true,RSI,R10)
      c.m.shift(jsjit.SHR,true,RSI,32)
      c.m.alu_load(jsjit.CMP,false,RSI,control(14))
@@ -90,7 +99,35 @@ index b3db82e..7cfd6c1 100644
      c.m.load(false,R11,cell(R11,rt.lookup*8+16))
      c.m.test(false,R10,R10)
      c.m.hop(NEGATIVE,spill)
-@@ -2689,7 +2691,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32
+@@ -2239,7 +2241,7 @@ priv fn Lower.pop_last(mut c:Lower, this:u32, dst:u32, miss:u32) {
+     c.m.cmp_byte(cell(RAX,4),CLASS_ARRAY)
+     c.m.jump(NOT_EQUAL,miss)
+     c.m.test_byte(cell(RAX,5),((HF_FROZEN_ELEMS|HF_SEALED_ELEMS|HF_NO_EXTEND|HF_FIXED_LENGTH|HF_PROTO)>>40).to_u8())
+-    c.m.jump(NOT_EQUAL,miss)
++    if c.defect != 43 { c.m.jump(NOT_EQUAL,miss) }
+     c.m.cmp_id(cell(RAX,20),INT_HI)
+     c.m.jump(NOT_EQUAL,miss)
+     c.m.load(false,RSI,cell(RAX,16))
+@@ -2255,7 +2257,7 @@ priv fn Lower.pop_last(mut c:Lower, this:u32, dst:u32, miss:u32) {
+     c.m.alu(jsjit.ADD,true,R11,RSI)
+     c.m.load(true,R10,cell(R11,8))
+     c.m.alu_load(jsjit.CMP,true,R10,empty)
+-    c.m.jump(EQUAL,miss)
++    if c.defect != 44 { c.m.jump(EQUAL,miss) }
+     c.m.alu_load(jsjit.OR,true,RSI,int)
+     c.m.store(true,cell(RAX,16),RSI)
+     c.m.load(true,RSI,empty)
+@@ -2393,7 +2395,8 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
+         c.value(RSI,receiver)
+         // Never a tail call: the interpreter gives it a frame, which counts
+         // for the depth of the stack and shows in the traces of errors.
+-        if d.op == INVOKE { c.transfer(0,window,d.a,0,255) } else { c.transfer(0,window+1,d.a,argc-1,0) }
++        let way = if c.defect == 45 { mode } else { 0u32 }
++        if d.op == INVOKE { c.transfer(way,window,d.a,0,255) } else { c.transfer(way,window+1,d.a,argc-1,0) }
+         return true
+     }
+     if this == NIL { c.constant(RSI,UNDEFINED.bits) } else { c.m.slot(true,RSI,this) }
+@@ -2984,7 +2987,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32
              c.m.mov(false,RAX,R10)
              c.m.shift(jsjit.SHR,true,R10,32)
              c.m.alu_load(jsjit.CMP,false,R10,control(14))
@@ -99,7 +136,7 @@ index b3db82e..7cfd6c1 100644
              c.m.test_imm(RAX,1)
              c.finish(NOT_EQUAL,a,0)
              return 2
-@@ -2839,7 +2841,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32
+@@ -3134,7 +3137,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32
              c.m.jump(BELOW,miss)
              c.m.load(false,R10,cell(R11,rt.lookup*8+12))
              c.m.alu_load(jsjit.CMP,false,R10,control(14))
@@ -108,7 +145,7 @@ index b3db82e..7cfd6c1 100644
              c.m.slot(false,RAX,a)
          }
          ENUM_NEXT => {
-@@ -3123,12 +3125,12 @@ priv fn Lower.sum_up(mut c:Lower, group:u32, first:u32, reason:u32) {
+@@ -3419,12 +3422,12 @@ priv fn Lower.sum_up(mut c:Lower, group:u32, first:u32, reason:u32) {
      c.m.jump(ALWAYS,c.shared+reason)
  }
  
@@ -150,6 +187,19 @@ index a0d2848..9f764be 100644
              _ => {}
          }
      }
+diff --git a/pkg/engine/js/lookup.blood b/pkg/engine/js/lookup.blood
+index 41b25a5..041542c 100644
+--- a/pkg/engine/js/lookup.blood
++++ b/pkg/engine/js/lookup.blood
+@@ -103,7 +103,7 @@ priv fn look_put(mut rt: Runtime, shape: u32, key: u32, what: u32, next: u64) {
+ 
+ /// During a collection, after marking.
+ priv fn forget_dead_constructors(mut rt: Runtime) {
+-    if rt.lookup == 0 { return }
++    if rt.lookup == 0 || (rt.host.jit_stats.len() > 23 && rt.host.jit_stats[23] == 41) { return }
+     for i in 0u32..LOOK_ENTRIES {
+         let name = rt.heap[rt.lookup + i * 4]
+         if name.to_u32() & 0xF000_0000 == LOOK_INSTANCE && rt.heap[(name >> 32).to_u32()] & HF_MARK == 0 { rt.heap[rt.lookup + i * 4] = 0 }
 diff --git a/pkg/engine/js/selfhost.blood b/pkg/engine/js/selfhost.blood
 index 8ccc399..bd45e52 100644
 --- a/pkg/engine/js/selfhost.blood
@@ -168,7 +218,7 @@ index 8ccc399..bd45e52 100644
      if op != SH_ONLY && op != SH_BEGIN && jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !given_up(rt, n.to_u32()) {
          let sort = op == SH_SORT
 diff --git a/pkg/engine/js/tier_driver.blood b/pkg/engine/js/tier_driver.blood
-index 80489c4..12f2b14 100644
+index 80489c4..2a4df00 100644
 --- a/pkg/engine/js/tier_driver.blood
 +++ b/pkg/engine/js/tier_driver.blood
 @@ -167,6 +167,15 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
@@ -196,16 +246,20 @@ index 80489c4..12f2b14 100644
          rt.tier[ROW_CONTROL][TW_GENERATION] = jsjit.RunGenerated.generation()
          rt.tier[ROW_CONTROL][TW_FAILURES] += 1
      }
-@@ -263,7 +272,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
+@@ -263,7 +272,11 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
          return
      }
      let start = std.perf.now_ns()
 -    let plan = baseline_compile(rt,f,trace,n)
 +    let plan = baseline_compile(rt,f,trace,n,jsjit.RunGenerated.tuning().defect)
++    if jsjit.RunGenerated.tuning().defect == 41 {
++        while rt.host.jit_stats.len() < 24 { rt.host.jit_stats.push(0) }
++        rt.host.jit_stats[23] = 41
++    }
      let elapsed = std.perf.now_ns()-start
      rt.tier[ROW_CONTROL][TW_COMPILE_NS] += elapsed
      if plan.instructions == 0 {
-@@ -328,8 +337,11 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
+@@ -328,8 +341,11 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
  priv fn tier_current(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
      let now = jsjit.RunGenerated.generation()
      if rt.tier[ROW_CONTROL][TW_GENERATION] == now { return true }
@@ -217,7 +271,15 @@ index 80489c4..12f2b14 100644
      renew_tier(mut rt,now,(limits.exit_cost & 0xffff_ffff) | ((limits.window & 0x7fff_ffff)<<32) | trace)
      false
  }
-@@ -417,6 +429,8 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+@@ -363,6 +379,7 @@ priv fn heat_event(mut f:Func,heat:bool) -> bool {
+ priv fn tier_check(mut rt:Runtime,fi:u64,pc:u32,heat:bool) -> bool needs { jsjit.RunGenerated } {
+     if rt.tier.is_empty() { init_tier(mut rt) }
+     let n = rt.frames[fi].func
++    if jsjit.RunGenerated.tuning().defect == 126 && rt.realm != rt.units[rt.funcs[n].unit].realm { guard_was_needed(rt) }
+     // Code that is there: a function that is DONE was found fit before.
+     if rt.tier[ROW_CONTROL][TW_GENERATION] == jsjit.RunGenerated.generation() && tier_target(rt,pc) != 0 &&
+         rt.frames[fi].flags & FRAME_RESUMED == 0 && rt.realm == rt.units[rt.funcs[n].unit].realm &&
+@@ -417,6 +434,8 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
      let hot = false
      let _ = tier_current(mut rt)
      let (policy,stress) = settings(rt.tier[ROW_CONTROL])
@@ -226,7 +288,7 @@ index 80489c4..12f2b14 100644
      let profiling = policy>>63 != 0
      let watched = profiling || stress
      let cost = policy & 0xffff_ffff
-@@ -452,9 +466,10 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+@@ -452,12 +471,14 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
              if spares { for _ in 0..std.num.min(4u64,15998u64.saturating_sub(fi)) { let spare = rt.frames[fi]; rt.frames.push(spare) } }
              let bump = rt.bump.to_u64()
              let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
@@ -238,7 +300,11 @@ index 80489c4..12f2b14 100644
                  top:rt.top.to_u64(), limit:std.num.min(rt.max_stack.to_u64(),rt.stack.len()), handlers:rt.handlers.len()
                  epoch:rt.epoch.to_u64(), bump, bump_end:rt.bump_end.to_u64(), realm:rt.realm.to_u64(), global:global.bits
              })
-@@ -474,7 +489,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
++            if launcher == 0 && wrong == 127 && rt.tier[ROW_CONTROL][TW_GENERATION] != jsjit.RunGenerated.generation() { guard_was_needed(rt) }
+             if launcher == 0 || rt.host.tools.recording_coverage {
+                 if spares { rt.frames.truncate(fi+1) }
+                 rt.frames[fi].pc = pc
+@@ -474,7 +495,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
              let live = entry+left.depth-1
              if spares || live != fi { rt.frames.truncate(live+1) }
              rt.top = left.top.to_u32()
@@ -247,7 +313,7 @@ index 80489c4..12f2b14 100644
              if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
              if watched {
                  if profiling {
-@@ -492,7 +507,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+@@ -492,7 +513,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
                      // The first 200 exits, then every 512th, in nested entries too.
                      let count = rt.tier[ROW_CONTROL][TW_STRESS]
                      rt.tier[ROW_CONTROL][TW_STRESS] = count+1
@@ -256,7 +322,7 @@ index 80489c4..12f2b14 100644
                  }
              }
              // Native returns, calls and tail calls may have left another
-@@ -633,7 +648,14 @@ priv fn tier_calls(rt:Runtime,n:u32) -> bool { descriptor(rt.tier[ROW_CONTROL],n
+@@ -633,7 +654,14 @@ priv fn tier_calls(rt:Runtime,n:u32) -> bool { descriptor(rt.tier[ROW_CONTROL],n
  /// Up to two handlers opened natively become the interpreter's, the outer
  /// first. The outer word is only used while the inner one is.
  @inline(never)
@@ -272,6 +338,14 @@ index 80489c4..12f2b14 100644
      if rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] != 0 {
          baseline_publish_handler(mut rt,entry,rt.tier[ROW_CONTROL][TW_OUTER_HANDLER],rt.tier[ROW_CONTROL][TW_OUTER_ENV])
          rt.tier[ROW_CONTROL][TW_OUTER_HANDLER] = 0
+@@ -754,3 +782,7 @@ priv fn profile_cold(mut rt:Runtime,frame:Frame) needs { jsjit.RunGenerated } {
+     }
+     rt.host.jit_stats[PROFILE_START+reason] += 1
+ }
++
++/// Tests only: ends the process with this name in the trap.
++@inline(never)
++priv fn guard_was_needed(rt:Runtime) { let _ = rt.code[0xffff_ffff] }
 diff --git a/pkg/jsjit/code.blood b/pkg/jsjit/code.blood
 index 37bd346..e7e9a25 100644
 --- a/pkg/jsjit/code.blood

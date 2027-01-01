@@ -12,7 +12,7 @@ import {fileURLToPath} from 'node:url';
 import {program} from './programs.mjs';
 import {trap} from './traps.mjs';
 export const plans=(process.env.TIERS?process.env.TIERS.split(';'):['none','heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1','heat=1 exit=0','heat=1 window=2 exit=20000 trials=2 cooldown=20','exit=0',
-  'gc=61 heat=1 exit=0','arena=9 heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1','arena=3 heat=1','gc=97 arena=14 heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1','arena=40 heat=1 exit=0','poison=1 heat=1 exit=0','poison=1']);
+  'gc=61 heat=1 exit=0','arena=9 heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1','arena=3 heat=1','gc=97 arena=14 heat=1 exit=100000 saves=0 window=6 trials=1000000 cooldown=1','arena=40 heat=1 exit=0','poison=1 heat=1 exit=0','poison=1','defect=126 heat=1 exit=0','defect=126 heat=3 arena=9']);
 const shim=`const document = { createElement() { let r = $262.createRealm(); const f = { contentWindow: r.global, isConnected: true, remove() {}, set srcdoc(html) { const code = html.slice(8, -9); Promise.resolve().then(() => { r = $262.createRealm(); f.contentWindow = r.global; r.evalScript(code); f.onload(); }); } }; return f; }, body: { append() {} } };
 const setTimeout = (f) => { Promise.resolve().then(f); };
 `;

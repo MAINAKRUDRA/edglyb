@@ -147,14 +147,18 @@ priv const TEXT:u32 = 26
 /// How texts RAX and RSI, both values, are ordered: 0, 1 or 2 in EAX for
 /// less, equal and greater.
 priv const ORDER:u32 = 27
+/// RAX - RSI, RAX * RSI and RAX / RSI of any two numbers.
+priv const MINUS:u32 = 28
+priv const TIMES:u32 = 29
+priv const OVER:u32 = 30
 /// Whether the plain text of RegExp EAX is in the text RSI: zero flag if not. R11D is the cell of the legacy
 /// static properties.
-priv const SEARCH:u32 = 28
+priv const SEARCH:u32 = 31
 /// Where the text RAX begins in the text RSI, to EAX; -1 if nowhere.
-priv const FIND_TEXT:u32 = 29
+priv const FIND_TEXT:u32 = 32
 /// Math.round of a double in RAX.
-priv const ROUND:u32 = 30
-priv const ROUTINES:u32 = 31
+priv const ROUND:u32 = 33
+priv const ROUTINES:u32 = 34
 
 /// Whether the driver hands over the text of strings: `rt.latin` and
 /// `rt.wide` as the last two slices of `RunGenerated.enter`, which puts
@@ -243,7 +247,14 @@ struct Lower {
     /// Calls of which nothing was known.
     blind:Vec<u32> = []
     epoch:u32 = 0
+    /// Addresses of the routines that the realm's functions share, 0 for one
+    /// that each keeps; empty when there are none.
+    common:Vec<u64> = []
+    call_stub:u64 = 0
+    return_stub:u64 = 0
     profile:bool = false
+    /// Operands of the routine being written that take the longer way.
+    turns:Vec<u32> = []
 }
 
 /// The label for leaving at this instruction, which hasn't done anything yet.
@@ -260,7 +271,18 @@ priv fn Lower.defer_to(mut c:Lower, kind:u32, k:u32, x:Operand, y:Operand, dst:u
 }
 
 @inline
-priv fn Lower.call(mut c:Lower, routine:u32) { c.m.call(c.routines+routine) }
+priv fn Lower.call(mut c:Lower, routine:u32) {
+    if c.common.is_empty() || c.common[routine] == 0 { c.m.call(c.routines+routine) } else { c.m.call_out(c.common[routine]) }
+}
+/// Go on in a routine, which returns to our caller.
+priv fn Lower.end_in(mut c:Lower, routine:u32) {
+    if c.common.is_empty() || c.common[routine] == 0 { c.m.jump(ALWAYS,c.routines+routine) } else { c.m.jump_out(c.common[routine]) }
+}
+/// On to a stub: directly, or in code that nobody publishes through the
+/// control word that holds its address.
+priv fn Lower.to_stub(mut c:Lower, address:u64, word:u32) {
+    if address == 0 { c.m.jump_mem(control(word)) } else { c.m.jump_out(address) }
+}
 
 /// Jump unless the register has this tag.
 @inline
@@ -442,10 +464,8 @@ priv fn Lower.numbers(mut c:Lower, k:u32, x:Operand, y:Operand, dst:u32) {
     let miss = c.out()
     c.value(RAX,x)
     c.value(RSI,y)
-    c.call(DOUBLES)
+    c.call(match k { 1 => MINUS, 2 => TIMES, _ => OVER })
     c.m.jump(BELOW,miss)
-    c.m.scalar(match k { 1 => jsjit.SUBSD, 2 => jsjit.MULSD, _ => jsjit.DIVSD })
-    c.call(BOX)
     c.m.slot(false,RAX,dst)
 }
 
@@ -848,10 +868,38 @@ priv fn Lower.refuse(mut c:Lower, no:u32) { c.m.bind(no); c.m.stc(); c.m.ret() }
 @inline
 priv fn Lower.tag(mut c:Lower, dst:u8, src:u8) { c.m.mov(true,dst,src); c.m.shift(jsjit.SHR,true,dst,48) }
 
+/// A realm's functions share their routines: the code in front of a processor
+/// is smaller than what it runs, and every function had its own copies. They
+/// hold nothing that changes, apart from EXTEND: it compares with the shapes
+/// of two prototypes as they are when it is compiled, so the functions that
+/// append elements keep that one, and WRITE_KEYED, which goes on there.
+pub fn baseline_routines(rt:Runtime) -> Baseline {
+    let c = Lower { id:0, m:jsjit.X64.new(), epoch:rt.epoch }
+    c.m.reserve_plan(256)
+    c.routines = c.m.label()
+    for _ in 1u32..ROUTINES { let _ = c.m.label() }
+    c.pool = c.m.label()
+    for _ in 1..POOL.len() { let _ = c.m.label() }
+    for r in 0u32..ROUTINES { if r != EXTEND && r != WRITE_KEYED { c.m.keep(c.routines+r) } }
+    c.write_routines(rt)
+    c.write_pool()
+    if !c.m.resolve() { return Baseline {} }
+    Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:ROUTINES, start:c.routines }
+}
+
+/// What the shared routines of this realm hold, besides constants.
+priv fn routine_facts(rt:Runtime) -> [u64;3] { [rt.realm.to_u64(),rt.global().ix().to_u64(),rt.lookup.to_u64()] }
+
+priv fn Lower.write_pool(mut c:Lower) {
+    for n in 0u32..POOL.len().to_u32() {
+        if c.m.used(c.pool+n) { c.m.bind(c.pool+n); c.m.quad(POOL[n]) }
+    }
+}
+
 /// Emit what is used. A routine only calls ones that come later here.
 priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
     let base = c.routines
-    for r in [NAMED,PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,ROUND,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT,UNIT,ORDER,TEXT,SEARCH,FIND_TEXT] {
+    for r in [NAMED,PLUS,MINUS,TIMES,OVER,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,ROUND,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT,UNIT,ORDER,TEXT,SEARCH,FIND_TEXT] {
         if !c.m.used(base+r) { continue }
         c.m.bind(base+r)
         match r {
@@ -862,6 +910,9 @@ priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
             DOUBLES => c.doubles_routine()
             BOX => c.box_routine()
             PLUS => c.plus_routine(rt)
+            MINUS => c.arithmetic_routine(jsjit.SUBSD)
+            TIMES => c.arithmetic_routine(jsjit.MULSD)
+            OVER => c.arithmetic_routine(jsjit.DIVSD)
             INTS => {
                 let no = c.m.label()
                 c.call(INT)
@@ -1242,50 +1293,98 @@ priv fn Lower.unit_text(mut c:Lower, miss:u32) {
     c.m.alu_load(jsjit.OR,true,RAX,string)
 }
 
+/// A number in `from` to a double register. By branches, which are
+/// predicted: a conditional move would make a sum that is carried from turn
+/// to turn wait for a conversion it doesn't need. `double`: what to expect,
+/// and not to jump for.
+priv fn Lower.number(mut c:Lower, to:u8, from:u8, double:bool, no:u32) {
+    let other = c.m.label()
+    let done = c.m.label()
+    c.tag(R10,from)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+    if double {
+        c.m.hop(NOT_BELOW,other)
+        c.m.to_double(to,from)
+    } else {
+        c.m.hop(NOT_EQUAL,other)
+        c.m.clear_double(to)
+        c.m.int_to_double(false,to,from)
+    }
+    c.m.bind(done)
+    c.turns.push(other)
+    c.turns.push(done)
+    c.turns.push(no)
+    c.turns.push((to.to_u32()<<8) | (from.to_u32()<<16) | (if double { 1 } else { 0 }))
+}
+
+/// The unexpected operands of the routine that ends here.
+priv fn Lower.numbers_else(mut c:Lower) {
+    let i = 0u64
+    while i < c.turns.len() {
+        let how = c.turns[i+3]
+        let to = (how>>8).to_u8()
+        let from = (how>>16).to_u8()
+        c.m.bind(c.turns[i])
+        c.m.jump(if how&1 != 0 { NOT_EQUAL } else { ABOVE },c.turns[i+2])
+        if how&1 != 0 {
+            c.m.clear_double(to)
+            c.m.int_to_double(false,to,from)
+        } else { c.m.to_double(to,from) }
+        c.m.jump(ALWAYS,c.turns[i+1])
+        i += 4
+    }
+    c.turns.clear()
+}
+
 priv fn Lower.doubles_routine(mut c:Lower) {
     let no = c.m.label()
-    for side in 0..2 {
-        let from = if side == 0 { RAX } else { RSI }
-        let to = if side == 0 { XMM0 } else { XMM1 }
-        let double = c.m.label()
-        let done = c.m.label()
-        c.tag(R10,from)
-        c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
-        c.m.hop(BELOW,double)
-        c.m.hop(NOT_EQUAL,no)
-        c.m.int_to_double(false,to,from)
-        c.m.hop(ALWAYS,done)
-        c.m.bind(double)
-        c.m.to_double(to,from)
-        c.m.bind(done)
-    }
+    c.number(XMM0,RAX,true,no)
+    c.number(XMM1,RSI,false,no)
     c.m.test(false,RAX,RAX)
     c.m.ret()
+    c.numbers_else()
     c.refuse(no)
 }
 
-priv fn Lower.box_routine(mut c:Lower) {
-    let double = c.m.label()
+/// XMM0 to a value in RAX, and return. An int32 if it is one, though that
+/// is not expected where a double went in.
+priv fn Lower.boxed(mut c:Lower) {
+    let whole = c.m.label()
     let nan = c.m.label()
     let int = c.pooled(POOL_INT)
+    let none = c.pooled(POOL_NAN)
     c.m.double_to_int(false,R10,XMM0)
+    c.m.clear_double(XMM1)
     c.m.int_to_double(false,XMM1,R10)
     c.m.from_double(RAX,XMM0)
     c.m.from_double(R11,XMM1)
     // Bits, so that negative zero stays.
     c.m.alu(jsjit.CMP,true,RAX,R11)
-    c.m.hop(NOT_EQUAL,double)
+    c.m.hop(EQUAL,whole)
+    c.m.compare_double(XMM0,XMM0)
+    c.m.hop(PARITY,nan)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.m.bind(whole)
     c.m.mov(false,RAX,R10)
     c.m.alu_load(jsjit.OR,true,RAX,int)
     c.m.ret()
-    c.m.bind(double)
-    c.m.compare_double(XMM0,XMM0)
-    c.m.hop(PARITY,nan)
-    c.m.ret()
     c.m.bind(nan)
-    let value = c.pooled(POOL_NAN)
-    c.m.load(true,RAX,value)
+    c.m.load(true,RAX,none)
+    c.m.test(true,RSP,RSP)
     c.m.ret()
+}
+
+priv fn Lower.box_routine(mut c:Lower) { c.boxed() }
+
+priv fn Lower.arithmetic_routine(mut c:Lower, op:u8) {
+    let no = c.m.label()
+    c.number(XMM0,RAX,true,no)
+    c.number(XMM1,RSI,false,no)
+    c.m.scalar(op)
+    c.boxed()
+    c.numbers_else()
+    c.refuse(no)
 }
 
 /// Two strings make a rope. The interpreter makes one only above 256 units,
@@ -1299,12 +1398,11 @@ priv fn Lower.plus_routine(mut c:Lower, rt:Runtime) {
     let first = c.m.label()
     let second = c.m.label()
     let no = c.m.label()
-    c.call(DOUBLES)
-    c.m.jump(BELOW,text)
+    c.number(XMM0,RAX,true,text)
+    c.number(XMM1,RSI,false,text)
     c.m.scalar(jsjit.ADDSD)
-    c.call(BOX)
-    c.m.test(true,RSP,RSP)
-    c.m.ret()
+    c.boxed()
+    c.numbers_else()
     c.m.bind(text)
     c.tag(R10,RAX)
     c.m.alu_imm(jsjit.CMP,false,R10,TAG_STRING.to_u32())
@@ -1711,7 +1809,7 @@ priv fn Lower.keyed_routine(mut c:Lower, rt:Runtime, read:bool) {
     }
     c.m.bind(named)
     c.key_cell(no)
-    c.m.jump(ALWAYS,c.routines+(if read { READ_NAMED } else { WRITE_NAMED }))
+    c.end_in(if read { READ_NAMED } else { WRITE_NAMED })
     c.refuse(no)
     let _ = rt
 }
@@ -2120,7 +2218,7 @@ priv fn Lower.transfer(mut c:Lower, mode:u32, window:u32, dst:u32, argc:u32, par
     c.m.imm32(R10,window | (dst<<8) | (argc<<16) | (parameter<<24))
     c.m.imm32(R11,c.next)
     c.m.store_imm(control(13),c.pc)
-    c.m.jump_mem(control(16))
+    c.to_stub(c.call_stub,16)
 }
 
 /// Whether a built-in has a form in place at all.
@@ -2768,9 +2866,12 @@ priv fn Lower.push_handler(mut c:Lower, cleanup:bool) {
     c.m.store(true,control(43),RAX)
     c.m.imm32(RAX,word)
     c.m.bind(ready)
-    c.m.store(false,control(1),RAX)
-    c.m.load(false,RAX,control(3))
-    c.m.store(false,jsjit.at(R9,12),RAX)
+    // One store: the word is read as a whole soon after, and a load waits
+    // for two halves to reach the cache.
+    c.m.load(false,R10,control(3))
+    c.m.shift(jsjit.SHL,true,R10,32)
+    c.m.alu(jsjit.OR,true,RAX,R10)
+    c.m.store(true,control(1),RAX)
     c.m.slot(true,RAX,1)
     c.m.store(true,control(2),RAX)
     c.m.inc_mem(true,control(6))
@@ -3153,11 +3254,24 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.constant(RAX,TRUE.bits)
             c.m.slot(false,RAX,a)
         }
+        DEFINE => {
+            if b >= f.regs || c3 >= f.regs || rt.lookup == 0 { return 1 }
+            // Of an object literal, whose own properties are all plain: where
+            // nothing inherited has the name, the same as an assignment.
+            let miss = c.out()
+            c.m.slot(true,RAX,a)
+            c.m.slot(true,RSI,b)
+            c.key_cell(miss)
+            c.call(WRITE_NAMED)
+            c.m.jump(BELOW,miss)
+            c.m.slot(true,R10,c3)
+            c.m.store(true,cell(RAX,0),R10)
+        }
         CALL | BARE_CALL | INVOKE | NEW => { return if c.call_site(rt,f,d) { 2 } else { 1 } }
         RET => {
             c.m.slot(true,RSI,a)
             c.m.store_imm(control(13),c.pc)
-            c.m.jump_mem(control(17))
+            c.to_stub(c.return_stub,17)
         }
         TOP | SET_TOP => { return if c.top(rt,f,d,op == SET_TOP) { 3 } else { 1 } }
         SCOPED | SET_SCOPED => {
@@ -3553,6 +3667,11 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
     c.pool = c.m.label()
     for _ in 1..POOL.len() { let _ = c.m.label() }
     c.guess = Vec.filled(f.regs.to_u64(),0u64)
+    if !rt.tier.is_empty() {
+        c.call_stub = rt.tier[ROW_CONTROL][TW_CALL_STUB]
+        c.return_stub = rt.tier[ROW_CONTROL][TW_RETURN_STUB]
+        c.common = common_routines(rt)
+    }
     // The activation that made this function hot holds typical values.
     if !rt.frames.is_empty() {
         let frame = rt.frames[rt.frames.len()-1]
@@ -3607,9 +3726,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
         c.m.ret()
     }
     c.write_routines(rt)
-    for n in 0u32..POOL.len().to_u32() {
-        if c.m.used(c.pool+n) { c.m.bind(c.pool+n); c.m.quad(POOL[n]) }
-    }
+    c.write_pool()
     if !c.m.resolve() { return Baseline { far:c.m.far, asm64:std.mem.replace(mut c.m,jsjit.X64.new()) } }
     Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:count, calls:c.calls, start:f.start, blind:std.mem.replace(mut c.blind,[]) }
 }

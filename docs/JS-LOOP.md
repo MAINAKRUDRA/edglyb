@@ -26,6 +26,9 @@ From its machine code, for a MOV of 59:
   variables, stored and loaded on every turn. Fuel and `top` stay in `rt` too.
 - An arm changes nothing before it knows that it can finish. Otherwise it returns the pc, and `interpret_all` starts the
   instruction from its operands.
+- A call that `interpret_all` makes without a native frame is made without one here, or left to it. A page has 640 native
+  frames and 16,000 of scripts: `f.call()` went through `native_window` once, which takes two, and a recursion over a
+  list of 1,000 links ended in a RangeError. `depth_tests.blood` has the depth that each way of calling has to reach.
 - Whatever needs the whole runtime is out of line: `hot_call` (tail calls, getters without a frame), `hot_native`,
   `hot_make` (cells, and the instructions that are only a call of `slow_op`), `hot_plus`, `hot_index`.
 - The usual call is written out in its arm. As a function it was never inlined, and handing it the eleven values cost half

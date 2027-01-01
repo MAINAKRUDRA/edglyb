@@ -237,6 +237,20 @@ const [cmd,first='0',count='1',out='jsfuzz-browser',jobs=String(os.availablePara
 if(process.argv[1]===fileURLToPath(import.meta.url)){
   if(cmd==='show')console.log(make(+first).src);
   else if(cmd==='check'){const r=await check(fs.readFileSync(first,'utf8'),undefined,3000);for(const [k,v] of Object.entries(r))console.log(k.padEnd(12),v);}
+  else if(cmd==='recheck'){
+    // What earlier runs recorded, on this binary: recheck DIR... SETTINGS as usual.
+    const seen=new Map();
+    for(const d of process.argv.slice(3))for(const n of fs.readdirSync(d))if(n.startsWith('worker-')&&fs.existsSync(path.join(d,n,'failures.jsonl')))
+      for(const l of fs.readFileSync(path.join(d,n,'failures.jsonl'),'utf8').split('\n').slice(0,-1)){const r=JSON.parse(l);if(r.kind.startsWith('compiler')||r.trap)seen.set(r.seed,r);}
+    const list=[...seen.values()],count={};
+    for(const [i,r] of list.entries()){
+      if(i%(+process.env.SHARDS||1)!==(+process.env.SHARD||0))continue;
+      const x=await check(r.src,undefined,800,r.seed),k=x.kind==='compiler'&&plain(x.compiled)===plain(x.interpreter)?'compiler-notes':x.kind;
+      count[k]=(count[k]||0)+1;
+      if(k.startsWith('compiler'))console.log(k,r.seed,r.kinds.join(),(x.settings||[]).join(' | '),'|',x.interpreter.slice(0,50).replace(/\n/g,' '),'|',(x.compiled||'').slice(0,50).replace(/\n/g,' '));
+    }
+    console.log(count);
+  }
   else if(cmd==='reduce'){const r=await reduce(fs.readFileSync(first,'utf8'),+(process.env.LIMIT||2500),+(process.env.SEED||0));console.error({...r,src:undefined});console.log(r.src);}
   else if(cmd==='worker'){
     const id=+first,stride=+jobs,mine=path.join(out,'worker-'+id),state=mine+'/stats.json';

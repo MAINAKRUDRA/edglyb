@@ -124,11 +124,11 @@ index b3db82e..7cfd6c1 100644
      for _ in f.start..f.end { let _ = c.m.label() }
      c.shared = c.m.label()
 diff --git a/pkg/engine/js/generated.blood b/pkg/engine/js/generated.blood
-index 2f0d5b0..5828c53 100644
+index a0d2848..9f764be 100644
 --- a/pkg/engine/js/generated.blood
 +++ b/pkg/engine/js/generated.blood
-@@ -48,6 +48,12 @@ pub struct Tuning {
-     pub trials: u64 = 4
+@@ -51,6 +51,12 @@ pub struct Tuning {
+     pub poison: bool = false
      /// Events in the interpreter before a function given up compiles again.
      pub cooldown: u64 = 65536
 +    /// Tests only. Collect at the first 200 exits of a heap and at every
@@ -140,21 +140,38 @@ index 2f0d5b0..5828c53 100644
  }
  
  /// "name=number" words; anything else is ignored.
-@@ -64,6 +70,9 @@ pub fn Tuning.parse(text:str) -> Tuning {
-             "window" => t.window = std.num.max(n,1)
+@@ -68,6 +74,9 @@ pub fn Tuning.parse(text:str) -> Tuning {
              "trials" => t.trials = n
              "cooldown" => t.cooldown = n
+             "poison" => t.poison = n != 0
 +            "gc" => t.gc = n
 +            "arena" => t.arena = n
 +            "defect" => t.defect = n
              _ => {}
          }
      }
+diff --git a/pkg/engine/js/selfhost.blood b/pkg/engine/js/selfhost.blood
+index 8ccc399..bd45e52 100644
+--- a/pkg/engine/js/selfhost.blood
++++ b/pkg/engine/js/selfhost.blood
+@@ -711,8 +711,10 @@ priv fn selfhost_native(mut rt: Runtime, frame: Frame, op: u32) -> Value needs {
+     let n = frame.func.to_u64()
+     // The native finds its receiver and itself in the caller's window. A compiled call of a plain name hands over an
+     // undefined receiver in a register and leaves the window's place for it as it was: the frame has both.
+-    rt.stack[frame.args - 2] = rt.stack[frame.base + 3]
+-    rt.stack[frame.args - 1] = rt.stack[frame.base + 2]
++    if jsjit.RunGenerated.tuning().defect != 29 {
++        rt.stack[frame.args - 2] = rt.stack[frame.base + 3]
++        rt.stack[frame.args - 1] = rt.stack[frame.base + 2]
++    }
+     // Without a callback only compiled code is faster than the native, and that goes on by itself.
+     if op != SH_ONLY && op != SH_BEGIN && jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !given_up(rt, n.to_u32()) {
+         let sort = op == SH_SORT
 diff --git a/pkg/engine/js/tier_driver.blood b/pkg/engine/js/tier_driver.blood
-index 815f5b5..75af4c5 100644
+index 80489c4..12f2b14 100644
 --- a/pkg/engine/js/tier_driver.blood
 +++ b/pkg/engine/js/tier_driver.blood
-@@ -164,6 +164,15 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
+@@ -167,6 +167,15 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
          m.stamp((TW_LEFT_AT*8).to_u32())
          m.bytes.push(0xc3)
      }
@@ -170,7 +187,7 @@ index 815f5b5..75af4c5 100644
      let p = jsjit.RunGenerated.publish(m.bytes)
      if p == 0 { return false }
      rt.tier[ROW_CONTROL][TW_LAUNCHER] = p
-@@ -185,7 +194,7 @@ priv fn publish_function(mut rt:Runtime, bytes:[u8]) -> u64 needs { jsjit.RunGen
+@@ -206,7 +215,7 @@ priv fn publish_function(mut rt:Runtime, bytes:[u8]) -> u64 needs { jsjit.RunGen
              }
          }
          jsjit.RunGenerated.reset()
@@ -179,7 +196,7 @@ index 815f5b5..75af4c5 100644
          rt.tier[ROW_CONTROL][TW_GENERATION] = jsjit.RunGenerated.generation()
          rt.tier[ROW_CONTROL][TW_FAILURES] += 1
      }
-@@ -242,7 +251,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
+@@ -263,7 +272,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
          return
      }
      let start = std.perf.now_ns()
@@ -188,7 +205,7 @@ index 815f5b5..75af4c5 100644
      let elapsed = std.perf.now_ns()-start
      rt.tier[ROW_CONTROL][TW_COMPILE_NS] += elapsed
      if plan.instructions == 0 {
-@@ -307,8 +316,11 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
+@@ -328,8 +337,11 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
  priv fn tier_current(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
      let now = jsjit.RunGenerated.generation()
      if rt.tier[ROW_CONTROL][TW_GENERATION] == now { return true }
@@ -200,7 +217,7 @@ index 815f5b5..75af4c5 100644
      renew_tier(mut rt,now,(limits.exit_cost & 0xffff_ffff) | ((limits.window & 0x7fff_ffff)<<32) | trace)
      false
  }
-@@ -396,6 +408,8 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+@@ -417,6 +429,8 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
      let hot = false
      let _ = tier_current(mut rt)
      let (policy,stress) = settings(rt.tier[ROW_CONTROL])
@@ -209,7 +226,7 @@ index 815f5b5..75af4c5 100644
      let profiling = policy>>63 != 0
      let watched = profiling || stress
      let cost = policy & 0xffff_ffff
-@@ -431,9 +445,10 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+@@ -452,9 +466,10 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
              if spares { for _ in 0..std.num.min(4u64,15998u64.saturating_sub(fi)) { let spare = rt.frames[fi]; rt.frames.push(spare) } }
              let bump = rt.bump.to_u64()
              let fuel = if rt.fuel > 0 { rt.fuel.to_u64() } else { 0u64 }
@@ -221,7 +238,7 @@ index 815f5b5..75af4c5 100644
                  top:rt.top.to_u64(), limit:std.num.min(rt.max_stack.to_u64(),rt.stack.len()), handlers:rt.handlers.len()
                  epoch:rt.epoch.to_u64(), bump, bump_end:rt.bump_end.to_u64(), realm:rt.realm.to_u64(), global:global.bits
              })
-@@ -453,7 +468,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+@@ -474,7 +489,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
              let live = entry+left.depth-1
              if spares || live != fi { rt.frames.truncate(live+1) }
              rt.top = left.top.to_u32()
@@ -230,7 +247,7 @@ index 815f5b5..75af4c5 100644
              if rt.fuel > 0 { rt.fuel = (packet & 0xffffff).to_i32() }
              if watched {
                  if profiling {
-@@ -471,7 +486,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
+@@ -492,7 +507,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
                      // The first 200 exits, then every 512th, in nested entries too.
                      let count = rt.tier[ROW_CONTROL][TW_STRESS]
                      rt.tier[ROW_CONTROL][TW_STRESS] = count+1
@@ -239,7 +256,7 @@ index 815f5b5..75af4c5 100644
                  }
              }
              // Native returns, calls and tail calls may have left another
-@@ -601,7 +616,14 @@ priv fn tier_calls(rt:Runtime,n:u32) -> bool {
+@@ -633,7 +648,14 @@ priv fn tier_calls(rt:Runtime,n:u32) -> bool { descriptor(rt.tier[ROW_CONTROL],n
  /// Up to two handlers opened natively become the interpreter's, the outer
  /// first. The outer word is only used while the inner one is.
  @inline(never)

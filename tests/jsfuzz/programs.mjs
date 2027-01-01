@@ -19,7 +19,7 @@ export const defaults = { calls:10, methods:10, classes:9, closures:9, recursion
   later:9, realms:9, arena:7, frames:5, shadow:7,
   lookup:16, ropes:9, sets:9, instance:8, convert:9, cases:8, forms:9, handlers:7, getters:9, adds:9,
   callbacks:26, sorts:14, walks:6,
-  promises:12, asyncgen:9, delegate:9, privates:12, proxies:12, through:12, apps:16, syntax:10, bytes:7, matches:6 };
+  promises:12, asyncgen:9, delegate:9, privates:12, proxies:12, through:12, apps:16, syntax:10, bytes:7, matches:6, shorts:14 };
 
 // What every realm of a `realms` program has a copy of, under its own tag.
 // Each answer depends on the realm the function belongs to.
@@ -649,6 +649,23 @@ ${pick([`${v}old.push(${v}.work);`, `${v}old.push(${v}.make, ${v}.work);`, 'awai
   for (let i = 0; i < 4; i++) try { mix(${T}g(c)); mix(${T}i(c)); const o = ${T}(${mk}, i); mix(Object.keys(o).join()); mix(${T}g(o)); } catch (e) { note(e); } delete ${on}.${q}; mix(Object.keys(${T}(${mk}, 2)).length); }`);
         }
         func(); break;
+      }
+      case 'shorts': {
+        // slice, concat, spread, at and the searches on short arrays, which copy or search in place as long as
+        // nothing a script could have changed has been changed.
+        const A = fresh('sh'), f = fresh('sf'), n = pick([0, 1, 3, 7, 31, 32, 33, 47, 48, 49, 64, ...(chance(1, 5) ? [4095, 4096, 4097] : [])]), el = pick(['i', 'i', 'i % 5', '"k" + i % 7', 'i * 0.5', 'i % 4 ? i : undefined', 'i % 6 ? i : NaN', 'i % 3 ? i : -0', '[i]', 'i % 9 === 8 ? null : i', 'i > 2 ? 3n : i']);
+        const mk = pick(['a', 'a', 'a', '(() => { delete a[1]; delete a[a.length - 1]; return a; })()', '(() => { a.length += 2; return a; })()', '(() => { a.extra = 1; return a; })()', 'Object.freeze(a)', '(() => { class S extends Array {} return S.from(a); })()', '(() => { a.constructor = { [Symbol.species]: function(n) { mix(n); return []; } }; return a; })()', '(() => { a[Symbol.isConcatSpreadable] = false; return a; })()', '(() => { Object.defineProperty(a, 2, { configurable: true, enumerable: true, get() { mix("g"); a.length = 3; return 7; } }); return a; })()', '({ length: a.length, 0: 1, 2: 3, [Symbol.isConcatSpreadable]: true })', '(function() { return arguments; })(...a.slice(0, 50))', 'new Proxy(a, {})', 'Object.setPrototypeOf(a, { __proto__: Array.prototype, 1: "pr" })', '"abcabc"']);
+        const k = () => pick(['i', '-i', '0', '1', '-1', '-2', '2', '32', '48', 'undefined', '1.5', '"1"', 'NaN', '-0', '2147483648', '-Infinity', 'null', '{ valueOf() { mix("vo"); return 1; } }', '(a.length = 1, 0)']), w = () => pick(['i', '3', '"k3"', 'undefined', 'NaN', '-0', '0', 'null', '1.5', '3n', 'a[1]', '[1]', '""']);
+        const P = m => pick([`a.${m}`, `a.${m}`, `a.${m}`, `Array.prototype.${m}.call`]), call = (m, x) => { const q = P(m); return q.endsWith('call') ? `${q}(a${x ? ', ' + x : ''})` : `${q}(${x})`; };
+        const op = () => pick([call('slice', ''), call('slice', k()), call('slice', k() + ', ' + k()), call('slice', k() + ', ' + k()), call('concat', ''), call('concat', 'a'), call('concat', '[1, , 3], ' + w() + ', a'), `[].concat(a, ${w()})`, call('indexOf', w()), call('indexOf', w()), call('includes', w()), call('includes', w()), call('includes', w() + ', ' + k()), call('indexOf', w() + ', ' + k()), call('lastIndexOf', w()), call('at', k()), call('at', k()), '[...a]', '[1, ...a, 2]', '[...a, ...a]', '[...a, ...[i, , 5], ...new Set(a)]', '((...r) => r)(...a)', 'Math.max(...a)', '[...a.slice(1, 3), i]', '((x, ...r) => r.length)(...a, i)', `a.slice().indexOf(${w()})`]);
+        say(`function ${A}(i0) { const a = Array.from({ length: ${n} }, (_, i) => ${el}); return ${mk}; } const ${A}t = v => { mix(v); if (v && typeof v === "object") { mix(v.length); mix(v.constructor === Array); for (let q = 0; q < v.length && q < 60; q++) { mix(q in v); mix(v[q]); } } };`);
+        say(`function ${f}(a, i) { ${Array.from({ length: 2 + int(3) }, () => `try { ${A}t(${op()}); } catch (e) { note(e); }`).join(' ')} return 1; }`);
+        const big = n > 100; say(`for (let r = 0; r < ${big ? 12 : pick([8, 90, 200])}; r++) ${f}(${A}(r), r % 9);`);
+        if (!big) cx.funs.push({ name: f, n: 2, cost: 300, on: (pk, a, q) => `${f}(${chance(1, 2) ? A + '(1)' : '[1, 2, 3]'}, ${q.loop || 2} & 7)` });
+        cx.events = [...(cx.events || []), `Array.prototype[1] = "P";`, `Object.defineProperty(Array.prototype, 3, { configurable: true, get() { mix("pg"); return 4; }, set(v) { mix("ps"); } });`, `Array.prototype[Symbol.isConcatSpreadable] = false;`, `Object.prototype[Symbol.isConcatSpreadable] = true;`, `Object.defineProperty(Array, Symbol.species, { configurable: true, get() { mix("sp"); return Array; } });`, `Object.defineProperty(Array, Symbol.species, { configurable: true, value: undefined });`, `Array.prototype.constructor = Object;`, `delete Array.prototype.constructor;`, `Array.prototype[Symbol.iterator] = function*() { yield 1; yield 2; };`, `{ const ip = Object.getPrototypeOf([][Symbol.iterator]()), old = ip.next; let left = 30; ip.next = function() { if (left-- > 0) mix("n"); return old.call(this); }; }`, `Array.prototype.slice = function() { return "S"; };`, `delete Array.prototype.includes;`, `Object.setPrototypeOf(Array.prototype, { 2: "deep" });`];
+        // The same work again after each of a few of these, so the facts are in use when they stop being true.
+        for (const e of cx.events.slice(-13).filter(() => chance(1, 4)).slice(0, 2)) say(`try { ${e} } catch (e) { note(e); } for (let r = 0; r < ${big ? 3 : 20}; r++) ${f}(${A}(r), r % 9);`);
+        break;
       }
       case 'promises': {
         // Promise reactions are callbacks that enter compiled code from the job queue. The order they run in is compared.

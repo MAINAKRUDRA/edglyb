@@ -349,14 +349,15 @@ priv fn zone_leaf(name: str) -> bool {
 /// One root answers the whole question, the name, its link, then its alternate
 /// names, before the next root is tried: a relocated tree keeps ruling a zone it
 /// spells differently, instead of the standard tree winning by spelling.
-priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
+priv fn zone_file(mut p: Page, name: str) -> Option<(Vec<u8>, bool)> {
     let roots = zone_roots(p.host.o.zoneinfo_dir)
     let spellings = js.zone_spellings(name)
     for r in roots {
-        if p.read_file("$r/$name") is .Some(data) { return .Some(data.clone()) }
-        if zone_link(mut p, r, name) is .Some(data) { return .Some(data.clone()) }
+        let configured = r == p.host.o.zoneinfo_dir
+        if p.read_file("$r/$name") is .Some(data) { return .Some((data.clone(), configured)) }
+        if zone_link(mut p, r, name) is .Some(data) { return .Some((data.clone(), configured)) }
         for other in spellings {
-            if p.read_file("$r/$other") is .Some(data) { return .Some(data.clone()) }
+            if p.read_file("$r/$other") is .Some(data) { return .Some((data.clone(), configured)) }
         }
     }
     .None
@@ -393,9 +394,10 @@ pub fn Page.set_zone(mut p: Page, name: str) -> bool {
             label = "${if m < 0 { "-" } else { "+" }}${far / 600}${far / 60 % 10}:${far % 60 / 10}${far % 10}"
             zone = js.date.Zone.fixed(label, m)
         } else {
-            let bytes = zone_file(mut p, name) ?? return false
+            let (bytes, configured) = zone_file(mut p, name) ?? return false
             let .Some(z) = js.date.Zone.parse(name, bytes) else { return false }
             zone = z.clone()
+            zone.configured = configured
         }
     }
     p.host.tools.zone_name = label

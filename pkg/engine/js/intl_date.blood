@@ -31,10 +31,11 @@ priv fn ic_date_options(mut rt: Runtime, o: Value, mut c: IC, tag: str, mode: u3
     let target = ic_zone_target(zone)
     ic_put(mut c,"timeZone",zone)
     ic_put(mut c,"_zone","${ic_zone_id(target)}")
-    if !rt.host.o.zoneinfo_dir.is_empty() && target == ic_zone_target(rt.date_zone.name) {
-        // The page reads this zone from the configured tree. Keep its rules for formatters of
-        // this zone, so a saved one keeps its answers after the page's zone changes.
-        ic_remember_zone(mut rt.intl_zones, move target, rt.date_zone)
+    if rt.date_zone.configured && target == ic_zone_target(rt.date_zone.name) {
+        let slot = ic_remember_zone(mut rt.intl_zones, move target, rt.date_zone)
+        ic_put(mut c,"_rules","$slot")
+    } else if ic_zone_slot(rt.intl_zones,target) is .Some(slot) {
+        ic_put(mut c,"_rules","$slot")
     }
     let fields = IC {}
     for i in 0..IC_FIELDS.len() {
@@ -178,36 +179,29 @@ priv fn ic_persian(mut p: js.date.Parts, ms: i64) {
     p.day = (cycle+1-(if m < 6 { m*31 } else { 186+(m-6)*30 })).to_u8()
 }
 
-// A relocated zoneinfo tree may carry different transitions than the bundled
-// Intl data. A formatter keeps the rules the page read from that tree for its zone when
-// the formatter was made, so a later timezone override cannot change its answers.
-// Both names resolve first, so a page set through an alternate name matches a
-// formatter that spells the zone differently.
-priv fn ic_remember_zone(mut zones: Vec<(str, js.date.Zone)>, move zone: str, rules: js.date.Zone) {
+// Keep immutable slots: changing the page zone or creating another formatter
+// must not switch a saved formatter between bundled and operator rules.
+priv fn ic_remember_zone(mut zones: Vec<(str, js.date.Zone)>, move zone: str, rules: js.date.Zone) -> u64 {
     for i in 0..zones.len() {
-        if zones[i].0 == zone {
-            zones[i] = (zone, rules.clone())
-            return
-        }
+        if zones[i].0 == zone && zones[i].1 == rules { return i }
     }
     zones.push((zone, rules.clone()))
+    zones.len() - 1
 }
 
-/// The rules kept for a formatter of `zone`, as an offset in minutes at `t`, when it was
-/// made while the page read the zone from the configured tree.
-priv fn ic_kept_offset(zones: Vec<(str, js.date.Zone)>, zone: str, t: i64) -> Option<i64> {
-    for i in 0..zones.len() {
-        if zones[i].0 == zone {
-            let kept = zones[i].1.clone()
-            return .Some(kept.offset_at((t.to_f64() / 1000.0).floor().to_i64()).to_i64() / 60)
-        }
+priv fn ic_zone_slot(zones: Vec<(str, js.date.Zone)>, zone: str) -> Option<u64> {
+    let i = zones.len()
+    while i > 0 {
+        i -= 1
+        if zones[i].0 == zone { return .Some(i) }
     }
     .None
 }
 
 priv fn ic_page_offset(rt: Runtime, c: IC, t: i64) -> i64 {
-    if ic(c,"_plainWall") != "1" {
-        if ic_kept_offset(rt.intl_zones, ic_zone_target(ic(c,"timeZone")), t) is .Some(minutes) { return minutes }
+    if ic(c,"_plainWall") != "1" && std.num.parse_u64(ic(c,"_rules")) is .Some(i) && i < rt.intl_zones.len() {
+        let kept = rt.intl_zones[i].1.clone()
+        return kept.offset_at((t.to_f64() / 1000.0).floor().to_i64()).to_i64() / 60
     }
     ic_offset(ic_num(c,"_zone"),t)
 }

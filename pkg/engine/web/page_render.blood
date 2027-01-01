@@ -280,6 +280,7 @@ priv fn solve_requested(mut h:Host,reason:str,target:base.NodeId,clean:bool) -> 
         note_once(mut h, CUT_NOTE)
     }
     h.view.layout_dirty = false
+    h.view.solves += 1
     restore_scroll(mut h)
     if absent { assert target.ix >= h.view.tree.of_node.len() || h.view.tree.of_node[target.ix] == layout.NONE }
     true

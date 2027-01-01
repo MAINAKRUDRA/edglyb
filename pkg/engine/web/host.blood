@@ -300,6 +300,9 @@ pub struct View {
     pub tree: layout.Tree
     priv inline_reads: InlineReads = InlineReads {}
     priv row_reads: RowReads = RowReads {}
+    /// What hit testing keeps (geom_index.blood), and how many layouts were solved.
+    priv hits: HitIndex = HitIndex {}
+    priv solves: u64 = 0
     priv solved: LayoutStamp = LayoutStamp {}
     /// Styles that take part in scroll snapping.
     pub snaps: SnapStyles = SnapStyles {}

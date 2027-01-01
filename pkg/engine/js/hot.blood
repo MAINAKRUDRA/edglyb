@@ -1127,6 +1127,10 @@ priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit.Ru
                     argc = 0
                     if s.parameter != 0 { given = s.parameter.to_u32() - 1; argc = 1 }
                 } else if ins & 255 == CALL { this = regs[(b + 1) & 255] }
+                // The callee's register has a byte in the instruction or the site, the receiver and the argument of an
+                // INVOKE after it needn't have one: a function of about 245 variables has them in 256 and beyond, which
+                // `regs` doesn't reach. What was read above is register 0 then.
+                if window > 253 { return pc.to_u32() }
                 // The usual callee needs a frame and no more. Written out here: as a function it was never inlined,
                 // and passing all this to one costs half of the call. `hot_call` knows the other callees.
                 let entered = false
@@ -1278,7 +1282,7 @@ priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit.Ru
             }
             RESUME => {
                 let a = (ins >> 8) & 255
-                if !regs[(a + 1) & 255].is_undefined() || a == 255 { return pc.to_u32() }
+                if a == 255 || !regs[(a + 1) & 255].is_undefined() { return pc.to_u32() }
                 regs[0] = regs[a]
                 pc += 1
             }

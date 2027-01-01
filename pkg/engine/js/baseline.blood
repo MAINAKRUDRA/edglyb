@@ -12,6 +12,8 @@ pub struct Baseline {
     /// Set when the assembler could not make a jump: a mistake here, not
     /// a property of the script. The function stays interpreted.
     pub far:u32 = 0
+    /// Positions of calls of which nothing was known.
+    pub blind:Vec<u32> = []
 }
 
 // Register conventions: RDI is the frame's first register, RDX and RCX
@@ -219,6 +221,8 @@ struct Lower {
     /// What each register may hold, from the values there are now; 0 for
     /// no idea. Only ever a guess: the code checks before relying on it.
     guess:Vec<u64> = []
+    /// Calls of which nothing was known.
+    blind:Vec<u32> = []
     epoch:u32 = 0
     profile:bool = false
 }
@@ -1851,6 +1855,11 @@ priv fn Lower.transfer(mut c:Lower, mode:u32, window:u32, dst:u32, argc:u32, par
     c.m.jump_mem(control(16))
 }
 
+/// Whether a built-in has a form in place at all.
+priv fn has_place(q:u8) -> bool {
+    match q { Q_IMUL | Q_FLOOR | Q_CEIL | Q_ABS | Q_MIN | Q_MAX | Q_IS_ARRAY | Q_HAS_OWN | Q_SAME | Q_PUSH | Q_RX_TEST => true, _ => q >= Q_SET_ADD && q <= Q_MAP_HAS }
+}
+
 /// The built-ins that are done in place, by their number in quick.blood.
 /// `this` and the arguments are registers.
 priv fn in_place(rt:Runtime, q:u8, this:u32, n:u64) -> bool {
@@ -2107,6 +2116,7 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
         for i in 0u32..argc { args.push(window+2+i) }
     }
     if argc > 255 || window+2+argc > f.regs { return false }
+    if callee == 0 && d.op != NEW { c.blind.push(c.pc) }
     let mode = if d.op == NEW { 2 } else if f.strict && tail_return(rt.code,d.next,d.a) { 1 } else { 0 }
     let q = if d.op == NEW { 0u8 } else { native_quick(rt,callee) }
     let first = callee
@@ -3246,7 +3256,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
         if c.m.used(c.pool+n) { c.m.bind(c.pool+n); c.m.quad(POOL[n]) }
     }
     if !c.m.resolve() { return Baseline { far:c.m.far, asm64:std.mem.replace(mut c.m,jsjit.X64.new()) } }
-    Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:count, calls:c.calls, start:f.start }
+    Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:count, calls:c.calls, start:f.start, blind:std.mem.replace(mut c.blind,[]) }
 }
 
 test "baseline labels identify decoded instructions, not wide operands" {

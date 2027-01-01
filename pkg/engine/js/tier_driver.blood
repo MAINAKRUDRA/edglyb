@@ -294,6 +294,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
         rt.tier[ROW_DECODED][idx+2] = (ins&127) | (d.next.to_u64()<<32)
         rt.tier[ROW_CONTROL][targets+i.to_u64()] = p+off.to_u64()
     }
+    for pc in plan.blind { rt.tier[ROW_DECODED][pc.to_u64()*3+2] |= STEP_BLIND }
     let ix = rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS
     let mode = if f.kind is .Normal | .Method { if f.strict { 1u64 } else { 2u64 } }
         else if f.kind is .Arrow { if rt.units[f.unit].tree.is_module { 4u64 } else { 3u64 } } else { 0u64 }
@@ -686,6 +687,22 @@ priv fn retire_tier(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated
         rt.tier[ROW_CONTROL][counter+TF_TRIALS] = 0
         rt.funcs[n].heat = std.num.clamp(limits.cooldown+limits.heat,1,0x7fff_ffff).to_u32()
     }
+}
+
+/// A call compiled before anybody knew what it calls left for a built-in. If that has a form in place the
+/// function is compiled again, now that its caches know, out of the same few trials as one that left too often.
+/// Most such calls stay below what judge_trial objects to: a callback whose regular expression was null at first.
+@cold
+priv fn now_known(mut rt:Runtime,n:u32,pc:u32,q:u8) needs { jsjit.RunGenerated } {
+    rt.tier[ROW_DECODED][pc.to_u64()*3+2] &= ~STEP_BLIND
+    if !has_place(q) { return }
+    let counter = TW_FUNCTIONS+n.to_u64()*TF_WORDS
+    let trials = (rt.tier[ROW_CONTROL][counter+TF_TRIALS] & (TF_SETTLED-1))+1
+    if trials >= jsjit.RunGenerated.tuning().trials { return }
+    unpublish(mut rt,n)
+    close_window(mut rt,counter)
+    rt.tier[ROW_CONTROL][counter+TF_TRIALS] = trials
+    rt.funcs[n].heat = 1
 }
 
 priv fn close_window(mut rt:Runtime,counter:u64) {

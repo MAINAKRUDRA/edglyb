@@ -154,6 +154,8 @@ pub const MAX_FRAMES: u32 = 256
 
 /// Everything about one document except the tree itself.
 pub struct View {
+    /// Initial blank frame whose load listener is running in this document.
+    priv loading_blank: u32 = NO_SLOT
     pub phase: Phase = .Empty
     /// The viewport of a phone: geom_phone.blood.
     pub phone: Option<Phone> = .None

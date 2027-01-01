@@ -78,7 +78,16 @@ priv fn frame_access(h: Host, a: u32, b: u32) -> bool {
 
 priv fn frame_for(mut rt: js.Runtime, n: base.NodeId) -> u32 {
     if !connected(rt.host.doc, n) { return NO_SLOT }
-    if rt.host.view.frames.get_view(n.ix) is .Some(i) { return i.to_owned() }
+    if rt.host.view.frames.get_view(n.ix) is .Some(i) {
+        let id = i.to_owned()
+        // Discovery can already have allocated later siblings in this subtree.
+        if rt.host.view.loading_blank != NO_SLOT && id > rt.host.view.loading_blank &&
+            rt.host.parked[id].view.blank && !rt.host.parked[id].view.scripts.loaded { return NO_SLOT }
+        return id
+    }
+    // A later sibling in append(a,b) has not yet had its connection step.
+    // Let that step allocate its document and dispatch its own load.
+    if rt.host.view.loading_blank != NO_SLOT { return NO_SLOT }
     // A script can observe a parser-created iframe before the next scan.
     if rt.host.o.scripts || rt.host.o.visuals { add_frame(mut rt.host, n) }
     else if has_html(rt.host.doc, n, "srcdoc") || ha(rt.host.doc, n, "src") == "" {
@@ -164,7 +173,10 @@ priv fn load_blank_frames(mut rt: js.Runtime, first: u32) {
         if !src.is_empty() && !initial_blank_url(src) { continue }
         complete_blank(mut rt.host.parked[id].view)
         rt.host.view.layout_dirty = true
+        let previous = rt.host.view.loading_blank
+        rt.host.view.loading_blank = id
         let _ = fire_event(mut rt, node_target(rt.host.doc, owner), "load", false, false, false)
+        rt.host.view.loading_blank = previous
         load_ended(mut rt.host)
     }
 }

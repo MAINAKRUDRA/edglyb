@@ -297,3 +297,22 @@ test "HTML: initial blank iframe matches case and query but not a fragment" {
         }).join()
         """)? == "\"about:blank,about:BLANK,about:blank?q,later\""
 }
+
+test "HTML: reading the next blank frame does not lose its initial load" {
+    let p = input_page("<body></body>")?
+    defer p.close()
+    assert p.evaluate("""
+        var log=[];
+        for (const together of [true,false]) {
+            const box=document.createElement('div'), a=document.createElement('iframe'), b=document.createElement('iframe');
+            a.onload=()=>log.push('a',!!b.contentWindow);
+            b.onload=()=>log.push('b');
+            if(together){box.append(a,b);document.body.append(box)}else document.body.append(a,b);
+            log.push('returned');
+        }
+        setTimeout(()=>log.push('later'),20);
+        log.join()
+        """)? == "\"a,false,b,returned,a,false,b,returned\""
+    p.wait(.Function("log.includes('later')"),1000)?
+    assert p.evaluate("log.join()")? == "\"a,false,b,returned,a,false,b,returned,later\""
+}

@@ -14,7 +14,7 @@ pub shareable extern service Process {
 
 /// Once, by the program's root and before a page exists. Until then the tier is off.
 pub fn begin_process(on: bool, profile: bool, knobs: Tuning) needs { Process } {
-    Process.begin([if on { 1 } else { 0 }, if profile { 1 } else { 0 }, knobs.heat, knobs.exit_cost, knobs.window, knobs.trials, knobs.cooldown])
+    Process.begin([if on { 1 } else { 0 }, if profile { 1 } else { 0 }, knobs.heat, knobs.exit_cost, knobs.saves, knobs.window, knobs.trials, knobs.cooldown])
 }
 
 /// What a page's own process does for the engine. Wired only by a root with
@@ -75,18 +75,25 @@ priv fn put_arena(a: Arena) needs { Process } {
 }
 
 /// When a function is compiled and when its code is given up. Read once
-/// from the environment at the root (BLOOD_JS_TIER="heat=64 trials=3 ..."),
+/// from the environment at the root (BLOOD_JS_TIER="heat=64 trials=4 ..."),
 /// for experiments; the defaults are the measured choice.
 @repr(C) @derive(Copy)
 pub struct Tuning {
     /// Calls and backedges in the interpreter before a function compiles.
-    pub heat: u64 = 3
-    /// The cost of one side exit, in native bytecodes that would pay for it.
-    pub exit_cost: u64 = 10
-    /// Side exits in a window before the ratio is judged.
-    pub window: u64 = 64
+    pub heat: u64 = 64
+    /// Machine instructions that a side exit costs over the interpreter's
+    /// running of the same bytecode, when the driver runs it and goes back.
+    /// Three times that when the interpreter goes on from there. 0 keeps
+    /// every function.
+    pub exit_cost: u64 = 280
+    /// Machine instructions that a bytecode saves by running compiled, as
+    /// the compiler counts them: a block adds its length in words, and runs
+    /// about 0.44 of that. The interpreter spends 130 on one, the code 20.
+    pub saves: u64 = 48
+    /// Side exits, by their cost, before a function is judged.
+    pub window: u64 = 256
     /// Compilations with the sites of the day before a cooldown.
-    pub trials: u64 = 1
+    pub trials: u64 = 4
     /// Events in the interpreter before a function given up compiles again.
     pub cooldown: u64 = 65536
 }
@@ -101,6 +108,7 @@ pub fn Tuning.parse(text:str) -> Tuning {
         match parts[0] {
             "heat" => t.heat = std.num.max(n,1)
             "exit" => t.exit_cost = n
+            "saves" => t.saves = n
             "window" => t.window = std.num.max(n,1)
             "trials" => t.trials = n
             "cooldown" => t.cooldown = n

@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { SETTINGS = 7, ARENA_WORDS = 34 };
+enum { SETTINGS = 8, ARENA_WORDS = 34 };
 
 // Written once by the root, before a page exists. Zero, which is off, until then.
 static uint64_t settings[SETTINGS];
@@ -18,9 +18,9 @@ void bb_process_begin(const uint64_t *words, size_t n) {
 }
 uint64_t bb_process_setting(uint32_t i) { return i < SETTINGS ? settings[i] : 0; }
 // jsjit.Tuning, in the order of its fields.
-struct tuning { uint64_t heat, exit_cost, window, trials, cooldown; };
+struct tuning { uint64_t heat, exit_cost, saves, window, trials, cooldown; };
 struct tuning bb_process_tuning(void) {
-    return (struct tuning){settings[2], settings[3], settings[4], settings[5], settings[6]};
+    return (struct tuning){settings[2], settings[3], settings[4], settings[5], settings[6], settings[7]};
 }
 
 uint64_t bb_process_generation(void) { return atomic_load_explicit(&generation, memory_order_relaxed); }

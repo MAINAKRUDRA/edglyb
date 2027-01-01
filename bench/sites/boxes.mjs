@@ -41,7 +41,12 @@ export function edit(i) {
     'margin-top:-11px', 'font-size:21px', 'display:flex', 'overflow:hidden;height:40px', 'border:2px solid', 'position:relative;left:4px',
     'transform:translate(3px,4px)', 'line-height:2', 'display:inline-block', 'white-space:nowrap', 'max-width:50%', 'height:30%'];
   switch (next(9)) {
-    case 0: case 1: e.style.cssText += ';' + css[next(css.length)]; return 'style';
+    case 0: case 1: {
+      const change = ';' + css[next(css.length)];
+      if (e.style) e.style.cssText += change;
+      else e.setAttribute('style', (e.getAttribute('style') ?? '') + change);
+      return 'style';
+    }
     case 2: e.setAttribute('class', f.getAttribute('class') ?? ''); return 'class';
     case 3: e.removeAttribute('class'); return 'no class';
     case 4: { const t = document.createTreeWalker(e, 4).nextNode(); if (t) t.data = t.data.slice(next(9)) + ' some other words'; return 'text'; }

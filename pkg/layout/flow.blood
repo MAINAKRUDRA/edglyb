@@ -46,6 +46,9 @@ pub struct Bfc {
     pub low: f32 = -1.0e9
     pub clear_l: f32 = -1.0e9
     pub clear_r: f32 = -1.0e9
+    /// Floats placed so far, and the highest place that anything was put since the block now open began.
+    priv placed: u32 = 0
+    priv least: f32 = std.f32.INFINITY
 }
 
 /// The block container whose children are being placed.
@@ -142,6 +145,7 @@ pub fn Bfc.clear_to(f: Bfc, side: css.Clear) -> f32 {
 
 /// Put the laid-out float `b` between `xl` and `xr`, no higher than `y`.
 pub fn Ctx.put_float(mut c: Ctx, mut f: Bfc, b: u32, xl: f32, xr: f32, y0: f32) {
+    f.placed += 1
     let m = c.t.boxes[b].margin
     let mw = c.t.boxes[b].w + m.l + m.r
     let mh = c.t.boxes[b].h + m.t + m.b
@@ -188,6 +192,7 @@ pub fn Ctx.resolve(mut c: Ctx, mut f: Bfc, mut k: Cont) {
     f.y += f.sum()
     f.pos = 0.0
     f.neg = 0.0
+    if f.y < f.least { f.least = f.y }
     if !k.resolved {
         k.resolved = true
         k.top = f.y
@@ -734,6 +739,7 @@ pub fn Ctx.layout_box(mut c: Ctx, b: u32, w: f32, h: f32, def: bool, cw: f32, ch
         if c.resuming { c.edges(b,cw) }
         return
     }
+    unsettle(mut c,b)
     c.edges(b, cw)
     c.t.boxes[b].w = w
     c.work += 1
@@ -1116,6 +1122,7 @@ pub fn Ctx.flow_child(mut c: Ctx, mut f: Bfc, mut k: Cont, b: u32) {
     let flags = c.w[b].flags
     if flags & W_OOF != 0 {
         c.w[b].sy = f.y + f.sum()
+        f.least = fmin(f.least,c.w[b].sy)
         let rtl = c.tx(k.b).rtl
         c.w[b].sx = if rtl { k.x + k.w } else { k.x }
         c.w[b].ex = if rtl { 2 } else { 0 }
@@ -1357,6 +1364,10 @@ priv fn root_child(mut c: Ctx, mut f: Bfc, mut k: Cont, b: u32, cleared: bool) {
 
 /// An in-flow block whose margins and floats mix with its parent's.
 priv fn flow_block(mut c: Ctx, mut f: Bfc, mut up: Cont, b: u32, x: f32, w: f32, cleared: bool) {
+    if !cleared && pass_over(mut c,mut f,mut up,b,x,w) { return }
+    c.w[b].flow = 0
+    let from = (f.y,f.pos,f.neg,f.placed,f.least,f.pend.len())
+    f.least = std.f32.INFINITY
     c.w[b].flags &= ~W_Y_DONE
     let i = c.w[b].ls
     let mt = c.t.boxes[b].margin.t
@@ -1446,6 +1457,7 @@ priv fn flow_block(mut c: Ctx, mut f: Bfc, mut up: Cont, b: u32, x: f32, w: f32,
             c.t.boxes[b].h = 0.0
             c.settle(b, x, y)
             f.add(mb,c.ls[i].ua_margin_bottom)
+            f.least = fmin(f.least,from.4)
             return
         }
         c.resolve(mut f, mut k)
@@ -1482,4 +1494,6 @@ priv fn flow_block(mut c: Ctx, mut f: Bfc, mut up: Cont, b: u32, x: f32, w: f32,
     c.t.boxes[b].y = k.top + c.w[b].ry
     c.t.boxes[b].h = h
     c.settle(b, x, k.top)
+    if !cleared && from.5 == 0 { keep_flow(mut c,f,up,b,x,k.top,from.0,from.1,from.2,from.3) }
+    f.least = fmin(f.least,from.4)
 }

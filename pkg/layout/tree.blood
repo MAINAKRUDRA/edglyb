@@ -133,6 +133,8 @@ pub struct Tree {
     pub republished:u32 = 0
     /// How often only the surroundings of changed boxes were laid out.
     pub resumed_boxes:u32 = 0
+    /// How many blocks continued solves passed over, see keep.blood.
+    pub passed:u32 = 0
     /// Why the last solve wasn't continued.
     pub refused:str = ""
     /// Parts were made again after the rest: boxes aren't in document order, and some are empty.

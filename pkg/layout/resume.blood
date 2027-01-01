@@ -536,6 +536,7 @@ priv fn lines_moved(mut c:Ctx,s:css.Styles,b:u32,tx:u32) {
 priv fn table_side(c:Ctx,b:u32) -> bool { c.t.boxes[b].kind is .Table | .TableGroup | .TableRow | .TableCell | .TableColumn && c.tx(b).collapse_borders }
 
 priv fn forget(mut c:Ctx,b:u32) {
+    c.w[b].flow = 0
     if c.w[b].measure != NONE { c.measures[c.w[b].measure].out = std.f32.NAN }
     c.w[b].history = NONE
     if !c.forgetful.is_empty() { let _ = c.forgetful.remove(b) }

@@ -223,6 +223,29 @@ pub struct Work {
     /// Whose style a box without an element of its own shows: text, generated content, wrappers.
     priv by: u32 = NONE
     priv by_pseudo: css.Pseudo = .None
+    /// Whether `kept` holds, and on what grid: see keep.blood.
+    priv flow: u8 = 0
+    priv kept: Flowed = Flowed {}
+}
+
+/// Where a block began in its formatting context, with which open margins, and how it left the context.
+@derive(Copy)
+priv struct Flowed {
+    x: f32 = 0.0
+    /// Width and height that percentages are of.
+    cw: f32 = 0.0
+    ph: f32 = 0.0
+    top: f32 = 0.0
+    y: f32 = 0.0
+    pos: f32 = 0.0
+    neg: f32 = 0.0
+    /// The highest place that anything in it looked at.
+    least: f32 = 0.0
+    end: f32 = 0.0
+    end_pos: f32 = 0.0
+    end_neg: f32 = 0.0
+    /// No float came before it in the context, not even further up: lines are measured in another way then.
+    alone: bool = false
 }
 
 priv const YIELDS: u8 = 4
@@ -535,6 +558,7 @@ pub fn Ctx.edges(mut c: Ctx, b: u32, cb_w: f32) {
 /// a box that a resumed solve needn't lay out again has to get its real
 /// margins and padding back.
 priv fn probe_edges(mut c:Ctx,b:u32,cb_w:f32) {
+    unsettle(mut c,b)
     if c.resuming && c.st(b).pct_edges {
         let x = c.t.boxes[b]
         let old = c.probed.lookup(b) ?? (x.margin,x.padding)

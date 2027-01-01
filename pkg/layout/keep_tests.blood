@@ -1,0 +1,56 @@
+namespace layout
+
+/// A page of `n` paragraphs in blocks of five.
+priv fn paragraphs(mut d:dom.Document, n:u64) -> (base.NodeId,Vec<base.NodeId>) {
+    let root = d.create_element("div")
+    d.append(d.root,root)
+    let out:Vec<base.NodeId> = []
+    let part = root
+    for i in 0..n {
+        if i % 5 == 0 { part = d.create_element("div"); d.append(root,part) }
+        let p = d.create_element("p")
+        d.append(p,d.create_text("paragraph $i has a few words in it, enough for more than one line here"))
+        d.append(part,p)
+        out.push(p)
+    }
+    (root,move out)
+}
+
+priv fn continued(sheet:str, style:str) -> u32 {
+    let d = dom.Document.new()
+    let (root,all) = paragraphs(mut d,200)
+    d.set_attr(root,base.atom.CLASS,"root")
+    let e = css.Engine.new(css.Media {})
+    e.set_sheets([css.parse_sheet(sheet,"")])
+    let db = fonts.FontDb.new()
+    let o = Options { viewport:base.Size { w:311.25,h:200.0 },retain:true }
+    d.log_mutations = true
+    let s = e.style_all(mut d)
+    let t = run(d,s,mut db,Map.new(),o)
+    let least:u32 = 1000
+    for i in [100u64,3,199,101] {
+        d.changes.clear()
+        d.set_attr(all[i],base.atom.STYLE,style)
+        e.restyle(mut d,mut s)
+        let before = t.passed
+        if !t.try_restyle(d,s,mut db,Map.new(),o,[]) { dbg(t.refused); return 0 }
+        assert t.same_result(run(d,s,mut db,Map.new(),o))
+        least = std.num.min(least,t.passed - before)
+    }
+    least
+}
+
+test "a change of one paragraph passes over the others, above and below" {
+    // 39 parts and the four other paragraphs of the one that it is in.
+    assert continued("p{margin:7px 0}","height:53px") == 43
+    assert continued("p{margin:7px 0}","margin-top:31px") >= 40
+    // The height stays: so does all that comes after.
+    assert continued("p{margin:7px 0}","padding:0 2px") == 43
+}
+
+test "sizes off the grid of layout units come out as from a cold layout further down" {
+    // Lengths become layout units before they are summed.
+    assert continued("p{margin:7.3px 0;line-height:1.37}","height:53.1px") == 43
+    assert continued("p{margin:0.01em 0;padding:3.33%;line-height:1.1111}","margin-top:0.77em") > 0
+    assert continued("p{vertical-align:0.37px;font-size:13.7px} div{padding-top:0.3%}","height:0.1px") > 0
+}

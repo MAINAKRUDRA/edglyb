@@ -282,7 +282,7 @@ priv fn nav_head(mut c: Cdp, mut p: web.Page, head: net.Head) needs { jsjit.RunG
     if !p.host.tools.preload.is_empty() || !p.host.tools.bindings.is_empty() { if p.open_heap(p.top) is .Some(h) { p.close_heap(h) } }
 }
 
-priv fn nav_failed(mut c: Cdp, mut p: web.Page, error: str) {
+priv fn nav_failed(mut c: Cdp, mut p: web.Page, error: str) needs { jsjit.RunGenerated } {
     if c.tools.seq != 0 && c.nav is .Some(owner) && owner.tool_seq == c.tools.seq {
         if c.nav_file { c.tools.file = true }
         else { c.tools.navigation_error = base.own(error) }
@@ -300,7 +300,7 @@ priv fn nav_failed(mut c: Cdp, mut p: web.Page, error: str) {
 
 /// The page that couldn't be reached gets a document that says so, as in Chrome: what was there before must not pass
 /// for it. The history and a reload keep the address asked for.
-priv fn show_unreached(mut c: Cdp, mut p: web.Page, nav: Nav, error: str) {
+priv fn show_unreached(mut c: Cdp, mut p: web.Page, nav: Nav, error: str) needs { jsjit.RunGenerated } {
     // A redirect can reach the same failure even when the initial URL differs.
     if c.unreached == nav.url && p.host.view.arrival is .Auto { p.host.view.arrival = .Replace }
     c.unreached = nav.url.clone()

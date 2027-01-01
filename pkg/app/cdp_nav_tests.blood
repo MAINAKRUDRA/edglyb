@@ -229,6 +229,7 @@ test "Page.setLifecycleEventsEnabled replays networkAlmostIdle independently of 
 }
 
 test "a navigation that fails takes the old page away, and one that is aborted doesn't" {
+    provide { jsjit.RunGenerated.Off } {
     for error in ["net::ERR_ABORTED", "net::ERR_NAME_NOT_RESOLVED", "net::ERR_CERT_AUTHORITY_INVALID"] {
         let c = Cdp {
             id: "target", config: CdpPageConfig {}, objects: Map.new(), functions: Map.new()
@@ -249,5 +250,6 @@ test "a navigation that fails takes the old page away, and one that is aborted d
         assert p.title() == if error.contains("CERT") { "Privacy error" } else { "new.test" }
         assert c.frames[0].url == web.REFUSED_URL && c.frames[0].loader == "second"
         assert c.unreached == "https://new.test/a" && frame_json(c, p, 0).contains("\"unreachableUrl\":\"https://new.test/a\"")
+    }
     }
 }

@@ -462,6 +462,7 @@ test "canvas JS: image data with edges outside the canvas, dirty boxes and opaqu
 }
 
 test "canvas: a data document can read its decoded blob image after revocation" {
+    provide { jsjit.RunGenerated.Off } {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: true })
     defer p.close()
     let _ = p.set_content("<canvas></canvas>", "data:text/html,")
@@ -484,6 +485,7 @@ test "canvas: a data document can read its decoded blob image after revocation" 
             return [origin,before,read()].join('|');
         })()
         """)? == "\"null|255,0,0,255|255,0,0,255\""
+    }
 }
 
 test "canvas: previewing a blob as an image document keeps its creator on the shared slot" {

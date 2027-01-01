@@ -69,6 +69,7 @@ priv fn generator_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bo
 }
 
 priv fn dynamic_function(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    defer { ask_again(mut rt) }
     let src = if id == P_FUNCTION { "(function " } else if id == P_GENERATOR_FUNCTION { "(function* " } else if id == P_ASYNC_FUNCTION { "(async function " } else { "(async function* " }
     src.push("anonymous(")
     for i in 1u32..a.argc {

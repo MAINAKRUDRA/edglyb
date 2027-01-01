@@ -810,6 +810,21 @@ test "nonvisual jobs open fonts on first measurement, not on normal extraction" 
     }
 }
 
+test "a page that ran out of memory says so, also when nothing else reports it" {
+    provide { jsjit.RunGenerated.Off } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fill = "const k=[];for(let i=0;i<2000;i++)k.push('x'.repeat(1e5).split(''));out.textContent='after'"
+        for script in [fill.clone(), "(async()=>{await 0;$fill})()", "setTimeout(()=>{$fill},0)"] {
+            let o = render(Job { what: .Text, timeout_ms: 20000, html: .Some("<p>before</p><p id=out></p><script>$script</script>") })
+            assert o.ok() && std.text.from_utf8(o.body)?.trim() == "before"
+            assert o.notes.filter({ note => note == MEMORY_NOTE }).len() == 1
+        }
+        let fits = render(Job { what: .Text, html: .Some("<p id=out></p><script>out.textContent='after'</script>") })
+        assert fits.ok() && !fits.notes.contains(MEMORY_NOTE)
+    }
+    }
+}
+
 test "runaway promise retries return existing markup and one settle note" {
     provide { jsjit.RunGenerated.Off } {
     provide { std.sys.Host, std.tasks.PoolTasks } {

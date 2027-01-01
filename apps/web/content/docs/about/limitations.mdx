@@ -14,6 +14,8 @@ description: Check the result you depend on with your own page and client.
   For documents with more than 600,000 nodes, the box limit drops to 100,000.
   If layout is cut short, PDFs, screenshots and scripts that measure the page
   can miss content. The command warns on standard error or in `notes` with `--json`.
+- A page that runs out of memory keeps what its scripts did until then. The
+  command warns on standard error or in `notes` with `--json`, and still exits with 0.
 - Main-content selection is a heuristic. Extraction can return `null`
   for a missing value or an invalid selector.
 - Network quiet doesn't freeze animation or populate an infinite list.

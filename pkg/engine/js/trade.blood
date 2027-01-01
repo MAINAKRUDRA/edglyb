@@ -96,6 +96,7 @@ pub fn Runtime.trade(mut a: Runtime, mut b: Runtime) {
     swap(mut a.live_bytes, mut b.live_bytes)
     swap(mut a.heap_limit, mut b.heap_limit)
     swap(mut a.out_of_memory, mut b.out_of_memory)
+    swap(mut a.starved, mut b.starved)
     swap(mut a.gc_count, mut b.gc_count)
     swap(mut a.gc_ns, mut b.gc_ns)
     swap(mut a.marks, mut b.marks)

@@ -204,6 +204,7 @@ pub fn Runtime.poll(mut rt: Runtime, force_clock: bool = false) needs { jsjit.Ru
     let limit = if rt.asked { rt.read_heap } else { rt.heap_limit }
     if (rt.out_of_memory && !rt.asked) || rt.live_bytes + rt.debt > limit {
         rt.terminated = true
+        if !rt.asked { rt.starved = true }
         fail rt.range_error("JavaScript heap limit exceeded")
     }
     let made = std.perf.heap_bytes()
@@ -325,6 +326,7 @@ priv fn weigh(mut rt: Runtime) needs { jsjit.RunGenerated } fails { Throw } {
         return
     }
     rt.terminated = true
+    if !rt.asked { rt.starved = true }
     fail rt.range_error("Page memory limit exceeded")
 }
 

@@ -110,6 +110,7 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.live_bytes = source.live_bytes
     rt.heap_limit = source.heap_limit
     rt.out_of_memory = source.out_of_memory
+    rt.starved = source.starved
     rt.gc_count = source.gc_count
     rt.gc_ns = source.gc_ns
     rt.marks = source.marks.clone()

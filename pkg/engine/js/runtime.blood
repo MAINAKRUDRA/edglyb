@@ -297,6 +297,8 @@ pub linear struct Runtime {
     pub live_bytes: u64
     pub heap_limit: u64
     pub out_of_memory: bool
+    /// A script was ended for want of memory. Stays set when there is room again.
+    pub starved: bool = false
     pub gc_count: u64
     pub gc_ns: u64
     pub marks: Vec<u32>

@@ -258,6 +258,8 @@ pub fn Output.decode(frame: [u8]) -> Output fails { BadFrame } {
     Output { fail: kind, message, content_type, body, url, status, title, width, height, notes, pending_requests, console, console_left, timings, session_jar, session_cache }
 }
 
+pub const MEMORY_NOTE: str = "a script was stopped because the page ran out of memory: the result may be incomplete"
+
 /// Canonical wording for the renderer-owned pending-request count.
 pub fn pending_request_note(count: u32) -> str {
     if count == 0 { return "" }

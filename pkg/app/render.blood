@@ -114,6 +114,7 @@ priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.Wor
     out.status = at.status
     out.title = page.title()
     for i in 0..page.host.notes.len() { out.notes.push(page.host.notes[i].clone()) }
+    if page.runtimes.any({ rt => rt.starved }) { out.notes.push(MEMORY_NOTE.clone()) }
     // A settled/advance return can be useful before an observed script request
     // finishes. Report that fact without changing the still-live page state.
     let pending = web.pending_script_requests(page.host)

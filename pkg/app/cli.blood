@@ -322,6 +322,7 @@ priv fn emit(b: Batch, n: u64, move o: Output) -> u8 needs { std.sys.Host, std.o
         if o.status >= 400 && !(o.fail is .HttpStatus) { std.sys.Stdio.eprintln("blood-browser: page $n: ${status_note(o.status)}") }
         for note in o.notes {
             if note == "page did not settle" { std.sys.Stdio.eprintln("blood-browser: $note") }
+            if note == MEMORY_NOTE { std.sys.Stdio.eprintln("blood-browser: page $n: $note") }
         }
         let pending = pending_request_note(o.pending_requests)
         if pending != "" { std.sys.Stdio.eprintln("blood-browser: $pending") }

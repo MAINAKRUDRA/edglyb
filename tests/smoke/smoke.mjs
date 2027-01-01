@@ -154,6 +154,11 @@ if (process.argv.includes('--js')) {
   const cut = await run('eval', '--html', long, '--script', 'p.children.length'), read = await run('text', '--html', long);
   check('js: eval warns once on stderr about a cut page even after 200 alerts', cut.code === 0 && cut.out.toString().trim() === '100000' && cut.err.split(note).length === 2, cut.out + cut.err);
   check('js: text has all of that page and no warning', read.code === 0 && read.out.toString().trim().split(/\s+/).length === 100000 && !read.err.includes('too large'), read.err);
+  const fill = 'const k=[];for(let i=0;i<2000;i++)k.push("x".repeat(1e5).split(""));out.textContent="after"';
+  for (const [name, script] of [['script', fill], ['async function', `(async()=>{await 0;${fill}})()`]]) {
+    const full = await run('text', '--html', `<p>before</p><p id=out></p><script>${script}</script>`);
+    check(`js: text warns once on stderr when a page ran out of memory in a ${name}`, full.code === 0 && full.out.toString().trim() === 'before' && full.err.split('blood-browser: page 1: a script was stopped because the page ran out of memory').length === 2, full.out + full.err);
+  }
   const h = (await run('text', `${base}/hung`, '--timeout-ms', '1500')).out.toString();
 check('js: a text page wraps its lines whatever policy came with it', (await run('eval', `${base}/text`, '--script', 'getComputedStyle(document.querySelector("pre")).whiteSpace+(document.documentElement.scrollWidth<=innerWidth)')).out.toString().trim() === '"pre-wraptrue"');
   check('js: the character set of a script, and one that an observer switches off', (await run('eval', `${base}/kinds`, '--script', 'r.join()')).out.toString().trim() === '"1,2,2,end"');

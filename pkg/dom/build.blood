@@ -113,10 +113,10 @@ pub fn Document.insert_new(mut d: Document, parent: base.NodeId, n: base.NodeId,
     if before.is_none() {
         let prev = d.nodes[parent.ix].last
         if d.nodes[parent.ix].name == base.atom.STYLE { d.style_edits += 1 }
-        d.nodes[n.ix].parent = parent
-        d.nodes[n.ix].prev = prev
-        if prev.is_some() { d.nodes[prev.ix].next = n } else { d.nodes[parent.ix].first = n }
-        d.nodes[parent.ix].last = n
+        d.link_parent(n, parent)
+        d.link_prev(n, prev)
+        if prev.is_some() { d.link_next(prev, n) } else { d.link_first(parent, n) }
+        d.link_last(parent, n)
         d.nodes[parent.ix].kids += 1
         d.version += 1
         d.shape += 1
@@ -126,11 +126,11 @@ pub fn Document.insert_new(mut d: Document, parent: base.NodeId, n: base.NodeId,
     }
     let prev = d.nodes[before.ix].prev
     if d.nodes[parent.ix].name == base.atom.STYLE { d.style_edits += 1 }
-    d.nodes[n.ix].parent = parent
-    d.nodes[n.ix].prev = prev
-    d.nodes[n.ix].next = before
-    if prev.is_some() { d.nodes[prev.ix].next = n } else { d.nodes[parent.ix].first = n }
-    d.nodes[before.ix].prev = n
+    d.link_parent(n, parent)
+    d.link_prev(n, prev)
+    d.link_next(n, before)
+    if prev.is_some() { d.link_next(prev, n) } else { d.link_first(parent, n) }
+    d.link_prev(before, n)
     d.nodes[parent.ix].kids += 1
     d.version += 1
     d.shape += 1

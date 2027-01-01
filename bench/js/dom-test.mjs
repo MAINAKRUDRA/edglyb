@@ -85,9 +85,27 @@ function page(seed) {
   return JSON.stringify({ n: a.length, first, a: first < 0 ? null : a.slice(Math.max(0, first - 2), first + 2), b: first < 0 ? null : b.slice(Math.max(0, first - 2), first + 2), log: a });
 }
 
+// Where a node is, read by compiled code: every link of every node after each step, and everything that has to stop that.
+function places() {
+  const log = [], read = { type: (o) => o.nodeType, first: (o) => o.firstChild, last: (o) => o.lastChild, next: (o) => o.nextSibling, prev: (o) => o.previousSibling, parent: (o) => o.parentNode, element: (o) => o.parentElement, owner: (o) => o.ownerDocument };
+  const names = new Map(), name = (v) => v === null ? 'null' : typeof v !== 'object' ? typeof v + v : names.get(v) ?? (names.set(v, v.nodeName + names.size), names.get(v));
+  const all = (list) => { for (const k in read) for (const o of list) { let r; try { r = name(read[k](o)); } catch (e) { r = e.name; } log.push(k + r); } };
+  const box = document.createElement('div'); box.innerHTML = '<p>a<b>c</b></p><!--d--><svg><g></g></svg><i></i>';
+  const list = [document, document.doctype ?? box, box, box.firstChild, ...box.querySelectorAll('*'), document.createDocumentFragment(), document.createTextNode('t'), document.createAttribute('q'), document.implementation.createHTMLDocument('o')];
+  for (let i = 0; i < 90; i++) { log.length = 0; all(list); } log.push('|');
+  document.body.appendChild(box); all(list); box.firstChild.appendChild(list[list.length - 3]); all(list); box.removeChild(box.lastChild); all(list); list[list.length - 1].body.appendChild(box); all(list); document.body.appendChild(box); all(list);
+  // Nodes that no script has seen: reading one makes its object.
+  box.innerHTML = '<u>1</u><u>2</u><u>3</u>'; const seen = []; for (let n = read.first(box); n; n = read.next(n)) { seen.push(name(n), name(read.first(n)), read.type(read.first(n))); } log.push(seen.join());
+  const own = document.createElement('p'); own.extra = 1; own.__x$1 = 2; all([own]); Object.defineProperty(own, 'firstChild', { value: 'mine', configurable: true }); all([own]); delete own.firstChild; all([own]);
+  const odd = document.createElement('p'); Object.setPrototypeOf(odd, { __proto__: HTMLParagraphElement.prototype, get nodeType() { return 'above'; } }); all([odd, Object.create(odd), {}, 'text', 5, new Proxy(own, {})]); for (const v of [null, undefined]) for (const k in read) try { read[k](v); } catch (e) { log.push(e.name); }
+  const was = Object.getOwnPropertyDescriptor(Node.prototype, 'nextSibling'); Object.defineProperty(Node.prototype, 'nextSibling', { get() { return this.nodeType; }, configurable: true }); all(list); Object.defineProperty(Node.prototype, 'nextSibling', was); all(list);
+  Object.defineProperty(HTMLElement.prototype, 'parentNode', { get() { return 7; }, configurable: true }); all(list); delete HTMLElement.prototype.parentNode; all(list); const type = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType'); delete Node.prototype.nodeType; log.push(String(read.type(own))); Object.defineProperty(Node.prototype, 'nodeType', type); all(list);
+  box.remove(); return JSON.stringify({ n: log.length, log });
+}
+
 const dir = mkdtempSync(join(tmpdir(), 'dom-test-'));
 const open = async (browser, seed, env = {}) => {
-  const file = join(dir, seed + '.html'), code = `(${page})(${seed})`;
+  const file = join(dir, seed + '.html'), code = seed === 'places' ? `(${places})()` : `(${page})(${seed})`;
   writeFileSync(file, `<!doctype html><body><script>const T = ${code}; document.body.textContent = ''; document.body.appendChild(document.createElement('pre')).textContent = btoa(encodeURIComponent(T)); globalThis.T = T;</script></body>`);
   if (browser === chrome) { const out = (await run(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--user-data-dir=' + join(dir, 'c' + seed), '--dump-dom', 'file://' + file], { maxBuffer: 1 << 28, timeout: 30000, killSignal: 'SIGKILL' })).stdout; return JSON.parse(decodeURIComponent(atob(out.match(/<pre>([^<]*)/)[1]))); }
   const out = (await run(browser, ['eval', 'file://' + file, '--wait-until', 'load', '--script', 'T', '--json'], { maxBuffer: 1 << 28, timeout: 30000, env: { ...process.env, ...env } })).stdout; return JSON.parse(JSON.parse(out).data);
@@ -100,6 +118,9 @@ await Promise.all(Array.from({ length: 5 }, async () => { while (list.length) { 
   if (JSON.stringify(on.log) !== JSON.stringify(off.log)) say(`seed ${seed}: tier on and off differ`);
   if (chrome) { const c = await open(chrome, seed); const i = c.log.findIndex((x, k) => x !== on.log[k]); if (i >= 0) { apart++; if (process.argv.includes('--show')) console.log(`seed ${seed}, step ${i}: Chrome ${c.log[i].slice(0, 400)}\n    Blood ${String(on.log[i]).slice(0, 400)}`); } }
 } catch (e) { say(`seed ${seed}: ${String(e.stderr || e).slice(0, 400)}`); } } }));
+const want = await open(blood, 'places', { BLOOD_JS_JIT: '0' }), truth = chrome ? await open(chrome, 'places') : want;
+for (const tier of ['', 'heat=1 exit=0', 'heat=4 exit=0 poison=1']) { const got = await open(blood, 'places', { BLOOD_JS_JIT: 'baseline', BLOOD_JS_TIER: tier }); const i = got.log.findIndex((x, k) => x !== want.log[k]); steps += got.n; if (i >= 0 || got.n !== want.n) say(`places, tier on [${tier}], ${i}: ${got.log.slice(i - 1, i + 3)} and off ${want.log.slice(i - 1, i + 3)}`); }
+{ const i = truth.log.findIndex((x, k) => x !== want.log[k]); if (i >= 0) say(`places, ${i}: Chrome ${truth.log.slice(i - 1, i + 3)} and Blood ${want.log.slice(i - 1, i + 3)}`); }
 rmSync(dir, { recursive: true });
 console.log(`${seeds} pages, ${steps} steps, ${bad} differ${chrome ? `; ${apart} differ from Chrome somewhere` : ''}`);
 process.exit(bad ? 1 : 0);

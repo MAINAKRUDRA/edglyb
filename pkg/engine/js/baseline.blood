@@ -154,7 +154,16 @@ priv const SEARCH:u32 = 28
 priv const FIND_TEXT:u32 = 29
 /// Math.round of a double in RAX.
 priv const ROUND:u32 = 30
-priv const ROUTINES:u32 = 31
+/// What getter ESI (a cell index) of node RAX gives, to RSI.
+priv const NODE:u32 = 31
+/// Number R11D of `math_leaf` on XMM0 and XMM1, to XMM0.
+priv const LEAF:u32 = 32
+/// Math.trunc and Math.abs of a double in RAX.
+priv const TRUNC:u32 = 33
+priv const ABS_DOUBLE:u32 = 34
+/// The next of Math.random, to RAX.
+priv const RANDOM:u32 = 35
+priv const ROUTINES:u32 = 36
 
 /// Whether the driver hands over the text of strings: `rt.latin` and
 /// `rt.wide` as the last two slices of `RunGenerated.enter`, which puts
@@ -214,6 +223,8 @@ priv const LATER_CALL:u32 = 9
 priv const LATER_LOOKUP:u32 = 10
 priv const LATER_ROUND:u32 = 11
 priv const LATER_GETTER:u32 = 12
+/// Numbers that the instructions in place don't do.
+priv const LATER_LEAF:u32 = 40
 priv const LATER_ENDED:u32 = 13
 priv const LATER_TOP:u32 = 14
 
@@ -354,6 +365,7 @@ priv fn Lower.binary(mut c:Lower, k:u32, x:Operand, y:Operand, dst:u32, target:u
         c.numbers(k,x,y,dst)
         return
     }
+    if k == 5 { c.leaf(31,x,y,dst); return }
     let slow = c.defer_to(if k >= 12 { LATER_COMPARE } else if k >= 6 { LATER_INTS } else { LATER_ARITH },k,x,y,dst,target,back)
     if !y.maybe_int() {
         // A double or a string on the right: the inline path would never run.
@@ -435,6 +447,19 @@ priv fn Lower.int_bits(mut c:Lower, k:u32, y:Operand, dst:u32) {
         c.store_int(dst)
         c.m.bind(done)
     } else { c.store_int(dst) }
+}
+
+/// Number `n` of `math_leaf` on any two numbers.
+priv fn Lower.leaf(mut c:Lower, n:u32, x:Operand, y:Operand, dst:u32) {
+    let miss = c.out()
+    c.value(RAX,x)
+    c.value(RSI,y)
+    c.call(DOUBLES)
+    c.m.jump(BELOW,miss)
+    c.m.imm32(R11,n)
+    c.call(LEAF)
+    c.call(BOX)
+    c.m.slot(false,RAX,dst)
 }
 
 /// - * / on any two numbers.
@@ -527,6 +552,22 @@ priv fn Lower.known(mut c:Lower, list:Vec<Known>, read:bool, done:u32, other:u32
 }
 
 priv fn Lower.get(mut c:Lower, rt:Runtime, site:Site, dst:u32, recv:u32) {
+    if rt.lookup == 0 || !is_node_name(rt,site.key) { c.get_plain(rt,site,dst,recv); return }
+    // By its name this may be where a node is. Sites like that see elements of many classes, so they ask the table.
+    let other = c.m.label()
+    let done = c.m.label()
+    c.m.slot(true,RAX,recv)
+    c.m.imm32(RSI,site.key.ix())
+    c.call(NODE)
+    c.m.jump(BELOW,other)
+    c.m.slot(false,RSI,dst)
+    c.m.jump(ALWAYS,done)
+    c.m.bind(other)
+    c.get_plain(rt,site,dst,recv)
+    c.m.bind(done)
+}
+
+priv fn Lower.get_plain(mut c:Lower, rt:Runtime, site:Site, dst:u32, recv:u32) {
     let store = c.m.label()
     let x = reg_operand(recv)
     let key = site.key.ix()
@@ -667,14 +708,21 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
                 c.m.jump(BELOW,w.miss)
                 c.m.slot(false,RAX,w.dst)
             } else if w.k == 4 {
+                if w.y.reg == NIL && !w.y.is_int() {
+                    if rt.leaf == 0 { c.m.jump(ALWAYS,w.miss); return }
+                    c.leaf(LEAF_REMAINDER,w.x,w.y,w.dst)
+                    c.m.jump(ALWAYS,w.back)
+                    return
+                }
+                let more = if rt.leaf == 0 { w.miss } else { c.m.label() }
                 // The remainder takes the sign of the left operand.
-                c.want(w.x.reg,INT_HI,w.miss)
-                if w.y.reg != NIL { c.want(w.y.reg,INT_HI,w.miss) } else if !w.y.is_int() { c.m.jump(ALWAYS,w.miss); return }
+                c.want(w.x.reg,INT_HI,more)
+                if w.y.reg != NIL { c.want(w.y.reg,INT_HI,more) }
                 let store = c.m.label()
                 c.int_value(RAX,w.x)
                 c.int_value(RSI,w.y)
                 c.m.test(false,RSI,RSI)
-                c.m.jump(NOT_GREATER,w.miss)
+                c.m.jump(NOT_GREATER,more)
                 c.m.neg(false,RAX)
                 c.m.mov(true,R10,RDX)
                 c.m.alu(jsjit.XOR,false,RDX,RDX)
@@ -689,6 +737,11 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
                 c.m.bind(store)
                 c.m.alu(jsjit.OR,true,RAX,RSI)
                 c.m.slot(false,RAX,w.dst)
+                if rt.leaf != 0 {
+                    c.m.jump(ALWAYS,w.back)
+                    c.m.bind(more)
+                    c.leaf(LEAF_REMAINDER,w.x,w.y,w.dst)
+                }
             } else { c.numbers(w.k,w.x,w.y,w.dst) }
         }
         LATER_COMPARE => {
@@ -793,6 +846,7 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
             c.m.jump(BELOW,w.miss)
             c.m.load(true,RSI,cell(RAX,0))
         }
+        LATER_LEAF => { c.leaf(w.k,w.x,w.y,w.dst) }
         LATER_ROUND => {
             c.value(RAX,w.x)
             c.call(w.k)
@@ -851,7 +905,7 @@ priv fn Lower.tag(mut c:Lower, dst:u8, src:u8) { c.m.mov(true,dst,src); c.m.shif
 /// Emit what is used. A routine only calls ones that come later here.
 priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
     let base = c.routines
-    for r in [NAMED,PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,ROUND,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT,UNIT,ORDER,TEXT,SEARCH,FIND_TEXT] {
+    for r in [NODE,NAMED,PLUS,WRITE_KEYED,READ_KEYED,WRITE_NAMED,ASK,READ_NAMED,EXTEND,STEP,FIND,FLOOR,CEIL,ROUND,TRUNC,ABS_DOUBLE,RANDOM,LEAF,BOX,LOOSE,SAME,DOUBLES,INTS,INT,TRUTH,NULLISH,TYPEOF,HANDLERS,ENTRY,FUNCTION,ARGUMENT,UNIT,ORDER,TEXT,SEARCH,FIND_TEXT] {
         if !c.m.used(base+r) { continue }
         c.m.bind(base+r)
         match r {
@@ -896,6 +950,11 @@ priv fn Lower.write_routines(mut c:Lower, rt:Runtime) {
             TEXT => c.text_routine(false)
             ORDER => c.text_routine(true)
             SEARCH => c.m.search_stub()
+            NODE => c.node_routine(rt)
+            LEAF => c.leaf_routine(rt)
+            TRUNC => c.double_routine(true)
+            ABS_DOUBLE => c.double_routine(false)
+            RANDOM => c.random_routine(rt)
             FIND_TEXT => c.m.find_stub()
             ROUND => c.round_routine()
             _ => c.handlers_routine()
@@ -1669,6 +1728,89 @@ priv fn Lower.find_routine(mut c:Lower, rt:Runtime) {
     c.m.ret()
 }
 
+/// Above a routine's return address: where the links of nodes are, how many words, and the same for their objects.
+priv const NODE_ARGS:u32 = TEXT_ARGS+32
+
+/// A shape of this realm says which class of node it is and that nothing hides the getter; the table says what the getter
+/// gives. An object that isn't there yet is made by the built-in.
+priv fn Lower.node_routine(mut c:Lower, rt:Runtime) {
+    let no = c.m.label()
+    let number = c.m.label()
+    let plain = c.m.label()
+    let other = c.m.label()
+    let null = c.m.label()
+    c.tag(R10,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_OBJECT.to_u32())
+    c.m.jump(NOT_EQUAL,no)
+    c.m.mov(false,RAX,RAX)
+    c.m.alu(jsjit.CMP,true,RAX,RCX)
+    c.m.jump(NOT_BELOW,no)
+    c.m.load(false,R10,cell(RAX,0))
+    c.m.alu_imm(jsjit.OR,false,R10,LOOK_NODE)
+    c.call(FIND)
+    c.m.jump(BELOW,no)
+    c.m.load(true,R10,cell(R11,rt.lookup*8+8))
+    c.m.load(true,R11,cell(R11,rt.lookup*8+16))
+    c.m.mov(true,RSI,R10)
+    c.m.shift(jsjit.SHR,true,RSI,32)
+    c.m.alu_load(jsjit.CMP,false,RSI,control(14))
+    c.m.jump(NOT_EQUAL,no)
+    // The accessor may have got another getter in the same place.
+    c.m.alu_imm(jsjit.AND,false,R10,0x1fff_ffff)
+    c.m.load(false,R10,cell(R10,0))
+    c.m.alu_load(jsjit.CMP,false,R11,cell(R10,8))
+    c.m.jump(NOT_EQUAL,no)
+    c.m.shift(jsjit.SHR,true,R11,32)
+    c.m.load(false,RSI,cell(RAX,16))
+    c.m.mov(false,RAX,RSI)
+    c.m.shift(jsjit.SHL,true,RSI,3)
+    c.m.mov(false,R10,R11)
+    c.m.alu_imm(jsjit.AND,false,R10,NODE_PART)
+    c.m.alu(jsjit.ADD,true,RSI,R10)
+    c.m.alu_load(jsjit.CMP,true,RSI,jsjit.at(RSP,NODE_ARGS+8))
+    c.m.jump(NOT_BELOW,no)
+    c.m.shift(jsjit.SHL,true,RSI,2)
+    c.m.alu_load(jsjit.ADD,true,RSI,jsjit.at(RSP,NODE_ARGS))
+    c.m.load(false,RSI,jsjit.at(RSI,0))
+    c.m.test(false,R11,R11)
+    c.m.jump(EQUAL,number)
+    c.m.alu_imm(jsjit.CMP,false,RSI,NIL)
+    c.m.jump(EQUAL,null)
+    c.m.alu_imm(jsjit.CMP,false,R11,NODE_ELEMENT)
+    c.m.hop(BELOW,plain)
+    c.m.test_imm(R11,NODE_OTHER)
+    c.m.hop(NOT_EQUAL,other)
+    c.m.mov(false,R10,RSI)
+    c.m.shift(jsjit.SHL,true,R10,5)
+    c.m.alu_load(jsjit.ADD,true,R10,jsjit.at(RSP,NODE_ARGS))
+    c.m.cmp_id(jsjit.at(R10,0),dom.KIND_ELEMENT)
+    c.m.jump(NOT_EQUAL,null)
+    c.m.hop(ALWAYS,plain)
+    c.m.bind(other)
+    c.m.alu(jsjit.CMP,false,RSI,RAX)
+    c.m.jump(EQUAL,null)
+    c.m.bind(plain)
+    c.m.alu_load(jsjit.CMP,true,RSI,jsjit.at(RSP,NODE_ARGS+24))
+    c.m.jump(NOT_BELOW,no)
+    c.m.shift(jsjit.SHL,true,RSI,2)
+    c.m.alu_load(jsjit.ADD,true,RSI,jsjit.at(RSP,NODE_ARGS+16))
+    c.m.load(false,RSI,jsjit.at(RSI,0))
+    c.m.alu_imm(jsjit.CMP,false,RSI,NIL)
+    c.m.jump(EQUAL,no)
+    c.m.imm(R10,TAG_OBJECT<<48)
+    c.m.alu(jsjit.OR,true,RSI,R10)
+    c.m.ret()
+    c.m.bind(number)
+    c.m.imm(R10,TAG_INT<<48)
+    c.m.alu(jsjit.OR,true,RSI,R10)
+    c.m.ret()
+    c.m.bind(null)
+    c.m.imm(RSI,NULL.bits)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.refuse(no)
+}
+
 /// RAX[RSI]: an element of an ordinary list, or a named property.
 priv fn Lower.keyed_routine(mut c:Lower, rt:Runtime, read:bool) {
     let named = c.m.label()
@@ -1923,6 +2065,60 @@ priv fn Lower.floor_routine(mut c:Lower, down:bool) {
     c.refuse(no)
 }
 
+/// Leave compiled code for a function that knows nothing of it, and keep what it may overwrite. At the start of a
+/// routine the stack is a multiple of 16 bytes, and the call wants it so: the second R9 is only for that. The poisoned
+/// launcher pushes an odd number of words before its call for the same reason.
+priv fn Lower.leaf_routine(mut c:Lower, rt:Runtime) {
+    for r in [RDI,RDX,RCX,R8,R9,R9] { c.m.push(r) }
+    c.m.mov(false,RDI,R11)
+    c.m.imm(RAX,rt.leaf)
+    c.m.call_reg(RAX)
+    for r in [R9,R9,R8,RCX,RDX,RDI] { c.m.pop(r) }
+    c.m.ret()
+}
+
+priv fn Lower.double_routine(mut c:Lower, whole:bool) {
+    let no = c.m.label()
+    c.tag(R10,RAX)
+    c.m.alu_imm(jsjit.CMP,false,R10,TAG_INT.to_u32())
+    c.m.hop(NOT_BELOW,no)
+    if !whole {
+        // Out with the sign.
+        c.m.shift(jsjit.SHL,true,RAX,1)
+        c.m.shift(jsjit.SHR,true,RAX,1)
+    }
+    c.m.to_double(XMM0,RAX)
+    if whole { c.m.truncate() }
+    c.call(BOX)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.refuse(no)
+}
+
+/// As `next_random` does it. Before the first one there is no state.
+priv fn Lower.random_routine(mut c:Lower, rt:Runtime) {
+    let no = c.m.label()
+    let state = word_at(random_cell(rt))
+    c.m.load(true,RAX,state)
+    c.m.test(true,RAX,RAX)
+    c.m.hop(EQUAL,no)
+    for (op,by) in [(jsjit.SHL,13u8),(jsjit.SHR,7u8),(jsjit.SHL,17u8)] {
+        c.m.mov(true,R10,RAX)
+        c.m.shift(op,true,R10,by)
+        c.m.alu(jsjit.XOR,true,RAX,R10)
+    }
+    c.m.store(true,state,RAX)
+    c.m.shift(jsjit.SHR,true,RAX,11)
+    c.m.int_to_double(true,XMM0,RAX)
+    c.m.imm(R10,0x3ca0_0000_0000_0000) // 2 ** -53
+    c.m.to_double(XMM1,R10)
+    c.m.scalar(jsjit.MULSD)
+    c.call(BOX)
+    c.m.test(true,RSP,RSP)
+    c.m.ret()
+    c.refuse(no)
+}
+
 /// Round half up. What gives a zero with a sign is left to the built-in.
 priv fn Lower.round_routine(mut c:Lower) {
     let no = c.m.label()
@@ -2125,23 +2321,30 @@ priv fn Lower.transfer(mut c:Lower, mode:u32, window:u32, dst:u32, argc:u32, par
 
 /// Whether a built-in has a form in place at all.
 priv fn has_place(q:u8) -> bool {
-    match q { Q_IMUL | Q_FLOOR | Q_CEIL | Q_ABS | Q_MIN | Q_MAX | Q_IS_ARRAY | Q_HAS_OWN | Q_SAME | Q_PUSH | Q_POP | Q_RX_TEST | Q_INDEX_OF | Q_INCLUDES | Q_ROUND => true, Q_CHAR_CODE_AT | Q_CHAR_AT => TEXT_AT_HAND, _ => q >= Q_SET_ADD && q <= Q_MAP_HAS }
+    match q { Q_IMUL | Q_FLOOR | Q_CEIL | Q_ABS | Q_MIN | Q_MAX | Q_IS_ARRAY | Q_HAS_OWN | Q_SAME | Q_PUSH | Q_POP | Q_RX_TEST | Q_INDEX_OF | Q_INCLUDES | Q_ROUND | Q_SQRT | Q_LEAF | Q_TRUNC | Q_FROUND | Q_CLZ | Q_RANDOM => true, Q_CHAR_CODE_AT | Q_CHAR_AT => TEXT_AT_HAND, _ => q >= Q_SET_ADD && q <= Q_MAP_HAS }
 }
 
 /// The built-ins that are done in place, by their number in quick.blood.
 /// `this` and the arguments are registers.
 priv fn in_place(rt:Runtime, q:u8, this:u32, n:u64) -> bool {
-    (q == Q_IMUL && n >= 2) || ((q == Q_FLOOR || q == Q_CEIL || q == Q_ROUND || q == Q_ABS) && n >= 1) || ((q == Q_MIN || q == Q_MAX) && n == 2) ||
+    (q == Q_IMUL && n >= 2) || ((q == Q_FLOOR || q == Q_CEIL || q == Q_ROUND || q == Q_ABS || q == Q_SQRT || q == Q_TRUNC || q == Q_FROUND || q == Q_CLZ) && n >= 1) || ((q == Q_MIN || q == Q_MAX) && n == 2) ||
         (q == Q_IS_ARRAY && n >= 1) || (q == Q_HAS_OWN && n >= 1 && rt.lookup != 0 && this != NIL) || (q == Q_SAME && n >= 2) ||
         (q == Q_PUSH && n == 1 && this != NIL) || (q == Q_POP && this != NIL) ||
         (TEXT_AT_HAND && (q == Q_CHAR_CODE_AT || q == Q_CHAR_AT) && n >= 1 && this != NIL) || (q >= Q_SET_ADD && q <= Q_MAP_HAS && this != NIL && n >= (if q == Q_MAP_SET { 2 } else { 1 })) ||
+        (q == Q_LEAF && rt.leaf != 0 && n >= 1) || (q == Q_RANDOM && rt.lookup != 0) ||
         ((q == Q_INDEX_OF || q == Q_INCLUDES) && n == 1 && this != NIL) ||
         (q == Q_RX_TEST && n >= 1 && this != NIL && rt.proto(I_RX_LITERAL_SHAPE).is_int() && plain_exec(rt) != NIL)
 }
 
-priv fn Lower.write_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u32>, dst:u32) {
+priv fn Lower.write_builtin(mut c:Lower, rt:Runtime, q:u8, f:u64, this:u32, args:Vec<u32>, dst:u32) {
     let miss = c.out()
     if q == Q_POP { c.pop_last(this,dst,miss); return }
+    if q == Q_RANDOM {
+        c.call(RANDOM)
+        c.m.jump(BELOW,miss)
+        c.m.slot(false,RAX,dst)
+        return
+    }
     let x = args[0]
     match q {
         Q_IMUL => {
@@ -2155,9 +2358,31 @@ priv fn Lower.write_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u3
             c.m.mul(false,RAX,RSI)
             c.store_int(dst)
         }
-        Q_FLOOR | Q_CEIL | Q_ROUND => {
+        Q_LEAF => {
+            // One argument where there should be two is the built-in's.
+            let n = (rt.heap[Value { bits:f }.ix()+2]>>12).to_u32() & 65535
+            let two = n == 29 || n == 31 || n == 32
+            if two && (args.len() < 2 || (n == 32 && args.len() != 2)) { c.m.jump(ALWAYS,miss); return }
+            c.leaf(n,reg_operand(x),reg_operand(if two { args[1] } else { x }),dst)
+        }
+        Q_SQRT | Q_FROUND => {
+            c.m.slot(true,RAX,x)
+            c.m.mov(true,RSI,RAX)
+            c.call(DOUBLES)
+            c.m.jump(BELOW,miss)
+            if q == Q_SQRT { c.m.sqrt(XMM0,XMM0) } else { c.m.single() }
+            c.call(BOX)
+            c.m.slot(false,RAX,dst)
+        }
+        Q_CLZ => {
+            c.want(x,INT_HI,miss)
+            c.m.load(false,RAX,low(x))
+            c.m.leading_zeros(RAX,RAX)
+            c.store_int(dst)
+        }
+        Q_FLOOR | Q_CEIL | Q_ROUND | Q_TRUNC => {
             let done = c.m.label()
-            let slow = c.defer_to(LATER_ROUND,if q == Q_FLOOR { FLOOR } else if q == Q_CEIL { CEIL } else { ROUND },reg_operand(x),reg_operand(x),dst,0,done)
+            let slow = c.defer_to(LATER_ROUND,if q == Q_FLOOR { FLOOR } else if q == Q_CEIL { CEIL } else if q == Q_ROUND { ROUND } else { TRUNC },reg_operand(x),reg_operand(x),dst,0,done)
             c.want(x,INT_HI,slow)
             c.m.slot(true,RAX,x)
             c.m.slot(false,RAX,dst)
@@ -2184,7 +2409,9 @@ priv fn Lower.write_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u3
         }
         Q_ABS => {
             let done = c.m.label()
-            c.want(x,INT_HI,miss)
+            let stored = c.m.label()
+            let slow = c.defer_to(LATER_ROUND,ABS_DOUBLE,reg_operand(x),reg_operand(x),dst,0,stored)
+            c.want(x,INT_HI,slow)
             c.m.load(false,RAX,low(x))
             c.m.test(false,RAX,RAX)
             c.m.hop(NOT_NEGATIVE,done)
@@ -2192,15 +2419,19 @@ priv fn Lower.write_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u3
             c.m.jump(OVERFLOW,miss)
             c.m.bind(done)
             c.store_int(dst)
+            c.m.bind(stored)
         }
         Q_MIN | Q_MAX => {
-            c.want(x,INT_HI,miss)
-            c.want(args[1],INT_HI,miss)
+            let done = c.m.label()
+            let slow = if rt.leaf == 0 { miss } else { c.defer_to(LATER_LEAF,if q == Q_MAX { 33 } else { 34 },reg_operand(x),reg_operand(args[1]),dst,0,done) }
+            c.want(x,INT_HI,slow)
+            c.want(args[1],INT_HI,slow)
             c.m.load(false,RAX,low(x))
             c.m.load(false,RSI,low(args[1]))
             c.m.alu(jsjit.CMP,false,RAX,RSI)
             c.m.move_if(if q == Q_MIN { GREATER } else { LESS },false,RAX,RSI)
             c.store_int(dst)
+            c.m.bind(done)
         }
         Q_IS_ARRAY => {
             // A proxy may stand for an array.
@@ -2491,7 +2722,7 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
                 c.expect(RAX,first,generic)
                 c.m.slot(true,RSI,inner)
                 c.expect(RSI,second,generic)
-                c.write_builtin(rt,q,this,args,d.a)
+                c.write_builtin(rt,q,if second != 0 { second } else { first },this,args,d.a)
                 return true
             }
         }
@@ -2499,7 +2730,7 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
         let receiver = if this == NIL { fixed(UNDEFINED.bits) } else { reg_operand(this) }
         let generic = c.defer_to(LATER_CALL,mode,Operand { known:true, reg:parameter, bits:argc.to_u64() },receiver,d.a,window,miss)
         c.expect(RAX,first,generic)
-        c.write_builtin(rt,q,this,args,d.a)
+        c.write_builtin(rt,q,if second != 0 { second } else { first },this,args,d.a)
         return true
     }
     if native_quick(rt,first) == Q_CALL && this != NIL && mode != 2 && (d.op == INVOKE || argc != 0) {
@@ -3108,7 +3339,7 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.finish(NOT_EQUAL,a,0)
             return 2
         }
-        if k > 19 || k == 5 || (branch && k < 12) { return 1 }
+        if k > 19 || (k == 5 && rt.leaf == 0) || (branch && k < 12) { return 1 }
         c.binary(k,reg_operand(x),y,if branch { NIL } else { a },target)
         return 2
     }

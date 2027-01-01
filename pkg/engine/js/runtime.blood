@@ -177,6 +177,8 @@ pub linear struct Runtime {
     /// First free place of `stack` while a native runs.
     pub top: u32
     pub tier: Vec<Vec<u64>> = []
+    /// Where compiled code finds `math_leaf`, 0 for nowhere.
+    pub leaf: u64 = 0
     pub frames: Vec<Frame>
     // Packed fixed-stride kernel plans (`KERNEL_WORDS` u32s per entry, including
     // generation owner and slot). Keeping `Kernel`'s scalar fields out of `Runtime`'s

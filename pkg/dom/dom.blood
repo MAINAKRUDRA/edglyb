@@ -42,6 +42,7 @@ pub struct Node {
     /// Local name of an element, name of a doctype, target of a processing instruction.
     pub name: base.Atom = base.NO_ATOM
     pub prefix: base.Atom = base.NO_ATOM
+    /// Where it is. Only links.blood writes these and `owner`.
     pub parent: base.NodeId = base.NO_NODE
     pub first: base.NodeId = base.NO_NODE
     pub last: base.NodeId = base.NO_NODE
@@ -139,6 +140,8 @@ pub struct Document {
     /// Keyed by node index, with the document version on entry as the rank.
     pub top_layer: Map<u32,u64> = Map.new()
     pub nodes: Vec<Node>
+    /// Of each node, where it is; of each atom, the first element with that `id`, in no order and in the tree or not: links.blood.
+    pub links: Vec<u32> = []
     pub atoms: base.Atoms
     pub root: base.NodeId
     pub quirks: Quirks = .No
@@ -174,8 +177,6 @@ pub struct Document {
     /// While `watch_places`: where changes were made, though styles may have read and cleared the log since. The reader empties it.
     pub watch_places: bool = false
     pub places: Vec<Place> = []
-    /// By atom: the first element with that `id`, in no order and in the tree or not.
-    priv id_heads: Vec<base.NodeId> = []
     /// Documents scripts made, by the index of their node.
     pub more: Map<u32, DocInfo> = Map.new()
     /// A table can separate a control from the parser's form element pointer.
@@ -213,7 +214,7 @@ priv const CLASS_CACHE_SLOTS: u64 = 64
 /// An HTML document with only its document node.
 pub fn Document.new() -> Document {
     let d = Document { nodes: Vec.with_capacity(256), atoms: base.Atoms.new(), root: base.NodeId { ix: 0 } }
-    d.nodes.push(Node { kind: .Document })
+    let _ = add(mut d, Node { kind: .Document })
     d
 }
 
@@ -222,6 +223,7 @@ pub fn Document.at(d: Document, n: base.NodeId) -> view Node { d.nodes[n.ix] }
 
 priv fn add(mut d: Document, move n: Node) -> base.NodeId {
     let id = base.NodeId { ix: d.nodes.len().to_u32() }
+    put_links(mut d, id, n)
     d.nodes.push(move n)
     id
 }
@@ -288,12 +290,12 @@ priv fn unlink(mut d: Document, n: base.NodeId) {
     if d.nodes[parent.ix].name == base.atom.STYLE { d.style_edits += 1 }
     let prev = d.nodes[n.ix].prev
     let next = d.nodes[n.ix].next
-    if prev.is_some() { d.nodes[prev.ix].next = next } else { d.nodes[parent.ix].first = next }
-    if next.is_some() { d.nodes[next.ix].prev = prev } else { d.nodes[parent.ix].last = prev }
+    if prev.is_some() { d.link_next(prev, next) } else { d.link_first(parent, next) }
+    if next.is_some() { d.link_prev(next, prev) } else { d.link_last(parent, prev) }
     d.nodes[parent.ix].kids -= 1
-    d.nodes[n.ix].parent = base.NO_NODE
-    d.nodes[n.ix].prev = base.NO_NODE
-    d.nodes[n.ix].next = base.NO_NODE
+    d.link_parent(n, base.NO_NODE)
+    d.link_prev(n, base.NO_NODE)
+    d.link_next(n, base.NO_NODE)
     d.version += 1
     d.shape += 1
     if d.nodes[n.ix].kind is .Element { d.elements += 1 }
@@ -318,11 +320,11 @@ pub fn Document.insert(mut d: Document, parent: base.NodeId, n: base.NodeId, bef
     unlink(mut d, n)
     let prev = if before.is_some() { d.nodes[before.ix].prev } else { d.nodes[parent.ix].last }
     if d.nodes[parent.ix].name == base.atom.STYLE { d.style_edits += 1 }
-    d.nodes[n.ix].parent = parent
-    d.nodes[n.ix].prev = prev
-    d.nodes[n.ix].next = before
-    if prev.is_some() { d.nodes[prev.ix].next = n } else { d.nodes[parent.ix].first = n }
-    if before.is_some() { d.nodes[before.ix].prev = n } else { d.nodes[parent.ix].last = n }
+    d.link_parent(n, parent)
+    d.link_prev(n, prev)
+    d.link_next(n, before)
+    if prev.is_some() { d.link_next(prev, n) } else { d.link_first(parent, n) }
+    if before.is_some() { d.link_prev(before, n) } else { d.link_last(parent, n) }
     d.nodes[parent.ix].kids += 1
     d.version += 1
     d.shape += 1

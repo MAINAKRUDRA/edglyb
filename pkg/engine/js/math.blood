@@ -74,14 +74,7 @@ priv fn first_random(rt: Runtime) -> u64 {
 
 priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 needs { jsjit.RunGenerated } fails { Throw } {
     if id == 36 { return precise_sum(mut rt, rt.arg(a, 0))? }
-    if id == 35 {
-        let n = if rt.random == 0 { first_random(rt) } else { rt.random }
-        n ^= n << 13
-        n ^= n >> 7
-        n ^= n << 17
-        rt.random = n
-        return (n >> 11).to_f64() / 9007199254740992.0
-    }
+    if id == 35 { return next_random(mut rt) }
     if id == 32 {
         let values = Vec.with_capacity<f64>(a.argc.to_u64())
         for i in 0u32..a.argc { values.push(rt.to_number(rt.arg(a, i))?) }
@@ -97,7 +90,18 @@ priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 needs { jsjit.RunGen
         return v
     }
     let x = rt.to_number(rt.arg(a, 0))?
-    match id {
+    if id == 30 { return js.num.to_int32(x).wrapping_mul(rt.to_int32(rt.arg(a, 1))?).to_f64() }
+    let y = if id == 29 || id == 31 { rt.to_number(rt.arg(a, 1))? } else { x }
+    math_leaf(id, x, y)
+}
+
+/// The remainder, beside the numbers of the functions.
+pub const LEAF_REMAINDER: u32 = 40
+
+/// Function `n` of Math on numbers, `y` being the second where there are two. Compiled code calls this by its address,
+/// from any place and with nothing prepared: it may neither allocate nor look at anything but its arguments.
+pub fn math_leaf(n: u32, x: f64, y: f64) -> f64 {
+    match n {
         0 => x.abs()
         1 => js.num.acos(x)
         2 => js.num.acosh(x)
@@ -127,10 +131,38 @@ priv fn math_call(mut rt: Runtime, id: u32, a: Args) -> f64 needs { jsjit.RunGen
         26 => js.num.tan(x)
         27 => js.num.tanh(x)
         28 => x.trunc()
-        29 => js.num.atan2(x, rt.to_number(rt.arg(a, 1))?)
-        30 => js.num.to_int32(x).wrapping_mul(rt.to_int32(rt.arg(a, 1))?).to_f64()
-        _ => js.num.pow(x, rt.to_number(rt.arg(a, 1))?)
+        29 => js.num.atan2(x, y)
+        32 => js.num.hypot([x, y])
+        33 | 34 => greater(x, y, n == 33)
+        LEAF_REMAINDER => js.num.fmod(x, y)
+        _ => js.num.pow(x, y)
     }
+}
+
+/// The larger of two, or the smaller. A NaN wins, and of two zeros the one on that side.
+priv fn greater(x: f64, y: f64, max: bool) -> f64 {
+    if x.is_nan() || y.is_nan() { return js.num.NAN }
+    if x == 0.0 && y == 0.0 { return if (x.to_bits() == 0) == max { x } else { y } }
+    if (x > y) == max { x } else { y }
+}
+
+/// Where the state of Math.random is for compiled code, behind the table of lookup.blood once there is one.
+@inline
+priv fn random_cell(rt: Runtime) -> u32 { rt.lookup + LOOK_ENTRIES * 4 }
+
+pub fn Runtime.seed_random(mut rt: Runtime, n: u64) {
+    rt.random = n
+    if rt.lookup != 0 { rt.heap[random_cell(rt)] = n }
+}
+
+priv fn next_random(mut rt: Runtime) -> f64 {
+    let n = if rt.lookup != 0 { rt.heap[random_cell(rt)] } else { rt.random }
+    if n == 0 { n = first_random(rt) }
+    n ^= n << 13
+    n ^= n >> 7
+    n ^= n << 17
+    rt.seed_random(n)
+    (n >> 11).to_f64() / 9007199254740992.0
 }
 
 priv fn precise_sum(mut rt: Runtime, items: Value) -> f64 needs { jsjit.RunGenerated } fails { Throw } {

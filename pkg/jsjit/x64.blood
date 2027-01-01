@@ -344,6 +344,12 @@ pub fn X64.int_to_double(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0xf2,wid
 @inline
 pub fn X64.double_to_int(mut m:X64, wide:bool, dst:u8, src:u8) { m.form(0xf2,wide,true,0x2c,dst,src) }
 @inline
+/// XMM0 to single precision and back.
+pub fn X64.single(mut m:X64) { m.emit([0xf2,0x0f,0x5a,0xc0,0xf3,0x0f,0x5a,0xc0]) }
+/// XMM0 without its fraction.
+pub fn X64.truncate(mut m:X64) { m.emit([0x66,0x0f,0x3a,0x0b,0xc0,0x03]) }
+pub fn X64.leading_zeros(mut m:X64, dst:u8, src:u8) { m.form(0xf3,false,true,0xbd,dst,src) }
+pub fn X64.call_reg(mut m:X64, reg:u8) { m.form(0,false,false,0xff,2,reg) }
 pub fn X64.sqrt(mut m:X64, dst:u8, src:u8) { m.form(0xf2,false,true,0x51,dst,src) }
 @inline
 pub fn X64.to_double(mut m:X64, dst:u8, src:u8) { m.form(0x66,true,true,0x6e,dst,src) }

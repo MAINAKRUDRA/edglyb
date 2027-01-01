@@ -1,7 +1,11 @@
 namespace app
 
+/// What compiled code calls for arithmetic without an instruction. It saves what it has in registers itself.
+@c_fn("bb_leaf")
+pub fn leaf(n:u32, x:f64, y:f64) -> f64 { js.math_leaf(n,x,y) }
+
 priv shareable extern service Enter {
-    @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], latin:[u8], wide:[u16]) -> u64
+    @indirect fn run(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], latin:[u8], wide:[u16], links:[u32], wrappers:[u32]) -> u64
 }
 
 priv layer Generated(move o:jsjit.CodeOwner):jsjit.RunGenerated needs { Enter, jsjit.Code } {
@@ -11,11 +15,12 @@ priv layer Generated(move o:jsjit.CodeOwner):jsjit.RunGenerated needs { Enter, j
     fn tuning() -> jsjit.Tuning { o.tuning }
     fn generation() -> u64 { o.age.load(std.sync.Ordering.Relaxed) }
     fn publish(bytes:[u8]) -> u64 { o.arena.with { mut a => jsjit.Arena.publish(mut a,bytes) } }
+    fn leaf() -> u64 { jsjit.Code.leaf() }
     fn reset() {
         o.arena.with { mut a => jsjit.Arena.reset(mut a) }
         let _ = o.age.fetch_add(1u64,std.sync.Ordering.Relaxed)
     }
-    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], latin:[u8], wide:[u16]) -> u64 {
-        Enter.run(fp,mut regs,mut heap,fuel,mut control,mut frames,latin,wide)
+    fn enter(fp:u64, mut regs:[js.Value], mut heap:[u64], fuel:u64, mut control:[u64], mut frames:[js.Frame], latin:[u8], wide:[u16], links:[u32], wrappers:[u32]) -> u64 {
+        Enter.run(fp,mut regs,mut heap,fuel,mut control,mut frames,latin,wide,links,wrappers)
     }
 }

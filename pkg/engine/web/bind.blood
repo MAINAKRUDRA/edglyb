@@ -255,7 +255,10 @@ pub fn members(mut rt: js.Runtime, cls: u16, p: js.Value, c: js.Value, own: bool
             else if cls == web.CLS_WINDOW && (d.name == "window" || d.name == "self" || d.name == "frames") { 9 }
             else if cls == web.CLS_WINDOW && d.name == "document" { 15 } else { 0 }
             let get = if projection != 0 {
-                rt.node_getter(rt.host.bindings.modules[d.get >> 16], d.get & 65535, "get ${d.name}", projection)
+                let made = rt.node_getter(rt.host.bindings.modules[d.get >> 16], d.get & 65535, "get ${d.name}", projection)
+                // Compiled code knows it by its cell.
+                let _ = rt.root(made)
+                made
             } else { accessor_native(mut rt, d.get, d.name, 0, fixed) }
             let store = if !stat && !fixed && d.set != 0xffffffff { setter_projection(cls, d.name) } else { 0 }
             let set = if store != 0 {

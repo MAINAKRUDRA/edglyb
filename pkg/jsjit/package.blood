@@ -5,7 +5,7 @@ Package {
     caps: []
     test_caps: [.Scheduler]
     ffi: Ffi {
-        symbols: ["mmap", "mprotect", "munmap", "memcpy", "@indirect", "bb_kernel_build", "bb_kernel_run", "bb_kernel_free", "bb_kernel_supported", "bb_kernel_permitted"]
-        common: Link { c_sources: ["kernel.c"] }
+        symbols: ["mmap", "mprotect", "munmap", "memcpy", "@indirect", "bb_kernel_build", "bb_kernel_run", "bb_kernel_free", "bb_kernel_supported", "bb_kernel_permitted", "bb_leaf_address"]
+        common: Link { c_sources: ["kernel.c", "leaf.c"] }
     }
 }

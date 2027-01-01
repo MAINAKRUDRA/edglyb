@@ -65,6 +65,7 @@ pub fn node_projection(mut rt: js.Runtime, o: js.Value, op: u32) -> js.Value nee
         6 => Node_previous_sibling(rt.host.doc, id)
         7 => Node_parent_node(rt.host.doc, id)
         8 => Node_parent_element(rt.host.doc, id)
+        16 => Node_owner_document(mut rt, id)
         _ => { return js.EMPTY }
     }
     if !target.is_some() { return js.NULL }
@@ -777,6 +778,7 @@ priv fn getter_projection(name: str) -> u32 {
         "parentNode" => 7
         "parentElement" => 8
         "textContent" => 10
+        "ownerDocument" => 16
         // Of Element, the ones before of Node.
         "id" => 12
         "className" => 13

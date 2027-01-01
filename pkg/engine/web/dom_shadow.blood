@@ -22,7 +22,7 @@ pub fn Element_attach_shadow(mut rt: js.Runtime, this: base.NodeId, init: Shadow
     }
     let s = rt.host.doc.create_shadow(this, flags)
     let owner = rt.host.doc.nodes[this.ix].owner
-    rt.host.doc.nodes[s.ix].owner = owner
+    rt.host.doc.link_owner(s, owner)
     let registry = if init.custom_element_registry is .Some(r) { r.ix } else { registry_of(rt.host, owner) }
     associate(mut rt.host, s, registry)
     s
@@ -48,7 +48,7 @@ priv fn clone_shadow(mut rt: js.Runtime, from: base.NodeId, to: base.NodeId) {
     let owner = rt.host.doc.nodes[to.ix].owner
     let kept = rt.host.doc.nodes[s.ix].flags & (dom.F_SHADOW_CLOSED | dom.F_SHADOW_DELEGATES_FOCUS | dom.F_SHADOW_SERIALIZABLE | dom.F_SHADOW_CLONABLE | dom.F_SHADOW_MANUAL_SLOTS)
     let made = rt.host.doc.create_shadow(to, kept)
-    rt.host.doc.nodes[made.ix].owner = owner
+    rt.host.doc.link_owner(made, owner)
     let registry = registry_of(rt.host, s)
     associate(mut rt.host, made, registry)
     let c = rt.host.doc.nodes[s.ix].first

@@ -77,6 +77,18 @@ regexp_native.blood marks it in the seal of the RegExp, and `bench/js/abi/search
 notes the place for RegExp.$1 and its like. 2,570 instructions became 115 for a search that finds nothing. The same
 source, assembled with FIND, is indexOf and includes.
 
+Of Math, sqrt, trunc, fround, clz32, random, abs, floor, ceil and round are instructions; the other functions, `**`, `%` of
+doubles and min and max of them are a leaf call (docs/JS-TIERS.md). String(n), padStart, padEnd and toFixed make text, which
+compiled code can't, so they leave, but without the frame of a native.
+
+## The natives of the DOM
+
+Those that build a page are in web/node_calls.blood, called with their arguments and no frame. Each leaves whatever could
+throw, run script or move the focus to the binding, before it has done anything. `bench/js/dom-test.mjs BROWSER [--chrome
+PATH]` holds them against the binding, which `Reflect.apply` always takes, over random steps, and where a node is against
+the interpreter. `bench/js/natives/dom.mjs` writes the measurements; a page that an automation tool drives has an isolated
+world, and without one the numbers are others.
+
 ## The lists of the sort
 
 `$at`, `$put` and `$shift` read, write and move up cells of a list that the text made with `$list`. They check the index

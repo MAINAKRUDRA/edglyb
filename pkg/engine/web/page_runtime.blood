@@ -86,7 +86,8 @@ priv fn execute_task(mut rt: js.Runtime, fresh: bool) -> bool needs { jsjit.RunG
         entropy.push_bytes(rt.host.io.seed)
         entropy.push_u32_le(rt.host.at)
         entropy.push_u64_le(std.perf.now_ns())
-        rt.random = std.bytes.load_u64_le(std.hash.blake3(entropy),0)
+        let seed = std.bytes.load_u64_le(std.hash.blake3(entropy),0)
+        rt.seed_random(seed)
     }
     if rt.host.platform.realm.worker_ix < rt.host.platform.workers.len() && rt.host.platform.workers[rt.host.platform.realm.worker_ix].stopped { return false }
     if fresh && rt.host.platform.realm.worker_cls != 0 {

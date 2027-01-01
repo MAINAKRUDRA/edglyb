@@ -1,0 +1,110 @@
+/// Where a node is, apart from the record with everything else about it, which holds text and lists and so can't be
+/// read but by this language. Compiled code follows these links itself: see `node_routine` in js/baseline.blood.
+namespace dom
+
+/// `Document.links` has eight words for each node: the numbers of `Node`'s own fields of these names, kept in step with them
+/// by the functions below. Nothing else writes those fields. The eighth word has nothing to do with the node:
+/// it is for the atom of the same number, which is why the list can be longer than that of the nodes. One list and not two,
+/// because the compiler's analysis has a limit for how many vectors a page owns, and the browser is at it.
+pub const LINK_WORDS: u64 = 8
+
+/// The place of a field among them.
+pub const LINK_KIND: u64 = 0
+pub const LINK_PARENT: u64 = 1
+pub const LINK_FIRST: u64 = 2
+pub const LINK_LAST: u64 = 3
+pub const LINK_PREV: u64 = 4
+pub const LINK_NEXT: u64 = 5
+pub const LINK_OWNER: u64 = 6
+
+/// The kind of an element, as `nodeType` numbers them all.
+pub const KIND_ELEMENT: u32 = 1
+
+priv fn kind_number(k: Kind) -> u32 {
+    match k {
+        .Element => KIND_ELEMENT, .Attribute => 2, .Text => 3, .CData => 4, .ProcessingInstruction => 7
+        .Comment => 8, .Document => 9, .Doctype => 10, .Fragment => 11
+    }
+}
+
+priv fn links_of(n: Node) -> [u32; 8] { [kind_number(n.kind), n.parent.ix, n.first.ix, n.last.ix, n.prev.ix, n.next.ix, n.owner.ix, base.NO_NODE.ix] }
+
+/// Of an atom: the first element with that `id`.
+priv const LINK_ID: u64 = 7
+
+priv fn link_room(mut d: Document, n: u64) {
+    if d.links.len() >= (n + 1) * LINK_WORDS { return }
+    d.links.reserve((n + 1) * LINK_WORDS - d.links.len())
+    while d.links.len() < (n + 1) * LINK_WORDS { d.links.push(base.NO_NODE.ix) }
+}
+
+priv fn put_links(mut d: Document, id: base.NodeId, n: Node) {
+    let own = links_of(n)
+    let at = id.ix.to_u64() * LINK_WORDS
+    if at == d.links.len() {
+        // The usual case: nodes come one after the other, and more of them than names.
+        for x in own { d.links.push(x) }
+        return
+    }
+    link_room(mut d, id.ix.to_u64())
+    for k in 0..LINK_ID { d.links[at + k] = own[k] }
+}
+
+@inline
+pub fn Document.id_head(d: Document, id: base.Atom) -> base.NodeId {
+    let at = id.ix.to_u64() * LINK_WORDS + LINK_ID
+    if at < d.links.len() { base.NodeId { ix: d.links[at] } } else { base.NO_NODE }
+}
+
+priv fn set_id_head(mut d: Document, id: base.Atom, n: base.NodeId) {
+    link_room(mut d, id.ix.to_u64())
+    d.links[id.ix.to_u64() * LINK_WORDS + LINK_ID] = n.ix
+}
+
+@inline(always)
+priv fn link(mut d: Document, n: base.NodeId, part: u64, to: base.NodeId) { d.links[n.ix.to_u64() * LINK_WORDS + part] = to.ix }
+
+@inline
+pub fn Document.link_parent(mut d: Document, n: base.NodeId, to: base.NodeId) { d.nodes[n.ix].parent = to; link(mut d, n, LINK_PARENT, to) }
+@inline
+pub fn Document.link_first(mut d: Document, n: base.NodeId, to: base.NodeId) { d.nodes[n.ix].first = to; link(mut d, n, LINK_FIRST, to) }
+@inline
+pub fn Document.link_last(mut d: Document, n: base.NodeId, to: base.NodeId) { d.nodes[n.ix].last = to; link(mut d, n, LINK_LAST, to) }
+@inline
+pub fn Document.link_prev(mut d: Document, n: base.NodeId, to: base.NodeId) { d.nodes[n.ix].prev = to; link(mut d, n, LINK_PREV, to) }
+@inline
+pub fn Document.link_next(mut d: Document, n: base.NodeId, to: base.NodeId) { d.nodes[n.ix].next = to; link(mut d, n, LINK_NEXT, to) }
+@inline
+pub fn Document.link_owner(mut d: Document, n: base.NodeId, to: base.NodeId) { d.nodes[n.ix].owner = to; link(mut d, n, LINK_OWNER, to) }
+
+/// For tests: whether both say the same of every node.
+pub fn Document.links_hold(d: Document) -> bool {
+    if d.links.len() < d.nodes.len() * LINK_WORDS { return false }
+    for i in 0..d.nodes.len() {
+        let own = links_of(d.nodes[i])
+        for k in 0..LINK_ID { if own[k] != d.links[i * LINK_WORDS + k] { return false } }
+    }
+    true
+}
+
+test "links follow every change of the tree" {
+    let d = Document.new()
+    let body = d.create_element("body")
+    d.append(base.NodeId { ix: 0 }, body)
+    let kids: Vec<base.NodeId> = []
+    for i in 0..5 { let n = d.create_element("p"); kids.push(n); d.append(body, n) }
+    assert d.links_hold()
+    d.insert(body, kids[4], kids[0])
+    d.remove(kids[2])
+    d.append(kids[1], kids[2])
+    let t = d.create_text("t")
+    d.insert_new(kids[1], t, kids[2])
+    let at = t.ix.to_u64() * LINK_WORDS
+    assert d.links_hold() && d.links[at + LINK_KIND] == 3 && d.links[at + LINK_NEXT] == kids[2].ix
+    let f = d.create_fragment()
+    d.append(f, kids[0])
+    d.append(f, kids[3])
+    d.append(body, f)
+    let _ = d.take_children(kids[1])
+    assert d.links_hold()
+}

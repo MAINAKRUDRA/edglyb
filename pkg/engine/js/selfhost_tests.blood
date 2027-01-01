@@ -8,9 +8,10 @@ priv layer Willing: jsjit.RunGenerated {
     fn tuning() -> jsjit.Tuning { jsjit.Tuning {} }
     fn generation() -> u64 { 0 }
     fn reset() {}
+    fn leaf() -> u64 { 0 }
     fn profiling() -> bool { false }
     fn publish(bytes: [u8]) -> u64 { 0 }
-    fn enter(fp: u64, mut regs: [js.Value], mut heap: [u64], fuel: u64, mut control: [u64], mut frames: [js.Frame], latin: [u8], wide: [u16]) -> u64 { 0 }
+    fn enter(fp: u64, mut regs: [js.Value], mut heap: [u64], fuel: u64, mut control: [u64], mut frames: [js.Frame], latin: [u8], wide: [u16], links: [u32], wrappers: [u32]) -> u64 { 0 }
 }
 
 priv fn told(mut rt: Runtime, code: str) -> str needs { jsjit.RunGenerated } {

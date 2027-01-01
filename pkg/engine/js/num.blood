@@ -333,34 +333,42 @@ priv fn round_to(move d: Decimal, keep: i64) -> Decimal {
 priv const POW10: [f64; 10] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9]
 priv const POW10_INT: [u64; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
 
+/// `a` below 2 ** 22 with up to 9 digits after the point, rounded half up from its exact value: what is before the point and what
+/// is after it, as whole numbers.
+@overflow(wrap)
+pub fn fixed_parts(a: f64, f: u64) -> (u64, u64) {
+    // 22 integer bits and 30 for 10^9: split off the integer part, scale the fraction exactly.
+    let whole = a.to_u64()
+    let bits = (a - whole.to_f64()).to_bits()
+    let e = 1075 - ((bits >> 52) & 0x7FF)
+    let units: u64 = 0
+    if bits != 0 && e < 1075 {
+        let m = (bits & 0x000F_FFFF_FFFF_FFFF) | 0x0010_0000_0000_0000
+        let p = std.u64.mul_wide(m, POW10_INT[f])
+        // (m * 10^f) / 2^e, rounded half up; e is at least 53, and the product has 83 bits.
+        if e <= 64 {
+            let half_lo = p.lo + 0
+            let (lo, c) = add_carry(half_lo, 1 << (e - 1))
+            let hi = p.hi + c
+            units = if e == 64 { hi } else { (hi << (64 - e)) | (lo >> e) }
+        } else if e < 128 {
+            units = (p.hi + (1 << (e - 65))) >> (e - 64)
+        }
+    }
+    if units == POW10_INT[f] {
+        units = 0
+        whole += 1
+    }
+    (whole, units)
+}
+
 /// `Number.prototype.toFixed`; the caller has checked `0 <= f <= 100`.
 pub fn to_fixed(x: f64, f: u64) -> str {
     if !x.is_finite() || x.abs() >= 1e21 { return to_text(x) }
     let s = ""
     let a = x.abs()
     if f <= 9 && a < 4194304.0 {
-        // 22 integer bits and 30 for 10^9: split off the integer part, scale the fraction exactly.
-        let whole = a.to_u64()
-        let bits = (a - whole.to_f64()).to_bits()
-        let e = 1075 - ((bits >> 52) & 0x7FF)
-        let units: u64 = 0
-        if bits != 0 && e < 1075 {
-            let m = (bits & 0x000F_FFFF_FFFF_FFFF) | 0x0010_0000_0000_0000
-            let p = std.u64.mul_wide(m, POW10_INT[f])
-            // (m * 10^f) / 2^e, rounded half up; e is at least 53, and the product has 83 bits.
-            if e <= 64 {
-                let half_lo = p.lo + 0
-                let (lo, c) = add_carry(half_lo, 1 << (e - 1))
-                let hi = p.hi + c
-                units = if e == 64 { hi } else { (hi << (64 - e)) | (lo >> e) }
-            } else if e < 128 {
-                units = (p.hi + (1 << (e - 65))) >> (e - 64)
-            }
-        }
-        if units == POW10_INT[f] {
-            units = 0
-            whole += 1
-        }
+        let (whole, units) = fixed_parts(a, f)
         if x < 0.0 { s.push("-") }
         std.text.push_u64(mut s, whole)
         if f > 0 {

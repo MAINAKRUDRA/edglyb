@@ -178,7 +178,7 @@ priv fn link_attr_node(mut rt: js.Runtime, n: base.NodeId, a: base.NodeId) {
 priv fn adopt_attr_nodes(mut rt: js.Runtime, n: base.NodeId, owner: base.NodeId) {
     let at = n
     while at.is_some() {
-        if rt.host.dom.attr_nodes.get_cloned(at.ix) is .Some(list) { for a in list { rt.host.doc.nodes[a.ix].owner = owner } }
+        if rt.host.dom.attr_nodes.get_cloned(at.ix) is .Some(list) { for a in list { rt.host.doc.link_owner(a, owner) } }
         at = next_composed(rt.host.doc, at, n)
     }
 }
@@ -254,7 +254,7 @@ pub fn Element_set_attribute_node(mut rt: js.Runtime, this: base.NodeId, attr: b
         rt.host.doc.nodes[this.ix].attrs[i].prefix = prefix
     }
     let owner = rt.host.doc.nodes[this.ix].owner
-    rt.host.doc.nodes[attr.ix].owner = owner
+    rt.host.doc.link_owner(attr, owner)
     put_attr(mut rt, this, name, ns, prefix, value)
     rt.host.doc.nodes[attr.ix].host = this
     link_attr_node(mut rt, this, attr)

@@ -1,6 +1,6 @@
 # What one call of a built-in costs, and how deep callbacks go
 
-    node ops.mjs > /tmp/ops.js        # or arrays.mjs
+    node ops.mjs > /tmp/ops.js        # or arrays.mjs, or dom.mjs
     python3 run.py /tmp/ops.js interp=BIN:0 tier=BIN:baseline kept=BIN:baseline:exit=0
 
 User instructions of one operation in a page, less those of an empty loop; `label=BIN:MODE:BLOOD_JS_TIER`. Needs perf and

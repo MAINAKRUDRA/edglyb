@@ -1,5 +1,7 @@
 // Scripts as a Playwright user writes them: see cases-puppeteer.mjs.
 import fs from 'node:fs';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { serve } from './server.mjs';
 export const cases = [];
@@ -26,7 +28,134 @@ t('initial script URL attaches a frame without a blank navigation', async ({ con
   eq(navigations, ['about:srcdoc']);
 });
 t('goto follows redirects', async ({ page, base, eq }) => { const r = await page.goto(base + '/redirect2'); eq(r.url(), base + '/second'); eq(r.request().redirectedFrom().url(), base + '/redirect'); });
+t('navigation preserves the response streamed during pagehide', async ({ context, page, eq }) => {
+  const before = `<title>Before</title><script>
+    addEventListener('pagehide', () => {
+      const request = new XMLHttpRequest();
+      request.open('GET', '/release', false);
+      request.send();
+    });
+  </script>`;
+  const prefix = '<!doctype html><title>Next</title><p id="first">first</p>';
+  const suffix = '<p id="last">last</p>';
+  let next, fallback, finishLater, split, releasedDuringPagehide;
+  const finish = () => {
+    next.write(prefix);
+    next.end(suffix);
+  };
+  const fixture = createServer((req, res) => {
+    if (req.url === '/before') {
+      res.writeHead(200, { 'Content-Type': 'text/html' }).end(before);
+    } else if (req.url === '/redirect') {
+      res.writeHead(302, { Location: '/next' }).end();
+    } else if (req.url === '/next') {
+      next = res;
+      next.writeHead(200, { 'Content-Type': 'text/html' });
+      next.flushHeaders();
+      // Other browsers can refuse synchronous XHR during page dismissal.
+      fallback = setTimeout(finish, 1000);
+    } else if (req.url === '/release' && next && !next.writableEnded) {
+      clearTimeout(fallback);
+      releasedDuringPagehide = true;
+      if (split) next.write(prefix);
+      else finish();
+      // Give the new document's bytes a turn before pagehide can finish.
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
+        if (split) finishLater = setTimeout(() => next.end(suffix), 150);
+      }, 80);
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  fixture.listen(0, '127.0.0.1');
+  await once(fixture, 'listening');
+  const origin = 'http://127.0.0.1:' + fixture.address().port;
+  try {
+    const cdp = await context.newCDPSession(page);
+    const { revision } = await cdp.send('Browser.getVersion');
+    const lifecycle = [];
+    page.on('framenavigated', frame => lifecycle.push(frame.url()));
+    page.on('domcontentloaded', () => lifecycle.push('domcontentloaded'));
+    page.on('load', () => lifecycle.push('load'));
+    for (const [path, sendPrefixOnly] of [['/next', true], ['/next', false], ['/redirect', true], ['/redirect', false]]) {
+      split = sendPrefixOnly;
+      releasedDuringPagehide = false;
+      await page.goto(origin + '/before');
+      lifecycle.length = 0;
+      const response = await page.goto(origin + path, { timeout: 3000 });
+      eq(lifecycle, [origin + '/next', 'domcontentloaded', 'load']);
+      if (path === '/redirect') eq(response.request().redirectedFrom().url(), origin + path);
+      if (revision.startsWith('blood-browser')) eq(releasedDuringPagehide, true);
+      eq(await page.title(), 'Next');
+      eq(await page.locator('p').allTextContents(), ['first', 'last']);
+    }
+  } finally {
+    clearTimeout(fallback);
+    clearTimeout(finishLater);
+    fixture.closeAllConnections();
+    await new Promise(resolve => fixture.close(resolve));
+  }
+});
 t('goto fails when nobody listens', async ({ page, ok }) => { const e = await page.goto('http://127.0.0.1:1/').catch(e => e); ok(/ERR_CONNECTION_REFUSED|ERR_UNSAFE_PORT/.test(e.message), e.message); });
+t('a failed goto leaves nothing of the old page', async ({ page, base, eq, ok }) => {
+  await page.goto(base + '/');
+  for (let i = 0; i < 2; i++) {
+    const e = await page.goto(base + '/drop').catch(e => e); ok(/ERR_EMPTY_RESPONSE/.test(e.message), e.message);
+    eq(await page.evaluate(() => location.href), 'chrome-error://chromewebdata/');
+    eq(await page.title(), '127.0.0.1');
+    ok(/ERR_EMPTY_RESPONSE/.test(await page.textContent('body')));
+    eq(await page.evaluate(() => { try { return localStorage.length; } catch (e) { return e.name; } }), 'SecurityError');
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const { entries, currentIndex } = await cdp.send('Page.getNavigationHistory');
+  eq(entries[currentIndex].url, base + '/drop');
+  eq((await cdp.send('Page.getFrameTree')).frameTree.frame.unreachableUrl, base + '/drop');
+  await page.goBack(); eq(await page.title(), 'Home');
+  await page.goto(base + '/second'); eq(await page.title(), 'Second');
+});
+t('script reloads retry a failed page and redirected retries replace it', async ({ page, eq }) => {
+  let ready = false;
+  const site = createServer((req, res) => {
+    if (req.url === '/start') return res.writeHead(302, { location: '/retry' }).end();
+    if (req.url === '/retry' && !ready) return req.socket.destroy();
+    res.setHeader('content-type', 'text/html');
+    res.end(req.url === '/' ? '<title>Home</title>' : '<title>Recovered</title>');
+  });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  try {
+    const base = `http://127.0.0.1:${site.address().port}`;
+    const cdp = await page.context().newCDPSession(page);
+    const snapshot = () => cdp.send('Page.getNavigationHistory');
+    for (const reload of [() => location.reload(), () => history.go(0)]) {
+      ready = false;
+      await page.goto(base + '/');
+      for (let i = 0; i < 2; i++) {
+        const result = await cdp.send('Page.navigate', { url: base + '/start' });
+        eq(result.errorText, 'net::ERR_EMPTY_RESPONSE');
+        await page.waitForFunction(() => location.protocol === 'chrome-error:');
+      }
+      const before = await snapshot();
+      eq(before.entries[before.currentIndex - 1].url, base + '/');
+      ready = true;
+      await page.evaluate(reload);
+      await page.waitForFunction(() => document.title === 'Recovered');
+      const after = await snapshot();
+      eq(after.currentIndex, before.currentIndex);
+      eq(after.entries[after.currentIndex].url, base + '/retry');
+      await page.goBack();
+      eq(await page.title(), 'Home');
+    }
+  } finally { site.closeAllConnections(); site.close(); }
+});
+
+t('an aborted goto keeps the page', async ({ page, base, eq, ok }) => {
+  await page.goto(base + '/');
+  await page.route('**/second', r => r.abort('aborted'));
+  const e = await page.goto(base + '/second').catch(e => e); ok(/ERR_ABORTED/.test(e.message), e.message);
+  eq(await page.title(), 'Home'); eq(page.url(), base + '/');
+});
 t('goto times out', async ({ page, base, ok }) => { const e = await page.goto(base + '/hang', { timeout: 300 }).catch(e => e); ok(/Timeout 300ms exceeded/.test(e.message), e.message); });
 t('goto until commit and networkidle', async ({ page, base, eq }) => { await page.goto(base + '/slow?ms=50', { waitUntil: 'commit' }); await page.goto(base + '/fetcher', { waitUntil: 'networkidle' }); eq(await page.textContent('#out'), 'x,y,z'); });
 t('goto a 500 page', async ({ page, base, eq }) => { eq((await page.goto(base + '/error')).status(), 500); });
@@ -40,6 +169,30 @@ t('addInitScript', async ({ page, context, base, eq }) => { await context.addIni
 t('setContent and content', async ({ page, eq, ok }) => { await page.setContent('<h1>one</h1>'); eq(await page.textContent('h1'), 'one'); ok((await page.content()).includes('<h1>one</h1>')); await page.setContent('<h2>two</h2>'); eq(await page.textContent('h2'), 'two'); });
 t('setContent loads subresources', async ({ page, base, eq }) => { await page.goto(base + '/'); await page.setContent(`<link rel=stylesheet href="${base}/style.css"><p id=p>x</p>`); eq(await page.$eval('#p', e => getComputedStyle(e).fontSize), '20px'); });
 t('addScriptTag and addStyleTag', async ({ page, base, eq }) => { await page.goto(base + '/'); await page.addScriptTag({ url: '/script.js' }); eq(await page.evaluate(() => fromScript), 7); await page.addStyleTag({ content: 'h1{color:rgb(4,5,6)}' }); eq(await page.$eval('h1', e => getComputedStyle(e).color), 'rgb(4, 5, 6)'); });
+t('a click that calls location.assign waits for the page it opens', async ({ page, base, eq }) => { await page.goto(base + '/'); await page.evaluate(() => { const b = document.createElement('button'); b.id = 'go'; b.textContent = 'Go'; b.onclick = () => location.assign('/slow?ms=300'); document.body.append(b); }); await page.click('#go'); eq(page.url(), base + '/slow?ms=300'); eq(await page.title(), 'Slow'); });
+t('a script click announces the child frame it navigates', async ({ page, context, base, eq }) => {
+  await page.goto(base + '/');
+  await page.setContent('<iframe src="/"></iframe>');
+  const child = page.frames()[1];
+  await child.evaluate(() => {
+    const b = document.createElement('button');
+    b.id = 'go';
+    b.textContent = 'Go';
+    b.onclick = () => location.assign('/slow?ms=300');
+    document.body.prepend(b);
+  });
+  const session = await context.newCDPSession(page);
+  await session.send('Page.enable');
+  const { frameTree } = await session.send('Page.getFrameTree');
+  const events = [];
+  session.on('Page.frameRequestedNavigation', e => events.push([e.frameId, e.reason, e.url, e.disposition]));
+  // Playwright's click barrier only waits for main-frame navigations.
+  await Promise.all([child.waitForURL(base + '/slow?ms=300'), child.click('#go')]);
+  eq(events, [[frameTree.childFrames[0].frame.id, 'scriptInitiated', base + '/slow?ms=300', 'currentTab']]);
+  eq(await child.title(), 'Slow');
+  await session.detach();
+  eq(page.url(), base + '/');
+});
 
 // Evaluation
 t('evaluate returns structured values', async ({ page, eq, ok }) => { eq(await page.evaluate(() => ({ a: [1, { b: 'c' }], d: null })), { a: [1, { b: 'c' }], d: null }); eq(await page.evaluate(() => undefined), undefined); ok((await page.evaluate(() => new Date(5))).getTime() === 5); });
@@ -68,6 +221,7 @@ t('waitForSelector states', async ({ page }) => { await page.setContent('<p id=a
 t('waitForFunction', async ({ page, eq }) => { await page.evaluate(() => { setTimeout(() => { window.v = 3; }, 50); }); eq(await (await page.waitForFunction(() => window.v)).jsonValue(), 3); });
 t('a locator times out with a log', async ({ page, ok }) => { const e = await page.locator('.none').click({ timeout: 200 }).catch(e => e); ok(/Timeout 200ms exceeded/.test(e.message) && /waiting for locator/.test(e.message), e.message); });
 t('boundingBox', async ({ page, base, eq }) => { await page.goto(base + '/boxes'); eq(await page.locator('#box').boundingBox(), { x: 30, y: 40, width: 100, height: 50 }); });
+t('boundingBox of text in a scrolled box', async ({ page, eq }) => { await page.setContent(`<div id=box style="width:200px;overflow:hidden;white-space:nowrap"><span id=text>${'scrolled text '.repeat(10)}</span></div>`); await page.$eval('#box', e => { e.scrollLeft = 150; }); const b = await page.locator('#text').boundingBox(); eq(Math.round(b.x), await page.$eval('#text', e => Math.round(e.getBoundingClientRect().x))); });
 t('getAttribute, innerHTML, inputValue', async ({ page, base, eq }) => { await page.goto(base + '/form'); eq(await page.getAttribute('#email', 'placeholder'), 'you@example.com'); await page.fill('#name', 'q'); eq(await page.inputValue('#name'), 'q'); await page.goto(base + '/'); eq(await page.innerHTML('ul'), '<li>a</li><li>b</li><li>c</li>'); });
 
 // Actions
@@ -137,9 +291,24 @@ t('hover tracks the emulated viewport across resizes and frames', async ({ page,
 t('drag with the mouse', async ({ page, base, eq }) => { await page.goto(base + '/mouse'); await page.mouse.move(10, 10); await page.mouse.down(); await page.mouse.move(60, 70); await page.mouse.up(); eq(await page.evaluate(() => log.filter(l => /mouse(down|up)/.test(l))), ['mousedown@10,10/0', 'mouseup@60,70/0']); });
 t('mouse wheel', async ({ page, base, ok }) => { await page.goto(base + '/tall'); await page.mouse.move(50, 50); await page.mouse.wheel(0, 200); await page.waitForFunction(() => scrollY >= 200); ok(true); });
 t('submit a form', async ({ page, base, ok }) => { await page.goto(base + '/form'); await page.fill('#name', 'Z'); await page.selectOption('#size', 'l'); await page.click('#go'); await page.waitForURL('**/submit**'); ok(page.url().includes('name=Z') && page.url().includes('size=l'), page.url()); });
+t('a form sends what attribute changes made of its fields', async ({ page, base, eq }) => {
+  await page.goto(base + '/form');
+  await page.setContent(`<form action="${base}/submit" dir="rtl"><input id="typed" name="typed" value="old" dirname="way">
+    <input type="radio" name="plan" value="free"><input type="radio" name="plan" value="pro" checked><button>Send</button></form>`);
+  await page.fill('#typed', 'new');
+  await page.evaluate(() => {
+    document.querySelector('#typed').setAttribute('type', 'hidden');
+    document.querySelector('[value=free]').setAttribute('checked', 'checked');
+  });
+  eq(await page.isChecked('[value=pro]'), false);
+  await page.click('button');
+  await page.waitForURL('**/submit**');
+  eq(new URL(page.url()).search, '?typed=new&way=rtl&plan=free');
+});
 t('focus and blur', async ({ page, base, eq }) => { await page.goto(base + '/form'); await page.focus('#name'); eq(await page.evaluate(() => document.activeElement.id), 'name'); await page.locator('#name').blur(); eq(await page.evaluate(() => document.activeElement.tagName), 'BODY'); });
 t('setInputFiles', async ({ page, base, eq }) => { await page.goto(base + '/form'); await page.setInputFiles('#file', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hey') }); eq(await page.$eval('#file', async e => [e.files[0].name, await e.files[0].text()]), ['a.txt', 'hey']); fs.writeFileSync('/tmp/cdp-up2.txt', 'disk'); await page.setInputFiles('#file', '/tmp/cdp-up2.txt'); eq(await page.$eval('#file', e => e.files[0].text()), 'disk'); });
 t('dispatchEvent', async ({ page, base, eq }) => { await page.goto(base + '/button'); await page.dispatchEvent('#b', 'click'); eq(await page.textContent('#b'), 'clicked 1'); });
+t('click a long name that its box cuts off', async ({ page, eq }) => { await page.setContent(`<div style="display:flex;width:600px"><a id=name href="#" style="display:block;max-width:200px;overflow:hidden;white-space:nowrap" onclick="this.dataset.hit=1;return false"><span id=text>${'a long file name '.repeat(8)}</span></a><button style="width:300px">next</button></div>`); await page.click('#text', { timeout: 3000 }); eq(await page.getAttribute('#name', 'data-hit'), '1'); });
 
 // Pictures
 t('screenshot', async ({ page, base, eq }) => { await page.setViewportSize({ width: 400, height: 250 }); await page.goto(base + '/boxes'); eq(size(await page.screenshot()), [400, 250]); });
@@ -202,6 +371,72 @@ t('pdf outline is opt-in per print', async ({ page, context, eq }) => {
     eq(/\/Outlines\s+\d+\s+0\s+R/.test(pdf), !!options.generateDocumentOutline);
   }
 });
+t('pdf text structure is opt-in per print', async ({ page, context, eq }) => {
+  await page.setContent('<h1>Introduction</h1><p>A <strong>small</strong> example.</p>');
+  const session = await context.newCDPSession(page);
+  for (const generateTaggedPDF of [true, false]) {
+    const { data } = await session.send('Page.printToPDF', { generateTaggedPDF });
+    const pdf = Buffer.from(data, 'base64').toString('latin1');
+    eq(/\/StructTreeRoot\s+\d+\s+0\s+R/.test(pdf), generateTaggedPDF);
+    eq(/\/StructParents\s+0\b/.test(pdf), generateTaggedPDF);
+    eq(/\/ParentTree\s+\d+\s+0\s+R/.test(pdf), generateTaggedPDF);
+    eq((pdf.match(/\/S\s*\/P\b/g) || []).length, generateTaggedPDF ? 1 : 0);
+    eq((pdf.match(/\/S\s*\/H1\b/g) || []).length, generateTaggedPDF ? 1 : 0);
+  }
+});
+t('pdf text structure follows the selected pages', async ({ page, context, eq }) => {
+  await page.setContent('<h1>First</h1><h2 style="break-before:page">Second</h2>');
+  const session = await context.newCDPSession(page);
+  const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true, pageRanges: '2' });
+  const pdf = Buffer.from(data, 'base64').toString('latin1');
+  eq(/\/S\s*\/H1\b/.test(pdf), false);
+  eq(/\/S\s*\/H2\b/.test(pdf), true);
+  eq(/\/StructParents\s+0\b/.test(pdf), true);
+});
+t('pdf text structure groups table rows and cells', async ({ page, context, eq }) => {
+  await page.setContent('<h1>Invoice</h1><table><tr><th>Item<th>Cost<tr><td>Usage<td><b>30</b>.10</table>');
+  const session = await context.newCDPSession(page);
+  const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true });
+  const pdf = Buffer.from(data, 'base64').toString('latin1');
+  eq((pdf.match(/\/S\s*\/Table\b/g) || []).length, 1);
+  eq((pdf.match(/\/S\s*\/TR\b/g) || []).length, 2);
+  eq((pdf.match(/\/S\s*\/TH\b/g) || []).length, 2);
+  eq((pdf.match(/\/S\s*\/TD\b/g) || []).length, 2);
+});
+t('pdf text structure keeps the empty first cell under its header', async ({ page, context, eq }) => {
+  await page.setContent('<table><tr><th>Item<th>Cost<tr><td></td><td>$30</td></tr></table>');
+  const session = await context.newCDPSession(page);
+  const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true });
+  const pdf = Buffer.from(data, 'base64').toString('latin1');
+  eq((pdf.match(/\/S\s*\/TD\b/g) || []).length, 2);
+  eq((pdf.match(/\/Type\s*\/MCR\b/g) || []).length, 3);
+});
+t('pdf text structure uses resolved row and column spans', async ({ page, context, eq }) => {
+  await page.setContent('<table><thead><tr><th colspan="2">Amounts</thead><tbody><tr><td rowspan="0">Cost<td>1<tr><td>2</tbody></table>');
+  const session = await context.newCDPSession(page);
+  const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true });
+  const pdf = Buffer.from(data, 'base64').toString('latin1');
+  eq((pdf.match(/\/ColSpan\s+2\b/g) || []).length, 1);
+  eq((pdf.match(/\/RowSpan\s+2\b/g) || []).length, 1);
+});
+t('pdf text structure keeps an ellipsized heading', async ({ page, context, eq }) => {
+  await page.setContent('<h1 style="width:100px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Visible title with a long hidden tail</h1>');
+  const session = await context.newCDPSession(page);
+  const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true });
+  const pdf = Buffer.from(data, 'base64').toString('latin1');
+  eq((pdf.match(/\/S\s*\/H1\b/g) || []).length, 1);
+});
+t('pdf text structure counts only emitted rows in a row span', async ({ page, context, eq }) => {
+  const session = await context.newCDPSession(page);
+  for (const span of [2, 3]) {
+    await page.setContent(`<table><tr><th rowspan="${span}">Group</th><td>A</td></tr>
+      <tr><td style="height:24px"></td></tr><tr><td>B</td><td>C</td></tr></table>`);
+    const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true });
+    const pdf = Buffer.from(data, 'base64').toString('latin1');
+    eq((pdf.match(/\/S\s*\/TR\b/g) || []).length, 2);
+    eq((pdf.match(/\/RowSpan\s+\d+/g) || []), span === 2 ? [] : ['/RowSpan 2']);
+  }
+});
 
 // Network
 t('request and response events', async ({ page, base, ok }) => { const q = [], r = []; page.on('request', x => q.push(x.resourceType())); page.on('response', x => r.push(x.status())); await page.goto(base + '/assets'); for (const k of ['document', 'stylesheet', 'script', 'image']) ok(q.includes(k), q.join()); ok(r.every(s => s === 200), r.join()); });
@@ -221,6 +456,30 @@ t('route on a context, and unroute', async ({ page, context, base, eq }) => { le
 
 // Contexts
 t('user agent, locale, viewport options', async ({ browser, base, eq, ok }) => { const c = await browser.newContext({ userAgent: 'Lab/2', locale: 'de-DE', viewport: { width: 333, height: 222 } }); const p = await c.newPage(); await p.goto(base + '/headers'); ok((await p.textContent('#h')).includes('Lab/2')); eq(await p.evaluate(() => [navigator.userAgent, navigator.language, innerWidth, innerHeight]), ['Lab/2', 'de-DE', 333, 222]); eq(await p.evaluate(() => (1234.5).toLocaleString()), '1.234,5'); await c.close(); });
+t('a page stays visible while another one opens', async ({ page, context, base, eq, ok }) => {
+  await page.goto(base + '/');
+  await page.evaluate(() => {
+    window.changes = []; window.polls = 0;
+    document.addEventListener('visibilitychange', () => changes.push(document.visibilityState));
+    setInterval(() => { if (document.visibilityState === 'visible') polls++; }, 10);
+  });
+  const other = await context.newPage(); await other.goto(base + '/second');
+  const before = await page.evaluate(() => polls);
+  await page.waitForFunction(n => polls > n + 3, before, { timeout: 3000 });
+  eq(await page.evaluate(() => [document.hidden, document.hasFocus(), changes]), [false, true, []]);
+  eq(await other.evaluate(() => document.visibilityState), 'visible');
+  await other.close();
+});
+t('a second session cannot turn off Playwright\'s focus emulation', async ({ page, context, base, eq }) => {
+  await page.goto(base + '/');
+  await page.evaluate(() => { window.changes = []; document.addEventListener('visibilitychange', () => changes.push(document.visibilityState)); });
+  const other = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  for (const enabled of [false, true]) await cdp.send('Emulation.setFocusEmulationEnabled', { enabled });
+  // Playwright's own session still requests focus.
+  eq(await page.evaluate(() => changes), []);
+  await other.close();
+});
 t('timezone option', async ({ browser, eq }) => { const c = await browser.newContext({ timezoneId: 'Asia/Tokyo' }); const p = await c.newPage(); eq(await p.evaluate(() => [new Date(0).getHours(), Intl.DateTimeFormat().resolvedOptions().timeZone]), [9, 'Asia/Tokyo']); await c.close(); });
 t('device scale and mobile options', async ({ browser, base, eq }) => { const c = await browser.newContext({ viewport: { width: 100, height: 50 }, deviceScaleFactor: 3 }); const p = await c.newPage(); await p.goto(base + '/boxes'); eq(await p.evaluate(() => devicePixelRatio), 3); eq(size(await p.screenshot()), [300, 150]); await c.close(); });
 t('color scheme and reduced motion', async ({ browser, page, eq }) => { const c = await browser.newContext({ colorScheme: 'dark', reducedMotion: 'reduce' }); const p = await c.newPage(); eq(await p.evaluate(() => [matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches]), [true, true]); await c.close(); await page.emulateMedia({ media: 'print' }); eq(await page.evaluate(() => matchMedia('print').matches), true); });
@@ -230,6 +489,7 @@ t('offline', async ({ page, context, base, ok }) => { await context.setOffline(t
 t('cookies', async ({ page, context, base, eq, ok }) => { await context.addCookies([{ name: 'k', value: 'v', url: base }]); await page.goto(base + '/headers'); ok((await page.textContent('#h')).includes('k=v')); await page.goto(base + '/set-cookie'); eq((await context.cookies()).map(c => c.name).sort(), ['a', 'k', 'secret']); eq((await context.cookies(base)).find(c => c.name === 'secret').httpOnly, true); await context.clearCookies(); eq(await context.cookies(), []); });
 t('a changed cookie is heard after an isolated world ran', async ({ page, context, base, eq }) => { await page.goto(base + '/'); await page.evaluate(() => { window.log = []; cookieStore.addEventListener('change', e => log.push(...e.changed.map(c => '+' + c.name), ...e.deleted.map(c => '-' + c.name))); }); eq(await page.locator('body').count(), 1); await context.addCookies([{ name: 'k', value: 'v', url: base }]); await page.waitForFunction(() => log.length > 0, null, { timeout: 2000 }).catch(() => {}); eq(await page.locator('body').count(), 1); await context.addCookies([{ name: 'k', value: 'v', url: base, expires: 1 }]); await page.waitForFunction(() => log.length > 1, null, { timeout: 2000 }).catch(() => {}); eq(await page.evaluate(() => log), ['+k', '-k']); });
 t('storageState', async ({ browser, page, context, base, eq }) => { await page.goto(base + '/set-cookie'); await page.evaluate(() => localStorage.setItem('x', 'y')); const s = await context.storageState(); eq(s.cookies.length, 2); eq(s.origins[0].localStorage, [{ name: 'x', value: 'y' }]); const c = await browser.newContext({ storageState: s }); const p = await c.newPage(); await p.goto(base + '/'); eq(await p.evaluate(() => localStorage.getItem('x')), 'y'); await c.close(); });
+t('files and cookies are read while routed requests redirect and preflight', async ({ page, context, base, eq }) => { await context.addCookies([{ name: 'k', value: 'v', url: base }]); await page.goto(base + '/'); await page.route('**/never', r => r.abort()); const other = base.includes('127.0.0.1') ? base.replace('127.0.0.1', 'localhost') : base.replace('localhost', '127.0.0.1'); await page.evaluate(other => { document.body.innerHTML = '<input type=file>'; window.sizes = []; window.empty = 0; document.querySelector('input').onchange = e => { if (e.target.files.length) sizes.push(e.target.files[0].size); }; const go = () => fetch('/redirect2').catch(() => {}).then(() => fetch(other + '/api/echo', { headers: { 'x-a': '1' } })).catch(() => {}).then(go); for (let i = 0; i < 6; i++) go(); setInterval(() => { if (!document.cookie.includes('k=v')) empty++; }, 1); }, other); const file = fileURLToPath(import.meta.url), size = fs.statSync(file).size; for (let i = 0; i < 60; i++) { await page.setInputFiles('input', file); await page.setInputFiles('input', []); } eq(await page.evaluate(() => ({ wrong: sizes.filter(n => n === 0).length, count: sizes.length, last: sizes.at(-1), empty })), { wrong: 0, count: 60, last: size, empty: 0 }); });
 t('cookies from fetch and XMLHttpRequest reach the context', async ({ context, page, base, eq, ok }) => {
   const other = await context.newPage(); await page.goto(base + '/');
   eq(await page.evaluate(() => fetch('/set-cookie-redirect', { redirect: 'error' }).then(() => 'ok', () => 'failed')), 'failed');
@@ -310,6 +570,8 @@ t('a request through the context', async ({ context, page, base, eq }) => { awai
 t('console', async ({ page, eq }) => { const got = []; page.on('console', m => got.push([m.type(), m.text()])); await page.evaluate(() => { console.log('a', 1, { b: 2 }); console.error('x'); console.info('i'); }); while (got.length < 3) await new Promise(r => setTimeout(r, 5)); eq(got, [['log', 'a 1 {b: 2}'], ['error', 'x'], ['info', 'i']]); });
 t('pageerror', async ({ page, base, eq }) => { const [e] = await Promise.all([page.waitForEvent('pageerror'), page.goto(base + '/throws')]); eq([e.name, e.message], ['Error', 'page broke']); });
 t('dialogs', async ({ page, base, eq }) => { await page.goto(base + '/dialogs'); page.once('dialog', d => d.accept()); await page.click('#c'); eq(await page.evaluate(() => window.r), true); page.once('dialog', d => { eq(d.defaultValue(), 'anon'); d.accept('Jo'); }); await page.click('#p'); eq(await page.evaluate(() => window.r), 'Jo'); });
+t('a dialog waits for its answer while a request redirects or preflights', async ({ page, base, eq }) => { await page.goto(base + '/'); page.on('dialog', async d => { await new Promise(r => setTimeout(r, 200)); await d.accept().catch(() => {}); }); const other = base.includes('127.0.0.1') ? base.replace('127.0.0.1', 'localhost') : base.replace('localhost', '127.0.0.1'); eq(await page.evaluate(other => { fetch(other + '/api/echo', { headers: { 'x-a': '1' } }).catch(() => {}); fetch('/redirect2').catch(() => {}); return confirm('sure?'); }, other), true); });
+t('window.open waits for init scripts while a request redirects or preflights', async ({ page, context, base, eq }) => { await context.addInitScript(() => { window.ready = 1; }); await page.goto(base + '/'); const other = base.includes('127.0.0.1') ? base.replace('127.0.0.1', 'localhost') : base.replace('localhost', '127.0.0.1'); const got = []; for (let i = 0; i < 10; i++) got.push(await page.evaluate(other => { fetch(other + '/api/echo', { headers: { 'x-a': '1' } }).catch(() => {}); fetch('/redirect2').catch(() => {}); const w = window.open(''), ready = w.ready; w.close(); return ready; }, other)); eq(got, Array(10).fill(1)); });
 t('dialogs are dismissed without a listener', async ({ page, base, eq }) => { await page.goto(base + '/dialogs'); await page.click('#c'); eq(await page.evaluate(() => window.r), false); });
 t('exposeFunction and exposeBinding', async ({ page, context, base, eq }) => { await page.exposeFunction('add', (a, b) => a + b); await context.exposeBinding('where', s => s.page.url()); await page.goto(base + '/'); eq(await page.evaluate(() => add(2, 3)), 5); eq(await page.evaluate(() => where()), base + '/'); });
 t('popup', async ({ page, base, eq }) => { await page.goto(base + '/popup'); const [p] = await Promise.all([page.waitForEvent('popup'), page.click('#open')]); await p.waitForLoadState(); eq(await p.title(), 'Second'); });
@@ -328,9 +590,46 @@ t('a CDP session', async ({ page, context, eq }) => { const s = await context.ne
 t('evaluate many times', async ({ page, eq }) => { let n = 0; for (let i = 0; i < 100; i++) n += await page.evaluate(x => x, i); eq(n, 4950); });
 t('viewport size', async ({ page, eq }) => { eq(await page.evaluate(() => [innerWidth, innerHeight, screen.width]), [1280, 720, 1280]); await page.setViewportSize({ width: 600, height: 400 }); eq(await page.evaluate(() => innerWidth), 600); });
 t('a page keeps a clock', async ({ page, ok }) => { const a = await page.evaluate(() => performance.now()); await page.waitForTimeout(30); ok(await page.evaluate(() => performance.now()) - a >= 25); });
+t('Animation.setPlaybackRate runs the same animation to completion', async ({ page, context, eq }) => {
+  await page.setContent('<style>@keyframes slide{from{transform:translateX(300px)}to{transform:none}}#a{animation:slide 10s linear}</style><div id=a>a</div>');
+  const s = await context.newCDPSession(page);
+  await s.send('Animation.enable');
+  eq(await page.evaluate(async () => {
+    window.motion = document.querySelector('#a').getAnimations()[0];
+    await motion.ready;
+    return motion.playState;
+  }), 'running');
+  await s.send('Animation.setPlaybackRate', { playbackRate: 1000 });
+  for (const params of [{}, { playbackRate: '1000' }]) {
+    const rejected = await s.send('Animation.setPlaybackRate', params).then(() => false, () => true);
+    eq(rejected, true);
+  }
+  eq(await s.send('Animation.getPlaybackRate'), { playbackRate: 1000 });
+  eq(await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(motion.playState))))), 'finished');
+});
 
 // Wider ground
 t('download by attachment', async ({ page, base, eq }) => { await page.goto(base + '/downloads'); const [d] = await Promise.all([page.waitForEvent('download'), page.click('#att')]); eq(d.suggestedFilename(), 'data.bin'); eq([...fs.readFileSync(await d.path())], [0, 1, 2, 250, 251]); eq(page.url(), base + '/downloads'); });
+for (const [name, start] of Object.entries({
+  'src': () => { document.querySelector('iframe').src = '/file.bin'; },
+  'form': () => { const f = document.createElement('form'); f.action = '/file.bin'; f.target = 'sink'; document.body.append(f); f.submit(); },
+  'src, removed on load': () => { const f = document.querySelector('iframe'); f.onload = () => f.remove(); f.src = '/file.bin'; },
+  'blob': () => { document.querySelector('iframe').src = URL.createObjectURL(new Blob([new Uint8Array([0, 1, 2, 250, 251])], { type: 'application/octet-stream' })); },
+})) t(`download in a frame by ${name}`, async ({ page, base, eq }) => {
+  await page.goto(base + '/downloads');
+  await page.evaluate(() => { const f = document.createElement('iframe'); f.name = 'sink'; f.hidden = true; document.body.append(f); });
+  const [d] = await Promise.all([page.waitForEvent('download'), page.evaluate(start)]);
+  if (name !== 'blob') eq(d.suggestedFilename(), 'data.bin');
+  eq([...fs.readFileSync(await d.path())], [0, 1, 2, 250, 251]);
+  eq(page.url(), base + '/downloads');
+});
+t('download in a frame goes on when the page leaves', async ({ page, base, eq }) => {
+  await page.goto(base + '/downloads');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => { const f = document.createElement('iframe'); f.src = '/download-slow'; document.body.append(f); })]);
+  await page.goto(base + '/');
+  eq(await d.failure(), null);
+  eq(fs.readFileSync(await d.path(), 'utf8'), 'abcdef');
+});
 t('download by attribute and saveAs', async ({ page, base, eq }) => { await page.goto(base + '/downloads'); const [d] = await Promise.all([page.waitForEvent('download'), page.click('#attr')]); eq(d.suggestedFilename(), 'named.txt'); await d.saveAs('/tmp/cdp-saved.txt'); eq(fs.readFileSync('/tmp/cdp-saved.txt', 'utf8'), 'plain body'); });
 t('download a blob', async ({ page, base, eq }) => { await page.goto(base + '/downloads'); const [d] = await Promise.all([page.waitForEvent('download'), page.click('#blob')]); eq(d.suggestedFilename(), 'made.txt'); eq(fs.readFileSync(await d.path(), 'utf8'), 'made here'); });
 t('a POST form', async ({ page, base, eq }) => { await page.goto(base + '/post'); await page.click('#go'); await page.waitForURL('**/api/echo'); eq(JSON.parse(await page.textContent('body')).body, 'field=a+b%26c&t=x'); });
@@ -356,6 +655,7 @@ t('triple-click a flex item inside an editable link', async ({ page, eq }) => {
 });
 t('file chooser', async ({ page, base, eq }) => { fs.writeFileSync('/tmp/cdp-choose2.txt', 'chosen'); await page.goto(base + '/form'); const [c] = await Promise.all([page.waitForEvent('filechooser'), page.click('#file')]); await c.setFiles('/tmp/cdp-choose2.txt'); eq(await page.$eval('#file', e => e.files[0].name), 'cdp-choose2.txt'); });
 t('dragTo', async ({ page, base, eq }) => { await page.goto(base + '/drag'); await page.locator('#src').dragTo(page.locator('#dst')); eq(await page.textContent('#dst'), 'cargo'); });
+t('drag of what a mousedown handler makes draggable', async ({ page, eq }) => { await page.setContent(`<div id=a style="width:80px;height:40px">a</div><div id=b style="width:80px;height:40px">b</div><script>window.log = []; addEventListener('mousedown', e => { e.target.draggable = true }); addEventListener('dragover', e => e.preventDefault()); for (const k of ['dragstart', 'drop', 'dragend']) addEventListener(k, e => log.push(k + ' ' + e.target.id))</script>`); await page.dragAndDrop('#a', '#b'); eq(await page.evaluate(() => log), ['dragstart a', 'drop b', 'dragend a']); });
 t('a cross-origin frame', async ({ page, base, eq }) => { await page.goto(base + '/cross'); const f = page.frameLocator('#far'); await f.locator('button').click(); eq(await f.locator('body').getAttribute('data-hit'), '1'); });
 t('WebSocket events', async ({ page, base, eq }) => { const [w] = await Promise.all([page.waitForEvent('websocket'), page.goto(base + '/socket')]); const m = await w.waitForEvent('framereceived'); eq(m.payload, 'echo ping'); });
 t('worker response CSP controls imports and their redirects', async ({ page, eq }) => {
@@ -425,6 +725,137 @@ t('worker response CSP controls imports and their redirects', async ({ page, eq 
     for (const server of [site, outside]) { server.close(); server.closeAllConnections(); }
   }
 });
+
+async function alternateTabWrites({ page, context, base, eq }, withPopup = false) {
+  const open = async tab => {
+    await tab.goto(base + '/');
+    await tab.evaluate(() => new Promise((resolve, reject) => {
+      const r = indexedDB.open('tabs', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('rows');
+      r.onsuccess = () => { window.db = r.result; resolve(); };
+      r.onerror = () => reject(r.error);
+    }));
+    return tab;
+  };
+  const step = (tab, key) => tab.evaluate(key => new Promise((resolve, reject) => {
+    const tx = window.db.transaction('rows', key ? 'readwrite' : 'readonly');
+    const store = tx.objectStore('rows');
+    if (key) store.put(key, key);
+    const keys = store.getAllKeys();
+    tx.oncomplete = () => resolve(keys.result);
+    tx.onabort = () => reject(tx.error);
+  }), key);
+
+  let first = page;
+  if (withPopup) {
+    await page.goto(base + '/');
+    [first] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open(''); })]);
+  }
+  const a = await open(first), b = await open(await context.newPage());
+  await step(a, 'a1');
+  // Don't warm B with a readonly transaction before its first write.
+  const onB = await step(b, 'b1');
+  const onA = await step(a, 'a2');
+  const fresh = await open(await context.newPage());
+  const all = ['a1', 'a2', 'b1'];
+  eq([onB, onA, await step(fresh), await step(b)], [['a1', 'b1'], all, all, all]);
+
+  if (withPopup) {
+    // The popup still shares the process transport after its opener closes.
+    await page.close();
+    await step(b, 'b2');
+    eq(await step(a), ['a1', 'a2', 'b1', 'b2']);
+  }
+}
+
+t('IndexedDB: two open tabs alternate completed writes', alternateTabWrites);
+t('IndexedDB: a popup and another tab alternate completed writes', args => alternateTabWrites(args, true));
+
+for (const setup of ['new', 'deleted store', 'controller restore', 'resizable buffer']) {
+  t('IndexedDB: a page and a worker alternate writes / ' + setup, async ({ page, context, base, eq }) => {
+    // Restore into a new target before either of its two connections writes.
+    if (setup === 'controller restore') {
+      const seed = page;
+      await seed.goto(base + '/');
+      await seed.evaluate(() => new Promise((resolve, reject) => {
+        const r = indexedDB.open('shared', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('rows');
+        r.onsuccess = () => { r.result.close(); resolve(); };
+        r.onerror = () => reject(r.error);
+      }));
+      page = await context.newPage();
+    }
+    await page.goto(base + '/');
+    const result = await page.evaluate(async setup => {
+      // The worker and page must both hold connections. Start each step
+      // only after the previous commit (not just the request's success).
+      const source = `
+        const open = deleted => new Promise((resolve, reject) => {
+          const r = indexedDB.open('shared', 1);
+          r.onupgradeneeded = () => {
+            if (deleted) r.result.createObjectStore('discard');
+            r.result.createObjectStore('rows');
+            if (deleted) r.result.deleteObjectStore('discard');
+          };
+          r.onsuccess = () => resolve(r.result);
+          r.onerror = () => reject(r.error);
+        });
+        const step = (db, key, value = key) => new Promise((resolve, reject) => {
+          const tx = db.transaction('rows', key ? 'readwrite' : 'readonly');
+          const s = tx.objectStore('rows');
+          if (key) s.put(value, key);
+          const keys = s.getAllKeys();
+          tx.oncomplete = () => resolve(keys.result);
+          tx.onabort = () => reject(tx.error);
+        });`;
+      const { open, step } = new Function(source + 'return { open, step }')();
+      const db = await open(setup === 'deleted store');
+      const url = URL.createObjectURL(new Blob([source + `
+        let db;
+        onmessage = async e => {
+          db ??= await open();
+          postMessage(await step(db, e.data));
+        };`], { type: 'text/javascript' }));
+      const worker = new Worker(url);
+      const ask = key => new Promise((resolve, reject) => {
+        worker.onmessage = e => resolve(e.data);
+        worker.onerror = e => reject(Error(e.message));
+        worker.postMessage(key);
+      });
+      try {
+        if (setup === 'controller restore') await ask('');
+        let value = 'a';
+        if (setup === 'resizable buffer') {
+          const buf = new ArrayBuffer(4, { maxByteLength: 16 });
+          value = { buf, tracking: new Uint8Array(buf, 1), fixed: new Uint8Array(buf, 1, 3), view: new DataView(buf, 1) };
+          value.tracking[0] = 42;
+        }
+        await step(db, 'a', value);
+        const first = await ask('b'), seen = await step(db);
+        let lengths = [];
+        if (setup === 'resizable buffer') {
+          const { buf, tracking, fixed, view } = await new Promise((resolve, reject) => {
+            const tx = db.transaction('rows');
+            const r = tx.objectStore('rows').get('a');
+            tx.oncomplete = () => resolve(r.result);
+            tx.onabort = () => reject(tx.error);
+          });
+          if (buf.resizable) buf.resize(9);
+          lengths = [buf.maxByteLength, tracking.length, fixed.length, view.byteLength, tracking[0]];
+        }
+        await step(db, 'c');
+        const second = await ask('d');
+        db.close();
+        const reopened = await open();
+        try { return { keys: [first, seen, second, await step(reopened)], lengths }; }
+        finally { reopened.close(); }
+      } finally { db.close(); worker.terminate(); URL.revokeObjectURL(url); }
+    }, setup);
+    if (setup === 'resizable buffer') eq(result.lengths, [16, 8, 3, 8, 42]);
+    eq(result.keys, [['a', 'b'], ['a', 'b'], ['a', 'b', 'c', 'd'], ['a', 'b', 'c', 'd']]);
+  });
+}
+
 t('a page with a worker', async ({ page, base }) => { await page.goto(base + '/worker'); await page.getByText('worker says 40').waitFor(); });
 t('a single-page app', async ({ page, base, eq }) => { await page.goto(base + '/spa'); await page.getByRole('link', { name: 'A' }).click(); await page.waitForURL('**/spa/a'); eq(await page.textContent('#view'), 'at /spa/a'); });
 t('a device', async ({ browser, base, eq }) => { const c = await browser.newContext({ viewport: { width: 390, height: 700 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, userAgent: 'Phone/2' }); const p = await c.newPage(); await p.goto(base + '/button'); await p.tap('#b'); eq(await p.textContent('#b'), 'clicked 1'); eq(await p.evaluate(() => navigator.maxTouchPoints > 0), true); await c.close(); });
@@ -495,6 +926,46 @@ t('HAR recording', async ({ browser, base, ok }) => { const c = await browser.ne
 // Worlds, windows and workers.
 t('isolated worlds: the page cannot disturb a library', async ({ page, base, eq }) => { await page.goto(base + '/'); await page.evaluate(() => { Array.prototype.map = () => { throw new Error('page'); }; Element.prototype.matches = () => false; JSON.stringify = () => 'page'; window.Promise = null; document.body.innerHTML = '<button>One</button><button>Two</button>'; }); eq(await page.locator('button').count(), 2); await page.getByRole('button', { name: 'Two' }).click(); eq(await page.locator('button:has-text("One")').count(), 1); });
 t('popup: opener, writing into it, closing it', async ({ page, base, eq }) => { await page.goto(base + '/'); const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.w = open('', 'side', 'width=320,height=240'); w.document.body.innerHTML = '<h1>Hi</h1>'; w.fromOpener = 5; })]); eq(await p.locator('h1').textContent(), 'Hi'); eq(await p.evaluate(() => [window.fromOpener, name, opener !== null, innerWidth]), [5, 'side', true, 320]); eq(await p.opener() === page, true); const gone = p.waitForEvent('close'); await page.evaluate(() => w.close()); await gone; eq(await page.evaluate(() => w.closed), true); });
+t('popup: what the opener left on the window survives its first same-origin page', async ({ page, base, eq }) => {
+  await page.goto(base + '/');
+  const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => {
+    window.w = open('/slow?ms=200');
+    w.kept = 7;
+    w.setTimeout(() => { w.fired = true; }, 600);
+    w.addEventListener('ping', () => { w.heard = true; });
+    w.document.body.innerHTML = '<p id="old">Loading</p>';
+  })]);
+  await p.waitForURL('**/slow?ms=200');
+  await p.waitForLoadState();
+  await p.waitForFunction(() => window.fired, null, { timeout: 3000 });
+  eq(await page.evaluate(() => { w.dispatchEvent(new w.Event('ping')); return [w.kept, w.heard, !!w.document.querySelector('#old'), w.document.readyState]; }), [7, true, false, 'complete']);
+  await page.evaluate(() => { w.location.href = '/second'; });
+  await p.waitForURL('**/second');
+  eq(await page.evaluate(() => w.kept), undefined);
+});
+t('popup: navigating an explicitly opened blank page runs destination scripts in a fresh window', async ({ context, page, base, eq }) => {
+  await page.goto(base + '/');
+  for (const url of ['', 'about:blank']) {
+    const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(url => {
+      window.w = open(url);
+      w.kept = 7;
+    }, url)]);
+    const cdp = await context.newCDPSession(p);
+    await cdp.send('Page.enable');
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.firstPath = location.pathname' });
+    await page.evaluate(() => { w.location.href = '/second'; });
+    await p.waitForURL('**/second');
+    eq(await p.evaluate(() => [window.kept ?? null, window.firstPath]), [null, '/second']);
+    await p.close();
+  }
+});
+t('popup: a page of another origin gets a window of its own', async ({ page, base, other, eq }) => {
+  await page.goto(base + '/');
+  const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(u => { window.w = open(u); w.kept = 7; }, other + '/second')]);
+  await p.waitForURL('**/second');
+  await p.waitForLoadState();
+  eq(await p.evaluate(() => window.kept), undefined);
+});
 t('popup: messages both ways, and it survives its opener navigating', async ({ page, base, eq }) => { await page.goto(base + '/'); const [p] = await Promise.all([page.waitForEvent('popup'), page.evaluate(u => { window.got = new Promise(r => onmessage = e => r(e.data)); window.w = open(u); }, base + '/form')]); await p.waitForLoadState(); await p.evaluate(() => opener.postMessage({ n: 7 }, '*')); eq(await page.evaluate(() => got), { n: 7 }); await page.goto(base + '/second'); eq(await p.evaluate(() => 1 + 1), 2); eq(await p.locator('#name').count(), 1); });
 t('worker: evaluate, console, and its end', async ({ page, base, eq }) => { await page.goto(base + '/'); const said = page.waitForEvent('console', m => m.text() === 'from worker'); const [w] = await Promise.all([page.waitForEvent('worker'), page.evaluate(() => { window.k = new Worker(URL.createObjectURL(new Blob(['self.n = 40; console.log("from worker")']))); })]); eq((await said).text(), 'from worker'); eq(await w.evaluate(() => self.n + 2), 42); eq(page.workers().length, 1); const gone = w.waitForEvent('close'); await page.evaluate(() => k.terminate()); await gone; eq(page.workers().length, 0); });
 t('frames: a hundred navigations of one frame', async ({ page, base, eq }) => { await page.goto(base + '/'); eq(await page.evaluate(async () => { const f = document.createElement('iframe'); document.body.append(f); for (let i = 0; i < 100; i++) await new Promise(r => { f.onload = r; f.srcdoc = `<script>var n = ${i}<\/script>`; }); return f.contentWindow.n; }), 99); eq(page.frames().length, 2); });
@@ -573,4 +1044,66 @@ t('focus select preserves email and number input actions', async ({ page, eq }) 
   eq(await page.inputValue('#e'), 'z');
   await page.click('#n'); await page.keyboard.type('7');
   eq(await page.inputValue('#n'), '7');
+});
+
+t('user-opened sandbox tabs stay separate from script popups', async ({ page, context, base, eq }) => {
+  await page.goto(base + '/');
+  await page.setContent(`<iframe sandbox="allow-scripts allow-popups" srcdoc='<a target="_blank" href="${base}/second">go</a>'></iframe>`);
+  const link = page.frames()[1].locator('a');
+  let popups = 0;
+  page.on('popup', () => ++popups);
+  for (const options of [{ button: 'middle' }, { modifiers: ['Control'] }, {}]) {
+    const [tab] = await Promise.all([context.waitForEvent('page'), link.click(options)]);
+    await tab.waitForLoadState();
+    eq(tab.url(), base + '/second');
+    eq(await tab.evaluate(() => window.opener === null), true);
+    const popup = !options.button && !options.modifiers;
+    eq((await tab.opener()) === page, popup);
+    eq(popups, popup ? 1 : 0);
+    await tab.close();
+  }
+});
+
+t('sandbox popup requests and documents use the opening frame referrer', async ({ page, context, base, eq }) => {
+  await page.goto(base + '/');
+  await page.setContent('<iframe sandbox="allow-scripts allow-same-origin allow-popups" src="/popup"></iframe>');
+  const child = page.frames()[1];
+  for (const quiet of [false, true]) {
+    const [tab] = await Promise.all([
+      context.waitForEvent('page'),
+      child.evaluate(quiet => {
+        if (quiet) window.open('/headers', '_blank', 'noreferrer');
+        else {
+          const link = document.querySelector('#blank');
+          link.href = '/headers';
+          link.click();
+        }
+      }, quiet),
+    ]);
+    await tab.waitForLoadState();
+    const expected = quiet ? '' : base + '/popup';
+    eq(JSON.parse(await tab.textContent('#h')).referer ?? '', expected);
+    eq(await tab.evaluate(() => document.referrer), expected);
+    await tab.close();
+  }
+});
+
+t('sandbox dialogs require allow-modals even with a dialog listener', async ({ page, base, eq }) => {
+  await page.goto(base + '/');
+  const dialogs = [];
+  page.on('dialog', d => {
+    dialogs.push(d.type());
+    return d.accept(d.type() === 'prompt' ? 'Jo' : undefined);
+  });
+  for (const allow of [false, true]) {
+    await page.setContent(`<iframe sandbox="allow-scripts allow-same-origin${allow ? ' allow-modals' : ''}" src="/dialogs"></iframe>`);
+    const child = page.frames()[1];
+    await child.click('#a');
+    eq(await child.evaluate(() => window.done), 1);
+    await child.click('#c');
+    const confirmed = await child.evaluate(() => window.r);
+    await child.click('#p');
+    const answer = await child.evaluate(() => window.r);
+    eq([dialogs, confirmed, answer], allow ? [['alert', 'confirm', 'prompt'], true, 'Jo'] : [[], false, null]);
+  }
 });

@@ -53,3 +53,19 @@ test "a finished layer spends the last available work and the next cannot overwr
     assert c.pixels().px[0] == 255
     assert c.work > c.most
 }
+
+test "only finished layers get the copy rate, not sampled pictures" {
+    let c = Canvas.new(2, 2)
+    let all = base.Rect { x: 0.0, y: 0.0, w: 2.0, h: 2.0 }
+    let pixel = base.Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+    let picture = Bitmap.new(1, 1)
+    std.bytes.store_u32_le_slice(mut picture.px, 0, premul(base.Color { r: 0, g: 128, b: 0, a: 255 }))
+    c.most = 419
+    c.push_layer(1.0, .SrcOver, [])
+    c.fill_rect(all, base.Color { r: 255, g: 0, b: 0, a: 255 })
+    c.pop_layer()
+    assert c.work == 20
+    c.image(picture, pixel, all, .Nearest, 1.0, .SrcOver)
+    assert c.work == 420
+    assert c.pixels().px[0] == 255
+}

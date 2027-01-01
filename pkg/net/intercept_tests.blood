@@ -81,6 +81,31 @@ test "redirect inspection pauses each hop but only delivers the final response" 
     h.close()
 }
 
+test "a synchronous wait sends held requests by default and fails them under strict interception" {
+    let commands = std.sync.Channel.unbounded<Cmd>()
+    defer commands.release()
+    let h = Handle.make(commands.sink(), std.sync.Channel.unbounded<Event>(), Boot.disabled(0.0, [0u8; 32]))
+    defer h.close()
+    let events = h.rx.sink()
+    defer events.release()
+    h.tap.mode = .Hold
+    h.tap.bodies = true
+    let first = h.start(Request { url: "https://example.test/default" })
+    assert h.next(TAP_PATIENCE + 1).is_none()
+    assert commands.try_recv() is .Ok(.Start { id, req }) && id == first && !req.inspect
+
+    h.tap.notes.clear()
+    h.tap.strict_interception = true
+    let a = h.start(Request { url: "https://example.test/a" })
+    let b = h.start(Request { url: "https://example.test/b" })
+    for expected in [a, b] {
+        assert h.next_until(std.perf.now_ns() + 5_000_000_000) is .Some(.Failed { id, kind: .Timeout, .. }) && id == expected
+        assert !h.release(expected, .None)
+    }
+    assert commands.try_recv().is_err() && h.next(0).is_none()
+    assert h.tap.notes.len() == 4 && h.tap.held.is_empty()
+}
+
 test "cancel retires an unsent pause without waiting for a nonexistent I/O job" {
     let h = Handle.offline()?
     h.tap.mode = .Hold
@@ -89,5 +114,27 @@ test "cancel retires an unsent pause without waiting for a nonexistent I/O job" 
     assert !h.release(id, .None)
     assert h.next(0) is .Some(.Failed { id: got, kind: .Aborted, .. }) && got == id
     assert h.next(0).is_none()
+    h.close()
+}
+
+test "waiting for one answer goes on past an event the tap kept, and ends with the channel" {
+    let h = Handle.offline()?
+    h.tap.mode = .Watch
+    // The channel has room for one event.
+    let tx = h.rx.sink()
+    let held = h.fresh_id()
+    let wanted = h.fresh_id()
+    h.tap.gate.armed.insert(held.raw, false)
+    let _ = tx.send(.Head { id: held, head: gate_head("http://x/") })
+    let start = std.perf.now_ns()
+    assert h.next_until(start + 50_000_000).is_none()
+    assert std.perf.now_ns() - start >= 50_000_000 && h.tap.gate.paused.contains(held.raw)
+    let _ = tx.send(.Done { id: wanted, bytes: [1] })
+    assert h.next_until(std.perf.now_ns() + 5_000_000_000) is .Some(.Done { id, .. }) && id == wanted
+    h.rx.close()
+    let closed = std.perf.now_ns()
+    assert h.next_until(closed + 5_000_000_000).is_none()
+    assert std.perf.now_ns() - closed < 1_000_000_000
+    tx.release()
     h.close()
 }

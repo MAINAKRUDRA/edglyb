@@ -9,7 +9,36 @@ await chromium.connectOverCDP('http://127.0.0.1:9222')
 await chromium.launch({ executablePath: '/path/to/blood-browser' })
 ```
 
-It connects by the bare `ws://` address, by HTTP discovery, by the full browser address, and by launch over a port or a pipe (`node tests/cdp/connect.mjs PATH` checks each). It listens on 127.0.0.1 unless `--host` says otherwise, and then it wants `--token` or `BLOOD_BROWSER_TOKEN`. It refuses browsers (`Origin`) and rebound host names. With `--remote-debugging-pipe` it opens no port, except when `--remote-debugging-port` is given too. Chrome's flags are accepted; the ones that mean something here are `--remote-debugging-port`, `--remote-debugging-pipe`, `--window-size`, `--user-agent`, `--lang`, `--proxy-server`, `--proxy-bypass-list`, `--ignore-certificate-errors`, `--user-data-dir` (`DevToolsActivePort`, and the default context's persistent cookies and `localStorage`) and `--no-startup-window`.
+It connects by the bare `ws://` address, by HTTP discovery, by the full browser address, and by launch over a port or a pipe (`node tests/cdp/connect.mjs PATH` checks each). It listens on 127.0.0.1 unless `--host` says otherwise, and then it wants `--token` or `BLOOD_BROWSER_TOKEN`. It refuses browsers (`Origin`) and rebound host names. With `--remote-debugging-pipe` it opens no port, except when `--remote-debugging-port` is given too. Chrome's flags are accepted; the ones that mean something here are `--remote-debugging-port`, `--remote-debugging-pipe`, `--window-size`, `--user-agent`, `--lang`, `--proxy-server`, `--proxy-bypass-list`, `--ignore-certificate-errors`, `--user-data-dir` (`DevToolsActivePort`, and the default context's persistent cookies and `localStorage`), `--no-startup-window` and `--disable-frame-rate-limit`.
+
+Pages get 60 frames a second, as on a screen. Tests that wait for frames, like Playwright before each click, can start the browser with `--disable-frame-rate-limit`: `requestAnimationFrame` callbacks, animations and observers then run up to 1000 times a second, each still in a whole frame with its own time stamp. Animations take as long as before. A page that animates all the time uses more CPU.
+
+## PDF headers and footers
+
+`Page.printToPDF` ignores the HTML in `headerTemplate` and `footerTemplate`. With `displayHeaderFooter: true`, Blood Browser uses the document title and page numbers instead, if the margins are large enough.
+
+For custom text and page counters, set `displayHeaderFooter` to `false` and use CSS margin boxes. This Puppeteer example leaves the header blank and prints `Page 1 of 1` at the bottom right:
+
+```js
+await page.setContent(`<!doctype html>
+  <title>Doc Title</title>
+  <style>
+    @page {
+      size: Letter;
+      margin: .5in .5in .6in;
+      @bottom-right {
+        content: "Page " counter(page) " of " counter(pages);
+        font-size: 9px;
+      }
+    }
+  </style>
+  <h1>Hello</h1>`);
+const pdf = await page.pdf({
+  format: 'Letter',
+  displayHeaderFooter: false,
+  preferCSSPageSize: true,
+});
+```
 
 ## How it works
 
@@ -19,9 +48,47 @@ client ── WebSocket or pipe ── front process ── socket pair ── p
 
 - **The front process** (`pkg/app/cdp_front.blood`, `cdp_target.blood`) answers `Browser`, `Target` and everything about cookies, and passes other messages on as they came. It holds each context's cookies and `localStorage` and gives changes to its other pages.
 - **A page process** (`cdp_page.blood`) runs one browsing context group at a time. Commands arrive on the same channel as network events, so scripts, network and commands take turns on one thread. After each, `settle` tells clients what changed: requests, frames, contexts, console calls, then load states.
-- **Traffic** is seen through `net.Tap`: a copy of every request and answer, in order, and the chance to hold a request or its response (`Fetch`). A script or layout that waits more than half a second while requests are held gets them let go, so interception can't deadlock a page.
+- **Traffic** is seen through `net.Tap`, which records requests and answers in order and can hold a request or its response (`Fetch`). [Synchronous waits](#what-differs-from-chrome) can release or fail held requests to keep a page moving.
 - **Engine hooks** are in `pkg/engine/web/inspect.blood` (heaps, console, exceptions, bindings, dialogs) and `user_input.blood` (single steps of mouse, keys and touch).
 - A page that traps or hangs takes nothing else with it. Its sessions get `Inspector.targetCrashed`, then detach. Closing the last target detaches the process immediately. An unresponsive process is killed, not reused.
+
+## CDP page memory
+
+If Playwright reports `RangeError: Page memory limit exceeded`, you can
+give each CDP page a larger budget. For example, start the server with:
+
+```sh
+blood-browser serve --cdp --port 9222 --page-memory-mb=1536
+```
+
+Connect with `chromium.connectOverCDP('http://127.0.0.1:9222')` instead
+of launching another browser. CDP launchers also accept this flag with
+`--remote-debugging-port` or `--remote-debugging-pipe`, including via
+Playwright's `args: ['--page-memory-mb=256']`.
+
+The default is 768 MiB per page and the range is 256–1536 MiB. The
+conservative 256 MiB floor leaves headroom above the runtime's 32 MiB
+memory pressure hysteresis. Lower budgets are useful for small pages on
+constrained hosts; memory-heavy pages may fail earlier with the same
+`RangeError`. This is a per-page runtime budget, not a total browser memory
+cap. Allow for all the pages open at once. The render pool's `--memory-mb`
+setting does not change this limit.
+
+## Page script budget
+
+By default, a page script or timer callback can run for up to 5000 ms.
+If a large bundle runs out of time before the page mounts, set
+`--settle-ms` when starting the browser, for example:
+
+```sh
+blood-browser serve --cdp --settle-ms=12000
+```
+
+The same flag works with `--remote-debugging-port` and
+`--remote-debugging-pipe`. The range is 1 to 3600000 ms. It is an
+upper bound, not a delay. A larger value also lets runaway scripts
+occupy the page for longer. It does not extend a client timeout or
+guarantee that a terminated script can run its `finally` block.
 
 ## Page process lifetime
 
@@ -58,6 +125,30 @@ fuzz seed. This also checks alternating existing contexts on one PID,
 replacement and the opt-out. For split headers, large commands and the
 dialog-to-retirement write barrier run `python3 tests/cdp/page-wire.py BIN` on Linux.
 
+### Long-lived pages
+
+Blood keeps [DOM nodes](../pkg/dom/dom.blood) in an arena for the life of
+the document. Replacing a table with `innerHTML` over and over can hit the
+page memory limit even if the table stays the same size. Removing nodes
+or dropping JavaScript references doesn't free their slots.
+
+If batches are independent, give each one a fresh page. For example, with
+a Playwright browser context called `context`:
+
+```js
+for (const batch of batches) {
+  const page = await context.newPage()
+  try {
+    await processBatch(page, batch)
+  } finally {
+    await page.close()
+  }
+}
+```
+
+Closing the page discards its DOM and in-page JavaScript state. This
+doesn't help a single batch that already exceeds the limit.
+
 ## Files
 
 All in `pkg/app` unless a path is given.
@@ -93,9 +184,15 @@ Rules that keep it whole: a command's function answers `Some(json)`, or `None` w
   authentication includes fetch and XHR. Basic proxy challenges are
   separate from server auth. Redirect hops and generated OPTIONS requests
   can pause too; even a mocked preflight must pass CORS before the actual
-  request is sent. A synchronous wait in the page can still force release
-  of held requests after 500 ms. Rule-based shaping delays delivery rather
-  than limiting bandwidth on the socket itself.
+  request is sent. Rule-based shaping delays delivery rather than limiting
+  bandwidth on the socket itself.
+- By default, if a synchronous wait in a script or layout goes 500 ms
+  without an event, the browser sends all requests held before dispatch.
+  Pass `--strict-request-interception` to `serve --cdp` or a CDP launcher
+  (`--remote-debugging-pipe` or `--remote-debugging-port`) to fail those
+  requests with `net::ERR_TIMED_OUT` without sending them. This includes
+  requests whose `Fetch` patterns have yet to be checked. The switch does
+  not enable interception or put a time limit on normal `Fetch` pauses.
 - Navigating with `Page.navigate` to a download gives `net::ERR_ABORTED` and
   `isDownload:true`. Use `Browser.setDownloadBehavior` to accept, choose a
   directory and enable progress events. Only the front process creates
@@ -112,10 +209,59 @@ Rules that keep it whole: a command's function answers `Some(json)`, or `None` w
 - **Coverage** of scripts is by function. After setup, send `Profiler.enable` and `Profiler.startPreciseCoverage`. Call `Profiler.takePreciseCoverage` after each test on the same page. Each take starts a fresh interval for that session. A call to a previously compiled function counts again. Filter for ranges with `count: 1` and use the script URL and UTF-16 offsets to identify the source. Counts are boolean, even for repeated calls. Take the final result before `Profiler.stopPreciseCoverage`. Only scripts of live documents visible to the session are reported. `Profiler.getBestEffortCoverage` uses compilation over the script's lifetime and leaves intervals intact. Coverage of styles is by rule, with the conditions around used ones.
 - **A page that crashes** stays a target until somebody closes it. Its commands fail with `Target crashed`. It can't be navigated back to life.
 - **Files, frames and policies**: every `file:` address is an origin of its own for style sheets. Natives given a node of another frame run in that frame, but a node can't be moved from one frame's document to another's: that throws. The Content Security Policy is enforced ([how](../pkg/engine/web/csp.blood)) unless `Page.setBypassCSP` is on; reports aren't sent, and Trusted Types and `upgrade-insecure-requests` do nothing.
+- **Virtual time** for a loaded page with mocked I/O: send `Emulation.setVirtualTimePolicy`
+  with `{"policy":"pause"}`, then `{"policy":"advance","budget":299}` and
+  `{"policy":"advance","budget":1}`. Each advance runs timers and frames through
+  the inclusive boundary, emits `Emulation.virtualTimeBudgetExpired` to the caller
+  and leaves the clock paused. Listen before sending the command. Budgets range
+  from 1 ns to 600,000 ms. A two-second real-time watchdog fails a runaway
+  advance without an expiry event. The clock belongs to the document. Network
+  replies, workers, navigation and other policy options are outside this mode. A
+  paused page refuses `window.open`: popup windows share the scheduler, and this
+  avoids freezing unrelated windows without an independent clock.
 - **Screenshots** in WebP are lossless; a `quality` below 100 only coarsens colours.
-- **Refused with an error**: vision deficiencies, automatic dark mode, sensors, idle state, virtual time, page scales other than 1, pausing in the debugger.
+- **Refused with an error**: vision deficiencies, automatic dark mode, sensors, idle state, page scales other than 1, pausing in the debugger.
 - **Missing**: targets for cross-site frames (they stay in the page's target), prerendering, DevTools windows, installed web apps, WebMCP, WebRTC, WebTransport.
 - `Browser.getVersion` says `Chrome/151` because both libraries read a version there. The `User-Agent` stays the engine's own.
+
+## Restrict network origins
+
+Pass `--allow-origin=https://shop.example` at launch or with `serve --cdp`.
+Repeat the flag for each HTTP, HTTPS, WS or WSS origin the pages may contact
+(up to 128). The scheme, host and port must match, including on redirects.
+For example, a page that opens a WebSocket also needs
+`--allow-origin=wss://shop.example`. Omit the flag to leave origins unrestricted.
+
+The same [origin rules as MCP](MCP.md#trust-boundaries-and-limits) apply.
+The list applies to page traffic. It leaves access to private networks,
+local files and the DevTools listener unchanged. To block specific methods
+or resource types on an allowed origin, add [request rules](#blocking-requests-at-startup).
+
+## Blocking requests at startup
+
+Pass `--block-request=HOST,METHOD,TYPE` to `serve --cdp`, `serve --webdriver`
+or a browser launched over a pipe or port. For example, `--block-request='shop.example,POST,fetch'`
+blocks Fetch POST requests to `shop.example` and its subdomains. Fetch GET
+requests and XMLHttpRequest POST requests still work. To block WebSockets
+as well, add `--block-request='*,*,websocket'`.
+
+Use `=` between the switch and the rule, as with `--host-resolver-rules`.
+All three fields are required. Use `*` for any field. Names are case-insensitive.
+
+- The host is a hostname or IP address without a scheme, port or path.
+- Methods are `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`.
+  The wildcard also matches custom methods.
+- Types are `document`, `frame`, `script`, `style`, `image`, `font`, `media`,
+  `fetch`, `xhr`, `worker`, `websocket` and `other`.
+
+A request is blocked when all three fields of any one rule match. The
+browser checks each redirect with the new host and method, checks CORS
+preflights as `OPTIONS` and treats WebSocket handshakes as `GET`. Up to
+128 rules apply across contexts for the life of the process. By default
+there are no rules. These filters grant no access to private addresses.
+
+Run `node tests/cdp/block-request.mjs PATH` to compare the requests received
+by local servers with and without the rules.
 
 ## Tests
 
@@ -130,7 +276,7 @@ node joint-history.mjs ../../out/blood-browser
 node history-cache.mjs ../../out/blood-browser
 node run.mjs --browser ../../out/blood-browser --lib intercept  # response pauses, downloads, HAR, history
 node connect.mjs ../../out/blood-browser             # every way to connect
-node editing.mjs ../../out/blood-browser             # 59 editing cases recorded from Chrome
+node editing.mjs ../../out/blood-browser             # 84 editing cases recorded from Chrome
 node axtree.mjs ../../out/blood-browser              # accessibility trees recorded from Chrome
 node run.mjs --browser ../../out/blood-browser       # then ours; --how launch lets the library start it
 node record.mjs --target http://127.0.0.1:9222 --out trace.jsonl   # see what a library sends

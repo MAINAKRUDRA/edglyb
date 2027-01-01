@@ -5,7 +5,7 @@ namespace web
 /// handle. The browser context and effects outside the page stay live.
 /// A document without scripts has no heap until something asks for one.
 /// Make it now, as a Runtime command would, so the page can be copied.
-pub fn Page.prepare_checkpoint(mut p: Page) {
+pub fn Page.prepare_checkpoint(mut p: Page) needs { jsjit.RunGenerated } {
     if p.top == 0 && p.host.at == 0 && p.host.documents() == 1 && p.runtimes.is_empty_linear() {
         if p.open_heap(0) is .Some(h) { p.close_heap(h) }
     }
@@ -60,6 +60,7 @@ priv fn copy_document(move source: Host, move heap: js.Runtime, since: u64, move
     host.images = source.images.clone()
     host.image_ix = source.image_ix.clone()
     host.pictures = source.pictures.clone()
+    source.paint_cache.forget_scene()
     host.paint_cache = source.paint_cache.clone()
     host.db = source.db.clone()
     host.font = source.font.clone()

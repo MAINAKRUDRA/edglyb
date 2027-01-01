@@ -3,6 +3,54 @@
 /// clock jumps to whatever is due next. Only the network takes real time.
 namespace web
 
+/// Keep wall time for the transport, controller and script watchdogs.
+pub fn Host.page_now(h: Host) -> u64 {
+    if h.scheduler.virtual_ns == 0 { now() } else { h.scheduler.virtual_ns }
+}
+
+pub fn Host.page_time_ms(h: Host) -> f64 {
+    h.io.epoch_ms + (h.page_now() - h.io.epoch_ns).to_f64() / 1_000_000.0
+}
+
+/// Freeze in place, including any alarms registered before the command.
+pub fn Page.pause_time(mut p: Page) -> f64 {
+    // Scheduler state is shared by popup windows; virtual time is document-scoped.
+    if p.host.window_of(p.top) != p.host.window_of(p.host.at) { return -1.0 }
+    // Closed entries stay in `tops` until teardown; only a live other window
+    // shares runnable alarms with this target.
+    let window = p.host.window_of(p.top)
+    for top in p.host.tops {
+        if !top.closed && top.doc != NO_SLOT && top.context != window { return -1.0 }
+    }
+    if p.host.scheduler.virtual_ns == 0 {
+        p.host.scheduler.virtual_ns = now()
+        p.host.scheduler.virtual_base = p.host.scheduler.virtual_ns
+    }
+    p.host.scheduler.virtual_base.to_f64() / 1_000_000.0
+}
+
+/// Run callbacks and their microtasks up to and including the boundary.
+/// Do not wait on network responses or dispatch another controller command.
+pub fn Page.step_time(mut p: Page, budget_ns: u64) -> bool needs { jsjit.RunGenerated } {
+    let limit = deadline_in(2000)
+    let previous = p.host.deadline
+    p.host.deadline = limit
+    p.host.scheduler.stepping = true
+    defer {
+        p.host.scheduler.stepping = false
+        p.host.deadline = previous
+    }
+    let end = p.host.scheduler.virtual_ns + budget_ns
+    loop {
+        if now() >= limit || p.host.unsettled { return false }
+        if next_task(mut p, limit) == 0 { continue }
+        if p.host.scheduler.virtual_ns == end { return true }
+        // A disabled page cannot consume its alarms.
+        let at = if p.host.o.scripts { next_due(p.host, end) } else { end }
+        p.host.scheduler.virtual_ns = std.num.max(at, p.host.scheduler.virtual_ns)
+    }
+}
+
 /// Frames of a page whose time is being advanced come this far apart: every one costs a layout, and
 /// animation libraries go by the clock, not by how often they are called.
 priv const ADVANCE_FRAME_NS: u64 = 50_000_000
@@ -16,7 +64,12 @@ priv fn jump(mut h: Host, d: u64) {
     h.scheduler.epoch -= std.num.min(d, h.scheduler.epoch)
     h.io.epoch_ns -= std.num.min(d, h.io.epoch_ns)
     h.platform.realm.epoch = h.platform.realm.epoch.saturating_sub(d)
+    for w in mut h.platform.workers { w.frame_after = w.frame_after.saturating_sub(d) }
     for realm in mut h.platform.parked { realm.epoch = realm.epoch.saturating_sub(d) }
+    for doc in h.scheduler.ticks.keys() {
+        if h.scheduler.ticks.lookup(doc) is .Some(tick) { h.scheduler.ticks.insert(doc, tick.saturating_sub(d)) }
+        if h.scheduler.heard_ticks.lookup(doc) is .Some(tick) { h.scheduler.heard_ticks.insert(doc, tick.saturating_sub(d)) }
+    }
     for a in mut h.scheduler.alarms {
         if a.at != std.u64.MAX { a.at -= std.num.min(d, a.at) }
         if a.rank != 0 { a.rank -= std.num.min(d, a.rank) }
@@ -46,7 +99,7 @@ priv fn answers_due(h: Host) -> bool {
 /// Let `ms` of page time pass after loading. Real time that goes by counts too, and no more than `settle_ms` of it
 /// is spent: a page that works without end is left where it is. A page that goes elsewhere or loads itself again
 /// on the way has its time from there on: what counts is how long the document that is shown has been there.
-priv fn advance(mut p: Page, ms: u64, until: u64) fails { LoadError } {
+priv fn advance(mut p: Page, ms: u64, until: u64) needs { jsjit.RunGenerated } fails { LoadError } {
     loaded_by(mut p, until)?
     if !p.host.o.scripts || p.host.unsettled { return }
     let limit = std.num.min(until, deadline_in(p.host.o.settle_ms))
@@ -94,7 +147,7 @@ priv fn advance(mut p: Page, ms: u64, until: u64) fails { LoadError } {
 /// A posted message or a task that was already due at the boundary can
 /// continue startup as well. Never wait for future work, advance the clock
 /// again or let a rearming task extend the cutoff.
-priv fn deliver_arrivals(mut p: Page, limit: u64) {
+priv fn deliver_arrivals(mut p: Page, limit: u64) needs { jsjit.RunGenerated } {
     let stop = std.num.min(limit, deadline_in(200))
     let cutoff = now()
     let turns: u32 = 0

@@ -62,6 +62,10 @@ priv fn switch_host(mut live: Host, mut slot: Host) {
     std.mem.swap(mut live, mut slot)
     std.mem.swap(mut live.io, mut slot.io)
     std.mem.swap(mut live.gl_pool, mut slot.gl_pool)
+    // Worker ownership and counters belong to the assignment, not a document.
+    std.mem.swap(mut live.jit, mut slot.jit)
+    std.mem.swap(mut live.jit_stats, mut slot.jit_stats)
+    renew_jit(mut live)
     std.mem.swap(mut live.tools, mut slot.tools)
     std.mem.swap(mut live.platform.areas, mut slot.platform.areas)
     std.mem.swap(mut live.platform.notices, mut slot.platform.notices)
@@ -114,7 +118,9 @@ pub fn Page.restore_history(mut p: Page, leaving: str, save: bool) -> bool {
     frame_exchange(mut heaps, mut p.runtimes)
     switch_host(mut p.host, mut host)
     let t = now()
-    for a in mut p.host.scheduler.alarms { a.at = a.at.saturating_add(t - since) }
+    if p.host.scheduler.virtual_ns == 0 {
+        for a in mut p.host.scheduler.alarms { a.at = a.at.saturating_add(t - since) }
+    }
     p.host.quiet_since = t
     p.host.quiet_two_since = t
     let entry = Frozen { loader: base.own(leaving), since: t, host: move host, heaps: move heaps }
@@ -122,7 +128,7 @@ pub fn Page.restore_history(mut p: Page, leaving: str, save: bool) -> bool {
     true
 }
 
-pub fn Page.transition(mut p: Page, name: str, persisted: bool) {
+pub fn Page.transition(mut p: Page, name: str, persisted: bool) needs { jsjit.RunGenerated } {
     let back = p.host.at
     let n = p.host.documents()
     for doc in 0u32..n {

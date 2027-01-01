@@ -69,7 +69,7 @@ priv fn fresh(mut h: Host, ix: u32) {
             let old: view str = h.slots.css_style_declaration.at[ix].text
             // Never seed a later property write with declarations rejected by CSP.
             if !h.doc.unstyled.is_empty() && h.doc.unstyled.contains(n.ix) {
-                let text = match h.doc.cssom_style.get_view(n.ix) { .Some(t) => t.to_owned(), .None => "" }
+                let text = h.doc.nodes[n.ix].cssom_style.clone()
                 if text != old {
                     h.slots.css_style_declaration.at[ix].decls = css.Decls.parse(text)
                     h.slots.css_style_declaration.at[ix].text = move text
@@ -97,7 +97,7 @@ priv fn store(mut rt: js.Runtime, ix: u32) {
             hook_change_attribute(mut rt, n, base.atom.STYLE, .Some(text.clone()))
             rt.host.view.csp = move rules
             if !rt.host.doc.unstyled.is_empty() { let _ = rt.host.doc.unstyled.remove(n.ix) }
-            if !text.is_empty() { rt.host.doc.cssom_style.insert(n.ix, move text) }
+            rt.host.doc.nodes[n.ix].cssom_style = move text
         }
         .Rule(r) => rule_store(mut rt.host, ix, r)
         _ => {}

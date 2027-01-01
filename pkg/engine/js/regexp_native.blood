@@ -240,9 +240,12 @@ priv fn regexp_literal(mut rt: Runtime, pattern: Value, flags: Value) -> Value {
 }
 
 priv fn rx_create(mut rt: Runtime, proto: Value, p: Value, f: Value, legacy: bool) -> Value fails { Throw } {
-    let o = rt.new_object_with(proto, CLASS_REGEXP, 4)
-    if legacy { rt.set_hidden(o, 3, rt.proto(F_REGEXP)) }
-    rt.define_flags(o, js.sym.LAST_INDEX, Value.int(0), WRITABLE)
+    let o = if legacy && proto == rt.proto(P_REGEXP) { regexp_literal(mut rt, UNDEFINED, UNDEFINED) } else {
+        let other = rt.new_object_with(proto, CLASS_REGEXP, 4)
+        if legacy { rt.set_hidden(other, 3, rt.proto(F_REGEXP)) }
+        rt.define_flags(other, js.sym.LAST_INDEX, Value.int(0), WRITABLE)
+        other
+    }
     rx_init(mut rt, o, p, f)?
 }
 

@@ -141,6 +141,10 @@ pub struct Tree {
     /// At most one set of measured runs, retained only during geometry edits.
     pub retained:Vec<Retained> = []
     pub pins:Vec<Pin> = []
+    /// Goes up when boxes may have been moved by scrolling.
+    pub shifts:u64 = 0
+    /// Goes up when a style alone moved or resized boxes, without a solve.
+    pub edits:u64 = 0
     pub boxes: Vec<LBox>
     pub lines: Vec<Line>
     pub frags: Vec<Frag>
@@ -236,6 +240,7 @@ pub fn Tree.scroll_to(mut t:Tree,b:u32,x:f32,y:f32) {
 /// Reapply pins after restoring scroll offsets. The web host crops page
 /// coordinates at the viewport origin instead of scrolling box zero.
 pub fn Tree.repin(mut t:Tree, viewport:base.Point) {
+    t.shifts += 1
     for i in 0..t.pins.len() {
         let pin = t.pins[i]
         let n = pin.box

@@ -362,6 +362,10 @@ pub struct View {
     pub refresh: Option<(f64, str, NavigationSource)> = .None
     /// What `<meta http-equiv=refresh>` or the `Refresh` header asks for. It counts from the end of the load.
     pub declared: Option<(f64, str, NavigationSource)> = .None
+    /// Last plain innerHTML insertion that may still be unobserved.
+    priv markup_target: base.NodeId = base.NO_NODE
+    priv markup_start: u64 = 0
+    priv markup_version: u64 = 0
 }
 
 @derive(Copy)

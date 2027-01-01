@@ -1,18 +1,18 @@
 namespace web
 
-pub fn Page.select_option(mut p: Page, selector: str, value: str) fails { LoadError } {
+pub fn Page.select_option(mut p: Page, selector: str, value: str) needs { jsjit.RunGenerated } fails { LoadError } {
     let n = p.find(selector)?
     if !p.host.doc.is_element(n, base.atom.SELECT) { fail LoadError { kind: .Unsupported, message: "Expected a select element" } }
     send_input(mut p, InputAction { kind: .Select, node: n, text: base.own(value) })?
 }
 
-pub fn Page.select_at(mut p: Page, x: f32, y: f32, value: str) fails { LoadError } {
+pub fn Page.select_at(mut p: Page, x: f32, y: f32, value: str) needs { jsjit.RunGenerated } fails { LoadError } {
     let node = input_coordinate(mut p, x, y)?
     send_input(mut p, InputAction { kind: .Select, node, text: base.own(value) })?
 }
 
-priv fn input_select(mut rt: js.Runtime, node: base.NodeId, value: str) -> bool {
-    if !rt.host.doc.is_element(node, base.atom.SELECT) || rt.host.doc.has_attr(node, base.atom.DISABLED) { return false }
+priv fn input_select(mut rt: js.Runtime, node: base.NodeId, value: str) -> bool needs { jsjit.RunGenerated } {
+    if !rt.host.doc.is_element(node, base.atom.SELECT) || control_disabled(rt.host.doc, node) { return false }
     for option in select_items(rt.host.doc, node) {
         if !option_disabled(rt.host.doc, option) && HTMLOptionElement_value(rt.host.doc, option) == value {
             select_only(mut rt.host.doc, node, option)
@@ -25,11 +25,11 @@ priv fn input_select(mut rt: js.Runtime, node: base.NodeId, value: str) -> bool 
 
 /// Input is bytes from the caller, never a path for the engine to read.
 /// File inputs may be hidden behind custom picker buttons.
-pub fn Page.upload_files(mut p: Page, selector: str, move uploads: Vec<Upload>) fails { LoadError } {
+pub fn Page.upload_files(mut p: Page, selector: str, move uploads: Vec<Upload>) needs { jsjit.RunGenerated } fails { LoadError } {
     let node = p.find(selector)?
     send_input(mut p, InputAction { kind: .Upload, node, uploads: move uploads })?
 }
-pub fn Page.upload_at(mut p: Page, x: f32, y: f32, move uploads: Vec<Upload>) fails { LoadError } {
+pub fn Page.upload_at(mut p: Page, x: f32, y: f32, move uploads: Vec<Upload>) needs { jsjit.RunGenerated } fails { LoadError } {
     let node = input_coordinate(mut p, x, y)?
     send_input(mut p, InputAction { kind: .Upload, node, uploads: move uploads })?
 }
@@ -47,7 +47,7 @@ priv fn same_uploads(rt: js.Runtime, n: base.NodeId, uploads: Vec<Upload>) -> bo
     true
 }
 
-priv fn input_upload(mut rt: js.Runtime, n: base.NodeId, move uploads: Vec<Upload>, append: bool = false) -> bool {
+priv fn input_upload(mut rt: js.Runtime, n: base.NodeId, move uploads: Vec<Upload>, append: bool = false) -> bool needs { jsjit.RunGenerated } {
     if !rt.host.doc.is_element(n, base.atom.INPUT) || input_type(rt.host.doc, n) != "file" { return false }
     if uploads.len() > 1 && !rt.host.doc.has_attr(n, base.atom.MULTIPLE) && !has_html(rt.host.doc, n, "webkitdirectory") { return false }
     let bytes: u64 = 0
@@ -76,14 +76,6 @@ priv fn input_upload(mut rt: js.Runtime, n: base.NodeId, move uploads: Vec<Uploa
     true
 }
 
-/// The letters typed at a select shortly after one another. Another focus begins anew.
-priv struct TypeAhead {
-    text: str = ""
-    until: u64 = 0
-    node: base.NodeId = base.NO_NODE
-    focus: u64 = 0
-}
-
 /// How long after a letter the next one still goes on with it, as in Chromium.
 priv const TYPE_AHEAD_MS: u64 = 1000
 
@@ -108,14 +100,16 @@ priv fn typed_label(d: dom.Document, opt: base.NodeId) -> str {
 
 /// A letter typed at a select: the next option that begins with what was typed.
 /// One letter, also repeated, goes on from the current option. A longer prefix may keep it.
-priv fn select_type(mut rt: js.Runtime, node: base.NodeId, typed: u32) {
+priv fn select_type(mut rt: js.Runtime, node: base.NodeId, typed: u32) needs { jsjit.RunGenerated } {
     let moves = rt.host.html_api.focus_moves
-    if now() > rt.host.events.input.ahead.until || rt.host.events.input.ahead.node != node || rt.host.events.input.ahead.focus != moves {
-        rt.host.events.input.ahead = TypeAhead { node, focus: moves }
+    if now() > rt.host.events.input.ahead_until || rt.host.events.input.ahead_node != node || rt.host.events.input.ahead_focus != moves {
+        rt.host.events.input.ahead_text = ""
+        rt.host.events.input.ahead_node = node
+        rt.host.events.input.ahead_focus = moves
     }
-    rt.host.events.input.ahead.text.push_scalar(typed)
-    rt.host.events.input.ahead.until = deadline_in(TYPE_AHEAD_MS)
-    let prefix = rt.host.events.input.ahead.text.clone()
+    rt.host.events.input.ahead_text.push_scalar(typed)
+    rt.host.events.input.ahead_until = deadline_in(TYPE_AHEAD_MS)
+    let prefix = rt.host.events.input.ahead_text.clone()
     let same = true
     for c in prefix.chars() {
         let code = 0u32 + c
@@ -129,28 +123,28 @@ priv fn select_type(mut rt: js.Runtime, node: base.NodeId, typed: u32) {
     let items = select_items(rt.host.doc,node)
     let current = HTMLSelectElement_selected_index(rt.host.doc,node).to_i64()
     let at: u64 = if current < 0 { 0 } else { current.to_u64() }
+    // Even with no selection Chrome starts cycling after index zero.
     if same { at += 1 }
     for _ in 0..items.len() {
         let opt = items[at % items.len()]
         at += 1
+        // Unlike arrows, typeahead includes hidden options.
         if option_disabled(rt.host.doc,opt) || !typed_label(rt.host.doc,opt).starts_with(want) { continue }
         let chosen = selected_items(rt.host.doc,node)
-        if chosen.len() != 1 || chosen[0] != opt {
-            select_only(mut rt.host.doc,node,opt)
-            // Chromium fires only change for listbox typeahead. An explicit size of one
-            // keeps both events, even on a multiple select.
-            let size = web.bind.integer(ha(rt.host.doc, node, "size")) ?? 0
-            if size > 1 || size <= 0 && has_html(rt.host.doc, node, "multiple") {
-                let _ = fire_event(mut rt, node_target(rt.host.doc, node), "change", true, false, false)
-            } else { input_changed(mut rt,node) }
-        }
+        let changed = chosen.len() != 1 || chosen[0] != opt
+        if changed { select_only(mut rt.host.doc,node,opt) }
+        // Listboxes fire change even on a repeated match, but not input.
+        let size = web.bind.integer(ha(rt.host.doc, node, "size")) ?? 0
+        if size > 1 || size <= 0 && has_html(rt.host.doc, node, "multiple") {
+            let _ = fire_event(mut rt, node_target(rt.host.doc, node), "change", true, false, false)
+        } else if changed { input_changed(mut rt,node) }
         return
     }
 }
 
 /// Default action of an uncancelled key in a select: a letter, or a navigation key in a single select.
 /// Move by option identity, not value (several options may share one).
-priv fn select_key(mut rt: js.Runtime, node: base.NodeId, k: KeyStroke) {
+priv fn select_key(mut rt: js.Runtime, node: base.NodeId, k: KeyStroke) needs { jsjit.RunGenerated } {
     if k.alt || k.ctrl || k.meta || control_disabled(rt.host.doc,node) { return }
     if k.character >= ' ' && k.character != 127 { select_type(mut rt,node,k.character); return }
     if k.shift || has_html(rt.host.doc,node,"multiple") { return }

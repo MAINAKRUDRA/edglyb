@@ -1,6 +1,7 @@
 namespace web
 
 test "input: options and upload are live properties and fire input before change" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<select id=x><option>A<option value=b>B</select><input id=f type=file hidden>")?
     defer p.close()
     let _ = p.evaluate("""
@@ -16,6 +17,7 @@ test "input: options and upload are live properties and fire input before change
     assert (try p.upload_files("#f", [Upload { name: "../bad", data: [] }])).is_err()
     p.upload_files("#f", [])?
     assert p.evaluate("file.files.length")? == "0"
+    }
 }
 
 /// `show` puts in a select and writes down its events.
@@ -32,11 +34,15 @@ priv fn typed_select() -> str {
 }
 
 test "input: letters typed at a select choose the option that begins with them" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<div id=box></div>")?
     defer p.close()
     let _ = p.evaluate(typed_select())?
     for (markup, keys, want) in [("<select><option>apple<option>banana<option>cherry</select>", "c", "i[cherry]"),
         ("<select size=3><option>apple<option>banana<option>cherry</select>", "c", "[cherry]"),
+        ("<select size=3><option selected>cat<option>dog</select>", "cc", "[cat][cat]"),
+        ("<select multiple><option>cat<option>cow</select>", "cc", "[cow][cat]"),
+        ("<select size=3><option selected>x<option hidden>cat<option style=display:none>cow</select>", "cc", "[cat][cow]"),
         ("<select size=3><option>cat<option>cow</select>", "cc", "[cow][cat]"),
         ("<select multiple size=1><option selected>x<option>cat</select>", "c", "i[cat]"),
         ("<select><option>x<option>cat<option>Cherry<option>cow</select>", "cccc", "i[cat]i[Cherry]i[cow]i[cat]"),
@@ -54,28 +60,32 @@ test "input: letters typed at a select choose the option that begins with them" 
         }
         assert p.evaluate("seen")? == "\"$want\""
     }
+    }
 }
 
 test "input: a pause or another focus ends the letters typed at a select" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<div id=box></div>")?
     defer p.close()
     let _ = p.evaluate(typed_select())?
     let _ = p.evaluate("show('<select><option>apple<option>banana<option>cherry<option>&nbsp;Äpfel</select>')")?
     p.press("q")?
-    p.runtimes[0].host.events.input.ahead.until = 0
+    p.runtimes[0].host.events.input.ahead_until = 0
     p.press("c")?
     assert p.evaluate("sel.selectedIndex")? == "2"
     p.press("q")?
     let _ = p.evaluate("sel.blur();sel.focus()")?
     p.press("ä")?
     assert p.evaluate("sel.selectedIndex")? == "3"
-    p.runtimes[0].host.events.input.ahead.until = 0
+    p.runtimes[0].host.events.input.ahead_until = 0
     let _ = p.evaluate("sel.onkeypress=e=>e.preventDefault()")?
     p.press("b")?
     assert p.evaluate("sel.selectedIndex")? == "3"
+    }
 }
 
 test "input: resetting a form can be canceled and restores dirty controls" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<form><button type=reset id=x>Reset</button><input id=f value=old><input id=c type=checkbox></form>")?
     defer p.close()
     let _ = p.evaluate("""
@@ -87,9 +97,11 @@ test "input: resetting a form can be canceled and restores dirty controls" {
     assert p.evaluate("c.checked&&f.value==='new'")? == "true"
     p.click("#x")?
     assert p.evaluate("!c.checked&&f.value==='old'")? == "true"
+    }
 }
 
 test "input: submitted fields reflect dirty state and external form ownership" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("""
     <form id=f><input id=x name=q><input type=checkbox name=ok><select name=s><option>a<option>b</select></form>
     <textarea name=t form=f>t</textarea>
@@ -103,9 +115,11 @@ test "input: submitted fields reflect dirty state and external form ownership" {
     [data.get('q'),data.get('ok'),data.get('s'),data.get('t')].join('/')
     """)?
     assert actual == "\"hi/on/b/changed\""
+    }
 }
 
 test "input: an image button sends where it was clicked" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<form><input type=image id=x name=map alt=map></form>")?
     defer p.close()
     let _ = p.evaluate("""
@@ -120,5 +134,16 @@ test "input: an image button sends where it was clicked" {
         let _ = p.evaluate("seen=[];el.style.cssText='width:40px;height:20px;padding:0;border:0;$style'")?
         p.click_at(x, y)?
         assert p.evaluate("seen.join('|').replace(/map..,/g,'').replace(' ',',')")? == "\"$want\""
+    }
+    }
+}
+
+test "input: a select in a disabled fieldset can't be chosen from" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<fieldset disabled><legend><select id=x><option>A<option>B</select></legend><select id=y><option>A<option>B</select></fieldset>")?
+    defer p.close()
+    assert (try p.select_value("#y", "B")).is_err()
+    p.select_value("#x", "B")?
+    assert p.evaluate("[x.value,y.value].join('')")? == "\"BA\""
     }
 }

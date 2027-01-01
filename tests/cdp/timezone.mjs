@@ -31,6 +31,12 @@ await started('Asia/Tokyo', async ({ page, send, evaluate }) => {
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   assert.deepEqual(await evaluate(ZONE, sessionId), TOKYO);
 
+  const { browserContextId } = await send('Target.createBrowserContext');
+  const other = await send('Target.createTarget', { url: 'about:blank', browserContextId });
+  const attached = await send('Target.attachToTarget', { targetId: other.targetId, flatten: true });
+  assert.deepEqual(await evaluate(ZONE, attached.sessionId), TOKYO);
+  await send('Target.disposeBrowserContext', { browserContextId });
+
   assert.deepEqual(await evaluate(`(() => {
     const f = document.createElement('iframe');
     document.body.append(f);

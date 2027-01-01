@@ -34,12 +34,12 @@ priv fn differs(mut p: Page, step: u32) -> Option<(f32, f32)> {
     }
     .None
 }
-priv fn index_page(html: str) -> Page fails { std.sys.IoError } {
+priv fn index_page(html: str) -> Page needs { jsjit.RunGenerated } fails { std.sys.IoError } {
     let p = Page.open(net.Handle.offline()?, PageOptions { width: 400.0, height: 300.0, scripts: true, visuals: false })
     let _ = p.set_content("<!doctype html><style>body{margin:0;font:10px/12px monospace}</style>$html", "https://example.test/")
     move p
 }
-priv fn do_script(mut p: Page, source: str) { let _ = p.evaluate(source) catch { e => { dbg(e.message); "" } } }
+priv fn do_script(mut p: Page, source: str) needs { jsjit.RunGenerated } { let _ = p.evaluate(source) catch { e => { dbg(e.message); "" } } }
 
 priv fn pick(mut r: std.rand.Rng, list: [str]) -> str { base.own(list[r.below(list.len())]) }
 /// The style of one element of a random page: now and then something that changes order, place or clipping.
@@ -88,6 +88,7 @@ priv fn some_tree(mut r: std.rand.Rng, mut out: str, mut count: u64, deep: u64) 
 }
 
 test "the index finds what looking at every box finds, on random pages and while they scroll and change" {
+    provide { jsjit.RunGenerated.Off } {
     let r = std.rand.seeded(75)
     for round in 0u64..60 {
         let html = ""
@@ -114,9 +115,11 @@ test "the index finds what looking at every box finds, on random pages and while
             assert at is .None
         }
     }
+    }
 }
 
 test "fixed, sticky and top layer boxes are where they are after scrolling" {
+    provide { jsjit.RunGenerated.Off } {
     let p = index_page("""
         <div style="height:30px;position:sticky;top:0;z-index:3" id=bar></div>
         <p style="margin:0">a <span id=s style="position:sticky;top:40px">stuck text</span> b</p>
@@ -130,9 +133,11 @@ test "fixed, sticky and top layer boxes are where they are after scrolling" {
         do_script(mut p, act)
         assert differs(mut p, 9) is .None
     }
+    }
 }
 
 test "a hit in a large page looks at few boxes: rows, lines, scrollers and layers" {
+    provide { jsjit.RunGenerated.Off } {
     let p = index_page("""
         <div id=a></div><script>
         const fill = (html) => { a.innerHTML = html };
@@ -162,9 +167,11 @@ test "a hit in a large page looks at few boxes: rows, lines, scrollers and layer
         assert differs(mut p, 140) is .None
         assert p.host.view.hits.made == made
     }
+    }
 }
 
 test "the index is made again only for what can change it" {
+    provide { jsjit.RunGenerated.Off } {
     let p = index_page("""
         <style>tr:hover{background:red} .up{z-index:4} .far{transform:translateX(200px)}</style>
         <table id=t><tr><td>a</table><div id=b style="position:relative;width:50px;height:50px"></div><div id=c style="position:relative;top:-50px;width:50px;height:50px"></div>
@@ -187,9 +194,11 @@ test "the index is made again only for what can change it" {
     assert p.evaluate(hit)? == "\"b\""
     do_script(mut p, "b.style.pointerEvents='none'")
     assert p.evaluate(hit)? == "\"\""
+    }
 }
 
 test "each document has its own index, and frames keep theirs" {
+    provide { jsjit.RunGenerated.Off } {
     let p = index_page("""
         <iframe id=f style="border:0;position:absolute;left:100px;top:50px;width:200px;height:200px" srcdoc="<body style='margin:0'><b id=in style='position:absolute;left:10px;top:10px;width:30px;height:30px'></b><div style='height:900px'></div>"></iframe>
         """)?
@@ -200,17 +209,21 @@ test "each document has its own index, and frames keep theirs" {
     }
     do_script(mut p, "f.contentWindow.scrollTo(0,15)")
     assert p.evaluate("[document.elementFromPoint(120,70).id, f.contentDocument.elementFromPoint(20,20).id, f.contentDocument.elementFromPoint(20,30).tagName].join()")? == "\"f,in,DIV\""
+    }
 }
 
 test "what script removed or moved between two hits is not found again" {
+    provide { jsjit.RunGenerated.Off } {
     let p = index_page("<div id=a style='position:absolute;width:50px;height:50px'></div><div id=b style='position:absolute;width:50px;height:50px'></div><div id=h style='position:absolute;top:60px;width:50px;height:50px'></div>")?
     defer p.close()
     assert p.evaluate("const b = document.getElementById('b'); [document.elementFromPoint(9,9).id, (b.remove(), document.elementFromPoint(9,9).id), (document.body.prepend(b), document.elementFromPoint(9,9).id), (document.body.append(b), document.elementFromPoint(9,9).id)].join()")? == "\"b,a,a,b\""
     assert p.evaluate("(() => { const s = h.attachShadow({mode:'open'}); s.innerHTML = '<i id=x style=\"position:absolute;inset:0\"></i>'; return [document.elementFromPoint(9,70).id, s.elementFromPoint(9,70).id].join() })()")? == "\"h,x\""
     assert p.evaluate("(() => { const all = document.elementsFromPoint(9,9).map(e => e.id || e.tagName).join(); b.style.display='none'; return all + '/' + document.elementsFromPoint(9,9).map(e => e.id || e.tagName).join() })()")? == "\"b,a,HTML/a,HTML\""
+    }
 }
 
 test "scrolling the viewport changes no place, unless something is pinned to it" {
+    provide { jsjit.RunGenerated.Off } {
     let p = index_page("<div style='height:3000px'><b id=a style='position:absolute;top:20px;width:50px;height:20px'></b><b id=b style='position:absolute;top:620px;width:50px;height:20px;transform:rotate(1deg)'></b></div><script>const hit = (x, y) => document.elementFromPoint(x, y).id</script>")?
     defer p.close()
     assert p.evaluate("hit(9,25)")? == "\"a\""
@@ -219,9 +232,11 @@ test "scrolling the viewport changes no place, unless something is pinned to it"
     assert p.host.view.hits.turn == turn
     assert p.evaluate("const f = document.createElement('i'); f.id = 'f'; f.style = 'position:fixed;top:100px;left:0;width:50px;height:20px'; document.body.append(f); [hit(9,110), (scrollTo(0,600), hit(9,110)), hit(25,30)].join()")? == "\"f,f,b\""
     assert differs(mut p, 7) is .None
+    }
 }
 
 test "a press finds the nearest text of what it is on, wherever the lines of it are" {
+    provide { jsjit.RunGenerated.Off } {
     let p = index_page("""
         <p id=far>far away</p><p id=p>one <span id=s>two <i>three</i></span> four</p>
         <div id=c style="display:contents">five <u>six</u></div><span id=q>seven<div>eight</div>nine</span>
@@ -247,9 +262,11 @@ test "a press finds the nearest text of what it is on, wherever the lines of it 
             assert place_at(mut p.host, n, at) is .Some(_)
         } }
     }
+    }
 }
 
 test "a click beside closed details cannot put the caret in hidden text" {
+    provide { jsjit.RunGenerated.Off } {
     for overlay in [false, true] {
         let p = input_page("<div id=w style='height:200px'><details id=d>more</details></div><div popover=manual id=pop>on top</div>")?
         defer p.close()
@@ -269,5 +286,6 @@ test "a click beside closed details cannot put the caret in hidden text" {
             p.close_heap(heap)
             assert p.evaluate("getSelection().anchorNode === d.firstChild")? == (if open { "true" } else { "false" })
         }
+    }
     }
 }

@@ -107,6 +107,7 @@ priv fn kept_controls(mut p: Page) -> u64 {
 }
 
 test "history: the walk for form state ends behind the last control, and large forms aren't counted first" {
+    provide { jsjit.RunGenerated.Off } {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()
     let _ = p.set_content("<p>none</p>", "https://history.test/one")
@@ -119,9 +120,11 @@ test "history: the walk for form state ends behind the last control, and large f
     // kept don't end it.
     p.execute("document.body.innerHTML = '<input type=password>'.repeat(300) + '<input value=v>'.repeat(300)")?
     assert form_controls(p.host.doc, p.host.doc.root) == std.u64.MAX && kept_controls(mut p) == 256
+    }
 }
 
 test "history: a full entry allocates no list of surplus controls" {
+    provide { jsjit.RunGenerated.Off } {
     let used: Vec<u64> = []
     for count in [MAX_FORM_STATE + 1, MAX_FORM_STATE * 16] {
         let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
@@ -138,4 +141,5 @@ test "history: a full entry allocates no list of surplus controls" {
         assert e.form.len() == MAX_FORM_STATE
     }
     assert used[1] == used[0]
+    }
 }

@@ -6,6 +6,9 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Made the first layout of a page run once, by loading the fonts its text uses
+  before solving it, and made a continued layout pass over blocks that did not
+  change. A small change to a large page costs up to nine times less.
 - Sped up case-insensitive attribute selector matching by comparing without
   allocating lower-case copies of the element and selector values.
 - Reduced script memory use by allocating property-key and top-level name
@@ -43,6 +46,11 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- A `::before` that appears or goes in front of a first letter no longer leaves
+  the old letter behind, and every upright word of vertical text gets its line
+  height, not only the first.
+- `Performance.getMetrics` counts every style pass in `RecalcStyleCount` and
+  `RecalcStyleDuration`.
 - PowerShell tab completion lists the commands again. It reads the sections of the new
   command-line help.
 - `Page.addScriptToEvaluateOnNewDocument` with `runImmediately` and a `worldName`

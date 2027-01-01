@@ -20,3 +20,10 @@ test "CSP added later blocks replacement setAttribute style after detached eleme
     let _ = p.set_content("<!doctype html><head></head><body></body>", "https://a.test/csp3")
     assert p.evaluate("const kept = document.createElement('p'); kept.style.display = 'none'; const replaced = document.createElement('p'); replaced.style.display = 'flex'; replaced.setAttribute('style', 'display: none'); const meta = document.createElement('meta'); meta.httpEquiv = 'Content-Security-Policy'; meta.content = \"style-src 'self'\"; document.head.append(meta); document.body.append(kept, replaced); getComputedStyle(kept).display + ',' + getComputedStyle(replaced).display")? == "\"none,block\""
 }
+
+test "CSP blocked siblings do not share a CSSOM style with identical text" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
+    defer p.close()
+    let _ = p.set_content("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"style-src 'self'\"><body></body>", "https://a.test/siblings")
+    assert p.evaluate("const x=document.createElement('p'); x.style.display='none'; const c=x.cloneNode(true), y=document.createElement('p'); y.setAttribute('style',x.getAttribute('style')); document.body.append(x,c,y); [x,c,y].map(e=>getComputedStyle(e).display).join(',')")? == "\"none,block,block\""
+}

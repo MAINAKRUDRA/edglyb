@@ -10,7 +10,7 @@ priv layer Willing: jsjit.RunGenerated {
     fn reset() {}
     fn profiling() -> bool { false }
     fn publish(bytes: [u8]) -> u64 { 0 }
-    fn enter(fp: u64, mut regs: [js.Value], mut heap: [u64], fuel: u64, mut control: [u64], mut frames: [js.Frame]) -> u64 { 0 }
+    fn enter(fp: u64, mut regs: [js.Value], mut heap: [u64], fuel: u64, mut control: [u64], mut frames: [js.Frame], latin: [u8], wide: [u16]) -> u64 { 0 }
     fn resident_bytes() -> Option<u64> { .Some(1_048_576) }
     fn native(mut rt: js.Runtime, module: u32, id: u32, base: u32, argc: u32) -> bool {
         provide { Willing } { js.invoke_native(mut rt, module, id, base, argc) }

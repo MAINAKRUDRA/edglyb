@@ -97,7 +97,9 @@ exits' worth have come together it is judged, and given up if they cost more
 than its native bytecodes since the last judgement saved, at `saves` each, and
 the calls it took natively, at 700 each. It
 then compiles again at once, with the sites as the interpreter has filled them, `trials` times in
-all, before a cooldown. Heat (`Func.heat`) and the control words live in the Runtime, not
+all, before a cooldown. One thing else compiles a function again, out of the same trials: a call of which
+nothing was known when it was compiled (`Baseline.blind`) leaves for a built-in that has a form in place
+(`now_known`). Heat (`Func.heat`) and the control words live in the Runtime, not
 in JS objects. Runtime.trade swaps them with their owner; checkpoints start
 empty. Publication is private RW then RX, never RWX. The compiler accepts
 VM-produced code, not arbitrary supplied bytecode. Register slots are
@@ -114,7 +116,12 @@ prototype epoch and constructor prototype data slots precede commit.
 
 Entry receives full stack (RDI, RSI), heap (RDX, RCX), fuel R8, mutable
 control R9 (length at rsp+8) and the frame suffix above the return floor
-(rsp+16/+24). All lengths are elements. The launcher rebases RDI using
+(rsp+16/+24), then the text of strings: `rt.latin` (rsp+32/+40) and
+`rt.wide` (rsp+48/+56). All lengths are elements. Text cannot move while
+compiled code runs: it makes ropes, which are cells, and never text. What
+a built-in or the collector does happens in the driver, and the way back is
+another entry, which takes the addresses anew, in a nested `tier_dispatch`
+too. The launcher rebases RDI using
 control[11] and jumps to control[12]. The legacy Code.run probe is not
 this ABI. Result RAX: absolute PC in high 32, reason in bits 24..31,
 remaining fuel below. Debt goes in as zero and is preserved on exit.
@@ -244,8 +251,8 @@ it, so error stacks keep the caller. Instructions from 144 on are its own and ar
 
 ## Checks against a changed entry
 
-Compiled code may read the native stack up to the number of frames at rsp+24 (one word further inside a routine) and
-nothing above. `poison=1` in BLOOD_JS_TIER makes the launcher copy the arguments below eleven words that are no
+Compiled code may read the native stack up to the length of wide text at rsp+56 (one word further inside a routine) and
+nothing above. `poison=1` in BLOOD_JS_TIER makes the launcher copy the arguments below eight words that are no
 addresses, so code that still expects an argument there faults. Both differential harnesses set it, and fail if no
 compiled code ran.
 

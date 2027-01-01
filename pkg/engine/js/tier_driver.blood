@@ -176,22 +176,24 @@ priv fn publish_stubs(mut rt:Runtime) -> bool needs { jsjit.RunGenerated } {
 }
 
 /// The launcher of tests. Everything on the native stack from the return
-/// address up is part of the entry: control length, frames, their number, and
-/// then words of the caller, which nothing generated may read. Code that still
-/// expects an argument there finds a bound that passes and an address that
-/// faults, instead of whatever the caller left.
+/// address up is part of the entry: control length, frames, their number, the
+/// two kinds of text with their lengths, and then words of the caller, which
+/// nothing generated may read. Code that still expects an argument there finds
+/// a bound that passes and an address that faults, instead of whatever the
+/// caller left.
 priv fn poison_entry(mut m:jsjit.X64) {
-    // mov rax,[rsp+24]; mov r10,[rsp+16]; mov r11,[rsp+8]
-    m.emit([0x48,0x8b,0x44,0x24,24,0x4c,0x8b,0x54,0x24,16,0x4c,0x8b,0x5c,0x24,8])
     // movabs rsi,0xdead0000dead0000: not canonical, and large as a length.
     m.emit([0x48,0xbe,0,0,0xad,0xde,0,0,0xad,0xde])
     for _ in 0..POISON_WORDS { m.emit([0x56]) } // push rsi
-    m.emit([0x50,0x41,0x52,0x41,0x53]) // push rax; push r10; push r11
+    // push [rsp+..], once for each word of the entry from the last: every push moves the next into its place.
+    for _ in 0..ENTRY_WORDS { m.emit([0xff,0xb4,0x24,((POISON_WORDS+ENTRY_WORDS)*8).to_u8(),0,0,0]) }
     // The same as the ordinary launcher, but it comes back here.
     m.emit([0x49,0x8b,0x41,(TW_BASE*8).to_u8(),0x48,0x8d,0x3c,0xc7,0x41,0xff,0x51,(TW_TARGET*8).to_u8()])
-    m.emit([0x48,0x83,0xc4,((POISON_WORDS+3)*8).to_u8(),0xc3]) // add rsp,..; ret
+    m.emit([0x48,0x83,0xc4,((POISON_WORDS+ENTRY_WORDS)*8).to_u8(),0xc3]) // add rsp,..; ret
 }
-priv const POISON_WORDS:u64 = 11
+priv const POISON_WORDS:u64 = 8
+/// Control length; frames, Latin-1 text and wide text, each an address and a length.
+priv const ENTRY_WORDS:u64 = 7
 
 /// Publish into the arena everybody shares. When it is full, begin a new
 /// generation: every heap notices, forgets its addresses and compiles
@@ -293,6 +295,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
         rt.tier[ROW_DECODED][idx+2] = (ins&127) | (d.next.to_u64()<<32)
         rt.tier[ROW_CONTROL][targets+i.to_u64()] = p+off.to_u64()
     }
+    for pc in plan.blind { rt.tier[ROW_DECODED][pc.to_u64()*3+2] |= STEP_BLIND }
     let ix = rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS
     let mode = if f.kind is .Normal | .Method { if f.strict { 1u64 } else { 2u64 } }
         else if f.kind is .Arrow { if rt.units[f.unit].tree.is_module { 4u64 } else { 3u64 } } else { 0u64 }
@@ -463,7 +466,7 @@ priv fn tier_dispatch(mut rt:Runtime,entry:u64) -> Value needs { jsjit.RunGenera
                 rt.frames[fi].pc = pc
                 break
             }
-            let packet = jsjit.RunGenerated.enter(launcher,mut rt.stack,mut rt.heap,fuel,mut rt.tier[ROW_CONTROL],mut rt.frames[entry..])
+            let packet = jsjit.RunGenerated.enter(launcher,mut rt.stack,mut rt.heap,fuel,mut rt.tier[ROW_CONTROL],mut rt.frames[entry..],rt.latin,rt.wide)
             let reason = (packet>>24)&255
             let at = (packet>>32).to_u32()
             let left = read_exit(mut rt.tier[ROW_CONTROL],reason,func,cost)
@@ -685,6 +688,22 @@ priv fn retire_tier(mut rt:Runtime,n:u32,counter:u64) needs { jsjit.RunGenerated
         rt.tier[ROW_CONTROL][counter+TF_TRIALS] = 0
         rt.funcs[n].heat = std.num.clamp(limits.cooldown+limits.heat,1,0x7fff_ffff).to_u32()
     }
+}
+
+/// A call compiled before anybody knew what it calls left for a built-in. If that has a form in place the
+/// function is compiled again, now that its caches know, out of the same few trials as one that left too often.
+/// Most such calls stay below what judge_trial objects to: a callback whose regular expression was null at first.
+@cold
+priv fn now_known(mut rt:Runtime,n:u32,pc:u32,q:u8) needs { jsjit.RunGenerated } {
+    rt.tier[ROW_DECODED][pc.to_u64()*3+2] &= ~STEP_BLIND
+    if !has_place(q) { return }
+    let counter = TW_FUNCTIONS+n.to_u64()*TF_WORDS
+    let trials = (rt.tier[ROW_CONTROL][counter+TF_TRIALS] & (TF_SETTLED-1))+1
+    if trials >= jsjit.RunGenerated.tuning().trials { return }
+    unpublish(mut rt,n)
+    close_window(mut rt,counter)
+    rt.tier[ROW_CONTROL][counter+TF_TRIALS] = trials
+    rt.funcs[n].heat = 1
 }
 
 priv fn close_window(mut rt:Runtime,counter:u64) {

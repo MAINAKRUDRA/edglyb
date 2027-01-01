@@ -227,7 +227,8 @@ priv fn submit_form(mut rt: js.Runtime, form: base.NodeId, button: base.NodeId, 
     if method == "dialog" {
         let dlg = html_ancestor(rt.host.doc, form, "dialog")
         if dlg.is_some() {
-            let value: Option<str> = if button.is_some() { .Some(base.own(ha(rt.host.doc, button, "value"))) } else { .None }
+            // A submitter without a value attribute leaves returnValue alone.
+            let value: Option<str> = if button.is_some() && has_html(rt.host.doc, button, "value") { .Some(base.own(ha(rt.host.doc, button, "value"))) } else { .None }
             HTMLDialogElement_close(mut rt, dlg, value)
         }
         return

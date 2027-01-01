@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { seeded, sleep, view } from './lib.mjs';
 
-export async function open(browser, dir, still) {
+export async function open(browser, dir, still, coverage) {
   // A relative URL in the serialized DOM resolves against the document
   // after redirects, not necessarily the address we asked Chromium for.
   const url = still ? fs.readFileSync(path.join(dir, 'still.url'), 'utf8')
@@ -12,6 +12,22 @@ export async function open(browser, dir, still) {
   if (!still) await context.addInitScript(seeded);
   await context.routeFromHAR(path.join(dir, 'page.har'), { notFound: 'abort' });
   const page = await context.newPage(), file = path.join(dir, 'still.html');
+  // Snapshot capture tolerates errors on live sites. A comparison must
+  // not declare two failed setups equal, including during later edits.
+  if (coverage) {
+    let loaded = false;
+    page.on('pageerror', e => { coverage.problem ??= e.message; });
+    page.on('framenavigated', frame => {
+      if (frame !== page.mainFrame()) return;
+      if (loaded) coverage.problem ??= 'document navigated again';
+      loaded = true;
+    });
+    const check = r => {
+      if (['script', 'stylesheet', 'document'].includes(r.resourceType())) coverage.problem ??= 'failed resource: ' + r.url();
+    };
+    page.on('requestfailed', check);
+    page.on('response', r => { if (r.status() >= 400) check(r.request()); });
+  }
   if (still) {
     const main = new URL(url).href.split('#')[0];
     await context.route(u => u.href.split('#')[0] === main, r => {
@@ -23,6 +39,7 @@ export async function open(browser, dir, still) {
   if (!response?.ok()) throw Error(`Navigation failed: ${response?.status() ?? 'no response'}`);
   await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(e => { if (e.name !== 'TimeoutError') throw e; });
   await sleep(still ? 300 : 2000);
+  if (coverage?.problem != null) throw Error('Unsupported replay: ' + coverage.problem);
   return page;
 }
 

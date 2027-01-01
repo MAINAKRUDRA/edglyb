@@ -20,8 +20,11 @@ const ids = recordings(o), { chromium } = playwright();
 async function trace(bin, dir, still) {
   const browser = await chromium.launch({ executablePath: path.resolve(bin) });
   try {
-    const page = await open(browser, dir, still), out = [['load', JSON.parse(await page.evaluate(boxes))]];
+    const coverage = {};
+    const page = await open(browser, dir, still, coverage), out = [['load', JSON.parse(await page.evaluate(boxes))]];
     if (still) for (let i = 0; i < edits; i++) { const what = await page.evaluate(edit, i); out.push([`edit ${i}: ${what}`, JSON.parse(await page.evaluate(boxes))]); }
+    if (coverage.problem != null) throw Error('Unsupported replay: ' + coverage.problem);
+    if (out.some(([, rows]) => !rows.length)) throw Error('Empty trace');
     return out;
   } finally { await shut(browser); }
 }
@@ -34,13 +37,13 @@ await Promise.all(Array.from({ length: Math.min(jobs, ids.length) }, async () =>
       const dir = path.join(path.resolve(o.rec), id);
       if (o.live) {
         const [a, a2, b] = [await trace(o.before, dir, false), await trace(o.before, dir, false), await trace(o.after, dir, false)];
-        console.log(id.padEnd(10), a[0][1].length, 'boxes | before against itself:', differs(a, a2) ?? 'equal', '| after:', differs(a, b) ?? 'equal');
+        console.log(id.padEnd(10), a[0][1].length, 'boxes, 1 layout per run | before against itself:', differs(a, a2) ?? 'equal', '| after:', differs(a, b) ?? 'equal');
         continue;
       }
       await keep(chromium, dir);
       const [a, b] = await Promise.all([trace(o.before, dir, true), trace(o.after, dir, true)]), d = differs(a, b);
       if (d) bad++;
-      console.log(id.padEnd(10), a[0][1].length, 'boxes,', a.length, 'layouts,', createHash('sha256').update(JSON.stringify(a)).digest('hex').slice(0, 12), d ?? 'equal');
+      console.log(id.padEnd(10), a[0][1].length, 'initial rows,', a.length, 'layouts,', createHash('sha256').update(JSON.stringify(a)).digest('hex').slice(0, 12), d ?? 'equal');
     } catch (e) { bad++; console.log(id.padEnd(10), 'failed:', e.message.split('\n')[0]); }
   }
 }));

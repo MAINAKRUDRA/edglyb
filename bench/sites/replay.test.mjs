@@ -50,3 +50,20 @@ test('still HTML uses the redirected URL and recorded stylesheet offline', async
   assert.equal(css.pathname, '/article/style.css');
   assert.equal(context.matches(css), false); // falls through to the HAR
 });
+
+test('a failed live setup is not usable as an equal geometry trace', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'failed-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ url: 'https://example.test/' }));
+  const handlers = {};
+  const page = {
+    on(name, fn) { handlers[name] = fn; },
+    async goto() {
+      handlers.pageerror(new Error('broken setup'));
+      return { ok: () => true };
+    },
+    async waitForLoadState() {},
+  };
+  const context = { async newPage() { return page; }, async routeFromHAR() {}, async addInitScript() {} };
+  await assert.rejects(open({ newContext: async () => context }, dir, false, {}), /broken setup/);
+});

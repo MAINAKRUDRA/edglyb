@@ -42,8 +42,10 @@ function measure(n) {
 async function benchmark(dir, id, [label, bin]) {
   const browser = await chromium.launch(bin === 'chromium' ? {} : { executablePath: path.resolve(bin) });
   try {
-    const page = await open(browser, dir, true);
+    const coverage = {};
+    const page = await open(browser, dir, true, coverage);
     const r = await page.evaluate(measure, n);
+    if (coverage.problem != null) throw Error('Unsupported replay: ' + coverage.problem);
     console.log(id.padEnd(10), label.padEnd(9), 'batches', n, 'whole-samples', 5, Object.entries(r).map(([k, v]) => `${k} ${v.toFixed(0)}`).join('  '));
   } catch (e) { console.log(id, label, e.message.split('\n')[0]); process.exitCode = 1; }
   finally { await shut(browser); }

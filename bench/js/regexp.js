@@ -5,14 +5,14 @@ const rows = [
   /\d{2,4}/, /\w+:\d+/, /E.*?:/, /(Error):(\d+)/, /(?<key>Error):(?<id>\d+)/,
   /(\d)\1/, /Error(?=:)/, /(?<=:)42/, /\p{Lu}/u, /Error/y, /\d/g,
   /Error/g, /\s+/, /Error/g, /[&<>"]/g, /(Error):(\d+)/g, /Error/g,
-  /[a-z]+:Error/, /Error$/, /error/i, /(Error):(\d+)/g
+  /[a-z]+:Error/, /Error$/, /error/i, /(Error):(\d+)/g, /[a-c]+/g
 ];
 const names = [
   'literal', 'literal /i', 'classes', 'digits', 'alternation', 'line anchor',
   'bounded repeat', 'word:number', 'lazy', 'exec captures', 'exec named groups',
   'back reference', 'lookahead', 'lookbehind', 'unicode property', 'sticky', 'global test',
   'global match', 'split', 'replace string', 'replace function', 'matchAll', 'replaceAll',
-  'inner literal', 'suffix', 'literal /i in helper', 'global exec loop'
+  'inner literal', 'suffix', 'literal /i in helper', 'global exec loop', 'replace class runs'
 ];
 function contains(pattern, value) { return +pattern.test(value); }
 function double(x) { return x + x; }
@@ -38,6 +38,7 @@ function run(row, repetitions) {
       case 20: while (n--) sum += s.replace(r, double).length; break;
       case 21: while (n--) { for (const m of s.matchAll(r)) sum += m[2].length; } break;
       case 22: while (n--) sum += s.replaceAll(r, 'xx').length; break;
+      case 27: while (n--) sum += s.replace(r, '-').length; break;
       case 25:
         for (let i = 0; i < repetitions; i++) sum += contains(r, s);
         break;

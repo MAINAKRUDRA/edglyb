@@ -167,6 +167,18 @@ build within the existing toolchain and the input language narrow. The
 trade-offs are a single backend, little control flow, a worker and snapshot
 cost, and little benefit to cold or highly dynamic code.
 
+## Standalone x86-64 assembler
+
+`pkg/jsjit/x64.blood` encodes instructions into a byte buffer and resolves
+labels. It does not allocate executable memory or run the bytes. Nothing in
+the browser uses it yet; the tier above still uses `kernel.c`.
+
+On Linux x86-64, `python3 bench/js/encodings.py` assembles the reference
+forms with clang and checks both `pkg/jsjit/x64.tsv` and the generated
+`x64_forms_tests.blood`. Use `--refresh` to regenerate both after changing
+the forms. Run `blood test pkg/jsjit` to compare the assembler's bytes with
+those references and test label resolution and linking.
+
 ## Check a release build
 
 ```sh

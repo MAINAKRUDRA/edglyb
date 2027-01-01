@@ -1,6 +1,7 @@
 namespace web
 
 test "cookieStore.set and delete ASCII-lowercase domain before matching" {
+    provide { jsjit.RunGenerated.Off } {
     let p = Page.open(net.Handle.offline()?, PageOptions { scripts: true, visuals: false })
     defer p.close()
     let _ = p.set_content("<!doctype html><body>ok</body>", "https://sub.example.test/")
@@ -13,4 +14,5 @@ test "cookieStore.set and delete ASCII-lowercase domain before matching" {
     assert up_note.starts_with("example.test ")
     assert exact_note.starts_with("sub.example.test ")
     assert gone_note.starts_with("example.test ")
+    }
 }

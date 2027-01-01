@@ -12,7 +12,7 @@ BROWSER is a release build of app.main, PROBE one of jsprobe.main. Node 24; `npm
 | `coverage-depth.mjs BROWSER` | recursion through forEach before, during and after coverage; it differs |
 | `realms.mjs BROWSER [name]` | isolated worlds, frames, document.open, navigation, what is mapped |
 | `workers-dialogs.mjs BROWSER [name]` | workers that compile, a dialog and blocking requests over compiled frames |
-| `reused-process.mjs BROWSER` | code of one browser context in the process that the next one gets |
+| `reused-process.mjs BROWSER` | that no code of one page or job is mapped once its process serves the next |
 | `stop.mjs BROWSER [ms]` | how long endless loops take to stop |
 | `refused-memory.mjs BROWSER` | no permission for executable memory, from the start or later; needs clang |
 | `programs.mjs PROBE programs/*.js` | deep recursion, throws, suspended frames, large functions, a full arena |

@@ -62,7 +62,9 @@ unmapped and the next generation begins. A Runtime compares its generation
 before every entry and in tier_check, and on a difference forgets targets,
 descriptors, stubs and counters. It keeps heat, so what still runs compiles
 again at its next event. Three refusals in a row end compilation for that
-Runtime. There is nothing to release when a heap dies, is traded, restored
+Runtime. A process that begins another page or job (`cdp_page`, `worker_main`) resets the
+arena too, so that no code of another browser context stays mapped. Navigation
+doesn't: other runtimes of the page may have code there. There is nothing to release when a heap dies, is traded, restored
 or parked, and `rt.tier = []` is always safe.
 
 What compiled code embeds, and why it stays true across collections:

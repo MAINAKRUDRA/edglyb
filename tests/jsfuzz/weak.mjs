@@ -146,6 +146,8 @@ export function graph(seed, dom = false) {
       const ka = node.get(a).kind, kb = node.get(b).kind, obj = !['s', 't', 'b'].includes(kb);
       type ??= pick(['prop', 'prop', 'arr', 'clo', 'map', 'set', 'get', 'gen', 'priv', ...(obj ? ['proto', 'bound', 'ref', 'ref'] : []), ...(kb === 's' ? ['key', 'key', 'ref'] : []), ...(isNode(b) ? ['ran', 'ite', 'wal', 'rec', 'eve', 'xpa', ...(kb === 'el' || kb === 'tp' ? ['nnm', 'att'] : []), ...(kb === 'el' && node.get(b).up !== undefined && node.get(node.get(b).up).kind !== 'tx' ? ['lst', 'lst'] : [])] : []), ...(isNode(a) ? ['lis', 'hid', 'hid'] : [])]);
       if (type === 'rec' && (kb === 'fr' || kb === 'sh' || kb === 'ct') || type === 'xpa' && kb !== 'el' && kb !== 'tx') type = 'prop';
+      // An event forgets a target inside a shadow tree.
+      if (type === 'eve') { let r = b; while (node.get(r).up !== undefined) r = node.get(r).up; if (node.get(r).kind === 'sh') type = 'prop'; }
       if (type === 'proto' && kb === 'x' || ka === 'x' && type === 'priv') type = 'arr';
       if (type === 'priv') { const old = node.get(a).out.findIndex(e => e.type === 'priv'); if (old >= 0) node.get(a).out.splice(old, 1); }
       if (type === 'ran') node.get(b).ranged = true;

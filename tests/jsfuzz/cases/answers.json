@@ -15,6 +15,10 @@
   "from": "node",
   "answer": 4800
  },
+ "compiler/C3d-warm-function.js": {
+  "from": "node",
+  "answer": "402653184foofo"
+ },
  "compiler/C5-detached-method.js": {
   "from": "node",
   "answer": "TypeError 3,1,2"
@@ -31,45 +35,17 @@
   "from": "node",
   "answer": "ok"
  },
- "engine/E1-eval-code-kept.js": {
-  "from": "Chrome",
-  "answer": "ok"
+ "compiler/C7-recursion-through-call.js": {
+  "from": "node",
+  "answer": "1000"
  },
- "engine/E1b-new-function-kept.js": {
-  "from": "Chrome",
-  "answer": "ok"
+ "compiler/C7b-call-with-arguments.js": {
+  "from": "node",
+  "answer": "2001000 900"
  },
- "engine/E2-new-target-other-window.js": {
-  "from": "Chrome",
-  "answer": "true"
- },
- "engine/E2b-built-ins-of-other-window.js": {
-  "from": "Chrome",
-  "answer": "Map:true Array:true Date:true Error:true Object:true EventTarget:true Promise:true Uint8Array:true class:true Reflect:true"
- },
- "engine/E3-window-after-removal.js": {
-  "from": "Chrome",
-  "answer": "number"
- },
- "engine/E3b-first-document-returns.js": {
-  "from": "Chrome",
-  "answer": "undefined,number then undefined,number"
- },
- "engine/E4-instanceof-bound.js": {
-  "from": "Chrome",
-  "answer": "true"
- },
- "engine/E4b-instanceof-bound-values.js": {
-  "from": "Chrome",
-  "answer": "true,true,true,true"
- },
- "engine/E5-species-other-window.js": {
-  "from": "Chrome",
-  "answer": "true"
- },
- "engine/E5b-species-each-method.js": {
-  "from": "Chrome",
-  "answer": "map:true filter:true slice:true splice:true concat:true flat:true flatMap:true"
+ "compiler/C7c-in-a-listener.js": {
+  "from": "node",
+  "answer": "1000"
  },
  "direct/realms-7000.js": {
   "from": "node",
@@ -111,8 +87,44 @@
   "from": "node",
   "answer": "256507,400232,205557,256582,400307,205632,256657,340127,205707,36772,340202,205782"
  },
- "compiler/C3d-warm-function.js": {
-  "from": "node",
-  "answer": "402653184foofo"
+ "engine/E1-eval-code-kept.js": {
+  "from": "Chrome",
+  "answer": "ok"
+ },
+ "engine/E1b-new-function-kept.js": {
+  "from": "Chrome",
+  "answer": "ok"
+ },
+ "engine/E2-new-target-other-window.js": {
+  "from": "Chrome",
+  "answer": "true"
+ },
+ "engine/E2b-built-ins-of-other-window.js": {
+  "from": "Chrome",
+  "answer": "Map:true Array:true Date:true Error:true Object:true EventTarget:true Promise:true Uint8Array:true class:true Reflect:true"
+ },
+ "engine/E3-window-after-removal.js": {
+  "from": "Chrome",
+  "answer": "number"
+ },
+ "engine/E3b-first-document-returns.js": {
+  "from": "Chrome",
+  "answer": "undefined,number then undefined,number"
+ },
+ "engine/E4-instanceof-bound.js": {
+  "from": "Chrome",
+  "answer": "true"
+ },
+ "engine/E4b-instanceof-bound-values.js": {
+  "from": "Chrome",
+  "answer": "true,true,true,true"
+ },
+ "engine/E5-species-other-window.js": {
+  "from": "Chrome",
+  "answer": "true"
+ },
+ "engine/E5b-species-each-method.js": {
+  "from": "Chrome",
+  "answer": "map:true filter:true slice:true splice:true concat:true flat:true flatMap:true"
  }
 }

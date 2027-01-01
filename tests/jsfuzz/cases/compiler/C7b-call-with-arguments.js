@@ -1,0 +1,2 @@
+// The same as a tree walk and as a call of the method above, which is how code from before classes calls its parent.
+(()=>{function B(){}B.prototype.sum=function(n){return n?n+this.down(n):0};function D(){}D.prototype=Object.create(B.prototype);D.prototype.down=function(n){return B.prototype.sum.call(this,n-1)};let t=null;for(let i=0;i<900;i++)t={kids:[t],v:1};const walk=function(f){let s=this.v;for(const k of this.kids)if(k)s+=walk.call(k,f);return f(s)};return new D().sum(2000)+" "+walk.call(t,q=>q)})()

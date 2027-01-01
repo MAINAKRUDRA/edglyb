@@ -62,36 +62,32 @@ priv fn next_pause(mut c: Cdp, raw: u64, response: bool) -> Option<(u32, str)> {
     .Some((session, job))
 }
 
-priv fn pause_request(mut c: Cdp, mut p: web.Page, id: net.ReqId) -> bool {
-    // An expired hold is already resolved. Returning false would dispatch it.
-    if hold_expired(p, id) { return true }
-    let .Some(rec) = c.net.reqs.get_view(id.raw) else { return false }
-    if !rec.fetch.any({ m => m.request }) { return false }
-    let request = shown_request(c, mut p, rec.req, true, true)
-    if hold_expired(p, id) { return true }
-    let .Some((session, job)) = next_pause(mut c, id.raw, false) else { return false }
-    let .Some(r) = c.net.reqs.get_view(id.raw) else { return false }
-    let fid = c.frames[frame_for_clients(c, c.request_home(id.raw))].id.clone()
-    let params = "{\"requestId\":\"$job\",\"request\":$request,\"frameId\":\"$fid\",\"resourceType\":\"${r.kind}\",\"networkId\":\"${r.id}\"}"
-    c.emit_to(session, "Fetch.requestPaused", params)
-    true
+/// The tap holds the accepted request through every listener handoff.
+priv fn advance_request(mut c: Cdp, mut p: web.Page, id: net.ReqId) {
+    if hold_expired(p, id) { return }
+    let .Some(rec) = c.net.reqs.get_view(id.raw) else { return }
+    if rec.fetch.any({ m => m.request }) {
+        let request = shown_request(c, mut p, rec.req, true, true)
+        // A cookie lookup can release or fail the hold before we assign it.
+        if !p.host.io.tap.held.any({ r => r.0 == id }) { return }
+        let .Some((session, job)) = next_pause(mut c, id.raw, false) else { return }
+        let .Some(r) = c.net.reqs.get_view(id.raw) else { return }
+        let fid = c.frames[frame_for_clients(c, c.request_home(id.raw))].id.clone()
+        let params = "{\"requestId\":\"$job\",\"request\":$request,\"frameId\":\"$fid\",\"resourceType\":\"${r.kind}\",\"networkId\":\"${r.id}\"}"
+        c.emit_to(session, "Fetch.requestPaused", params)
+        return
+    }
+    arm_response(c, mut p, id.raw)
+    let change: Option<net.Request> = .None
+    if !c.fetch.known.is_empty() && can_auth(rec.req) && c.fetch.known.lookup(origin_of(rec.req.url)) is .Some(a) {
+        let req = rec.req.clone()
+        put_header(mut req.headers, "Authorization", a)
+        change = .Some(move req)
+    }
+    let _ = p.host.io.release(id, change)
 }
 
 priv fn glob(pattern: str, text: str) -> bool { net.route_match(pattern, text) }
-
-/// Send a held request, with credentials when its server is known to want them.
-priv fn go_on(mut c: Cdp, mut p: web.Page, id: net.ReqId, change: Option<net.Request>) {
-    arm_response(c, mut p, id.raw)
-    let r: Option<net.Request> = change.clone()
-    if !c.fetch.known.is_empty() {
-        let now = if r is .Some(x) { x.clone() } else if c.net.reqs.get_view(id.raw) is .Some(rec) { rec.req.clone() } else { return }
-        if can_auth(now) && c.fetch.known.lookup(origin_of(now.url)) is .Some(a) {
-            put_header(mut now.headers, "Authorization", a)
-            r = .Some(now)
-        }
-    }
-    let _ = p.host.io.release(id, r)
-}
 
 /// Only the final headers count. The network already handled any original
 /// Set-Cookie fields, while a supplied response has no such fields.
@@ -255,7 +251,7 @@ priv fn fetch_command(mut c: Cdp, mut p: web.Page, session: u32, cmd: i64, metho
             resume_paused(mut c, mut p, id, v)?
         }
         "Fetch.continueResponse" => fail cdp_params("Expected a response pause")
-        "Fetch.continueRequest" => continue_request(mut c, mut p, id, req, v)?
+        "Fetch.continueRequest" => continue_request(mut c, mut p, id, move req, v)?
         "Fetch.fulfillRequest" => {
             let status = j_num(v, "responseCode", 200.0)
             if !(status >= 100.0 && status <= 999.0) { fail cdp_params("Invalid http status code or phrase") }
@@ -313,9 +309,12 @@ priv fn fetch_command(mut c: Cdp, mut p: web.Page, session: u32, cmd: i64, metho
     .Some("{}")
 }
 
-priv fn continue_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, old: net.Request, v: std.json.Value) fails { CdpError } {
-    let req = old.clone()
-    if j_has(v, "url") { req.url = j_str(v, "url") }
+priv fn continue_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, move req: net.Request, v: std.json.Value) fails { CdpError } {
+    if j_has(v, "url") {
+        let url = j_str(v, "url")
+        if origin_of(req.url) != origin_of(url) { req.clear_origin_credentials() }
+        req.url = move url
+    }
     if j_has(v, "method") { req.method = j_str(v, "method") }
     if j_has(v, "headers") {
         let fields = j_at(v, "headers")
@@ -332,16 +331,18 @@ priv fn continue_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, old: net.Re
     // The I/O thread adds these itself; a client only sends back what it was shown.
     req.headers.retain { h => !std.text.eq_ignore_ascii_case(h.name, "referer") && !std.text.eq_ignore_ascii_case(h.name, "content-length") && !std.text.eq_ignore_ascii_case(h.name, "cookie") }
     strip_redirect_fields(mut req)
-    let kept = req.clone()
     edit(mut c.net.reqs, id.raw, { mut r =>
         r.paused = ""
-        r.req = kept.clone()
+        r.req = req.clone()
         for m in mut r.fetch {
             if m.session == r.owner { m.response = j_bool(v, "interceptResponse", m.response) }
         }
         r.owner = NONE_IX
     })
-    if !pause_request(mut c, mut p, id) { go_on(mut c, mut p, id, .Some(req)) }
+    // An ordinary synchronous timeout sends the tap's copy directly.
+    let i = p.host.io.tap.held.find_index({ r => r.0 == id }) ?? return
+    p.host.io.tap.held[i] = (id, move req)
+    advance_request(mut c, mut p, id)
 }
 
 priv fn can_auth(r: net.Request) -> bool {
@@ -378,7 +379,7 @@ priv fn mock_redirect(mut p: web.Page, id: net.ReqId, req: net.Request, head: ne
         next.headers.retain { h => !lower_ascii(h.name).starts_with("content-") }
     }
     if origin_of(req.url) != origin_of(next.url) {
-        next.headers.retain { h => !std.text.eq_ignore_ascii_case(h.name, "authorization") && !std.text.eq_ignore_ascii_case(h.name, "cookie") }
+        next.clear_origin_credentials()
         if origin_of(req.referrer) != origin_of(req.url) { next.chain.tainted = true }
         next.chain.rel = .Cross
     }

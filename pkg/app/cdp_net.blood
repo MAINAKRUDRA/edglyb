@@ -170,14 +170,10 @@ priv fn net_modes(mut c: Cdp, mut p: web.Page) {
     let any_hold = false
     let bodies = false
     p.host.tools.watch.for_each { _, w => { if w.0 { any_hold = true }; if w.1 { bodies = true } } }
+    // Only disable_fetch settles owned pauses. A new hop can reuse an old
+    // request id and still be waiting for request_started to check policy.
     p.host.io.tap.mode = if any_hold { .Hold } else { .Watch }
     p.host.io.tap.bodies = bodies
-    if !c.wanted(.Fetch) { disable_interception(mut c, mut p) }
-    if !any_hold {
-        let ids: Vec<net.ReqId> = []
-        for i in 0..p.host.io.tap.held.len() { ids.push(p.host.io.tap.held[i].0) }
-        for id in ids { let _ = p.host.io.release(id, .None) }
-    }
 }
 
 priv fn ws_fields(text: str) -> str {
@@ -471,7 +467,7 @@ priv fn request_started(mut c: Cdp, mut p: web.Page, id: net.ReqId, req: net.Req
         if !hold_expired(p, id) { answer_failed(mut p, id, "net::ERR_BLOCKED_BY_CLIENT") }
         return
     }
-    if !pause_request(mut c, mut p, id) { go_on(mut c, mut p, id, .None) }
+    advance_request(mut c, mut p, id)
 }
 
 priv fn lower_ascii(s: str) -> str { base.own(s).ascii_lower_str() }

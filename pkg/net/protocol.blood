@@ -130,6 +130,18 @@ pub struct Request {
     pub form_origin: str = ""
 }
 
+/// Drop only the previous origin's overrides. The destination still uses
+/// the request's credentials mode and its own cookie jar.
+pub fn Request.clear_origin_credentials(mut req: Request) {
+    req.cookies = .None
+    req.headers.retain { h => !origin_field(h.name) }
+    req.byte_fields.retain { h => !origin_field(h.name) }
+}
+
+priv fn origin_field(name: str) -> bool {
+    std.text.eq_ignore_ascii_case(name, "authorization") || std.text.eq_ignore_ascii_case(name, "cookie")
+}
+
 @derive(Copy, Eq, Show)
 pub enum ErrorKind {
     BadUrl, Dns, Connect, Tls, Certificate, Proxy, ProxyAuth, Protocol, Timeout, TooLarge, TooManyRedirects

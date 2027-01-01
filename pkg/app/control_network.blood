@@ -55,8 +55,9 @@ priv fn remove_fetch_match(mut r: ReqRec, session: u32) {
 /// Remove pending turns too. Disabling one session must neither strand
 /// its current pause nor release another session's hold.
 priv fn disable_fetch(mut c: Cdp, mut p: web.Page, session: u32) {
-    let i = c.sess.find_index({ s => s.ix == session && s.fetch.enabled }) ?? return
-    c.sess[i].fetch = web.FetchPolicy {}
+    if c.sess.find_index({ s => s.ix == session && s.fetch.enabled }) is .Some(i) {
+        c.sess[i].fetch = web.FetchPolicy {}
+    } else if !c.asleep.any({ a => a.sess.any({ s => s.ix == session && s.fetch.enabled }) }) { return }
     if !c.sess.any({ s => s.fetch.auth }) { c.fetch.known.clear() }
     let affected: Vec<u64> = []
     for raw in c.net.reqs.keys_view() {
@@ -66,6 +67,7 @@ priv fn disable_fetch(mut c: Cdp, mut p: web.Page, session: u32) {
     for raw in affected {
         edit(mut c.net.reqs, raw, { mut r => remove_fetch_match(mut r, session) })
         let .Some(r) = c.net.reqs.get_view(raw) else { continue }
+        if !r.fetch.any({ m => m.auth || m.response }) { let _ = p.host.io.tap.gate.armed.remove(raw) }
         if r.owner != session { continue }
         let id = net.ReqId { raw }
         if r.auth_wait && r.head is .Some(challenge) {
@@ -77,30 +79,10 @@ priv fn disable_fetch(mut c: Cdp, mut p: web.Page, session: u32) {
         } else if p.host.io.tap.gate.paused.contains(raw) {
             let _ = try resume_paused(mut c, mut p, id, .Null)
         } else {
-            let req = r.req.clone()
             finish_pause(mut c, raw)
-            if !pause_request(mut c, mut p, id) { go_on(mut c, mut p, id, .Some(req)) }
+            advance_request(mut c, mut p, id)
         }
     }
-}
-
-priv fn disable_interception(mut c: Cdp, mut p: web.Page) {
-    // The tap belongs to the window group. A session on another
-    // popup must not drop a response gate on this one.
-    for raw in c.net.reqs.keys_view() { let _ = p.host.io.tap.gate.armed.remove(raw) }
-    let ids = std.slice.to_vec(p.host.io.tap.gate.paused.keys_view())
-    for raw in ids {
-        if !c.net.reqs.contains(raw) { continue }
-        finish_pause(mut c, raw)
-        p.host.io.resume_response(net.ReqId { raw }, .None)
-    }
-    let held: Vec<net.ReqId> = []
-    for i in 0..p.host.io.tap.held.len() {
-        let id = p.host.io.tap.held[i].0
-        if c.net.reqs.contains(id.raw) { held.push(id) }
-    }
-    for id in held { finish_pause(mut c, id.raw); let _ = p.host.io.release(id, .None) }
-    c.fetch.known.clear()
 }
 
 priv fn resume_paused(mut c: Cdp, mut p: web.Page, id: net.ReqId, v: std.json.Value) fails { CdpError } {

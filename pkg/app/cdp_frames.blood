@@ -98,9 +98,18 @@ priv fn is_far(c: Cdp, p: web.Page, f: u32) -> bool {
     false
 }
 
+/// The front's detach can arrive after the frame and its sessions are gone.
+priv fn drop_frame_sessions(mut c: Cdp, mut p: web.Page, f: u32) {
+    let listeners: Vec<u32> = []
+    for s in c.sess { if s.worker == f && s.fetch.enabled { listeners.push(s.ix) } }
+    for ix in listeners { disable_fetch(mut c, mut p, ix) }
+    c.sess.retain { s => s.worker != f }
+    if !listeners.is_empty() { net_modes(mut c, mut p) }
+}
+
 /// Frame `f` shows a new document: it may become a target of its own, or stop being one, as frames do
 /// in Chrome when they change process. Here they all stay in the page's process.
-priv fn swap_frame(mut c: Cdp, p: web.Page, f: u32) {
+priv fn swap_frame(mut c: Cdp, mut p: web.Page, f: u32) {
     let far = is_far(c, p, f)
     let id = c.frames[f].id.clone()
     if !far && !c.frames[f].remote { return }
@@ -115,7 +124,7 @@ priv fn swap_frame(mut c: Cdp, p: web.Page, f: u32) {
         return
     }
     c.frames[f].remote = false
-    c.sess.retain { s => s.worker != f }
+    drop_frame_sessions(mut c, mut p, f)
     c.tell_front("{\"op\":\"worker_gone\",\"id\":\"$id\"}")
     c.emit_swap(up, "Page.frameAttached", "{\"frameId\":\"$id\",\"parentFrameId\":\"${c.frames[up].id}\"}")
 }
@@ -298,7 +307,7 @@ priv fn sync_frames(mut c: Cdp, mut p: web.Page) {
                     c.frames[i].opens = 0
                     first_step(mut c, mut p, f)
                     c.start_loading(f)
-                    if phase is .Loading | .Interactive | .Complete { c.committed(p, f) }
+                    if phase is .Loading | .Interactive | .Complete { c.committed(mut p, f) }
                 }
             }
         }
@@ -348,7 +357,7 @@ priv fn sync_frames(mut c: Cdp, mut p: web.Page) {
         // those for its old document's.
         if url == "about:blank" || phase is .Loading | .Interactive | .Complete {
             c.frames[n].url = url
-            c.committed(p, n)
+            c.committed(mut p, n)
         }
     }
 }
@@ -377,7 +386,7 @@ priv fn drop_frame(mut c: Cdp, mut p: web.Page, f: u32, inner: bool = false) {
     if c.frames[f].worker != 0 {
         c.drop_worlds(mut p, f)
         c.frames[f].live = false
-        c.sess.retain { s => s.worker != f }
+        drop_frame_sessions(mut c, mut p, f)
         c.tell_front("{\"op\":\"worker_gone\",\"id\":\"${c.frames[f].id}\"}")
         return
     }
@@ -385,7 +394,7 @@ priv fn drop_frame(mut c: Cdp, mut p: web.Page, f: u32, inner: bool = false) {
     c.drop_worlds(mut p, f)
     c.frames[f].live = false
     if c.frames[f].remote {
-        c.sess.retain { s => s.worker != f }
+        drop_frame_sessions(mut c, mut p, f)
         c.emit_in(c.frames[f].parent, .Page, "Page.frameDetached", "{\"frameId\":\"${c.frames[f].id}\",\"reason\":\"remove\"}")
         c.tell_front("{\"op\":\"worker_gone\",\"id\":\"${c.frames[f].id}\"}")
         return

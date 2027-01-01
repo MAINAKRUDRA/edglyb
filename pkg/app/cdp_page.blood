@@ -390,7 +390,7 @@ priv fn cdp_page(move io: net.Handle, open: std.json.Value, config: CdpPageConfi
         page.initial_blank_since(at)
         c.told_url = "about:blank"
     }
-    c.committed(page, 0)
+    c.committed(mut page, 0)
     let tabs: Vec<Cdp> = [move c]
     let quit = false
     // A screen shows a new document at its next frame, not in the middle of
@@ -609,7 +609,7 @@ priv fn new_windows(mut tabs: Vec<Cdp>, mut p: web.Page) -> bool {
             let opener = if source == web.NO_SLOT { "" } else { tabs[by].id.clone() }
             c.tell_front("{\"op\":\"window\",\"id\":\"${c.id}\",\"opener\":\"$opener\",\"pending\":$pending}")
         }
-        c.committed(p, 0)
+        c.committed(mut p, 0)
         if pending || known != "" { c.opening = true; c.frames[0].url = "" }
         if known != "" { c.early = true; c.lands = p.host.tops[i].landed }
         join_window(mut tabs,mut c)

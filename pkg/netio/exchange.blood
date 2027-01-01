@@ -581,8 +581,7 @@ priv fn Io.job_redirect(mut io: Io, j: u32, status: u16, location: str, reason: 
     let from = origin_of(io.jobs[ji].url)
     let next = origin_of(to)
     if from != next {
-        io.jobs[ji].req.cookies = .None
-        io.jobs[ji].req.headers.retain({ h => !std.text.eq_ignore_ascii_case(h.name, "authorization") && !std.text.eq_ignore_ascii_case(h.name, "cookie") })
+        io.jobs[ji].req.clear_origin_credentials()
         if io.jobs[ji].page is .Some(p) && origin_of(p) != from { io.jobs[ji].tainted = true }
     }
     if io.jobs[ji].req.inspect {

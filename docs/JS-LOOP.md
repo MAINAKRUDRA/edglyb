@@ -1,8 +1,9 @@
 # The interpreter loop
 
 Everything the compiled tier doesn't run goes through it: every platform but Linux x86-64, cold code, what the tier
-refuses or gives up. `hot_run` in `pkg/engine/js/hot.blood` executes the frequent instructions; `dispatch_mode` in
-`interpreter.blood` knows every instruction and every case, and executes what `hot_run` hands back.
+refuses or gives up. `hot_run` in `pkg/engine/js/hot.blood` executes the frequent instructions; `interpret_all` in
+`interpreter.blood` (`dispatch_mode` when this was measured) knows every instruction and every case, and executes what
+`hot_run` hands back. `interpret` starts an activation in the first and goes on in the second.
 
 ## Where the instructions went
 
@@ -23,15 +24,15 @@ From its machine code, for a MOV of 59:
 - The first byte with the wide bit selects the arm, 256 ways and one jump. An arm decodes the operands it has.
 - It holds little else. The other vectors are read from `rt` where they are used: as local slices they were loop
   variables, stored and loaded on every turn. Fuel and `top` stay in `rt` too.
-- An arm changes nothing before it knows that it can finish. Otherwise it returns the pc, and `dispatch_mode` starts the
+- An arm changes nothing before it knows that it can finish. Otherwise it returns the pc, and `interpret_all` starts the
   instruction from its operands.
 - Whatever needs the whole runtime is out of line: `hot_call` (tail calls, getters without a frame), `hot_native`,
   `hot_make` (cells, and the instructions that are only a call of `slow_op`), `hot_plus`, `hot_index`.
 - The usual call is written out in its arm. As a function it was never inlined, and handing it the eleven values cost half
   of the call.
-- `interpret` starts a callback in `hot_run`. Most end there and never enter `dispatch_mode`.
-- In cold mode (`T` = u16) calls, returns, back edges and general rules belong to `dispatch_mode`, which has the hooks of
-  the tier.
+- Most callbacks end in `hot_run` and never enter `interpret_all`.
+- With the tier on, calls, returns and back edges ask `heat_event && tier_check` in the same places and words as
+  `interpret_all`. Instructions that go to `slow_op` are left to it then: see Stack.
 
 ## Things the compiler does
 
@@ -41,8 +42,7 @@ From its machine code, for a MOV of 59:
 - `@inline(always)` holds for one-liners. Larger functions, and those in another shard of the browser build, stay calls.
 - A tag test against a constant becomes two 64-bit immediates. The tags pass through `black_box` once per entry, which
   leaves a shift and a compare.
-- The range check before the jump table is emitted even if no byte can fail it. The last opcode, JFCMP, sits in the
-  default arm, so the check is its test.
+- A type parameter doesn't specialize the loop in the browser: it has one body for all types, with the test at run time.
 - jsbench and the browser compile the same source to different code. Trust the browser.
 
 ## Measuring
@@ -58,6 +58,6 @@ loop runs at more instructions per cycle than the rest of the engine, so it save
 
 ## Stack
 
-A native that calls back into a script holds the frames of `dispatch_mode` (3.3 kB) and `hot_run` (0.6 kB) if an
+A native that calls back into a script holds the frames of `interpret_all` (3.3 kB) and `hot_run` (0.6 kB) if an
 instruction of that activation was handed back before. `tests/smoke/smoke.mjs --js` recurses through every kind of native
 with three quarters of the usual stack; run it with the tier on as well.

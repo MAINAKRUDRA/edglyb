@@ -28,8 +28,11 @@ def place(x):
 def run(n, tmp):
     file, out = Path(tmp) / f'{n}.js', Path(tmp) / f'{n}.cg'
     file.write_text('(function(){let sum=0;for(let i=0;i<%d;i++){%s}return sum})()' % (n, body))
-    subprocess.run(['valgrind', '--tool=callgrind', '--dump-instr=yes', '--compress-pos=no', '--compress-strings=no',
-                    f'--callgrind-out-file={out}', B, '1', file, setup], capture_output=True)
+    done = subprocess.run(['valgrind', '--tool=callgrind', '--dump-instr=yes', '--compress-pos=no', '--compress-strings=no',
+                    f'--callgrind-out-file={out}', B, '1', file, setup], capture_output=True, text=True)
+    # jsbench ends with 0 when the script throws, and says so with two zeros for times.
+    if done.returncode or '\t0\t0\t' in done.stdout or done.stdout.count('\t') != 3 or not out.exists():
+        raise SystemExit(f'{B} ended with {done.returncode}\n{done.stdout[-300:]}{done.stderr[-500:]}')
     alone, edges = collections.Counter(), collections.defaultdict(lambda: [0, 0])
     obj = target_obj = ''
     call = None

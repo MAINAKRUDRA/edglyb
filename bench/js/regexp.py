@@ -68,7 +68,12 @@ def sample(row, label, path):
 
 def counted(label, path):
     command = ['perf', 'stat', '-x,', '-e', 'instructions:u,cycles:u', '--', *engines[label], '1', path, setup]
-    lines = subprocess.run(command, capture_output=True, text=True, check=True).stderr.splitlines()
+    done = subprocess.run(command, capture_output=True, text=True)
+    lines = done.stderr.splitlines()
+    # jsbench ends with 0 when the script throws, and says so with two zeros for times.
+    if done.returncode or '\t0\t0\t' in done.stdout or done.stdout.count('\t') != 3:
+        raise SystemExit(f'{label} ended with {done.returncode}\n{done.stdout[-300:]}{done.stderr[-500:]}')
+    assert answers.setdefault(str(path), done.stdout.split('\t')[3]) == done.stdout.split('\t')[3], (label, path)
     return [int(next(l for l in lines if name in l).split(',')[0]) for name in ('instructions', 'cycles')]
 
 
@@ -78,7 +83,7 @@ def per_operation(label, path, none):
     return [(a - b) / (args.iterations * 16) for a, b in zip(full, empty)]
 
 
-counts = {}
+counts, answers = {}, {}
 with tempfile.TemporaryDirectory() as tmp:
     for n in range(args.rounds):
         for i in rows:
@@ -92,6 +97,7 @@ with tempfile.TemporaryDirectory() as tmp:
         many = Path(tmp) / 'many.js'
         for i in rows:
             # Enough to stand out from the start of the process.
+            answers.clear()
             many.write_text(f'run({i}, {args.iterations * 4})')
             none.write_text(f'run({i}, 0)')
             counts[names[i]] = {e: per_operation(e, many, none) for e in labels[:-2]}

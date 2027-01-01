@@ -11,4 +11,6 @@
 - `test262.py run PROBE REPORT` and `compare OLD NEW`: the sample, and whether two binaries fail the same tests.
 - `trunk.py CHECKOUT`: this branch's sources on the trunk of the compiler tiers.
 
+Each ends with an error and without numbers when what it measures fails; `tools_test.py` checks that.
+
 Behaviour is checked in `tests/regexp`: `run.sh matrix`, `run.sh fuzz 42 100000` and `methods.mjs`.

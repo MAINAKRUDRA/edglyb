@@ -1,8 +1,14 @@
 #!/bin/bash
 # starts.sh BIN: disassemble a stripped binary to BIN.dis and guess where its functions start (BIN.fde), from call
 # targets and padding. calls.py and profile.py need it; a build with --symbols takes more than 30 GB. Seconds.
+set -euo pipefail
 B=$1
-[ -s "$B.dis" ] && [ "$B.dis" -nt "$B" ] || objdump -d --no-show-raw-insn "$B" > "$B.dis"
+# Under another name until it is whole: a part of it would be taken for all the next time.
+trap 'rm -f "$B.dis.part" "$B.fde.part"' EXIT
+if ! [ -s "$B.dis" ] || ! [ "$B.dis" -nt "$B" ]; then
+  objdump -d --no-show-raw-insn "$B" > "$B.dis.part"
+  mv "$B.dis.part" "$B.dis"
+fi
 python3 - "$B" <<'P'
 import re, sys
 B = sys.argv[1]
@@ -23,7 +29,10 @@ for line in open(B + '.dis'):
         pad = True
     elif m[2] not in fill:
         pad = False
+if not starts:
+    sys.exit(f'starts.sh: no functions in {B}')
 starts = sorted(starts)
-open(B + '.fde', 'w').write('\n'.join(f'{a:x} {b:x}' for a, b in zip(starts, starts[1:] + [last])))
+open(B + '.fde.part', 'w').write('\n'.join(f'{a:x} {b:x}' for a, b in zip(starts, starts[1:] + [last])))
 print(len(starts), 'functions')
 P
+mv "$B.fde.part" "$B.fde"

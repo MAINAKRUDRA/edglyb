@@ -17,19 +17,24 @@ N = 20000
 def count(binary, file):
     run = subprocess.run(['perf', 'stat', '-x,', '-e', 'instructions:u', '--', binary, '1', file, setup],
                          capture_output=True, text=True)
-    if '\t0\t0\t' in run.stdout:
-        raise SystemExit(run.stdout)
-    return int(next(l for l in run.stderr.splitlines() if 'instructions' in l).split(',')[0])
+    counts = [l.split(',')[0] for l in run.stderr.splitlines() if 'instructions' in l]
+    # jsbench ends with 0 when the script throws, and says so with two zeros for times.
+    if run.returncode or '\t0\t0\t' in run.stdout or run.stdout.count('\t') != 3 or len(counts) != 1 or not counts[0].isdigit():
+        raise SystemExit(f'{binary} ended with {run.returncode}\n{run.stdout[-300:]}{run.stderr[-500:]}')
+    return int(counts[0]), run.stdout.split('\t')[3]
 
 
 with tempfile.TemporaryDirectory() as tmp:
     file = Path(tmp) / 'op.js'
     for body in sys.argv[2:]:
-        row = []
+        row, answers = [], set()
         for binary in sys.argv[1].split(','):
             ends = []
             for n in (N, 0):
                 file.write_text('(function(){let sum=0;for(let i=0;i<%d;i++){%s}return sum})()' % (n, body))
                 ends.append(count(binary, file))
-            row.append((ends[0] - ends[1]) / N)
+            answers.add(ends[0][1])
+            row.append((ends[0][0] - ends[1][0]) / N)
+        if len(answers) != 1:
+            raise SystemExit(f'{body}: the binaries answer {sorted(answers)}')
         print(*(f'{x:8.0f}' for x in row), body, flush=True)

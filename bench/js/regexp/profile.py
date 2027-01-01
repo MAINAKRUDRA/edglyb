@@ -15,9 +15,9 @@ import sys
 B, P = sys.argv[1:3]
 functions = [tuple(int(x, 16) for x in l.split()) for l in open(B + '.fde')]
 starts = [f[0] for f in functions]
-headers = subprocess.run(['readelf', '-lW', B], capture_output=True, text=True).stdout
+headers = subprocess.run(['readelf', '-lW', B], stdout=subprocess.PIPE, text=True, check=True).stdout
 segments = [[int(x, 16) for x in m] for m in re.findall(r'LOAD\s+0x([0-9a-f]+) 0x([0-9a-f]+) 0x[0-9a-f]+ 0x([0-9a-f]+)', headers)]
-script = subprocess.run(['perf', 'script', '-i', P, '-F', 'ip,dso', '--show-mmap-events'], capture_output=True, text=True).stdout
+script = subprocess.run(['perf', 'script', '-i', P, '-F', 'ip,dso', '--show-mmap-events'], stdout=subprocess.PIPE, text=True, check=True).stdout
 base, hits, n = None, collections.Counter(), 0
 for line in script.splitlines():
     m = re.search(r'MMAP2? .*\[0x([0-9a-f]+)\(0x[0-9a-f]+\) @ (0x)?([0-9a-f]+).*x[ps] (\S+)', line)
@@ -39,6 +39,8 @@ for line in script.splitlines():
             break
     i = bisect.bisect_right(starts, x) - 1
     hits[f'{starts[i]:x} size {functions[i][1] - starts[i]}'] += 1
+if base is None or not n:
+    raise SystemExit(f'{P} has no samples of {B}')
 print('samples', n)
 for k, c in hits.most_common(int(sys.argv[3]) if len(sys.argv) > 3 else 40):
     print(f'{100 * c / n:5.2f}% {k}')

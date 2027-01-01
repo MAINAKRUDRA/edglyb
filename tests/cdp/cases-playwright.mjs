@@ -1,5 +1,6 @@
 // Scripts as a Playwright user writes them: see cases-puppeteer.mjs.
 import fs from 'node:fs';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { serve } from './server.mjs';
@@ -27,7 +28,134 @@ t('initial script URL attaches a frame without a blank navigation', async ({ con
   eq(navigations, ['about:srcdoc']);
 });
 t('goto follows redirects', async ({ page, base, eq }) => { const r = await page.goto(base + '/redirect2'); eq(r.url(), base + '/second'); eq(r.request().redirectedFrom().url(), base + '/redirect'); });
+t('navigation preserves the response streamed during pagehide', async ({ context, page, eq }) => {
+  const before = `<title>Before</title><script>
+    addEventListener('pagehide', () => {
+      const request = new XMLHttpRequest();
+      request.open('GET', '/release', false);
+      request.send();
+    });
+  </script>`;
+  const prefix = '<!doctype html><title>Next</title><p id="first">first</p>';
+  const suffix = '<p id="last">last</p>';
+  let next, fallback, finishLater, split, releasedDuringPagehide;
+  const finish = () => {
+    next.write(prefix);
+    next.end(suffix);
+  };
+  const fixture = createServer((req, res) => {
+    if (req.url === '/before') {
+      res.writeHead(200, { 'Content-Type': 'text/html' }).end(before);
+    } else if (req.url === '/redirect') {
+      res.writeHead(302, { Location: '/next' }).end();
+    } else if (req.url === '/next') {
+      next = res;
+      next.writeHead(200, { 'Content-Type': 'text/html' });
+      next.flushHeaders();
+      // Other browsers can refuse synchronous XHR during page dismissal.
+      fallback = setTimeout(finish, 1000);
+    } else if (req.url === '/release' && next && !next.writableEnded) {
+      clearTimeout(fallback);
+      releasedDuringPagehide = true;
+      if (split) next.write(prefix);
+      else finish();
+      // Give the new document's bytes a turn before pagehide can finish.
+      setTimeout(() => {
+        res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok');
+        if (split) finishLater = setTimeout(() => next.end(suffix), 150);
+      }, 80);
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  fixture.listen(0, '127.0.0.1');
+  await once(fixture, 'listening');
+  const origin = 'http://127.0.0.1:' + fixture.address().port;
+  try {
+    const cdp = await context.newCDPSession(page);
+    const { revision } = await cdp.send('Browser.getVersion');
+    const lifecycle = [];
+    page.on('framenavigated', frame => lifecycle.push(frame.url()));
+    page.on('domcontentloaded', () => lifecycle.push('domcontentloaded'));
+    page.on('load', () => lifecycle.push('load'));
+    for (const [path, sendPrefixOnly] of [['/next', true], ['/next', false], ['/redirect', true], ['/redirect', false]]) {
+      split = sendPrefixOnly;
+      releasedDuringPagehide = false;
+      await page.goto(origin + '/before');
+      lifecycle.length = 0;
+      const response = await page.goto(origin + path, { timeout: 3000 });
+      eq(lifecycle, [origin + '/next', 'domcontentloaded', 'load']);
+      if (path === '/redirect') eq(response.request().redirectedFrom().url(), origin + path);
+      if (revision.startsWith('blood-browser')) eq(releasedDuringPagehide, true);
+      eq(await page.title(), 'Next');
+      eq(await page.locator('p').allTextContents(), ['first', 'last']);
+    }
+  } finally {
+    clearTimeout(fallback);
+    clearTimeout(finishLater);
+    fixture.closeAllConnections();
+    await new Promise(resolve => fixture.close(resolve));
+  }
+});
 t('goto fails when nobody listens', async ({ page, ok }) => { const e = await page.goto('http://127.0.0.1:1/').catch(e => e); ok(/ERR_CONNECTION_REFUSED|ERR_UNSAFE_PORT/.test(e.message), e.message); });
+t('a failed goto leaves nothing of the old page', async ({ page, base, eq, ok }) => {
+  await page.goto(base + '/');
+  for (let i = 0; i < 2; i++) {
+    const e = await page.goto(base + '/drop').catch(e => e); ok(/ERR_EMPTY_RESPONSE/.test(e.message), e.message);
+    eq(await page.evaluate(() => location.href), 'chrome-error://chromewebdata/');
+    eq(await page.title(), '127.0.0.1');
+    ok(/ERR_EMPTY_RESPONSE/.test(await page.textContent('body')));
+    eq(await page.evaluate(() => { try { return localStorage.length; } catch (e) { return e.name; } }), 'SecurityError');
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const { entries, currentIndex } = await cdp.send('Page.getNavigationHistory');
+  eq(entries[currentIndex].url, base + '/drop');
+  eq((await cdp.send('Page.getFrameTree')).frameTree.frame.unreachableUrl, base + '/drop');
+  await page.goBack(); eq(await page.title(), 'Home');
+  await page.goto(base + '/second'); eq(await page.title(), 'Second');
+});
+t('script reloads retry a failed page and redirected retries replace it', async ({ page, eq }) => {
+  let ready = false;
+  const site = createServer((req, res) => {
+    if (req.url === '/start') return res.writeHead(302, { location: '/retry' }).end();
+    if (req.url === '/retry' && !ready) return req.socket.destroy();
+    res.setHeader('content-type', 'text/html');
+    res.end(req.url === '/' ? '<title>Home</title>' : '<title>Recovered</title>');
+  });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  try {
+    const base = `http://127.0.0.1:${site.address().port}`;
+    const cdp = await page.context().newCDPSession(page);
+    const snapshot = () => cdp.send('Page.getNavigationHistory');
+    for (const reload of [() => location.reload(), () => history.go(0)]) {
+      ready = false;
+      await page.goto(base + '/');
+      for (let i = 0; i < 2; i++) {
+        const result = await cdp.send('Page.navigate', { url: base + '/start' });
+        eq(result.errorText, 'net::ERR_EMPTY_RESPONSE');
+        await page.waitForFunction(() => location.protocol === 'chrome-error:');
+      }
+      const before = await snapshot();
+      eq(before.entries[before.currentIndex - 1].url, base + '/');
+      ready = true;
+      await page.evaluate(reload);
+      await page.waitForFunction(() => document.title === 'Recovered');
+      const after = await snapshot();
+      eq(after.currentIndex, before.currentIndex);
+      eq(after.entries[after.currentIndex].url, base + '/retry');
+      await page.goBack();
+      eq(await page.title(), 'Home');
+    }
+  } finally { site.closeAllConnections(); site.close(); }
+});
+
+t('an aborted goto keeps the page', async ({ page, base, eq, ok }) => {
+  await page.goto(base + '/');
+  await page.route('**/second', r => r.abort('aborted'));
+  const e = await page.goto(base + '/second').catch(e => e); ok(/ERR_ABORTED/.test(e.message), e.message);
+  eq(await page.title(), 'Home'); eq(page.url(), base + '/');
+});
 t('goto times out', async ({ page, base, ok }) => { const e = await page.goto(base + '/hang', { timeout: 300 }).catch(e => e); ok(/Timeout 300ms exceeded/.test(e.message), e.message); });
 t('goto until commit and networkidle', async ({ page, base, eq }) => { await page.goto(base + '/slow?ms=50', { waitUntil: 'commit' }); await page.goto(base + '/fetcher', { waitUntil: 'networkidle' }); eq(await page.textContent('#out'), 'x,y,z'); });
 t('goto a 500 page', async ({ page, base, eq }) => { eq((await page.goto(base + '/error')).status(), 500); });
@@ -163,6 +291,20 @@ t('hover tracks the emulated viewport across resizes and frames', async ({ page,
 t('drag with the mouse', async ({ page, base, eq }) => { await page.goto(base + '/mouse'); await page.mouse.move(10, 10); await page.mouse.down(); await page.mouse.move(60, 70); await page.mouse.up(); eq(await page.evaluate(() => log.filter(l => /mouse(down|up)/.test(l))), ['mousedown@10,10/0', 'mouseup@60,70/0']); });
 t('mouse wheel', async ({ page, base, ok }) => { await page.goto(base + '/tall'); await page.mouse.move(50, 50); await page.mouse.wheel(0, 200); await page.waitForFunction(() => scrollY >= 200); ok(true); });
 t('submit a form', async ({ page, base, ok }) => { await page.goto(base + '/form'); await page.fill('#name', 'Z'); await page.selectOption('#size', 'l'); await page.click('#go'); await page.waitForURL('**/submit**'); ok(page.url().includes('name=Z') && page.url().includes('size=l'), page.url()); });
+t('a form sends what attribute changes made of its fields', async ({ page, base, eq }) => {
+  await page.goto(base + '/form');
+  await page.setContent(`<form action="${base}/submit" dir="rtl"><input id="typed" name="typed" value="old" dirname="way">
+    <input type="radio" name="plan" value="free"><input type="radio" name="plan" value="pro" checked><button>Send</button></form>`);
+  await page.fill('#typed', 'new');
+  await page.evaluate(() => {
+    document.querySelector('#typed').setAttribute('type', 'hidden');
+    document.querySelector('[value=free]').setAttribute('checked', 'checked');
+  });
+  eq(await page.isChecked('[value=pro]'), false);
+  await page.click('button');
+  await page.waitForURL('**/submit**');
+  eq(new URL(page.url()).search, '?typed=new&way=rtl&plan=free');
+});
 t('focus and blur', async ({ page, base, eq }) => { await page.goto(base + '/form'); await page.focus('#name'); eq(await page.evaluate(() => document.activeElement.id), 'name'); await page.locator('#name').blur(); eq(await page.evaluate(() => document.activeElement.tagName), 'BODY'); });
 t('setInputFiles', async ({ page, base, eq }) => { await page.goto(base + '/form'); await page.setInputFiles('#file', { name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hey') }); eq(await page.$eval('#file', async e => [e.files[0].name, await e.files[0].text()]), ['a.txt', 'hey']); fs.writeFileSync('/tmp/cdp-up2.txt', 'disk'); await page.setInputFiles('#file', '/tmp/cdp-up2.txt'); eq(await page.$eval('#file', e => e.files[0].text()), 'disk'); });
 t('dispatchEvent', async ({ page, base, eq }) => { await page.goto(base + '/button'); await page.dispatchEvent('#b', 'click'); eq(await page.textContent('#b'), 'clicked 1'); });
@@ -539,6 +681,52 @@ t('worker response CSP controls imports and their redirects', async ({ page, eq 
     for (const server of [site, outside]) { server.close(); server.closeAllConnections(); }
   }
 });
+
+async function alternateTabWrites({ page, context, base, eq }, withPopup = false) {
+  const open = async tab => {
+    await tab.goto(base + '/');
+    await tab.evaluate(() => new Promise((resolve, reject) => {
+      const r = indexedDB.open('tabs', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('rows');
+      r.onsuccess = () => { window.db = r.result; resolve(); };
+      r.onerror = () => reject(r.error);
+    }));
+    return tab;
+  };
+  const step = (tab, key) => tab.evaluate(key => new Promise((resolve, reject) => {
+    const tx = window.db.transaction('rows', key ? 'readwrite' : 'readonly');
+    const store = tx.objectStore('rows');
+    if (key) store.put(key, key);
+    const keys = store.getAllKeys();
+    tx.oncomplete = () => resolve(keys.result);
+    tx.onabort = () => reject(tx.error);
+  }), key);
+
+  let first = page;
+  if (withPopup) {
+    await page.goto(base + '/');
+    [first] = await Promise.all([page.waitForEvent('popup'), page.evaluate(() => { window.open(''); })]);
+  }
+  const a = await open(first), b = await open(await context.newPage());
+  await step(a, 'a1');
+  // Don't warm B with a readonly transaction before its first write.
+  const onB = await step(b, 'b1');
+  const onA = await step(a, 'a2');
+  const fresh = await open(await context.newPage());
+  const all = ['a1', 'a2', 'b1'];
+  eq([onB, onA, await step(fresh), await step(b)], [['a1', 'b1'], all, all, all]);
+
+  if (withPopup) {
+    // The popup still shares the process transport after its opener closes.
+    await page.close();
+    await step(b, 'b2');
+    eq(await step(a), ['a1', 'a2', 'b1', 'b2']);
+  }
+}
+
+t('IndexedDB: two open tabs alternate completed writes', alternateTabWrites);
+t('IndexedDB: a popup and another tab alternate completed writes', args => alternateTabWrites(args, true));
+
 for (const setup of ['new', 'deleted store', 'controller restore', 'resizable buffer']) {
   t('IndexedDB: a page and a worker alternate writes / ' + setup, async ({ page, context, base, eq }) => {
     // Restore into a new target before either of its two connections writes.
@@ -772,4 +960,66 @@ t('focus select preserves email and number input actions', async ({ page, eq }) 
   eq(await page.inputValue('#e'), 'z');
   await page.click('#n'); await page.keyboard.type('7');
   eq(await page.inputValue('#n'), '7');
+});
+
+t('user-opened sandbox tabs stay separate from script popups', async ({ page, context, base, eq }) => {
+  await page.goto(base + '/');
+  await page.setContent(`<iframe sandbox="allow-scripts allow-popups" srcdoc='<a target="_blank" href="${base}/second">go</a>'></iframe>`);
+  const link = page.frames()[1].locator('a');
+  let popups = 0;
+  page.on('popup', () => ++popups);
+  for (const options of [{ button: 'middle' }, { modifiers: ['Control'] }, {}]) {
+    const [tab] = await Promise.all([context.waitForEvent('page'), link.click(options)]);
+    await tab.waitForLoadState();
+    eq(tab.url(), base + '/second');
+    eq(await tab.evaluate(() => window.opener === null), true);
+    const popup = !options.button && !options.modifiers;
+    eq((await tab.opener()) === page, popup);
+    eq(popups, popup ? 1 : 0);
+    await tab.close();
+  }
+});
+
+t('sandbox popup requests and documents use the opening frame referrer', async ({ page, context, base, eq }) => {
+  await page.goto(base + '/');
+  await page.setContent('<iframe sandbox="allow-scripts allow-same-origin allow-popups" src="/popup"></iframe>');
+  const child = page.frames()[1];
+  for (const quiet of [false, true]) {
+    const [tab] = await Promise.all([
+      context.waitForEvent('page'),
+      child.evaluate(quiet => {
+        if (quiet) window.open('/headers', '_blank', 'noreferrer');
+        else {
+          const link = document.querySelector('#blank');
+          link.href = '/headers';
+          link.click();
+        }
+      }, quiet),
+    ]);
+    await tab.waitForLoadState();
+    const expected = quiet ? '' : base + '/popup';
+    eq(JSON.parse(await tab.textContent('#h')).referer ?? '', expected);
+    eq(await tab.evaluate(() => document.referrer), expected);
+    await tab.close();
+  }
+});
+
+t('sandbox dialogs require allow-modals even with a dialog listener', async ({ page, base, eq }) => {
+  await page.goto(base + '/');
+  const dialogs = [];
+  page.on('dialog', d => {
+    dialogs.push(d.type());
+    return d.accept(d.type() === 'prompt' ? 'Jo' : undefined);
+  });
+  for (const allow of [false, true]) {
+    await page.setContent(`<iframe sandbox="allow-scripts allow-same-origin${allow ? ' allow-modals' : ''}" src="/dialogs"></iframe>`);
+    const child = page.frames()[1];
+    await child.click('#a');
+    eq(await child.evaluate(() => window.done), 1);
+    await child.click('#c');
+    const confirmed = await child.evaluate(() => window.r);
+    await child.click('#p');
+    const answer = await child.evaluate(() => window.r);
+    eq([dialogs, confirmed, answer], allow ? [['alert', 'confirm', 'prompt'], true, 'Jo'] : [[], false, null]);
+  }
 });

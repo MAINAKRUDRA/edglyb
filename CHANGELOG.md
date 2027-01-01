@@ -6,6 +6,11 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Linux release programs are now linked with ThinLTO, which lets small functions be inlined across
+  packages: a React application under Playwright takes 14% fewer CPU cycles and public pages 7% fewer.
+- Sped up regular expressions: most patterns need no matcher any more, `test`
+  allocates nothing, and `replace`, `match`, `matchAll`, `split` and
+  `replaceAll` set a search up once for all matches of a text.
 - Sped up case-insensitive attribute selector matching by comparing without
   allocating lower-case copies of the element and selector values.
 - Reduced script memory use by allocating property-key and top-level name
@@ -51,6 +56,10 @@ All notable changes to Blood Browser are documented in this file.
   without touching the field when a control can't hold the value.
 - MCP and agent tools find controls by role and name on a freshly opened page,
   before anything else has laid it out.
+- Markdown no longer turns check marks and crosses in comparison tables around. An icon
+  labelled "Not included" became a check mark, and a check mark with a class such as
+  `gap-x-3` became a cross. Such labels are written out, and text for screen readers tells
+  what an unknown icon means.
 - Clicks go through the parts of an element that `clip-path` cuts away.
 
 The repository's earlier history does not provide a maintained changelog. See

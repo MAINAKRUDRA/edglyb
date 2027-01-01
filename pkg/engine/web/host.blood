@@ -245,8 +245,8 @@ pub struct View {
     form_page: u64 = 0
     /// The frame has been laid out by its parent; until then its size is a guess.
     sized: bool = false
-    /// What scripts have written so far to documents without a window, by the document.
-    pub written: Map<u32, str> = Map.new()
+    /// Open inert HTML streams, one parser per document without a window.
+    pub written: Map<u32, html.Parser> = Map.new()
     leaving: bool = false
     departed: bool = false
     hidden: bool = false

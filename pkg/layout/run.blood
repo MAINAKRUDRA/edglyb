@@ -456,9 +456,9 @@ priv fn padded_extent(mut c:Ctx,b:u32) -> base.Point {
 priv fn overflow(mut c: Ctx, styles: css.Styles) {
     let n = c.t.boxes.len().to_u32()
     let need: Vec<bool> = Vec.filled(n.to_u64(),!c.resuming)
-    if c.resuming { changed_since(c,mut need) }
+    let moved: Vec<u32> = []
+    if c.resuming { changed_since(c,mut need,mut moved) }
     c.before = Vec.filled(n.to_u64(),base.Point { x:0.0,y:0.0 })
-    if c.resuming { for b in 0..n { c.before[b] = c.notes[b].before } }
     let count: Vec<u32> = Vec.filled(n.to_u64(),0)
     for b in 0..n {
         if !need[b] {
@@ -475,7 +475,10 @@ priv fn overflow(mut c: Ctx, styles: css.Styles) {
     if c.resuming {
         for b in 1..n {
             let p = c.t.boxes[b].origin
-            if !need[b] && p != NONE && need[p] { reach_out(mut c,styles,b) }
+            if !need[b] && p != NONE && need[p] {
+                if !(c.t.boxes[b].kind is .Replaced) { c.before[b] = c.notes[b].before }
+                reach_out(mut c,styles,b)
+            }
         }
     }
     // Postorder by coordinate origin, not insertion order (anonymous wrappers come last).
@@ -494,12 +497,9 @@ priv fn overflow(mut c: Ctx, styles: css.Styles) {
         }
     }
     if need[0] { settle_overflow(mut c,0,c.before[0].x,c.before[0].y) }
-    for b in 0..c.notes.len() {
-        let x: view LBox = c.t.boxes[b]
-        c.notes[b].seen = base.Rect { x:x.x,y:x.y,w:x.w,h:x.h }
-        c.notes[b].seen_in = x.origin
-        c.notes[b].before = c.before[b]
-        c.notes[b].touched = false
+    if !c.notes.is_empty() {
+        for b in 0..n { if need[b] { note_extent(mut c,b); c.notes[b].before = c.before[b] } }
+        for b in moved { note_extent(mut c,b) }
     }
     c.before = []
     // The document scroll extent is in whole CSS pixels. Keep fractional
@@ -510,14 +510,22 @@ priv fn overflow(mut c: Ctx, styles: css.Styles) {
     }
 }
 
-/// Mark the boxes that the last solve's extents don't hold for.
-priv fn changed_since(c:Ctx,mut need:Vec<bool>) {
+priv fn note_extent(mut c:Ctx,b:u32) {
+    let x: view LBox = c.t.boxes[b]
+    c.notes[b].seen = base.Rect { x:x.x,y:x.y,w:x.w,h:x.h }
+    c.notes[b].seen_in = x.origin
+    c.notes[b].touched = false
+}
+
+/// Mark the boxes that the last solve's extents don't hold for, and list those that are somewhere else.
+priv fn changed_since(c:Ctx,mut need:Vec<bool>,mut moved:Vec<u32>) {
     for b in 0..c.t.boxes.len().to_u32() {
         let x: view LBox = c.t.boxes[b]
         let w: view Note = c.notes[b]
         let own = w.touched || x.w != w.seen.w || x.h != w.seen.h || x.kind is .Replaced && x.first != NONE
         if own { need[b] = true }
         if !own && x.x == w.seen.x && x.y == w.seen.y && x.origin == w.seen_in { continue }
+        moved.push(b)
         for from in [x.origin,w.seen_in] {
             let p = from
             while p != NONE && !need[p] { need[p] = true; p = c.t.boxes[p].origin }

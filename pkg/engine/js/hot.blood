@@ -377,7 +377,7 @@ priv fn hot_make(mut rt: Runtime, pc: u32, base: u32) -> u32 needs { jsjit.RunGe
                 v
             } else {
                 // The array and its list are two cells, but one allocation.
-                let shape = rt.root_shape(rt.proto(P_ARRAY).ix(), CLASS_ARRAY, 1, 0)
+                let shape = plain_array(mut rt)
                 let room = b | 1
                 let o = rt.alloc(5 + room)
                 rt.heap[o] = head(CLASS_ARRAY, shape, 4)
@@ -393,6 +393,15 @@ priv fn hot_make(mut rt: Runtime, pc: u32, base: u32) -> u32 needs { jsjit.RunGe
         ENV => new_scope(mut rt, rt.stack[base + a], b, c)
         op => {
             let last = rt.frames.len() - 1
+            if op == NAME_VALUE && c == 0 {
+                // `const f = () => ...`: the closure made just before, which has no properties yet.
+                let f = rt.stack[base + a]
+                if f.is_object() && (rt.heap[f.ix()] >> 32).to_u8() == CLASS_FUNCTION && rt.heap[f.ix()] & HF_LAZY != 0 {
+                    let unit = rt.funcs[rt.frames[last].func].unit
+                    rt.heap[f.ix() + 6] = rt.unit_name(unit, b).bits
+                    return size
+                }
+            }
             let frame = rt.frames[last]
             rt.frames[last].pc = pc + size
             slow_op(mut rt, frame, op, base + a, b, c)?
@@ -1086,7 +1095,7 @@ priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit.Ru
             READ_AT | WIDE_READ_AT | WRITE_AT | WIDE_WRITE_AT | WITH_THIS | WIDE_WITH_THIS | PARAMETERS_DONE | WIDE_PARAMETERS_DONE => {
                 // `slow_op` may run scripts, which may come back here, over and over. With the tier on there are the
                 // frames of the driver below it already, and every level of a recursion would hold all of them.
-                if cold && !(ins & 127 is RECORD | CLOSURE | ARRAY | ENV) { return pc.to_u32() }
+                if cold && !(ins & 127 is RECORD | CLOSURE | ARRAY | ENV | NAME_VALUE) { return pc.to_u32() }
                 pc += hot_make(mut rt, pc.to_u32(), base)?.to_u64()
                 regs = rt.stack.items.slice_mut(base.to_u64(), base.to_u64() + WINDOW)
             }
@@ -1202,6 +1211,22 @@ priv fn hot_run(mut rt: Runtime, start: u32, entry: u64) -> u32 needs { jsjit.Ru
                     } else { pc += 1 }
                     regs = rt.stack.items.slice_mut(base.to_u64(), base.to_u64() + WINDOW)
                 }
+            }
+            NEW => {
+                let a = (ins >> 8) & 255
+                let b = (ins >> 16) & 255
+                if rt.fuel <= 1 { return pc.to_u32() }
+                let last = rt.frames.len() - 1
+                rt.frames[last].pc = pc.to_u32() + 1
+                if !push_new(mut rt, base + b, ins >> 24, base + a) { return pc.to_u32() }
+                rt.fuel -= 1
+                reach = rt.stack.len()
+                let f: view Frame = rt.frames[last + 1]
+                base = f.base
+                first_site = f.first_site
+                pc = f.pc.to_u64()
+                if cold && heat_event(mut rt.funcs[rt.frames[last + 1].func], true) && tier_check(mut rt, last + 1, pc.to_u32(), true) { return HOT_CODE }
+                regs = rt.stack.items.slice_mut(base.to_u64(), base.to_u64() + WINDOW)
             }
             RET => {
                 let a = (ins >> 8) & 255

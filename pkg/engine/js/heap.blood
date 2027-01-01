@@ -710,7 +710,9 @@ priv fn leave(mut rt: Runtime, before: Entry) {
             rt.sifted_from = 0
             rt.sifted_to = 0
         }
-        if worth_collecting(rt, rt.handed) { rt.full_due = true }
+        // A full collection marks all that lives. Let as much be allocated first as growth may take (`gc_at`): with a
+        // quarter of it, a page of 25 MB marked them for every 8 MB that event handlers and callbacks left behind.
+        if rt.handed * 8 >= std.num.max(LEFTOVER, rt.live_bytes) { rt.full_due = true }
     }
 }
 

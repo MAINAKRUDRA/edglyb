@@ -155,3 +155,16 @@ test "document writes cannot reenter custom element construction by the parser" 
     assert element_log(code, "<x-a a=1></x-a><script>log.push('end')</script>")? == "\"InvalidStateError,InvalidStateError,end\""
     }
 }
+
+test "declarative shadow trees in template contents wait for insertion to construct custom elements" {
+    provide { jsjit.RunGenerated.Off } {
+    let code = "constructor(){super();log.push('new')}connectedCallback(){log.push('connected')}"
+    let shadow = "<div><template shadowrootmode=open><x-a></x-a></template></div>"
+    let nested = "<div><template shadowrootmode=open>$shadow</template></div>"
+    let insert = "<script>log.push('before');document.body.append(document.getElementById('t').content);log.push('after')</script>"
+    for markup in [shadow, nested] {
+        assert element_log(code, "<template id=t>$markup</template>$insert")? == "\"before,new,connected,after\""
+        assert element_log(code, markup)? == "\"new,connected\""
+    }
+    }
+}

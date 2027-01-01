@@ -1084,6 +1084,7 @@ priv fn Ctx.place_line(mut c: Ctx, k: Cont, q: Ifc, p0: Pos, fill: Fill, l: f32,
         }
         i += 1
     }
+    let hang: f32 = 0.0
     // Hanging spaces take no room.
     if trail > 0.0 && trail_piece != NONE {
         let pc = c.pieces[trail_piece]
@@ -1110,6 +1111,14 @@ priv fn Ctx.place_line(mut c: Ctx, k: Cont, q: Ifc, p0: Pos, fill: Fill, l: f32,
             let n = c.trailing_spaces(it, c.t.frags[pc.frag])
             c.t.frags[pc.frag].text_to -= n
             c.cuts[pc.frag].g1 -= if n <= c.cuts[pc.frag].g1 - c.cuts[pc.frag].g0 { n } else { 0 }
+        } else if c.ts[it.tx].ws is .PreWrap {
+            hang = trail
+            c.t.frags[pc.frag].hang = trail
+            let ancestor = pc.ib
+            while ancestor != 0 {
+                c.t.frags[c.ibs[ancestor].frag].hang = trail
+                ancestor = c.ibs[ancestor].up
+            }
         }
     }
     // In quirks mode a collapsed trailing space is not text that can
@@ -1262,7 +1271,7 @@ priv fn Ctx.place_line(mut c: Ctx, k: Cont, q: Ifc, p0: Pos, fill: Fill, l: f32,
             _ => {}
         }
     }
-    Line { x: dx, y, w: x, h: up + down, baseline: up, from: first_frag, to: c.t.frags.len().to_u32() }
+    Line { x: dx, y, w: x, h: up + down, baseline: up, from: first_frag, to: c.t.frags.len().to_u32(), hang }
 }
 
 /// Spaces at the end of a fragment.

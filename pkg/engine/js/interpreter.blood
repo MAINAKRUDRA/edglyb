@@ -810,7 +810,7 @@ priv fn interpret(mut rt: Runtime, entry: u64) -> Value needs { jsjit.RunGenerat
                     } else if typed_set_quick(mut rt, obj.ix(), key.ix(), rt.stack[dst]) { continue }
                 } else if op == INDEX && key.is_int() && key.as_int() >= 0 && obj.is_object() &&
                     (rt.heap[obj.ix()] >> 32).to_u8() == CLASS_HOST &&
-                    !rt.worlds && rt.realm == rt.host.bindings.realm {
+                    rt.realm == rt.host.bindings.realm {
                     let v = web.fast_host_index(mut rt, obj.ix(), key.ix())
                     if !v.is_empty() { rt.stack[dst] = v; continue }
                 }

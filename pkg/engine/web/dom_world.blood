@@ -13,7 +13,9 @@
 ///
 /// Scripts of two worlds never see each other's objects. Page state can hold a value of one world and
 /// be read by another, or call a function of another, so `rt.worlds` turns on a check at the few places
-/// every such value passes (`apply`, `invoke_native`, `Runtime.resolve`). They call `into_world`:
+/// every such value passes (`apply`, `invoke_native`, `Runtime.resolve`). A short path that reads the tree
+/// and answers with a primitive or a wrapper of `rt.host.bindings` needs no such check, only that these
+/// bindings belong to the realm that runs. The others call `into_world`:
 ///
 /// | Value | Becomes |
 /// |---|---|

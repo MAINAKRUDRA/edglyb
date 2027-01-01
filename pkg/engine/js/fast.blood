@@ -288,10 +288,12 @@ priv fn call_accessor(mut rt: Runtime, f: Value, o: Value, x: Value, get: bool) 
     }
     // Match the native window's resource and realm checks. Only skip
     // building that window for reads which cannot allocate or run code.
+    // With several worlds the bindings are those of the one that ran a
+    // binding last. When they are ours, so is every wrapper they give out.
     let raw = rt.heap[f.ix() + 2]
     if get && rt.class_of(o) == CLASS_TYPED_ARRAY && quick_number(rt, f) == Q_TYPED_LENGTH { return Value.uint(typed_length(rt, o)) }
     if get && raw & (NATIVE_NODE_GETTER.to_u64() << 36) != 0 &&
-        !rt.worlds && rt.realm == rt.host.bindings.realm && raw >> 40 == rt.realm.to_u64() &&
+        rt.realm == rt.host.bindings.realm && raw >> 40 == rt.realm.to_u64() &&
         rt.depth < rt.max_depth && rt.fuel > 4 && !rt.terminated && !rt.out_of_memory &&
         rt.live_bytes + rt.debt <= rt.heap_limit {
         let v = web.node_projection(mut rt, o, rt.heap[f.ix() + 4].to_u32())

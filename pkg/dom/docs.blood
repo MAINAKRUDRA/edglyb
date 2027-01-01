@@ -205,6 +205,11 @@ pub fn Document.clone_one(mut d: Document, n: base.NodeId, owner: base.NodeId) -
     let template = d.nodes[n.ix].content.is_some()
     let id = d.nodes[n.ix].id
     let made = add(mut d, move copy)
+    if !d.cssom_style.is_empty() && d.cssom_style.get_view(n.ix) is .Some(style) {
+        let text = style.to_owned()
+        d.cssom_style.insert(made.ix, move text)
+        if d.unstyled.contains(n.ix) { let _ = d.unstyled.insert(made.ix) }
+    }
     if id != base.NO_ATOM { reindex_id(mut d, made, id) }
     if template {
         let c = add(mut d, Node { kind: .Fragment, host: made, owner })

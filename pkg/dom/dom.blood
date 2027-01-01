@@ -180,6 +180,8 @@ pub struct Document {
     pub shadows: u32 = 0
     /// Elements whose `style` attribute a policy keeps from counting.
     pub unstyled: Set<u32> = Set.new()
+    /// Last CSSOM declaration, independent of the attribute text if CSP rejected a replacement.
+    pub cssom_style: Map<u32, str> = Map.new()
 }
 
 /// An HTML document with only its document node.

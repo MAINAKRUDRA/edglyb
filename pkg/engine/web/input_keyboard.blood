@@ -376,10 +376,13 @@ priv fn range_jump(mut rt: js.Runtime, n: base.NodeId, key: str) {
     if hi <= lo { return }
     let old = HTMLInputElement_value(rt, n)
     let now_at = HTMLInputElement_value_as_number(rt, n)
-    let far = std.f64.max((hi - lo) / 10.0, input_step(rt.host.doc, n, "range"))
+    // Opposite finite endpoints can have an infinite difference.
+    let span = hi - lo
+    let tenth = if span.is_finite() { span / 10.0 } else { hi / 10.0 - lo / 10.0 }
+    let far = std.f64.max(tenth, input_step(rt.host.doc, n, "range"))
     let x = if key == "Home" { lo } else if key == "End" { hi } else if key == "PageUp" { now_at + far } else { now_at - far }
     // Setting the value keeps it inside the range and on a step.
-    HTMLInputElement_set_value_as_number(mut rt, n, x) catch { js.Throw { .. } => return }
+    HTMLInputElement_set_value_as_number(mut rt, n, std.num.clamp(x, lo, hi)) catch { js.Throw { .. } => return }
     if HTMLInputElement_value(rt, n) != old { input_changed(mut rt, n) }
 }
 

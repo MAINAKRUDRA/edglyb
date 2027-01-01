@@ -90,3 +90,20 @@ test "Home, End and the page keys move readonly ranges unless cancelled or disab
         }
     }
 }
+
+test "range page keys stay finite across opposite extremes and clamp before setting" {
+    let p = input_page("<input id=x type=range min=-1e308 max=1e308 step=any value=0>")?
+    defer p.close()
+    let _ = p.evaluate("x.focus();var log='';x.oninput=()=>log+='i';x.onchange=()=>log+='c'")?
+    p.press("PageUp")?
+    assert p.evaluate("x.valueAsNumber===2e307 && log==='ic'")? == "true"
+    let _ = p.evaluate("x.value=0")?
+    p.press("PageDown")?
+    assert p.evaluate("x.valueAsNumber===-2e307 && log==='icic'")? == "true"
+    let _ = p.evaluate("x.min=-1.79e308;x.max=1.79e308;x.value=1.78e308")?
+    p.press("PageUp")?
+    assert p.evaluate("x.valueAsNumber===1.79e308")? == "true"
+    let _ = p.evaluate("x.value=-1.78e308")?
+    p.press("PageDown")?
+    assert p.evaluate("x.valueAsNumber===-1.79e308")? == "true"
+}

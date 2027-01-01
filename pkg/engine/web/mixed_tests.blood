@@ -12,7 +12,33 @@ test "mixed content: HTTP targets from HTTPS pages, except trustworthy loopback"
     assert !mixed_http("http://a.test/page", std.url.parse("http://cdn.test/x")?)
 }
 
+test "mixed content: ws:// targets from HTTPS pages, except trustworthy loopback" {
+    provide { jsjit.RunGenerated.Off } {
+    for host in ["cdn.test", "192.168.1.5", "10.0.0.1", "169.254.169.254", "127.0.0.1.evil.test", "localhost.evil.test"] {
+        assert mixed_ws("https://a.test/page", std.url.parse("ws://$host/s")?)
+    }
+    for host in ["localhost", "a.localhost", "127.0.0.1", "127.42.0.9", "[::1]"] {
+        assert !mixed_ws("https://a.test/page", std.url.parse("ws://$host:8080/s")?)
+    }
+    assert !mixed_ws("https://a.test/page", std.url.parse("wss://cdn.test/s")?)
+    assert !mixed_ws("http://a.test/page", std.url.parse("ws://cdn.test/s")?)
+
+    let blocked = input_page("<p>ws</p>")?
+    defer blocked.close()
+    let _ = blocked.evaluate("new WebSocket('ws://other.test/s'); 1")?
+    assert blocked.host.backlog.any({ ev => match ev { .Failed { kind:.Blocked, message, .. } => message.contains("Insecure WebSocket"), _ => false } })
+
+    for target in ["ws://127.0.0.1:9/s", "ws://localhost:9/s", "ws://[::1]:9/s"] {
+        let allowed = input_page("<p>ws</p>")?
+        defer allowed.close()
+        let _ = allowed.evaluate("new WebSocket('$target'); 1")?
+        assert !allowed.host.backlog.any({ ev => match ev { .Failed { kind:.Blocked, message, .. } => message.contains("Insecure WebSocket"), _ => false } })
+    }
+    }
+}
+
 test "mixed content: top-level HTTPS form submits to HTTP while subframe form is blocked" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<form id=f method=post action='http://other.test/x'><input name=q value=1><button id=b>go</button></form>")?
     defer p.close()
     let _ = p.evaluate("b.click(); 1")?
@@ -22,6 +48,11 @@ test "mixed content: top-level HTTPS form submits to HTTP while subframe form is
     defer s.close()
     let _ = s.evaluate("b.click(); 1")?
     assert s.host.notes.any({ n => n.contains("Mixed Content") })
+    let q = input_page("<form id=f action='http://127.0.0.1:9/x'><button id=b>go</button></form>")?
+    defer q.close()
+    let _ = q.evaluate("b.click(); 1")?
+    assert !q.host.notes.any({ n => n.contains("Mixed Content") })
+    }
 }
 
 test "mixed content: opaque embedded clients keep HTTPS without inheriting CORS access" {
@@ -41,6 +72,7 @@ test "mixed content: opaque embedded clients keep HTTPS without inheriting CORS 
 }
 
 test "mixed content: a blank popup can submit a top-level form to HTTP" {
+    provide { jsjit.RunGenerated.Off } {
     let p = input_page("<p>opener</p>")?
     defer p.close()
     let size = p.host.view.size
@@ -50,6 +82,7 @@ test "mixed content: a blank popup can submit a top-level form to HTTP" {
     let _ = p.evaluate("document.body.innerHTML='<form action=http://other.test/x></form>';document.forms[0].submit();1")?
     assert !p.host.notes.any({ n => n.contains("Mixed Content") })
     assert p.host.html_api.navigation.is_some()
+    }
 }
 
 test "mixed content: nested inherited HTTPS frame navigation keeps its restriction" {

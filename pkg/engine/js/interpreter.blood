@@ -9,7 +9,12 @@ pub fn Runtime.eval_external(mut rt: Runtime, source: str, name: str) -> Value f
     eval_source(mut rt, source, name, true)?
 }
 
-priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> Value fails { Throw } {
+/// CDP supplies a parenthesized expression, not a persistent function object.
+pub fn Runtime.eval_call_expression(mut rt: Runtime, source: str, name: str) -> Value fails { Throw } {
+    eval_source(mut rt, source, name, false, true)?
+}
+
+priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool, call_expression: bool = false) -> Value fails { Throw } {
     rt.unparsed = false
     rt.poll()?
     if source.len() > rt.heap_limit {
@@ -22,6 +27,9 @@ priv fn eval_source(mut rt: Runtime, source: str, name: str, external: bool) -> 
     if !external && !tree.is_module && name == "" {
         let v = immediate_primitive(mut rt, tree, false)?
         if !v.is_empty() { return v }
+    }
+    if call_expression && reusable_wrapper(rt, tree) {
+        return run_wrapper(mut rt, move tree, name, false)?
     }
     rt.eval_program(move tree, name, external && eligible(rt.host, source.len()))?
 }

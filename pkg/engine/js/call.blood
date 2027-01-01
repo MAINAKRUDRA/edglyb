@@ -25,6 +25,10 @@ pub struct Func {
     pub this_name: u32 = NIL
 }
 pub struct Unit {
+    /// Successful, declaration-free wrapper. The result is never cached.
+    pub call_wrapper: bool = false
+    pub indirect_wrapper: bool = false
+    pub wrapper_web_compat: bool = false
     pub reusable: bool = false
     pub compiled: u32 = 0
     pub frame_program: u32 = NIL

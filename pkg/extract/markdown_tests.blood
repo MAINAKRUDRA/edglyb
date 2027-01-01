@@ -158,6 +158,9 @@ test "nested lists use the first marker actually printed" {
         ("<ul><li>Map<ol><li></li><li>East</ol></ul>", "- Map\n\n  2. East\n"),
         ("<ul><li>Map<ol><li> <li> <li>East</ol></ul>", "- Map\n\n  3. East\n"),
         ("<ul><li>Map<ol><li></li><li value=8>East</ol></ul>", "- Map\n\n  8. East\n"),
+        ("<ul><li>Map<ol start=3><li></li><li value=1>East</ol></ul>", "- Map\n  1. East\n"),
+        ("<ul><li>Map<ol start=3><li> <li> <li value=1>East</ol></ul>", "- Map\n  1. East\n"),
+        ("<ul><li>Map<ol start=3><li></li><li value=4>East</ol></ul>", "- Map\n\n  4. East\n"),
         ("<ul><li>Map<ol><li></li><li value=1>East</ol></ul>", "- Map\n  1. East\n"),
     ] {
         let doc = page(pair.0)

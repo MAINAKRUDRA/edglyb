@@ -4,7 +4,10 @@ import path from 'node:path';
 import { seeded, sleep, view } from './lib.mjs';
 
 export async function open(browser, dir, still) {
-  const { url } = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json')));
+  // A relative URL in the serialized DOM resolves against the document
+  // after redirects, not necessarily the address we asked Chromium for.
+  const url = still ? fs.readFileSync(path.join(dir, 'still.url'), 'utf8')
+    : JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'))).url;
   const context = await browser.newContext(view);
   if (!still) await context.addInitScript(seeded);
   await context.routeFromHAR(path.join(dir, 'page.har'), { notFound: 'abort' });
@@ -30,7 +33,8 @@ export async function shut(browser) {
 
 export async function keep(chromium, dir) {
   const file = path.join(dir, 'still.html');
-  if (fs.existsSync(file)) return;
+  const address = path.join(dir, 'still.url');
+  if (fs.existsSync(file) && fs.existsSync(address)) return;
   const browser = await chromium.launch();
   try {
     const page = await open(browser, dir, false);
@@ -44,6 +48,11 @@ export async function keep(chromium, dir) {
       document.head.append(Object.assign(document.createElement('style'), { textContent: '*, ::before, ::after { animation: none !important; transition: none !important }' }));
       return '<!doctype html>\n' + document.documentElement.getHTML({ serializableShadowRoots: true, shadowRoots: [] }).replace(/^/, '<html ' + Array.from(document.documentElement.attributes, a => `${a.name}="${a.value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`).join(' ') + '>');
     });
+    const url = page.url();
+    // Publish the URL last. A missing sidecar also upgrades old snapshots.
+    fs.rmSync(address, { force: true });
     fs.writeFileSync(file, html);
+    fs.writeFileSync(address + '.tmp', url);
+    fs.renameSync(address + '.tmp', address);
   } finally { await shut(browser); }
 }

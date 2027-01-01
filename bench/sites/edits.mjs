@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { args, playwright, shell, sites } from './lib.mjs';
-import { open, shut } from './replay.mjs';
+import { keep, open, shut } from './replay.mjs';
 
 const o = args(), n = +(o.n ?? 60), { chromium } = playwright();
 const ids = o.only ? o.only.split(',') : Object.keys(sites).filter(id => fs.existsSync(path.join(o.rec, id, 'still.html')));
@@ -35,13 +35,19 @@ function measure(n) {
   return out;
 }
 
-for (const id of ids) for (const text of [].concat(o.browser)) {
+async function benchmark(dir, id, text) {
   const [label, bin] = [text.slice(0, text.indexOf('=')), text.slice(text.indexOf('=') + 1)];
   const browser = await chromium.launch({ executablePath: bin === 'chromium' ? shell(chromium) : path.resolve(bin) });
   try {
-    const page = await open(browser, path.join(path.resolve(o.rec), id), true);
+    const page = await open(browser, dir, true);
     const r = await page.evaluate(measure, n);
     console.log(id.padEnd(10), label.padEnd(9), Object.entries(r).map(([k, v]) => `${k} ${v.toFixed(0)}`).join('  '));
   } catch (e) { console.log(id, label, e.message.split('\n')[0]); process.exitCode = 1; }
   finally { await shut(browser); }
+}
+
+for (const id of ids) {
+  const dir = path.join(path.resolve(o.rec), id);
+  await keep(chromium, dir);
+  for (const text of [].concat(o.browser)) await benchmark(dir, id, text);
 }

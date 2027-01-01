@@ -53,7 +53,9 @@ node bench/sites/edits.mjs --rec /tmp/rec --browser main=/path/old --browser new
 
 changes one element at a time in the same documents (`geometry.mjs` makes them on
 its first run), reads the height of the page after each and prints the median
-in microseconds, beside a layout of everything.
+in microseconds, beside a layout of everything. Both tools replay resources from
+the HAR at the snapshot's final document URL (`still.url`). They regenerate
+older snapshots lacking this address with Playwright's Chromium.
 
 Pages that animate make another number of frames each time before they are idle:
 the instructions of one binary on cloudflare.com vary by a factor of two. Compare

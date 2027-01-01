@@ -43,7 +43,9 @@ element rectangles, text ranges and sizes at load and after six seeded edits
 when the body contains elements. It compares observable geometry, not which
 layout optimizations ran. Give one binary twice for a control.
 
-Each trace uses a new offline context. HTTP(S) requests for the local test
+Each trace uses a new offline context, so it does not test warm state across
+navigations. A page still marked `reftest-wait` after two additional seconds
+is unsupported. HTTP(S) requests for the local test
 origin or WPT's web-platform.test and not-web-platform.test aliases resolve
 by path under the supplied checkout. This is a static file server: missing
 files return 404 and server-side WPT scripts are not executed. Include any

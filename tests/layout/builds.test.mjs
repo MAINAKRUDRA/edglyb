@@ -72,15 +72,18 @@ test('WPT aliases serve checkout CSS; other hosts and ports never compare equal'
             }
             return { ok: () => true };
           },
-          evaluate(fn) { return fn.name === 'boxes' ? '[]' : false; }
+          evaluate(fn) { return fn.name === 'boxes' ? '[]' : fn.constructor.name === 'AsyncFunction'; },
+          async waitForFunction() {
+            if (process.env.WAIT === 'stuck') throw Object.assign(Error('stuck'), { name: 'TimeoutError' });
+          }
         };
       }
     }) };
   `);
-  function check(expect, origins) {
+  function check(expect, origins, wait = 'ready') {
     const r = spawnSync(process.execPath, ['builds.mjs', 'a', 'b', root, 'css'], {
       cwd: import.meta.dirname, encoding: 'utf8', timeout: 15000,
-      env: { ...process.env, PLAYWRIGHT: root, EXPECT: expect, ORIGINS: JSON.stringify(origins) },
+      env: { ...process.env, PLAYWRIGHT: root, EXPECT: expect, WAIT: wait, ORIGINS: JSON.stringify(origins) },
     });
     assert.ifError(r.error);
     assert.equal(r.status, expect === 'same' ? 0 : 1, r.stderr);
@@ -97,6 +100,7 @@ test('WPT aliases serve checkout CSS; other hosts and ports never compare equal'
     }
   }
   check('same', aliases);
+  check('unsupported', [], 'stuck');
   for (const origin of ['https://www.web-platform.test.invalid', 'http://www.web-platform.test:8443',
     'http://nonexistent.web-platform.test', 'https://www.www.www.not-web-platform.test']) {
     check('unsupported', [origin]);

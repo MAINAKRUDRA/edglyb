@@ -83,18 +83,31 @@ async function comparePage(browser, file, state) {
       }
     });
     p.on('dialog', d => d.dismiss().catch(() => {}));
-    return await trace(p, file);
+    return await trace(p, file, state);
   } finally { await p.close(); }
 }
 
-async function trace(p, f) {
+async function trace(p, f, state) {
   const out = [];
   const response = await p.goto(documentURL(f), { waitUntil: 'load', timeout: 8000 });
   if (!response?.ok()) throw Error('Cannot load ' + f);
   // A test's own script may still be changing things: it has to come to rest in both.
-  await p.evaluate(async () => {
+  const waiting = await p.evaluate(async () => {
     const frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     await frames(); document.body?.offsetHeight; await document.fonts.ready; await frames();
+    return document.documentElement.classList.contains('reftest-wait');
+  });
+  // Some reftests deliberately mutate several frames after load.
+  if (waiting) {
+    try {
+      await p.waitForFunction(() => !document.documentElement.classList.contains('reftest-wait'), null, { timeout: 2000 });
+    } catch (e) {
+      if (e.name !== 'TimeoutError') throw e;
+      state.unsupported ??= 'reftest-wait did not clear';
+      return [];
+    }
+  }
+  await p.evaluate(() => {
     // Whatever moves by the clock is somewhere else in each of them.
     for (const a of document.getAnimations()) a.cancel();
     const still = document.createElementNS('http://www.w3.org/1999/xhtml', 'style');

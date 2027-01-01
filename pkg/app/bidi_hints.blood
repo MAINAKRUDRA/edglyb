@@ -99,5 +99,7 @@ priv fn cdp_user_agent_metadata(meta: std.json.Value) -> std.json.Value fails { 
         }
         o.push(key, items.to_owned())
     }
+    // Left out, they stay the browser's own. An empty list means none.
+    if meta.get_view("brands").is_none() { o.push("brands", std.json.Value.parse(r#"[{"brand":"blood-browser","version":"0"}]"#) ?? .Null) }
     std.json.ObjectBuilder.finish(move o)
 }

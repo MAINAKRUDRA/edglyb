@@ -17,6 +17,12 @@ test "Network.setUserAgentOverride applies userAgentMetadata to Sec-CH-UA header
     assert p.evaluate("navigator.userAgentData.platform + '|' + navigator.userAgentData.brands[0].brand + '|' + navigator.userAgentData.brands[0].version + '|' + navigator.userAgentData.mobile")? == "\"Windows|Chromium|123|false\""
     assert p.evaluate("navigator.userAgentData.getHighEntropyValues(['uaFullVersion','platformVersion','fullVersionList']).then(v => v.uaFullVersion + '|' + v.platformVersion + '|' + v.fullVersionList[0].version)")? == "\"123.0.0.0|10.0.0|123.0.0.0\""
 
+    // The command's own platform goes to `navigator.platform`, and the one in the metadata never does.
+    assert p.evaluate("navigator.platform")? == "\"Win32\""
+    let _ = network_command(mut c, mut p, 1, "Network.setUserAgentOverride", std.json.Value.parse(r#"{"userAgent":"Other/1","userAgentMetadata":{"platform":"Windows"}}"#)?)?
+    assert p.evaluate("navigator.platform + '|' + navigator.userAgentData.platform")? == "\"${net.DEFAULT_PLATFORM}|Windows\""
+    let _ = network_command(mut c, mut p, 1, "Network.setUserAgentOverride", params)?
+
     // What a plain CDP client's requests carry: c.driver.session is 0 here.
     assert c.driver.session == 0
     let headers = request_headers(c, p)
@@ -24,6 +30,21 @@ test "Network.setUserAgentOverride applies userAgentMetadata to Sec-CH-UA header
     assert headers.any({ h => h.name == "Sec-CH-UA" && h.value == "\"Chromium\";v=\"123\"" })
     assert headers.any({ h => h.name == "Sec-CH-UA-Platform" && h.value == "\"Windows\"" })
     assert headers.any({ h => h.name == "Sec-CH-UA-Mobile" && h.value == "?0" })
+
+    // Clients read the same in the event, and a header they set by name wins in both.
+    let asked = net.Request { url: "https://example.test/next" }
+    assert request_json(c, asked).contains(r#""Sec-CH-UA-Platform":"\"Windows\""#)
+    let _ = network_command(mut c, mut p, 1, "Network.setExtraHTTPHeaders", std.json.Value.parse(r#"{"headers":{"sec-ch-ua-platform":"\"Mine\""}}"#)?)?
+    assert request_headers(c, p).any({ h => std.text.eq_ignore_ascii_case(h.name, "sec-ch-ua-platform") && h.value == "\"Mine\"" })
+    assert request_json(c, asked).contains(r#":"\"Mine\""#) && !request_json(c, asked).contains(r#":"\"Windows\""#)
+    let _ = network_command(mut c, mut p, 1, "Network.setExtraHTTPHeaders", std.json.Value.parse(r#"{"headers":{}}"#)?)?
+
+    // Without brands the browser's own are sent. An agent that BiDi sets leaves the hints alone.
+    let _ = network_command(mut c, mut p, 1, "Network.setUserAgentOverride", std.json.Value.parse(r#"{"userAgent":"Other/1","userAgentMetadata":{"platform":"Windows","mobile":false}}"#)?)?
+    assert request_headers(c, p).any({ h => h.name == "Sec-CH-UA" && h.value == "\"blood-browser\";v=\"0\"" })
+    let _ = network_command(mut c, mut p, 0, "Network.setUserAgentOverride", std.json.Value.parse(r#"{"userAgent":"Bidi/1"}"#)?)?
+    assert p.evaluate("navigator.userAgent + '|' + navigator.userAgentData.platform")? == "\"Bidi/1|Windows\""
+    let _ = network_command(mut c, mut p, 1, "Network.setUserAgentOverride", params)?
 
     // A refused command changes nothing: not the agent, the language or the hints.
     let bad = std.json.Value.parse(r#"{"userAgent":"Refused/1","acceptLanguage":"fr","userAgentMetadata":{"mobile":"false"}}"#)?

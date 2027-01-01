@@ -88,3 +88,16 @@ test "popups: another destination supersedes a pending first response" {
     assert p.host.active == 0
     assert p.evaluate("w.document.title + w.kept")? == "\"next7\""
 }
+
+test "popups: distinct opaque documents cannot share a window" {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts:true, visuals:false })
+    defer p.close()
+    let _ = p.set_content("<p>opener</p>", "data:text/html,opener")
+    let _ = p.evaluate("var w=open('data:text/html,next');w.marker=17")?
+    let doc = p.host.tops[1].doc
+    p.host.enter(doc)
+    assert p.host.view.blank && p.host.view.scripts.realm != NO_SLOT
+    assert frame_origin(p.host, doc) == "null"
+    assert !p.keep_window("data:text/html,next", [])
+    p.host.enter(0)
+}

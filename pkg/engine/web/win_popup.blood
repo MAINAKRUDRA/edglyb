@@ -454,7 +454,9 @@ pub fn Page.keep_window(mut p: Page, url: str, headers: Vec<net.Header>) -> bool
     if p.host.view.creator == NO_SLOT || p.host.view.opaque_origin || p.host.window_doc(context) != doc { return false }
     if top_index(p.host, context) is .Some(i) && p.host.tops[i].opened_blank { return false }
     let to = std.url.parse(url) catch { std.Malformed { .. } => return false }
-    if frame_origin(p.host, doc) != to.origin() { return false }
+    // Distinct opaque origins both serialize as "null".
+    let origin = frame_origin(p.host, doc)
+    if origin == "null" || origin != to.origin() { return false }
     if !p.host.tools.no_policies && csp_opaque_origin(headers) { return false }
     let how = p.host.view.arrival
     let from = p.host.doc.url.clone()

@@ -258,6 +258,13 @@ pub fn parse_html_document(mut rt: js.Runtime, text: str, options: html.Options)
 
 /// Parse a whole text as the contents of `doc`, a document without a window.
 pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html.Options) {
+    let parser = html.Parser.new(options)
+    parse_chunk(mut rt, doc, mut parser, text, true)
+}
+
+/// Pump only the inert parser for this document. Restore the page's state
+/// before returning to script, including between consecutive writes.
+priv fn parse_chunk(mut rt: js.Runtime, doc: base.NodeId, mut parser: html.Parser, text: str, finish: bool) {
     let root = rt.host.doc.root
     let quirks = rt.host.doc.quirks
     let logging = rt.host.doc.log_mutations
@@ -266,10 +273,13 @@ pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html
     rt.host.doc.quirks = .No
     rt.host.doc.log_mutations = false
     let made = rt.host.doc.nodes.len()
-    let p = html.Parser.new(options)
-    p.feed_text(mut rt.host.doc, text)
-    p.finish()
-    while !(p.run(mut rt.host.doc) is .Done) {}
+    if rt.host.doc.more.get_view(doc.ix) is .Some(info) { rt.host.doc.quirks = info.quirks }
+    parser.feed_text(mut rt.host.doc, text)
+    if finish { parser.finish() }
+    loop {
+        let step = parser.run(mut rt.host.doc)
+        if step is .Done || step is .NeedInput { break }
+    }
     // Its handlers never run, but a script can listen.
     let _ = markup_made(mut rt.host, made)
     if rt.host.doc.more.get_cloned(doc.ix) is .Some(i) {
@@ -283,10 +293,9 @@ pub fn parse_into(mut rt: js.Runtime, doc: base.NodeId, text: str, options: html
     // All of it is one change, of a document that nobody shows.
     rt.host.doc.version = version
     rt.host.doc.note_state(doc)
-    let c = rt.host.doc.nodes[doc.ix].first
-    while c.is_some() {
-        rt.host.doc.adopt(c, doc)
-        c = rt.host.doc.nodes[c.ix].next
+    // Later chunks can add descendants under an already adopted root.
+    for i in made..rt.host.doc.nodes.len() {
+        rt.host.doc.adopt(base.NodeId { ix: i.to_u32() }, doc)
     }
 }
 

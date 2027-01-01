@@ -413,3 +413,25 @@ test "what moves inside a drawing doesn't make the page be laid out again" {
         assert t.same_result(run(d,s,mut db,Map.new(),o))
     }
 }
+
+test "rebuilding a missing image copies the same dimensions in quirks mode" {
+    let d = dom.Document.new()
+    d.quirks = .Yes
+    let root = d.create_element("div")
+    d.append(d.root,root)
+    let img = d.create_element("img")
+    d.append(root,img)
+    d.set_attr(img,base.atom.SRC,"old.png")
+    d.set_attr(img,base.atom.STYLE,"width:2lh")
+    let e = css.Engine.new(css.Media {})
+    let db = fonts.FontDb.new()
+    let o = Options { viewport:base.Size { w:300.0,h:200.0 },retain:true }
+    d.log_mutations = true
+    let s = e.style_all(mut d)
+    let t = run(d,s,mut db,Map.new(),o)
+    d.changes.clear()
+    d.set_attr(img,base.atom.SRC,"new.png")
+    e.restyle(mut d,mut s)
+    assert t.try_restyle(d,s,mut db,Map.new(),o,[Touched { node:img,at:img }])
+    assert t.same_result(run(d,s,mut db,Map.new(),o))
+}

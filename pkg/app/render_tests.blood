@@ -799,3 +799,28 @@ test "a soft settle cutoff cannot satisfy an explicit wait or skip requested act
         assert render(j).fail is .Timeout
     }
 }
+
+test "an svg with visible overflow shows what is outside its viewport" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let head = "<!doctype html><style>body{margin:0}svg,i{display:block;position:absolute;left:20px;top:20px}i{background:blue}</style>"
+        let big = "<rect x=-10 y=-10 width=40 height=40 fill=blue /></svg>"
+        let all = "<i style='margin:-10px;width:40px;height:40px"
+        // (a picture, a box that looks the same)
+        for pair in [
+            ("<svg width=20 height=20 style='overflow:visible'>$big", "$all'></i>")
+            ("<svg width=20 height=20 overflow=visible>$big", "$all'></i>")
+            ("<svg width=20 height=20>$big", "<i style='width:20px;height:20px'></i>")
+            ("<svg width=20 height=20 style='overflow-x:visible;overflow-y:clip'>$big", "<i style='margin:0 -10px;width:40px;height:20px'></i>")
+            // One inside another.
+            ("<svg width=40 height=40><svg x=10 y=10 width=20 height=20 overflow=visible>$big</svg>", "<i style='width:40px;height:40px'></i>")
+            // Out of sight itself, also in a layer.
+            ("<svg width=20 height=20 style='overflow:visible;left:-100px'><g transform='translate(120)'>$big", "$all'></i>")
+            ("<svg width=20 height=20 style='overflow:visible;left:-100px;opacity:.5'><g transform='translate(120)'>$big", "$all;opacity:.5'></i>")
+        ] {
+            let got = render(Job { width: 60, height: 60, html: .Some("$head${pair.0}") })
+            let want = render(Job { width: 60, height: 60, html: .Some("$head${pair.1}") })
+            assert got.ok() && want.ok()
+            assert got.body == want.body
+        }
+    }
+}

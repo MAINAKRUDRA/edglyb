@@ -78,3 +78,24 @@ test "a first letter elsewhere doesn't keep a page from being continued" {
     t.relayout(d,s,mut db,Map.new(),o)
     assert t.same_result(run(d,s,mut db,Map.new(),o))
 }
+
+test "generated content in front of a first letter takes its place" {
+    let d = dom.Document.new()
+    let root = d.create_element("div")
+    d.append(d.root,root)
+    let lead = d.create_element("p")
+    d.set_attr(lead,base.atom.CLASS,"p")
+    d.append(lead,d.create_text("First words"))
+    d.append(root,lead)
+    let e = css.Engine.new(css.Media {})
+    e.set_sheets([css.parse_sheet(".p::first-letter{font-size:2em}.q::before{content:'X'}","")])
+    let db = fonts.FontDb.new()
+    let o = Options { viewport:base.Size { w:300.0,h:200.0 },retain:true,cache_prefix:true }
+    d.log_mutations = true
+    let s = e.style_all(mut d)
+    let t = run(d,s,mut db,Map.new(),o)
+    d.set_attr(lead,base.atom.CLASS,"p q")
+    e.restyle(mut d,mut s)
+    if !t.try_restyle(d,s,mut db,Map.new(),o,[]) { t.relayout(d,s,mut db,Map.new(),o) }
+    assert t.same_result(run(d,s,mut db,Map.new(),o))
+}

@@ -330,10 +330,6 @@ priv fn refusal(t:Tree,d:dom.Document,s:css.Styles,mut db:fonts.FontDb,replaced:
     let news = s.pseudos.keys_view()
     let fresh = s.pseudos.values_view()
     for key in news { if key.1 is .FirstLine { return "first lines" } }
-    if !plan.homes.is_empty() {
-        for key in news { if key.1 is .FirstLetter && letter_moves(t,s,plan,key.0) { return "first letters" } }
-        for key in keys { if key.1 is .FirstLetter && letter_moves(t,s,plan,key.0) { return "first letters" } }
-    }
     for i in 0..keys.len() {
         // Both maps nearly always have the same order.
         let now = if i < news.len() && news[i] == keys[i] { fresh[i] } else { s.pseudos.lookup(keys[i]) ?? css.NO_STYLE }
@@ -344,6 +340,11 @@ priv fn refusal(t:Tree,d:dom.Document,s:css.Styles,mut db:fonts.FontDb,replaced:
     for i in 0..news.len() {
         if i < keys.len() && news[i] == keys[i] || k.shared.pseudos.contains(news[i]) { continue }
         if !repseudo(mut plan,t,k,d,news[i],apart) { return if apart { "pseudo-elements, no home" } else { "pseudo-elements, $not" } }
+    }
+    // Now that all is planned.
+    if !plan.homes.is_empty() {
+        for key in news { if key.1 is .FirstLetter && letter_moves(t,s,plan,key.0) { return "first letters" } }
+        for key in keys { if key.1 is .FirstLetter && letter_moves(t,s,plan,key.0) { return "first letters" } }
     }
     ""
 }

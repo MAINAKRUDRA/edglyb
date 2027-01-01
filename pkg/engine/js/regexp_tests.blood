@@ -269,3 +269,25 @@ test "regexp forms are chosen by shape and ignore what is around a text" {
         }
     }
 }
+
+/// Enough for this pattern and text if nothing is looked at again and again.
+@budget(max_steps: 10000000)
+priv fn all_hits(r: Regex, xs: [u8]) -> u64 {
+    let h = Hits.new(r, 0, std.u64.MAX)
+    let count: u64 = 0
+    while !h.done {
+        r.each_latin(xs, 0, xs.len(), false, mut h)
+        assert !h.hard
+        count += h.count
+    }
+    count
+}
+
+test "regexp matches of a bounded repeat never look past its bound" {
+    // 20,000 units in a row. A look to the end of the row for each match takes more steps than `all_hits` has.
+    let row: Vec<u8> = Vec.filled(20000, 'a')
+    for case in [("a{2}", 10000u64), ("a{3,5}", 4000), ("a{2,}?", 10000), ("[ab]{1,4}", 5000), (".{40}", 500), ("a", 20000), ("a+", 1), ("(a{2})", 10000)] {
+        let r = re(case.0, "g")?
+        assert all_hits(r, row) == case.1
+    }
+}

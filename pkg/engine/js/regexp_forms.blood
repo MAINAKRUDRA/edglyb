@@ -336,19 +336,21 @@ priv fn next_run(r: Regex, i: Inst, xs: [u8], from: u64, to: u64, sticky: bool) 
 @inline(always)
 @overflow(wrap)
 priv fn one_run(r: Regex, i: Inst, xs: [u8], to: u64, from: u64, mut block: u64, mut bits: u32) -> (u64, u64) {
-    let a: u64 = next_member(r, i.a, xs, to, from, mut block, mut bits, 0)
+    let a: u64 = next_member(r, i.a, xs, to, to, from, mut block, mut bits, 0)
     if a >= to { return (to, to) }
     if i.c == 1 { return (a, a + 1) }
-    let b: u64 = std.num.min(next_member(r, i.a, xs, to, a + 1, mut block, mut bits, 0xFFFF_FFFF), to)
-    (a, if b - a > i.c.to_u64() && i.c != INF { a + i.c.to_u64() } else { b })
+    // No further than the loop can take: the next match looks at the rest.
+    let most: u64 = if i.c != INF && i.c.to_u64() < to - a { a + i.c.to_u64() } else { to }
+    (a, std.num.min(next_member(r, i.a, xs, to, most, a + 1, mut block, mut bits, 0xFFFF_FFFF), most))
 }
 
-/// The next place from `from` that is a member, or isn't (`flip` is all ones), or something from `to` on.
+/// The next place from `from` that is a member, or isn't (`flip` is all ones), or something from `stop` on. The
+/// bits are good up to `to`, the end of the text, wherever this stops: what comes next asks them too.
 @inline(always)
 @overflow(wrap)
-priv fn next_member(r: Regex, class: u32, xs: [u8], to: u64, from: u64, mut block: u64, mut bits: u32, flip: u32) -> u64 {
+priv fn next_member(r: Regex, class: u32, xs: [u8], to: u64, stop: u64, from: u64, mut block: u64, mut bits: u32, flip: u32) -> u64 {
     let i: u64 = from
-    while i < to {
+    while i < stop {
         if i - block >= 32 {
             block = i
             bits = members_any(r, class, xs, i, to)
@@ -357,7 +359,7 @@ priv fn next_member(r: Regex, class: u32, xs: [u8], to: u64, from: u64, mut bloc
         if m != 0 { return i + m.trailing_zeros().to_u64() }
         i = block + 32
     }
-    to
+    stop
 }
 
 // -- Lines -------------------------------------------------------------------------------------

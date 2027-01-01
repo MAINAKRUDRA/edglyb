@@ -70,23 +70,25 @@ priv fn formed(r: js.regexp.Regex, x: [u8], start: u64) -> str {
             if r.formed(all, lo, hi, mut whole) != end || (end == js.regexp.MATCHED && whole != caps) { return "whole ${whole[0]} ${whole[1]} not $one" }
         }
         result = one
-        // All matches, a few at a time, are what one search after the other finds.
-        let h = js.regexp.Hits.new(r, start, 3)
-        let from = start
-        loop {
-            r.each_latin(all, lo, hi, r.flags.sticky, mut h)
-            for i in 0..h.count {
-                if r.first(all, lo, hi, from, r.flags.sticky, mut caps) != js.regexp.MATCHED { return "one more at $from" }
-                for g in 0..r.group_count.to_u64() + 1 {
-                    let (a, b) = h.span(i, g)
-                    if a != caps[g * 2].to_u32() || b != caps[g * 2 + 1].to_u32() { return "match $a $b after $from" }
+        // All matches, a few at a time and as many as fit, are what one search after the other finds.
+        for most in [3u64, 1000] {
+            let h = js.regexp.Hits.new(r, start, most)
+            let from = start
+            loop {
+                r.each_latin(all, lo, hi, r.flags.sticky, mut h)
+                for i in 0..h.count {
+                    if r.first(all, lo, hi, from, r.flags.sticky, mut caps) != js.regexp.MATCHED { return "one more at $from" }
+                    for g in 0..r.group_count.to_u64() + 1 {
+                        let (a, b) = h.span(i, g)
+                        if a != caps[g * 2].to_u32() || b != caps[g * 2 + 1].to_u32() { return "match $a $b after $from" }
+                    }
+                    from = caps[1].to_u64() + (if caps[0] == caps[1] { 1 } else { 0 })
                 }
-                from = caps[1].to_u64() + (if caps[0] == caps[1] { 1 } else { 0 })
-            }
-            if h.hard { break }
-            if h.done {
-                if from <= x.len() && r.first(all, lo, hi, from, r.flags.sticky, mut caps) == js.regexp.MATCHED { return "one less at $from" }
-                break
+                if h.hard { break }
+                if h.done {
+                    if from <= x.len() && r.first(all, lo, hi, from, r.flags.sticky, mut caps) == js.regexp.MATCHED { return "one less at $from" }
+                    break
+                }
             }
         }
     }

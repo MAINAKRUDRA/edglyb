@@ -202,12 +202,23 @@ function heads() {
   }
 }
 
+// Repeats of one class with every kind of bound, in rows that end near the steps of 32 places and near the end
+// of the memory. rxcheck also looks for all matches at once, where one stops in the middle of a row.
+function bounds() {
+  const loops = ['{1}', '{2}', '{3}', '{1,2}', '{2,5}', '{7,}', '{2,}?', '{1,3}?', '{5,9}?', '{31}', '{32}', '{33}', '{30,34}', '{40,70}', '+', '+?']
+  for (const unit of ['[ab]', '[^c]', '\\w', '.']) for (const loop of loops) for (const size of [1, 2, 7, 30, 31, 32, 33, 34, 63, 64, 65, 97, 130]) {
+    const row = 'a'.repeat(size)
+    for (const x of [row, row + 'c', 'c' + row, row.slice(1) + 'c' + row, 'aac'.repeat(size / 3 + 1)]) add(unit + loop, '', x, size % 3 ? 0 : 1)
+  }
+}
+
 if (process.argv[2] === 'bench') bench()
 else if (process.argv[2] === 'fuzz') fuzz(Number(process.argv[4] ?? 50000))
 else {
   difficult()
   const hand = cases.length
   heads()
+  bounds()
   if (process.argv[2] === 'matrix') matrix()
   else random(Number(process.argv[2] ?? 20000))
   const actual = execute()

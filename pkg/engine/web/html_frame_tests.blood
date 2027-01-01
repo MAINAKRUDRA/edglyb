@@ -332,3 +332,13 @@ test "HTML: an answer for a frame that is long gone doesn't find its lists empty
     assert p.evaluate("loads")? == "120"
     }
 }
+
+test "HTML: dropped transfers to a removed frame leave no stream links" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<iframe></iframe>")?
+    defer p.close()
+    p.wait(.Load, 2000)?
+    assert p.evaluate("var f=document.querySelector('iframe'),w=f.contentWindow; f.remove(); var t=new TransformStream(), b=new ArrayBuffer(8); w.postMessage([t,b],'*',[t,b]); [t.readable.locked,t.writable.locked,b.byteLength]")? == "[true,true,0]"
+    assert p.host.network.links.is_empty()
+    }
+}

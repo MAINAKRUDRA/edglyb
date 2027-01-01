@@ -31,6 +31,10 @@
 /// | `$species(o, n)` | ArraySpeciesCreate |
 /// | `$type_error(text)` | throws one of the function's realm |
 /// | `$native()` | the result of the native, or nothing to go on here |
+/// | `$begin()` | the same for a function without a callback: goes on only in compiled code |
+/// | `$native_only()` | always the result of the native |
+/// | `$plain(o)` | whether ArraySpeciesCreate for `o` makes an ordinary array, asked without running anything |
+/// | `$int(v)` | whether `v` is stored as an int32 |
 /// | `$sort()` | the same for sorting: goes on only for ordinary arrays with a comparator worth it |
 /// | `$going(f)` | whether calls of `f` run compiled, or may soon |
 /// | `$finish(f, a, state)` | let the native end a sort of the private `a` |
@@ -258,7 +262,7 @@ priv const TIM_SORT: str = r#"
         return win;
     }"#
 
-priv const SELFHOSTED: [Selfhosted; 16] = [
+priv const SELFHOSTED: [Selfhosted; 20] = [
     Selfhosted { name: "forEach", len: 1, text: r#"function f(callback, receiver) {
         const native = $native(); if (!$absent(native)) return native;
         const o = $object(this), n = $length(o);
@@ -466,6 +470,55 @@ priv const SELFHOSTED: [Selfhosted; 16] = [
         tim(compare, a, size);
         return a;
     }"#, more: TIM_SORT }
+    Selfhosted { name: "slice", len: 2, text: r#"function f(start, end) {
+        const native = $begin(); if (!$absent(native)) return native;
+        if (!$plain(this)) return $native_only();
+        const n = $length(this);
+        let from = 0, to = n;
+        if (start !== void 0) {
+            if (!$int(start)) return $native_only();
+            from = start;
+            if (from < 0) { from += n; if (from < 0) from = 0; }
+        }
+        if (end !== void 0) {
+            if (!$int(end)) return $native_only();
+            if (end < 0) to = n + end; else if (end < n) to = end;
+        }
+        const count = to > from ? to - from : 0;
+        if (count > 48) return $native_only();
+        const out = $species(this, count);
+        for (let i = 0; i < count; i++) {
+            const v = $element(this, from + i);
+            if (!$absent(v)) $create(out, i, v);
+        }
+        return out;
+    }"# }
+    Selfhosted { name: "indexOf", len: 1, text: r#"function f(wanted) {
+        const native = $begin(); if (!$absent(native)) return native;
+        if ($argc() > 1) return $native_only();
+        const o = $object(this), n = $length(o);
+        if (n > 32 && $plain(this)) return $native_only();
+        for (let i = 0; i < n; i++) {
+            const v = $element(o, i);
+            if (!$absent(v)) if (v === wanted) return i;
+        }
+        return -1;
+    }"# }
+    Selfhosted { name: "includes", len: 1, text: r#"function f(wanted) {
+        const native = $begin(); if (!$absent(native)) return native;
+        if ($argc() > 1 || wanted !== wanted) return $native_only();
+        const o = $object(this), n = $length(o);
+        if (n > 32 && $plain(this)) return $native_only();
+        for (let i = 0; i < n; i++) if (o[i] === wanted) return true;
+        return false;
+    }"# }
+    Selfhosted { name: "at", len: 1, text: r#"function f(index) {
+        const native = $begin(); if (!$absent(native)) return native;
+        if (!$int(index)) return $native_only();
+        const o = $object(this), n = $length(o), i = index < 0 ? n + index : index;
+        if (i < 0 || i >= n) return void 0;
+        return o[i];
+    }"# }
 ]
 
 /// In `rt.quick`, natives with a number from here on have text at that place of `SELFHOSTED`. The older tiers
@@ -473,7 +526,7 @@ priv const SELFHOSTED: [Selfhosted; 16] = [
 priv const Q_SELFHOSTED: u8 = 64
 
 /// The same methods in the same order, for every new realm. Reading a name out of `SELFHOSTED` copies its text.
-priv const SELFHOST_NAMES: [(str, u32); 16] = [
+priv const SELFHOST_NAMES: [(str, u32); 20] = [
     ("forEach", P_ARRAY)
     ("map", P_ARRAY)
     ("filter", P_ARRAY)
@@ -490,6 +543,10 @@ priv const SELFHOST_NAMES: [(str, u32); 16] = [
     ("forEach", P_SET)
     ("sort", P_ARRAY)
     ("toSorted", P_ARRAY)
+    ("slice", P_ARRAY)
+    ("indexOf", P_ARRAY)
+    ("includes", P_ARRAY)
+    ("at", P_ARRAY)
 ]
 
 priv fn number_selfhosted(mut rt: Runtime) needs { jsjit.RunGenerated } {
@@ -521,6 +578,10 @@ priv const SH_NUMBER: u32 = 160
 priv const SH_STORE: u32 = 161
 priv const SH_GOING: u32 = 162
 priv const SH_FINISH: u32 = 163
+priv const SH_BEGIN: u32 = 164
+priv const SH_ONLY: u32 = 165
+priv const SH_PLAIN: u32 = 166
+priv const SH_INT: u32 = 167
 
 /// Whether function `n` has its text here.
 @inline
@@ -646,9 +707,15 @@ priv fn sorts_here(rt: Runtime, o: Value, f: Value) -> bool {
 
 /// `$native()`. Compiled code goes on by itself if the callback is compiled. The interpreter goes on only
 /// where the loop will soon be compiled code again: on its own it is slower than the native.
-priv fn selfhost_native(mut rt: Runtime, frame: Frame, sort: bool = false) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+priv fn selfhost_native(mut rt: Runtime, frame: Frame, op: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let n = frame.func.to_u64()
-    if jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !given_up(rt, n.to_u32()) {
+    // The native finds its receiver and itself in the caller's window. A compiled call of a plain name hands over an
+    // undefined receiver in a register and leaves the window's place for it as it was: the frame has both.
+    rt.stack[frame.args - 2] = rt.stack[frame.base + 3]
+    rt.stack[frame.args - 1] = rt.stack[frame.base + 2]
+    // Without a callback only compiled code is faster than the native, and that goes on by itself.
+    if op != SH_ONLY && op != SH_BEGIN && jsjit.RunGenerated.enabled() && !rt.host.tools.recording_coverage && !given_up(rt, n.to_u32()) {
+        let sort = op == SH_SORT
         let callback = if frame.argc > 0 { rt.stack[frame.args] } else { UNDEFINED }
         if selfhost_suits(rt, callback) && (!sort || sorts_here(rt, rt.stack[frame.args - 1], callback)) { return EMPTY }
     }
@@ -673,7 +740,7 @@ priv fn selfhost_native(mut rt: Runtime, frame: Frame, sort: bool = false) -> Va
 /// The instructions, where compiled code doesn't do them itself.
 priv fn selfhost_op(mut rt: Runtime, frame: Frame, op: u32, x: Value, b: u32, c: u32) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let base = frame.base
-    if op == SH_NATIVE || op == SH_SORT { return selfhost_native(mut rt, frame, op == SH_SORT)? }
+    if op is SH_NATIVE | SH_SORT | SH_BEGIN | SH_ONLY { return selfhost_native(mut rt, frame, op)? }
     if op == SH_ARGC { return Value.uint(frame.argc.to_u64()) }
     let o = rt.stack[base + b]
     match op {
@@ -713,6 +780,8 @@ priv fn selfhost_op(mut rt: Runtime, frame: Frame, op: u32, x: Value, b: u32, c:
         }
         SH_NUMBER => Value.num(rt.to_number(o)?)
         SH_GOING => Value.bool(selfhost_suits(rt, o))
+        SH_PLAIN => Value.bool(plain_species(rt, o))
+        SH_INT => Value.bool(o.is_int())
         SH_FINISH => { finish_sort(mut rt, o, rt.stack[base + c], x)?; x }
         SH_STORE => {
             let a = rt.stack[base + c]
@@ -811,6 +880,10 @@ priv fn selfhost_expr(mut b: Builder, u: Unit, n: js.ast.Node, dst: u32) {
     if name == "$$store" { b.emit(SH_STORE, regs[2], regs[0], regs[1]); return }
     let op = match name {
         "$$sort" => SH_SORT
+        "$$begin" => SH_BEGIN
+        "$$native_only" => SH_ONLY
+        "$$plain" => SH_PLAIN
+        "$$int" => SH_INT
         "$$list" => SH_LIST
         "$$going" => SH_GOING
         "$$number" => SH_NUMBER
@@ -852,13 +925,12 @@ priv fn selfhost_published(mut c: Lower, callback: u32) {
     c.m.cmp_byte(cell(RAX, 4), CLASS_FUNCTION)
     c.m.jump(NOT_EQUAL, miss)
     c.m.load(false, RSI, cell(RAX, 16))
-    c.m.shift(jsjit.SHL, true, RSI, 3)
-    c.m.lea(R10, jsjit.at(RSI, 7))
-    c.m.alu_load(jsjit.CMP, true, R10, jsjit.at(RSP, 40))
+    // Descriptors are a region of the control slice, as for the call stub.
+    c.m.alu_load(jsjit.CMP, true, RSI, control(TW_FUNCS.to_u32()))
     c.m.jump(NOT_BELOW, miss)
-    c.m.shift(jsjit.SHL, true, RSI, 3)
-    c.m.alu_load(jsjit.ADD, true, RSI, jsjit.at(RSP, 32))
-    c.m.alu_mem(jsjit.CMP, false, jsjit.at(RSI, 20), 0)
+    c.m.load(true, R10, control(TW_FUNCS_AT.to_u32()))
+    c.m.lea(R10, jsjit.indexed(R10, RSI, 0))
+    c.m.alu_mem(jsjit.CMP, false, jsjit.indexed(R9, R10, (TD_REALM_MODE * 8 + 4).to_u32()), 0)
     c.m.jump(EQUAL, miss)
 }
 
@@ -878,6 +950,15 @@ priv fn selfhost_lower(mut c: Lower, rt: Runtime, f: Func, d: BaselineOp) -> u32
             if f.prefix == 0 { return 1 }
             selfhost_published(mut c, 5)
             selfhost_constant(mut c, a, EMPTY.bits)
+        }
+        SH_BEGIN => selfhost_constant(mut c, a, EMPTY.bits)
+        SH_INT => {
+            c.m.cmp_id(high(d.b), INT_HI)
+            c.finish(EQUAL, a, 0)
+        }
+        SH_PLAIN => {
+            if !species_checks(mut c, rt, d.b) { return 1 }
+            selfhost_constant(mut c, a, TRUE.bits)
         }
         SH_GOING => {
             selfhost_published(mut c, d.b)
@@ -994,7 +1075,7 @@ priv fn plain_array_shape(rt: Runtime) -> u32 {
 /// still has the constructor it was made with and that the species it was made with. Shapes that aren't
 /// dictionaries never change, so they say where both are; what is there is compared each time. The realm
 /// holds both objects, so their places name nothing else.
-priv fn selfhost_species(mut c: Lower, rt: Runtime, dst: u32, object: u32, length: u32) -> bool {
+priv fn species_checks(mut c: Lower, rt: Runtime, object: u32) -> bool {
     let shape = plain_array_shape(rt)
     let proto = rt.proto(P_ARRAY).ix()
     let ctor = rt.proto(F_ARRAY)
@@ -1010,7 +1091,6 @@ priv fn selfhost_species(mut c: Lower, rt: Runtime, dst: u32, object: u32, lengt
     let get = rt.val(pair.ix() + 1)
     if rt.val(at) != ctor || rt.class_of(get) != CLASS_NATIVE || quick_number(rt, get) != Q_ARRAY_SPECIES { return false }
     let miss = c.out()
-    c.want(length, INT_HI, miss)
     c.object(object, miss)
     c.m.cmp_id(cell(RAX, 0), shape)
     c.m.jump(NOT_EQUAL, miss)
@@ -1019,6 +1099,14 @@ priv fn selfhost_species(mut c: Lower, rt: Runtime, dst: u32, object: u32, lengt
     selfhost_shape(mut c, ctor.ix(), t)
     selfhost_same(mut c, species, pair.bits)
     selfhost_same(mut c, pair.ix() + 1, get.bits)
+    true
+}
+
+priv fn selfhost_species(mut c: Lower, rt: Runtime, dst: u32, object: u32, length: u32) -> bool {
+    let miss = c.out()
+    c.want(length, INT_HI, miss)
+    if !species_checks(mut c, rt, object) { return false }
+    let shape = plain_array_shape(rt)
     c.m.load(false, RSI, low(length))
     c.m.alu_imm(jsjit.CMP, false, RSI, 64)
     c.m.jump(ABOVE, miss)

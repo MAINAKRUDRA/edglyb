@@ -50,7 +50,7 @@ priv const Q_MAP_CTOR: u8 = 41
 priv const Q_SET_CTOR: u8 = 42
 priv const Q_SET_SIZE: u8 = 43
 priv const Q_PARSE_INT: u8 = 44
-priv const Q_ARRAY_SLICE: u8 = 45
+priv const Q_ARRAY_SLICE: u8 = 80
 priv const Q_ARRAY_SORT: u8 = 78
 /// Object.is
 priv const Q_SAME: u8 = 47
@@ -109,7 +109,6 @@ priv fn find_quick(mut rt: Runtime) needs { jsjit.RunGenerated } {
     note_quick(mut rt, rt.get(rt.global(), rt.key("Map")) ?? UNDEFINED, Q_MAP_CTOR)
     note_quick(mut rt, rt.get(rt.global(), rt.key("Set")) ?? UNDEFINED, Q_SET_CTOR)
     note_quick(mut rt, rt.get(rt.global(), rt.key("parseInt")) ?? UNDEFINED, Q_PARSE_INT)
-    note_quick(mut rt, rt.get(rt.proto(P_ARRAY), rt.key("slice")) ?? UNDEFINED, Q_ARRAY_SLICE)
     if (try rt.get_own(rt.proto(P_SET).ix(), rt.key("size"))) is .Ok(.Some(sd)) {
         note_quick(mut rt, sd.get, Q_SET_SIZE)
     }

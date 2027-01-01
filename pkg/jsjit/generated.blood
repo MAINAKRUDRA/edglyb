@@ -14,7 +14,7 @@ pub shareable extern service Process {
 
 /// Once, by the program's root and before a page exists. Until then the tier is off.
 pub fn begin_process(on: bool, profile: bool, knobs: Tuning) needs { Process } {
-    Process.begin([if on { 1 } else { 0 }, if profile { 1 } else { 0 }, knobs.heat, knobs.exit_cost, knobs.saves, knobs.window, knobs.trials, knobs.cooldown])
+    Process.begin([if on { 1 } else { 0 }, if profile { 1 } else { 0 }, knobs.heat, knobs.exit_cost, knobs.saves, knobs.window, knobs.trials, if knobs.poison { 1 } else { 0 }, knobs.cooldown])
 }
 
 /// What a page's own process does for the engine. Wired only by a root with
@@ -94,6 +94,9 @@ pub struct Tuning {
     pub window: u64 = 256
     /// Compilations with the sites of the day before a cooldown.
     pub trials: u64 = 4
+    /// For tests: enter through a stack where the words above the arguments
+    /// are no addresses, so that code which reads past them faults.
+    pub poison: bool = false
     /// Events in the interpreter before a function given up compiles again.
     pub cooldown: u64 = 65536
 }
@@ -112,6 +115,7 @@ pub fn Tuning.parse(text:str) -> Tuning {
             "window" => t.window = std.num.max(n,1)
             "trials" => t.trials = n
             "cooldown" => t.cooldown = n
+            "poison" => t.poison = n != 0
             _ => {}
         }
     }

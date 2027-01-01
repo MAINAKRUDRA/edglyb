@@ -1,0 +1,22 @@
+# Cases that are known to fail, for regress.sh. A case that fails in another way
+# than its second column says is reported as a new failure, and one that passes
+# as ready to be taken off.
+#
+# case                                     how             why
+compiler/C2b-stack.js                      answer          C2: f.call(...) in tail position of a strict function takes its caller's frame (with W2)
+compiler/C3-ropes-of-short-pieces.js       answer          C3: compiled + makes a rope of any two strings, however short (with W2)
+compiler/C3b-flatten-again.js              answer,timeout  C3: the same, flattened again for every append
+compiler/C3c-past-the-deadline.js          answer,timeout  C3: the same, and flattening does not look at the script deadline
+compiler/C4-depth-through-callbacks.js     answer          C4: recursion through a callback ends at another depth; accepted if W7 and W1 confirm that it is bounded
+compiler/C5-detached-method.js             answer          C5: a text hands its native the receiver of an earlier call (fixed on W7's branch, 3e875d8)
+compiler/C5b-detached-callback.js          answer          C5: the same with a callback the native has to call
+engine/E1-eval-code-kept.js                answer,timeout  E1: code from eval is kept for the life of the page
+engine/E1b-new-function-kept.js            answer,timeout  E1: the same for new Function
+engine/E2-new-target-other-window.js       answer          E2: a constructor of another window doesn't see new.target
+engine/E2b-built-ins-of-other-window.js    answer          E2: the same for built-ins, classes and Reflect.construct
+engine/E3-window-after-removal.js          answer          E3: a window reference older than the last navigation reads the first document once the frame is removed
+engine/E3b-first-document-returns.js       answer          E3: the same, with a global of either document
+engine/E4-instanceof-bound.js              answer          E4: a primitive instanceof a bound function doesn't ask the target
+engine/E4b-instanceof-bound-values.js      answer          E4: the same for four values
+engine/E5-species-other-window.js          answer          E5: an array method on another window's array makes an array of that window
+engine/E5b-species-each-method.js          answer          E5: the same for seven methods

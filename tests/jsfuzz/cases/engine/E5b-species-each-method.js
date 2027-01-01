@@ -1,0 +1,1 @@
+(()=>{let w=document.body.appendChild(document.createElement('iframe')).contentWindow,o=[];for(const [m,...a] of [['map',x=>x],['filter',x=>x],['slice'],['splice',0],['concat'],['flat'],['flatMap',x=>x]])o.push(m+':'+([][m].call(w.Array(),...a) instanceof Array));return o.join(' ')})()

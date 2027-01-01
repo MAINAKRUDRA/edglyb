@@ -1,2 +1,0 @@
-//host only
-(async()=>{let f=document.createElement("iframe");document.body.append(f);let w=f.contentWindow;w.x=1;let load=c=>new Promise(r=>{f.onload=r;f.srcdoc="<script>"+c+"<\/script>"});await load("var y=2");let a=[typeof w.x,typeof w.y,w===f.contentWindow];let w2=f.contentWindow;await load("var z=3");a.push(typeof w2.y,typeof w2.z,typeof w.z,w2===f.contentWindow);f.remove();a.push(typeof w2.z,typeof f.contentWindow);return a.join()})()

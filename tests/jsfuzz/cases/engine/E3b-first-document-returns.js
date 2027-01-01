@@ -1,0 +1,1 @@
+let f=document.body.appendChild(document.createElement('iframe')),w=f.contentWindow;w.old=1;f.srcdoc='<script>z=1</script>';new Promise(r=>f.onload=()=>{let a=[typeof w.old,typeof w.z].join();f.remove();r(a+' then '+[typeof w.old,typeof w.z].join())})

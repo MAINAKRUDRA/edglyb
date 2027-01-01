@@ -2,10 +2,10 @@ namespace web
 
 pub fn event_handler_get(mut rt: js.Runtime, target: Ref, event: str) -> js.Value {
     if target.cls != CLS_GAUGE { return js.NULL }
-    rt.host.slots.gauge.at[target.ix].handler
+    rt.host.slots.performance_entry.at[target.ix].detail
 }
 pub fn event_handler_set(mut rt: js.Runtime, target: Ref, event: str, v: js.Value) {
-    if target.cls == CLS_GAUGE { rt.host.slots.gauge.at[target.ix].handler = v }
+    if target.cls == CLS_GAUGE { rt.host.slots.performance_entry.at[target.ix].detail = v }
 }
 pub fn Node_node_type(d: dom.Document, this: base.NodeId) -> u16 {
     if d.at(this).kind is .Element { 1 } else { 3 }

@@ -103,7 +103,7 @@ test "IDL scripts: trace JS state, release arena slots and recycle indices" {
     assert script(mut rt, "g = null")? == js.NULL
     rt.ret = js.UNDEFINED
     rt.collect()
-    assert rt.host.slots.gauge.cls[r.ix] == 0
+    assert rt.host.slots.performance_entry.cls[r.ix] == 0
     let fresh = script(mut rt, "new Gauge()")?
     assert unwrap(rt, fresh) == r
     assert rt.get_str(fresh, "ontest")? == js.NULL

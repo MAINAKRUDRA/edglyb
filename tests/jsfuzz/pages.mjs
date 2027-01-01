@@ -82,7 +82,7 @@ function application(int,pick,call){
 </script>`;
 }
 /// Modules with live bindings, a cycle and a dynamic import.
-const modules=(int,pick)=>[`import { count, bump, late } from "/m/1"; import * as two from "/m/2"; export let seen = 0; export const run = async (n) => { let t = 0; for (let i = 0; i < n; i++) { bump(i); t = (t * 3 + count + two.scale(i) + (late?.(i) ?? 0)) | 0; } seen += n; const m = await import("/m/" + (n & 1 ? 1 : 2)); t += typeof m.default === "function" ? m.default(t & 7) : 0; try { two.count = 1; } catch (e) { t += e instanceof TypeError ? 5 : 6; } return t + seen + Object.keys(two).length; }; globalThis.Mod = { run };`,
+const modules=(int,pick)=>[`import { count, bump, late } from "/m/1"; import * as two from "/m/2"; export let seen = 0; export const run = async (n) => { let t = 0; for (let i = 0; i < n; i++) { bump(i); t = (t * 3 + count + two.scale(i) + (late?.(i) ?? 0)) | 0; } seen += n; const m = await import("/m/" + (n & 1 ? 1 : 2)); t += n & 1 ? m.default(t & 7) : new m.default() instanceof m.default ? 2 : 3; try { two.count = 1; } catch (e) { t += e instanceof TypeError ? 5 : 6; } return t + seen + Object.keys(two).length; }; globalThis.Mod = { run };`,
   `import { scale } from "/m/2"; export let count = ${int(9)}; export function bump(i) { count = (count + ${pick(['i','scale(i)','1'])}) & 1023; } export const late = ${pick(['i => scale(i) - count','undefined','function(i) { return this === undefined ? i : -i; }'])}; export default (v) => [v, count].map(q => q + 1).length;`,
   `import { count } from "/m/1"; export const scale = (i) => i * ${2+int(4)}${pick(['',' + (count & 1)'])}; export default class { static k = 1; } export { count as again };`];
 let origin,current;
@@ -113,7 +113,7 @@ export async function run(browser,sc){
           }
           let timer;
           const r=await Promise.race([cdp.send('Runtime.evaluate',{expression:st.code,contextId,awaitPromise:true,returnByValue:true}),new Promise((_,no)=>{timer=setTimeout(()=>no(Error('step timed out')),8000);})]).finally(()=>clearTimeout(timer));
-          v=r.exceptionDetails?'throw:'+(r.exceptionDetails.exception?.description??r.exceptionDetails.exception?.value??r.exceptionDetails.text).toString().split('\n')[0]:r.result.value;
+          v=r.exceptionDetails?'throw:'+(r.exceptionDetails.exception?.description??r.exceptionDetails.exception?.value??r.exceptionDetails.text).toString().split(/[:\n]/)[0]:r.result.value;
         }
       }catch(e){v='error:'+String(e.message).split('\n')[0].slice(0,120);}
       out.push(v);

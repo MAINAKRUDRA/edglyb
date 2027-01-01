@@ -37,7 +37,12 @@ function blood(bin,mode,tier=''){
   // A stalled host looks like a hang. Only a second one counts.
   return first==='timeout'&&!/gc=|trials=1000000|arena=\d\b/.test(tier)?attempt(bin,mode,tier):first;
 }
+let took=0;
 function attempt(bin,mode,tier){
+  const begun=performance.now();
+  try{return answer(bin,mode,tier);}finally{took=performance.now()-begun;}
+}
+function answer(bin,mode,tier){
   const r=spawnSync(bin,['eval','--html','','--script','@'+file],{encoding:'utf8',timeout:9000,killSignal:'SIGKILL',
     maxBuffer:1<<26,env:{PATH:process.env.PATH,HOME:dir,TZ:'UTC',BLOOD_JS_JIT:mode,BLOOD_JS_TIER:tier}});
   if(r.error&&r.error.code!=='ETIMEDOUT')throw r.error;
@@ -126,6 +131,7 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
   if(r.node==='timeout'||r.node==='throw:SyntaxError')return {kind:'invalid',...r};
   fs.writeFileSync(file,src);
   r.interpreter=blood(BROWSER,'0');
+  const plainly=took;
   if(r.interpreter==='timeout'){
     if(only)return {kind:'slow',...r};
     return {kind:'slow',...r};
@@ -134,6 +140,9 @@ export async function check(src,only,ms=400,seed=+(process.env.SEED||0)){
     const list=pinned!==undefined?[pinned]:settings[0]==='seed'?[plans[seed%plans.length]]:settings;
     for(const t of list){
       const text=blood(TIERED,MODE,t);
+      // An answer can be right and still cost far too much, as ropes did (C3).
+      // Not where the setting itself is slow: collections, resets, retirement.
+      if(took>1200&&took>8*plainly&&!/gc=|arena=|trials=1000000/.test(t)){const first=took;if(attempt(TIERED,MODE,t)===text&&took>1200&&took>8*plainly)r.slower={setting:t||'default',ms:Math.round(Math.min(first,took)),interpreter:Math.round(plainly)};}
       // A known trap says nothing about this setting. The others still count.
       const name=pinned===undefined&&trap(text);
       if(name){r.trap=name;continue;}
@@ -247,6 +256,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
         const twice=await check(p.src,undefined,400,p.seed);
         if(twice.kind!==r.kind){fs.appendFileSync(mine+'/flaky.jsonl',JSON.stringify({...p,first:r,twice})+'\n');r={...twice,kind:'flaky'};}
       }
+      if(r.slower){stats.slower=(stats.slower||0)+1;fs.appendFileSync(mine+'/slower.jsonl',JSON.stringify({...p,slower:r.slower})+'\n');}
       if(r.interpreter?.startsWith('throw:'))for(const k of p.kinds)(stats.ended??={})[k]=(stats.ended[k]||0)+1;
       stats.done++;stats.next=i+stride;
       for(const k of p.kinds)stats.kinds[k]=(stats.kinds[k]||0)+1;

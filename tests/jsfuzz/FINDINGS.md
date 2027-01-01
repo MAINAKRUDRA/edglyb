@@ -2,21 +2,71 @@
 
 ## Now: perf/js-tiers cf816c4, new driver and retirement rule
 
-**Running unattended** since 31 December, 23:26 UTC: ~/fuzz-runs/cf816c4/a, started by
+**Running unattended** since 1 January, 00:10 UTC: ~/fuzz-runs/cf816c4/b, started by
 
-    TESTING=~/builds/blood-browser-cf816c4 EVAL_JOBS=4 STRESS_JOBS=2 tests/jsfuzz/campaign.sh \
-      ~/builds/blood-browser-cf816c4 ~/fuzz-runs/cf816c4/a 1000000000
+    TESTING=~/builds/blood-browser-50e9be6-testing PROBE=~/builds/jsprobe-50e9be6-testing EVAL_JOBS=3 STRESS_JOBS=3 \
+      tests/jsfuzz/campaign.sh ~/builds/blood-browser-cf816c4 ~/fuzz-runs/cf816c4/b 1100000000
 
-eval (4 workers): default, `exit=0`, `heat=1 exit=0`. stress (2): one of eight settings with constant or frequent
-retirement; until the testing build is there it runs the plain binary, which ignores gc= and arena=. pages (1).
-The campaigns 45fbf03/a and d8f3d3c/d are stopped; `campaign.sh` with their directory resumes them.
+| Part | Binary | Settings | Workers |
+|---|---|---|---:|
+| eval | blood-browser-cf816c4 | default, `exit=0`, `heat=1 exit=0` | 3 |
+| stress | blood-browser-50e9be6-testing | one of eight with gc=, arena= and frequent retirement | 3 |
+| pages | blood-browser-cf816c4 | the three in turn; listeners, observers, modules and real input are new | 1 |
+| direct | jsprobe-50e9be6-testing | ten, functions passed directly between realms | 1 |
 
-**Build wanted:** branch `fuzz-testing`, commit 50e9be6, one commit on cf816c4: browser and jsprobe. gc=N now switches on the
-driver's own collections at exits (the first 200 of a heap, then every Nth). New planted defect 27: entry without comparing
-the generation. When it is there: `campaign.sh stop DIR`, then a new directory with TESTING= and PROBE= set to it.
+Known traps are told by their text (tests/jsfuzz/traps.txt) and counted as `trap-C6`, apart from findings; look.sh doesn't
+list them. C6 ends about every fifth page scenario, so pages say less than they could until it is fixed.
+pages-0 beside it holds the first 60 scenarios, whose module scene had a mistake of mine. cf816c4/a, before it, ran 39,000
+programs (default settings) and 29,800 under retirement: C2 to C6, nothing else.
 
-**The trunk's own check fails:** `blood check pkg/engine/js` refuses js.Willing in selfhost_tests.blood:13, whose
-`enter` still has the two parameters (metadata, targets) the new driver dropped. The application is not affected.
+**For acceptance: `tests/jsfuzz/regress.sh BROWSER [JSPROBE]`**, commit f411c29. 80 recorded cases, 90 with jsprobe, four settings
+each, about 10 to 20 seconds. What is known to fail is in cases/known.txt. cf816c4: failing 2 (C6). main e620d27: failing 0.
+
+Two smaller checks need tests/cdp/node_modules: `node tests/jsfuzz/steady.mjs` prints the exits and native calls per call of each
+built-in that runs as bytecode once all is compiled. 45fbf03 and cf816c4 give the same table to two decimals: 51 native
+calls for 50 elements and no side exit, except filter and flatMap (5) and sort and toSorted (7.9 and 6.9).
+`node tests/jsfuzz/repeat.mjs START COUNT TIER` runs a program with the stack in three places and compares the counts; they
+are equal in 50 of 50 programs on both. Neither sees the stray read of selfhost_published in cf816c4: the words it found led
+down the right way every time. Only poison finds that kind.
+
+## Invariants a wrong build breaks without changing an answer
+
+Ordered by what they would have caught for how little work. Names are those of tier_driver.blood.
+
+1. **Run twice, count the same.** One program, one binary, two sizes of the environment block (which move the stack):
+   calls, exits by kind, functions compiled and retired have to be equal. Code that reads words it doesn't own, as
+   selfhost_published did, branches on what lies there. Blood.getJitStats has most of the counts; see below for a trial.
+2. **Hand-backs by reason.** selfhost_native should count why it went to the native: tier off, given up, callback
+   unsuitable, sort too short, and "descriptor says not compiled". A hot `a.map(x => x + 1)` with a compiled callback has
+   exactly two hand-backs before the change and none after. Needs one row of counters from W7.
+3. **Poison.** W1's words above the launcher's arguments. The same for what a call leaves behind: fill the registers of a popped
+   frame, and the slot of the receiver that a bare call doesn't write, with a value that traps when used. C5 would have
+   trapped in the first program.
+4. **Cost.** The tier may not take more than eight times the interpreter's time where it takes over 1.2 s. In the campaign since
+   1 January (`slower` in look.sh); C3 was visible this way in programs with right answers.
+5. **Settings bound the counts.** With exit=0 nothing is retired. With heat=1 exit=0 a function is compiled once per
+   generation. Publications between two resets times their sizes are at most the arena.
+6. **Accounts.** Native calls equal native returns plus the frames that exits found open. Handlers pushed equal handlers
+   popped plus published ones, and `rt.handlers` has its old length when dispatch returns. A debug setting can assert
+   both at each return of tier_dispatch.
+7. **Every index into the control row** compared with the count it belongs to, in the testing build: a trap says which.
+
+"""
+## What the generators produce, and what they still do not
+
+Added on 1 January: promise chains, combinators, thenables and subclasses; async generators, `for await`, async methods and
+arrows; delegation, generator methods, iterators used by spread, destructuring and collections; private methods, accessors,
+statics, `#x in o`, mixins, super getters; reactive proxies with every trap, Reflect receivers, revoked proxies, apply and
+construct traps; exceptions through up to three nested built-in texts, natives, getters and constructors, with cleanup on the way;
+nine application pieces (reducer, emitter, virtual DOM diff, memo and currying, parser, table queries, bundled module, heap,
+deep copy); modern syntax; typed arrays and DataView; regular expressions. In pages: delegated, captured, once, passive and
+aborted listeners, listener objects, removal during dispatch, custom events, MutationObserver, custom elements, TreeWalker
+filters, fetch, module scripts with a cycle, live bindings and dynamic import, and real clicks and typing over CDP.
+
+Still missing: source of real libraries (a bundle run as a program); modules with top-level await; workers and
+structured clone; Intl and Date formatting with callbacks; ResizeObserver, IntersectionObserver and animation callbacks as compared
+values (their timing differs, so they only run as noise); drag, clipboard and form submission; IndexedDB and WebSocket
+callbacks; WebAssembly calling compiled imports; functions of more than a few hundred lines, and pages that live for hours.
 
 ### C6. A page with a few hundred functions crashes. Open, serious
 
@@ -34,8 +84,7 @@ Found by seed 1000004298. Cases: cases/compiler/C6-many-functions-crash.js and C
 
 ### Still there on cf816c4
 
-C2, C3 and C5 in all three settings; at heat 64 the cases need more repetitions than they have (C5 with 200 of them: "sorted 1,2,3"
-by default). C4 is steady now: 5333 every time where the interpreter stops at 320. Apart from C2 to C6 the campaign has found
+C2 (the missing caller in stacks; the doubled depth is gone), C3 and C5. The cases now repeat enough for a heat of 64. C4 is steady now: 5333 every time where the interpreter stops at 320. Apart from C2 to C6 the campaign has found
 nothing in its first 13,000 programs, and 230 of 236 probe runs were equal; the other six ran out of time in a setting
 that gives a function up at every exit, since made milder.
 
@@ -255,6 +304,10 @@ C1 of the older report (text of `new 0`) no longer differs: 14 kinds of non-cons
 non-callable give the same name, message and stack in both modes.
 
 ## Findings: interpreter against node
+
+All confirmed on main e620d27 on 1 January. Issue drafts with the shortest programs are in ~/issues, E1.md to E5.md. Two
+corrections to what follows: E3 depends on when the reference was taken, not on the removal alone, and its related case about
+listeners is probably Chrome's peculiarity.
 
 ### E1. Code from eval and new Function is never released
 

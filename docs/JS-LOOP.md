@@ -61,3 +61,13 @@ loop runs at more instructions per cycle than the rest of the engine, so it save
 A native that calls back into a script holds the frames of `interpret_all` (3.3 kB) and `hot_run` (0.6 kB) if an
 instruction of that activation was handed back before. `tests/smoke/smoke.mjs --js` recurses through every kind of native
 with three quarters of the usual stack; run it with the tier on as well.
+
+## Memory: when callbacks ask for a full collection
+
+Scripts called by natives (events, callbacks, every DevTools call) leave garbage that only a full collection can take.
+`leave` in heap.blood asks for one once they have allocated as much as is live, and 8 MB at least: the rule that growth of
+the heap follows too (`gc_at`). Before it was a quarter of what is live, which on a page with 25 MB alive marked them for
+every 8 MB allocated.
+
+It is a choice of memory against time. On the reporter's app flow at default settings: 5 collections for 8, the
+collector's share of all cycles 6.4% for 10.0%, the heap 61 MB at its peak for 42, and the largest process 212 MB for 186.

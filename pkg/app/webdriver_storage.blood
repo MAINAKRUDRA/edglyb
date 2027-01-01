@@ -94,9 +94,13 @@ priv fn driver_cookies(mut f: Front, d: u64, op: str, v: std.json.Value) -> str 
     let origin: str = ""
     let context_site: str = ""
     let url: str = ""
+    let top_url: str = ""
+    let ancestor = false
     if !bidi {
         let t = driver_target(f, d, f.drivers[d].current)?
-        url = f.targets[t].url.clone()
+        top_url = f.targets[t].url.clone()
+        ancestor = f.targets[t].driver_ancestor
+        url = if f.targets[t].driver_url != "" { f.targets[t].driver_url.clone() } else { top_url.clone() }
         ctx = f.targets[t].ctx.clone()
     } else if v.get_view("partition").is_some() {
         let part = j_at(v, "partition")
@@ -150,7 +154,7 @@ priv fn driver_cookies(mut f: Front, d: u64, op: str, v: std.json.Value) -> str 
         all.retain { ck =>
             let yes = if bidi {
                 (site == "" || site == ck.partition) && (context_site == "" || ck.partition == "" || context_site == ck.partition) && cookie_match(ck,filter)
-            } else { cookie_applies(ck,url,url) && (name == "" || ck.name == name) }
+            } else { cookie_applies(ck,url,top_url,ancestor) && (name == "" || ck.name == name) }
             if yes && !delete { matched.push(wd_cookie(ck, bidi)) }
             !(delete && yes)
         }
@@ -163,4 +167,10 @@ priv fn driver_cookies(mut f: Front, d: u64, op: str, v: std.json.Value) -> str 
     f.contexts[c].cookies = cookies_json(all)
     share_cookies(mut f, c)
     if bidi { "{$partition}" } else { "null" }
+}
+
+// Window switching queues the page reset, but cookie commands run on the front immediately.
+priv fn reset_driver_cookie_frame(mut target: Target) {
+    target.driver_url = ""
+    target.driver_ancestor = false
 }

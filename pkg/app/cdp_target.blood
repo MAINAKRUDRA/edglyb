@@ -223,12 +223,21 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
             else { mcp_tool_reply(mut f,t,v) }
         }
         "info" => {
-            f.targets[t].url = j_str(v, "url")
-            f.targets[t].title = j_str(v, "title")
-            inspector_update(mut f,t.to_u32())
-            changed(mut f, t.to_u32(), .Tab)
-            changed(mut f, t.to_u32(), .Page)
+            let url = j_str(v, "url")
+            let title = j_str(v, "title")
+            let url_changed = f.targets[t].url != url || f.targets[t].title != title
+            f.targets[t].url = url
+            f.targets[t].title = title
+            f.targets[t].cookie_frames = std.json.decode<Vec<CookieFrame>>(j_at(v,"frames").encode()) ?? []
+            f.targets[t].driver_ancestor = j_bool(v, "driverAncestor", false)
+            if j_has(v, "driverUrl") { f.targets[t].driver_url = j_str(v, "driverUrl") }
+            if url_changed {
+                inspector_update(mut f,t.to_u32())
+                changed(mut f, t.to_u32(), .Tab)
+                changed(mut f, t.to_u32(), .Page)
+            }
         }
+        "clear_cookies_origin" => clear_cookies_for_origin(mut f, ctx, j_str(v, "origin"))
         "cookie_changes" => {
             let changes = std.json.decode<Vec<net.Cookie>>(j_at(v,"list").encode()) ?? return
             let unix = std.sys.Clock.wall().ns / 1_000_000_000

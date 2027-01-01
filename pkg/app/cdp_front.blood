@@ -54,6 +54,15 @@ priv struct Context {
     storage: Map<str, Map<str,str>>
 }
 
+/// One live document, in parent-before-child order from sync_frames.
+@derive(std.Json, Eq)
+priv struct CookieFrame {
+    id: str
+    parent: str
+    url: str
+    cross: bool
+}
+
 priv struct Target {
     /// Events of the blank document it began with that BiDi clients aren't told: 2 before its content is loaded, 1 after.
     begins: u8 = 0
@@ -81,6 +90,9 @@ priv struct Target {
     tab: str
     ctx: str
     url: str = "about:blank"
+    cookie_frames: Vec<CookieFrame> = []
+    driver_ancestor: bool = false
+    driver_url: str = ""
     title: str = ""
     opener: str = ""
     pid: i32 = 0

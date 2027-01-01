@@ -353,6 +353,7 @@ priv fn classic(mut f: Front, i: u64, method: str, path: str, v: std.json.Value,
             let target = driver_target(f, d, handle)?
             activate_driver_tab(mut f,d,target)
             f.drivers[d].current = handle
+            reset_driver_cookie_frame(mut f.targets[target])
             // A prompt blocks the page thread, not switching windows. Queue
             // the reset before the next page command, then return immediately.
             let session = control_session(mut f,target)

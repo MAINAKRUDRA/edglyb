@@ -30,23 +30,82 @@ priv fn jar_of(f: Front, ctx: u64) -> Vec<net.Cookie> {
     cookies_of(std.json.Value.parse(f.contexts[ctx].cookies) ?? .Null)
 }
 
+priv fn live_cookies(move all: Vec<net.Cookie>, unix: i64) -> Vec<net.Cookie> {
+    all.retain { ck => ck.expires.is_none() || (ck.expires ?? 0) > unix }
+    all
+}
+
+priv fn live_jar(f: Front, ctx: u64) -> Vec<net.Cookie> needs { std.sys.Host } {
+    let unix = std.sys.Clock.wall().ns / 1_000_000_000
+    live_cookies(move jar_of(f, ctx), unix)
+}
+
+priv fn clear_origin_cookies(move all: Vec<net.Cookie>, origin: str) -> Vec<net.Cookie> {
+    let .Ok(u) = try std.url.parse(origin) else { return all }
+    let host = u.host.ascii_lower_str()
+    all.retain { ck => !domain_covers(ck, host) }
+    all
+}
+
+priv fn clear_cookies_for_origin(mut f: Front, ctx: u64, origin: str) needs { std.sys.Poll, Sys } {
+    let all = clear_origin_cookies(move jar_of(f, ctx), origin)
+    f.contexts[ctx].cookies = cookies_json(all)
+    if ctx == 0 { f.unsaved = true }
+    share_cookies(mut f, ctx)
+}
+
+// Only the default query is rooted at the session's frame. A missing
+// iframe must never fall back to the enclosing page.
+priv fn frame_cookie_urls(frames: Vec<CookieFrame>, root: str, mut urls: Vec<str>, mut cross: Vec<str>) {
+    let included: Set<str> = Set.new()
+    for f in frames {
+        if root != "" {
+            if f.id != root && !included.contains(f.parent) { continue }
+            let _ = included.insert(f.id.clone())
+        }
+        if f.url == "" { continue }
+        if f.cross { if !cross.contains(f.url) { cross.push(f.url.clone()) } }
+        else if !urls.contains(f.url) { urls.push(f.url.clone()) }
+    }
+}
+
 priv fn storage_command(mut f: Front, s: u32, method: str, params: std.json.Value) -> str
     needs { std.sys.Host, std.os.Libc, std.sys.ProcSys, Sys } fails { CdpError } {
     match method {
         "Storage.getCookies" | "Network.getAllCookies" => {
             let c = context_of(f, s, params)?
-            "{\"cookies\":${f.contexts[c].cookies}}"
+            "{\"cookies\":${cookies_json(live_jar(f, c))}}"
         }
         "Network.getCookies" => {
             let c = context_of(f, s, params)?
             let urls: Vec<str> = []
+            let cross: Vec<str> = []
             let given = j_at(params, "urls")
-            for i in 0..given.len() { if given.at_view(i) is .Some(u) { urls.push(u.as_str() ?? "") } }
             let target = f.sessions[s].target
             let top = if target < f.targets.len() { f.targets[target].url.clone() } else { "" }
-            if !given.is_array() { urls.push(top.clone()) }
-            let all = jar_of(f, c)
-            all.retain { x => urls.any({ u => cookie_applies(x,u,top) }) }
+            if given.is_array() {
+                // Explicit URLs have no frame id. Use their site relative to the top page.
+                let site = net.cookie_site(top)
+                for i in 0..given.len() {
+                    if given.at_view(i) is .Some(u) {
+                        let url = u.as_str() ?? ""
+                        if net.cookie_site(url) != site { cross.push(move url) } else { urls.push(move url) }
+                    }
+                }
+            } else if target < f.targets.len() {
+                if f.sessions[s].kind is .Iframe {
+                    let w = f.sessions[s].worker
+                    if w < f.workers.len() && f.workers[w].id != "" {
+                        frame_cookie_urls(f.targets[target].cookie_frames, f.workers[w].id, mut urls, mut cross)
+                    }
+                } else {
+                    urls.push(top.clone())
+                    frame_cookie_urls(f.targets[target].cookie_frames, "", mut urls, mut cross)
+                }
+            }
+            let all = live_jar(f, c)
+            all.retain { x => urls.any({ u => cookie_applies(x,u,top) }) ||
+                cross.any({ u => cookie_applies(x,u,top,true) }) }
             "{\"cookies\":${cookies_json(all)}}"
         }
         "Storage.setCookies" | "Network.setCookies" | "Network.setCookie" => {

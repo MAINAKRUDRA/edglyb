@@ -6,9 +6,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { args, here } from './lib.mjs';
+import { args, count, here } from './lib.mjs';
 
-const o = args(), source = path.resolve(o.source ?? path.join(here, '../..')), top = +(o.top ?? 12);
+const main = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const o = main ? args(['source', 'top', 'parts'], true) : {}, source = path.resolve(o.source ?? path.join(here, '../..')), top = count(o.top ?? 12, 'top');
 /// Which file of a package a function is in: one namespace spans many.
 const files = {};
 for (const dir of ['engine/js', 'engine/web']) {
@@ -56,7 +57,7 @@ export function split(file) {
   return { all, parts, names };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (main) {
   if (!o._.length) throw Error('Expected profile.data [...]');
   const rows = o._.map(f => [path.basename(f, '.data'), split(f)]), order = new Map();
   for (const [, r] of rows) for (const [p, n] of r.parts) order.set(p, (order.get(p) ?? 0) + n / r.all);

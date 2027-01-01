@@ -6,14 +6,20 @@ import { createRequire } from 'node:module';
 export const here = import.meta.dirname;
 export const sites = JSON.parse(fs.readFileSync(path.join(here, 'sites.json')));
 
-/// --name value, --name (true), and the rest.
-export function args(argv = process.argv.slice(2)) {
+/// Reject typos rather than silently selecting all sites or ignoring a shard.
+export function args(allowed, positional = false) {
+  const argv = process.argv.slice(2);
   const o = Object.create(null);
   o._ = [];
   for (let i = 0; i < argv.length; i++) {
-    if (!argv[i].startsWith('--')) { o._.push(argv[i]); continue; }
+    if (!argv[i].startsWith('--')) {
+      if (!positional) throw Error('Unexpected argument: ' + argv[i]);
+      o._.push(argv[i]);
+      continue;
+    }
     const name = argv[i].slice(2), value = argv[i + 1];
-    const v = value === undefined || value.startsWith('--') ? true : (i++, value);
+    if (!allowed.includes(name)) throw Error('Unknown option: --' + name);
+    const v = name === 'live' || value === undefined || value.startsWith('--') ? true : (i++, value);
     if (name === '_' || (name in o && name !== 'browser')) throw Error('Repeated or invalid option: --' + name);
     if (name !== 'live' && (!v || v === true)) throw Error('Missing value for --' + name);
     if (name in o) o[name] = [].concat(o[name], v); else o[name] = v;

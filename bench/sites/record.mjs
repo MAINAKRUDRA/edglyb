@@ -53,7 +53,7 @@ export async function record(browser, dir, id, { url, follow }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const o = args();
+  const o = args(['out', 'only']);
   if (typeof o.out !== 'string' || !o.out) throw Error('--out DIR, outside the repository');
   const queue = selection(o.only, Object.keys(sites));
   for (const id of queue) if (!Object.hasOwn(sites, id)) throw Error('Unknown site: ' + id);

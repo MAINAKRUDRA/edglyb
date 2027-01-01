@@ -13,7 +13,7 @@ import { boxes, differs, edit } from './boxes.mjs';
 import { args, count, playwright, recordings } from './lib.mjs';
 import { keep, open, shut } from './replay.mjs';
 
-const o = args(), edits = count(o.edits ?? 40, 'edits', 0), jobs = count(o.jobs ?? 4, 'jobs');
+const o = args(['rec', 'before', 'after', 'only', 'jobs', 'edits', 'live']), edits = count(o.edits ?? 40, 'edits', 0), jobs = count(o.jobs ?? 4, 'jobs');
 if (!o.before || !o.after) throw Error('Expected --before BIN --after BIN');
 const ids = recordings(o), { chromium } = playwright();
 

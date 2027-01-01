@@ -7,7 +7,7 @@ import path from 'node:path';
 import { boxes, differs, edit } from '../../bench/sites/boxes.mjs';
 import { args, count as integer, playwright } from '../../bench/sites/lib.mjs';
 
-const o = args(), [before, after, root, ...dirs] = o._;
+const o = args(['jobs', 'edits', 'shard'], true), [before, after, root, ...dirs] = o._;
 if (!dirs.length) throw Error('Expected BEFORE AFTER ROOT DIR [...]');
 const edits = integer(o.edits ?? 6, 'edits', 0), jobs = integer(o.jobs ?? 8, 'jobs');
 const shard = o.shard ?? '0/1', [part, parts] = shard.split('/').map(Number);

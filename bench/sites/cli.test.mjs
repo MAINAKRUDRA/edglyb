@@ -44,3 +44,9 @@ test('a failed profile exits nonzero and removes its perf workspace', { skip: pr
     /cannot set up replay/, { PLAYWRIGHT: root, TMPDIR: root });
   assert.deepEqual(fs.readdirSync(root).sort(), ['bbc', 'closed', 'node_modules']);
 });
+
+test('misspelled options cannot turn a selection into an unrestricted recording', () => {
+  fails('bench/sites/record.mjs', ['--out', 'unused', '--olny', 'bbc'], /Unknown option: --olny/);
+  fails('bench/sites/run.mjs', ['--profile', '.', '--runs', '5'], /--profile does not/);
+  fails('bench/sites/split.mjs', ['--top', 'zero'], /--top integer/);
+});

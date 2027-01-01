@@ -11,15 +11,17 @@ import path from 'node:path';
 import { shut } from './replay.mjs';
 import { args, count, browserOptions, median, playwright, seeded, shell, recordings, sleep, view } from './lib.mjs';
 
-const o = args(), runs = count(o.runs ?? 5, 'runs'), quiet = count(o.idle ?? 20000, 'idle');
-const ids = recordings(o), options = browserOptions(o.browser), { chromium } = playwright();
+const o = args(['rec', 'browser', 'only', 'runs', 'idle', 'out', 'profile']), runs = count(o.runs ?? 5, 'runs'), quiet = count(o.idle ?? 20000, 'idle');
+if (o.profile && (o.out || o.runs)) throw Error('--profile does not produce --out or repeat --runs');
+const ids = recordings(o), options = browserOptions(o.browser);
+if (process.platform !== 'linux') throw Error('This benchmark requires Linux perf');
+const { chromium } = playwright();
 const browsers = options.map(([label, spec]) => {
   const [bin, ...env] = spec.split(',');
   if (!bin || env.some(e => !/^[\w]+=/.test(e))) throw Error('Expected BIN[,KEY=VALUE...]');
   return { label, bin: bin === 'chromium' ? shell(chromium) : path.resolve(bin),
     env: Object.fromEntries(env.map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)])) };
 });
-if (process.platform !== 'linux') throw Error('This benchmark requires Linux perf');
 const COUNTERS = ['instructions:u', 'cycles:u', 'instructions:k', 'cycles:k', 'task-clock'];
 
 /// `perf` around the browser, counting only between `on` and `off`.

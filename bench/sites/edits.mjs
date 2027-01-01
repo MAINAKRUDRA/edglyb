@@ -6,7 +6,7 @@ import path from 'node:path';
 import { args, count, browserOptions, playwright, recordings } from './lib.mjs';
 import { keep, open, shut } from './replay.mjs';
 
-const o = args(), n = count(o.n ?? 60, 'n');
+const o = args(['rec', 'browser', 'only', 'n']), n = count(o.n ?? 60, 'n');
 const ids = recordings(o), browsers = browserOptions(o.browser), { chromium } = playwright();
 
 function measure(n) {

@@ -139,6 +139,12 @@ const assert = require("node:assert/strict");
     assert.match(await command("summary"), /cancelled/);
     await command("clear-history");
     assert.equal((await command("state")).history.length, 0);
+    const workId = await command("create-profile", "Cosmo Work");
+    assert.match(workId, /^[a-f0-9-]{36}$/);
+    assert.equal((await command("state")).profileId, "default");
+    await app.evaluate(async ({ session }, url) => {
+      await session.fromPartition("persist:edglyb-web").cookies.set({ url, name: "personal_only", value: "yes" });
+    }, url);
     await page.screenshot({ path: "test-results/research.png" });
     await app.close();
     app = null;
@@ -151,8 +157,27 @@ const assert = require("node:assert/strict");
     assert.equal(persisted.bookmarks.length, 1);
     assert.equal(persisted.settings.search, "bing");
     assert.equal(persisted.tabs.length, 1);
+    app = await electron.launch({
+      args: [".", `--edglyb-profile=${workId}`, ...(process.env.EDGLYB_HEADLESS ? ["--ozone-platform=headless", "--disable-gpu"] : [])],
+      env: { ...process.env, EDGLYB_TEST_PROFILE: profile },
+      timeout: 30000,
+    });
+    const workPage = await app.firstWindow();
+    await workPage.waitForSelector("#profile-button");
+    const work = await workPage.evaluate(() => window.edglyb.command("state"));
+    assert.equal(work.value.profileId, workId);
+    assert.equal(work.value.bookmarks.length, 0);
+    assert.equal(work.value.history.length, 0);
+    assert.equal(work.value.settings.search, "google");
+    const workCookies = await app.evaluate(async ({ session }, [id, url]) =>
+      session.fromPartition(`persist:edglyb-profile-${id}`).cookies.get({ url }), [workId, url]);
+    assert.equal(workCookies.some((cookie) => cookie.name === "personal_only"), false);
+    assert.equal(await workPage.locator("#profile-button").getAttribute("title"), "Profile: Cosmo Work");
+    await app.close();
+    app = null;
+    assert.equal(JSON.parse(require("node:fs").readFileSync(path.join(profile, "workspace.json"), "utf8")).bookmarks.length, 1);
     console.log(
-      "PASS: workspace, navigation, back, tabs, isolation, bookmarks, extraction, settings, unsafe URLs, history, persistence, PNG export, Markdown export, download, AI cancellation",
+      "PASS: workspace, profiles, navigation, back, tabs, isolation, bookmarks, extraction, settings, unsafe URLs, history, persistence, PNG export, Markdown export, download, AI cancellation",
     );
   } finally {
     if (app) await app.close();

@@ -70,7 +70,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.1.0 dist/Edglyb-Browser-Setup-0.1.0.exe \
+          gh release create v0.1.1 dist/Edglyb-Browser-Setup-0.1.1.exe \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Edglyb Browser 0.1.0 for Windows" \
-            --notes "Windows desktop browser preview with Google search, tabs, bookmarks, downloads, local AI summaries, and research exports. Installer is unsigned; Windows may display a publisher warning."
+            --title "Edglyb Browser 0.1.1 for Windows" \
+            --notes "Windows desktop browser preview with local Personal and work profiles, separate site sign-ins, Google search, tabs, bookmarks, downloads, local AI summaries, and research exports. Installer is unsigned; Windows may display a publisher warning. Profiles do not include Google account sync."

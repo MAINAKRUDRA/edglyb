@@ -225,6 +225,7 @@ kbd {
   border-radius: 50%;
   font-size: 11px;
 }
+.rail button.avatar { width: 32px; height: 32px; border-radius: 50%; font-size: 13px; color: #fff; background: #363941; }
 main {
   position: fixed;
   top: 106px;

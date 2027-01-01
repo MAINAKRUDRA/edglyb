@@ -22,6 +22,8 @@ The packaged Linux runtime can be checked with `EDGLYB_TEST_BINARY="$PWD/dist/li
 
 Preferences and bounded history/bookmarks are saved atomically to `workspace.json` in Electron's Edglyb user-data directory. Cookies use a separate persistent website partition. Session restoration is opt-in. History can be cleared separately from cookies/cache. Download records are session-only; native dialogs choose the destination. Files do not execute automatically.
 
+The avatar button opens local profiles. A new profile has its own workspace file and Chromium cookie/storage partition. Switching profiles restarts Edglyb in that profile, separating tabs, history, bookmarks, preferences and website sign-ins. Profiles are local; Google account sign-in inside a website does not provide Chrome Sync, password synchronization or multi-device profile management.
+
 ## AI and research
 
 Ollama is optional and must be installed/run separately on `127.0.0.1:11434`; no cloud model key is stored. A native dialog confirms each summary request, which sends at most 24,000 characters of visible page text. The model has no tools or execution privileges. Page text is untrusted content. Never rely on model output without checking its sources.

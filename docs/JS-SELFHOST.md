@@ -67,6 +67,22 @@ charCodeAt 768 and 837, slice of a string 1028 and 1036, indexOf of a string 138
 element.id 1832 and 2447. Leaving and coming back is 570 to 860 of that. A call of a script function is 205, and an
 operation done in place 25 to 105.
 
+Of 1,278,062 such calls in the reporter's flow on 69e870d, 955,014 were RegExp.prototype.test. Then came String and
+padStart (59,811 each), appendChild, createElement and setAttribute (40,726, 40,328, 29,800), Math.round (19,937) and
+indexOf of a string (19,443). test, indexOf, includes and round are in place now; what makes text or works on the
+document has to leave.
+
+`test` is in place for a pattern of which every ASCII character stands for itself, with or without `i`: `plain_text` in
+regexp_native.blood marks it in the seal of the RegExp, and `bench/js/abi/search.s` searches 16 characters at a time and
+notes the place for RegExp.$1 and its like. 2,570 instructions became 115 for a search that finds nothing. The same
+source, assembled with FIND, is indexOf and includes.
+
+## The lists of the sort
+
+`$at`, `$put` and `$shift` read, write and move up cells of a list that the text made with `$list`. They check the index
+and nothing else, so they are only for lists that no script can have. A comparison of an object sort is about 410
+instructions: 197 for the call of the comparator, about 50 in it, the rest in the sort.
+
 ## Left native
 
 - Typed arrays: their data isn't in the JS heap, so every element leaves compiled code; the hand-written loop is

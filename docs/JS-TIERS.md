@@ -101,7 +101,9 @@ exits' worth have come together it is judged, and given up if they cost more
 than its native bytecodes since the last judgement saved, at `saves` each, and
 the calls it took natively, at 700 each. It
 then compiles again at once, with the sites as the interpreter has filled them, `trials` times in
-all, before a cooldown. Heat (`Func.heat`) and the control words live in the Runtime, not
+all, before a cooldown. One thing else compiles a function again, out of the same trials: a call of which
+nothing was known when it was compiled (`Baseline.blind`) leaves for a built-in that has a form in place
+(`now_known`). Heat (`Func.heat`) and the control words live in the Runtime, not
 in JS objects. Runtime.trade swaps them with their owner; checkpoints start
 empty. Publication is private RW then RX, never RWX. The compiler accepts
 VM-produced code, not arbitrary supplied bytecode. Register slots are

@@ -23,3 +23,16 @@ test "a form field or a picture that is styled as a cell stands in one" {
     assert p.evaluate("[i,s,m,t].map(e=>[e.offsetWidth,e.offsetHeight].join('x')).join()")? == "\"255x45,45x45,50x20,45x34\""
     }
 }
+
+test "display:contents passes flex and grid blockification on to its children" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = input_page("<div id=row style=display:flex><div style=display:contents><div style=display:contents><span id=item>a</span></div></div></div>")?
+    defer p.close()
+    assert p.evaluate("""
+        var read=()=>[getComputedStyle(item).display,getComputedStyle(item).minWidth].join(' ');
+        var seen=[read()];
+        for (const d of ['block','grid']) { row.style.display=d; seen.push(read()) }
+        seen.join('|')
+        """)? == "\"block auto|inline 0px|block auto\""
+    }
+}

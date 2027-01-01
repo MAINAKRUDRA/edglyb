@@ -201,7 +201,7 @@ priv fn column_set(mut c:Ctx,first:u32,end:u32,origin:f32,y:f32,limit:f32,step:f
                     let splits:Vec<u32> = [split]
                     let before = c.t.lines[split].y
                     while height - before > limit + 0.001 {
-                        let more = break_inside(c,x,before + limit)
+                        let more = break_inside(c,x,before + limit,splits[splits.len()-1])
                         if more == NONE || c.t.lines[more].y <= before + EPS { break }
                         splits.push(more)
                         before = c.t.lines[more].y
@@ -452,10 +452,12 @@ priv fn fits_columns(c:Ctx,first:u32,end:u32,origin:f32,height:f32,n:f32) -> boo
         let item = c.t.boxes[at]
         if !c.has(at,W_OOF) && item.y > top + EPS && item.y + item.h > top + height + 0.001 {
             // A long paragraph can need more than one more column.
+            let previous = NONE
             loop {
                 count += 1.0
                 if count > n { return false }
-                let split = break_inside(c,at,top + height - item.y)
+                let split = break_inside(c,at,top + height - item.y,previous)
+                previous = split
                 let next = if split == NONE { item.y } else { item.y + c.t.lines[split].y }
                 let stuck = next <= top + EPS
                 top = next
@@ -488,13 +490,15 @@ priv fn divides_by_line(c:Ctx,x:u32) -> bool {
 
 /// Prefer the last legal in-paragraph break to moving the entire block.
 /// Prefer two lines on each side. In a three-line block relax widows first.
-priv fn break_inside(c:Ctx,b:u32,remaining:f32) -> u32 {
+priv fn break_inside(c:Ctx,b:u32,remaining:f32,previous:u32 = NONE) -> u32 {
     if !c.has(b,W_INLINE) || c.has(b,W_ROOT) || remaining <= 0.0 { return NONE }
     if !(c.st(b).height is .Auto) || c.bp_y(b) != 0.0 { return NONE }
     let from = c.t.boxes[b].lines_from
     let to = c.t.boxes[b].lines_to
     if to - from < 3 || c.ifcs[c.w[b].ifc].has_boxes { return NONE }
-    let line = from + 2
+    // Successive limits in this paragraph only advance. Resume at the
+    // last break rather than scanning the same prefix for every column.
+    let line = if previous == NONE { from + 2 } else { previous }
     if c.t.lines[line].y > remaining + 0.001 { return NONE }
     while line < to - 2 && c.t.lines[line + 1].y <= remaining + 0.001 { line += 1 }
     line

@@ -384,3 +384,41 @@ test "root help decorates only color terminals" {
     assert decorated.contains("\n\u{1b}[38;5;160m    ▀███▀\u{1b}[0m\n\n\u{1b}[1mBLOOD BROWSER\u{1b}[0m\nCapture, inspect and automate web pages.\n")
     assert root_help(true, false) == INTRO && root_help(false, true) == INTRO
 }
+
+test "CLI accepts local file paths without a file:// prefix" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let page = tmp.join("hello #1.html")?
+        std.sys.Fs.write(page, b"<!doctype html><title>ok</title>")?
+        let abs = std.sys.Fs.resolve(page)?
+        let expected = path_to_file_url(abs)
+        // Absolute path (both bare fast-path and option-parsed path)
+        let bare = parse_batch(.Markdown, ["markdown", page.clone()])?
+        let full = batch(.Evaluate, cli.matches(page_spec(), [page.clone(), "--script", "document.title"])?)?
+        assert bare.job.url == expected && bare.urls == [expected.clone()]
+        assert full.job.url == expected && full.urls == [expected.clone()]
+        // Explicit relative path (even when missing) becomes file:// instead of https://
+        let missing = cli_url("./no-such-file.html")?
+        assert missing.starts_with("file:///") && missing.ends_with("/no-such-file.html")
+        // Windows drive path preserves the drive colon and encodes spaces
+        assert path_to_file_url("C:\\docs\\a b.html") == "file:///C:/docs/a%20b.html"
+        // Non-existent bare hostnames still default to https:// (and serve API stays untouched)
+        assert cli_url("example.test")? == "https://example.test"
+        assert cli_url("localhost:3000/page")? == "http://localhost:3000/page"
+        assert tidy_url("/tmp/not-allowed-in-api.html")? == "https:///tmp/not-allowed-in-api.html"
+    }
+}
+
+test "CLI paths preserve a literal backslash on POSIX" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let page = tmp.join("a\\b.html")?
+        std.sys.Fs.write(page, b"literal")?
+        let url = cli_url(page)?
+        assert url.ends_with("/a%5Cb.html")
+        assert cli_url(url)? == url
+    }
+}

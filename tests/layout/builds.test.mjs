@@ -164,3 +164,55 @@ test('reftest events, module MIME and broken setup are handled before claiming e
     assert.equal(JSON.parse(r.stdout)[good ? 'same' : 'unsupported'], 1);
   }
 });
+
+test('geometry waits for asynchronous testharness completion and rejects stuck runners', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stub = path.join(root, 'node_modules/playwright');
+  fs.mkdirSync(stub, { recursive: true });
+  fs.mkdirSync(path.join(root, 'resources'));
+  fs.writeFileSync(path.join(root, 'resources/testharnessreport.js'), '// vendor hook');
+  fs.mkdirSync(path.join(root, 'cases'));
+  fs.writeFileSync(path.join(root, 'cases/async.html'), '<p>text</p>');
+  fs.writeFileSync(path.join(stub, 'index.js'), `
+    exports.chromium = { launch: async () => ({
+      close() {}, isConnected: () => true,
+      async newPage() {
+        let handle, complete, output = true, win = {};
+        return {
+          mainFrame: () => null,
+          context: () => ({ addInitScript() {}, route(pattern, fn) { handle = fn; }, routeWebSocket() {} }),
+          on() {}, close() {},
+          async goto() {
+            await handle({
+              request: () => ({ frame: () => null, url: () => 'http://wpt.test/resources/testharnessreport.js' }),
+              fulfill({body}) {
+                Function('self','document','setup','add_completion_callback',body.toString())(
+                  win, { querySelector: () => null }, o => output = o.output, cb => complete = cb);
+              }
+            });
+            return { ok: () => true };
+          },
+          async waitForFunction(fn) {
+            if (process.env.STUCK === 'yes') throw Object.assign(Error('stuck'), { name: 'TimeoutError' });
+            complete([], { status: 0 });
+            if (!Function('self', 'return (' + fn + ')()')(win)) throw Error('not ready');
+          },
+          async evaluate(fn) {
+            if (fn.name !== 'boxes') return false;
+            if (output || !win.__bbResult) throw Error('sampled before completion');
+            return '[["html"]]';
+          }
+        };
+      }
+    }) };
+  `);
+  for (const stuck of ['no', 'yes']) {
+    const r = spawnSync(process.execPath, ['builds.mjs', 'a', 'b', root, 'cases'], {
+      cwd: import.meta.dirname, encoding: 'utf8', timeout: 15000,
+      env: { ...process.env, PLAYWRIGHT: root, STUCK: stuck },
+    });
+    assert.equal(r.status, stuck === 'no' ? 0 : 1, r.stderr);
+    assert.equal(JSON.parse(r.stdout)[stuck === 'no' ? 'same' : 'unsupported'], 1);
+  }
+});

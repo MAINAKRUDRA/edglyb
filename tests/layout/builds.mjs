@@ -42,6 +42,9 @@ const types = new Map([
   ['.mp4', 'video/mp4'], ['.m4v', 'video/mp4'],
   ['.webm', 'video/webm'],
 ]);
+// The WPT vendor hook registers before synchronous tests finish, and
+// suppresses the results table so generated report nodes aren't edit targets.
+const reporter = fs.readFileSync(new URL('../lab/wpt-report.js', import.meta.url));
 const checkout = fs.realpathSync(root);
 function inside(file) {
   const relative = path.relative(checkout, file);
@@ -80,7 +83,7 @@ async function comparePage(browser, file, state) {
   const p = await browser.newPage({ viewport: { width: 800, height: 600 }, serviceWorkers: 'block', offline: true });
   try {
     const context = p.context();
-    let navigated = false, requested = false;
+    let navigated = false, requested = false, harness = false;
     p.on('framenavigated', frame => {
       if (frame !== p.mainFrame()) return;
       if (navigated || frame.url() !== documentURL(file)) state.unsupported ??= 'navigation or reload';
@@ -134,6 +137,10 @@ async function comparePage(browser, file, state) {
         if (!fs.existsSync(f)) return missing();
         if (!inside(fs.realpathSync(f))) return unsupported();
         if (!fs.statSync(f).isFile()) return missing();
+        if (pathname === '/resources/testharnessreport.js' && request.frame() === p.mainFrame()) {
+          harness = true;
+          return route.fulfill({ contentType: 'text/javascript', body: reporter });
+        }
         return route.fulfill({ contentType: types.get(path.extname(f)) ?? 'application/octet-stream', body: fs.readFileSync(f) });
       } catch (error) {
         state.error ??= error;
@@ -141,7 +148,7 @@ async function comparePage(browser, file, state) {
       }
     });
     p.on('dialog', d => d.dismiss().catch(() => {}));
-    return await trace(p, file, state);
+    return await trace(p, file, state, () => harness);
   } catch (e) {
     if (!e.message.includes('Unsupported geometry:')) throw e;
     state.unsupported ??= e.message.split('Unsupported geometry:')[1].split('\n')[0].trim();
@@ -149,7 +156,7 @@ async function comparePage(browser, file, state) {
   } finally { await p.close(); }
 }
 
-async function trace(p, f, state) {
+async function trace(p, f, state, hasHarness) {
   const out = [];
   const response = await p.goto(documentURL(f), { waitUntil: 'load', timeout: 8000 });
   if (!response?.ok()) throw Error('Cannot load ' + f);
@@ -174,6 +181,22 @@ async function trace(p, f, state) {
       return [];
     }
   }
+  // Four paint frames do not imply that async_test or promise_test
+  // has finished mutating the document. Never edit a pending harness.
+  const harness = hasHarness();
+  if (harness) {
+    try {
+      await p.waitForFunction(() => self.__bbResult != null, null, { timeout: 5000 });
+    } catch (e) {
+      if (e.name !== 'TimeoutError') throw e;
+      state.unsupported ??= 'testharness did not finish';
+      return [];
+    }
+    if (await p.evaluate(() => self.__bbResult.status !== 0)) {
+      state.unsupported ??= 'testharness error or timeout';
+      return [];
+    }
+  }
   await p.evaluate(async rendered => {
     if (rendered) {
       await document.fonts?.ready;
@@ -184,7 +207,7 @@ async function trace(p, f, state) {
     const still = document.createElementNS('http://www.w3.org/1999/xhtml', 'style');
     still.textContent = '*, ::before, ::after { animation: none !important; transition: none !important }';
     (document.head ?? document.documentElement).append(still);
-  }, waiting);
+  }, waiting || harness);
   async function sample(step) {
     const rows = JSON.parse(await p.evaluate(boxes));
     if (!rows.length) throw Error('Empty geometry');

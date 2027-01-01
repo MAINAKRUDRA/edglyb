@@ -47,8 +47,11 @@ Each trace uses a new offline context, so it does not test warm state across
 navigations. A page still marked `reftest-wait` after two additional seconds
 is unsupported. After load, fonts and animation frames the runner sends
 one bubbling `TestRendered` to a waiting root and waits for the class to clear,
-then waits for fonts and two more frames. This does not implement testdriver
-commands or judge testharness assertions.
+then waits for fonts and two more frames. For main documents that request
+`/resources/testharnessreport.js`, the lab reporter disables the on-page
+results table. The comparison waits up to five seconds for harness completion
+before sampling; harness errors and timeouts are unsupported. It does not
+implement testdriver commands or judge individual testharness assertions.
 
 Each sample walks text and elements again, including open shadow trees,
 SVG, foreignObject and accessible child documents. Inaccessible, incomplete

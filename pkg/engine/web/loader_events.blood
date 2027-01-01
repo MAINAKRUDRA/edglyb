@@ -162,9 +162,9 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
     // to the committed document, never to a download or failed request.
     // Automatic redirects don't report the final method.
     if h.loads.index_of_opt(id) is .Some(i) {
-        let upload: Vec<net.Request> = []
+        let upload: Option<net.Request> = .None
         h.loads.with_value_mut(i, { mut load => std.mem.swap(mut upload, mut load.upload) })
-        if !file && !attached && !head.redirected && !upload.is_empty() { h.answers(doc, upload[0]) }
+        if !file && !attached && !head.redirected && upload is .Some(req) { h.answers(doc, req) }
     }
     if head.navigation_referrer is .Some(value) { h.view.referrer = value.clone() }
     // Local documents keep their creator's policy. A new HTTP response

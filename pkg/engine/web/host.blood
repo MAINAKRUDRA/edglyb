@@ -407,8 +407,8 @@ pub enum Load {
 }
 
 pub struct Pending {
-    /// Zero or one POST waiting for a document response. Keep ordinary resource slots small.
-    upload: Vec<net.Request> = []
+    /// POST waiting for its document response.
+    upload: Option<net.Request> = .None
     /// Permit response delivery only for a fetch initiated by automation.
     client_fetch: bool = false
     pub cause: Cause = Cause {}

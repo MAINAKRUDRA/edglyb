@@ -10,46 +10,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { boxes, differs, edit } from './boxes.mjs';
 import { args, playwright, seeded, sites, sleep, view } from './lib.mjs';
 
 const o = args(), edits = +(o.edits ?? 40), { chromium } = playwright();
 const ids = o.only ? o.only.split(',') : Object.keys(sites).filter(id => fs.existsSync(path.join(o.rec, id, 'meta.json')));
-
-/// In the page: every box a script can see, in document order.
-function boxes() {
-  const out = [], range = document.createRange();
-  const rects = list => Array.from(list, r => [r.x, r.y, r.width, r.height]);
-  const walk = n => {
-    if (n.nodeType === 3) { range.selectNodeContents(n); const r = rects(range.getClientRects()); if (r.length) out.push(['#text', r]); return; }
-    if (n.nodeType === 1) out.push([n.localName, rects(n.getClientRects()), n.offsetLeft, n.offsetTop, n.offsetWidth, n.offsetHeight, n.clientWidth, n.clientHeight, n.scrollWidth, n.scrollHeight]);
-    if (n.shadowRoot) for (const c of n.shadowRoot.childNodes) walk(c);
-    for (const c of n.childNodes) walk(c);
-  };
-  walk(document.documentElement);
-  // As text: Playwright would otherwise walk the list with a script of its own.
-  return JSON.stringify(out);
-}
-
-/// In the page: edit number `i`. Nothing here depends on geometry, so both builds do the same.
-function edit(i) {
-  let s = Math.imul(i + 1, 0x9e3779b1) | 1;
-  const next = n => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) % n; };
-  const all = document.body.querySelectorAll('*'), pick = () => all[next(all.length)];
-  const e = pick(), f = pick(), held = window.__held ??= [];
-  const css = ['display:none', 'width:137px', 'padding:3px 7px', 'color:red', 'float:left', 'position:absolute;top:5px;left:9px',
-    'margin-top:-11px', 'font-size:21px', 'display:flex', 'overflow:hidden;height:40px', 'border:2px solid', 'position:relative;left:4px',
-    'transform:translate(3px,4px)', 'line-height:2', 'display:inline-block', 'white-space:nowrap', 'max-width:50%', 'height:30%'];
-  switch (next(9)) {
-    case 0: case 1: e.style.cssText += ';' + css[next(css.length)]; return 'style';
-    case 2: e.className = f.className instanceof Object ? '' : f.className; return 'class';
-    case 3: e.removeAttribute('class'); return 'no class';
-    case 4: { const t = document.createTreeWalker(e, 4).nextNode(); if (t) t.data = t.data.slice(next(9)) + ' some other words'; return 'text'; }
-    case 5: { const c = f.cloneNode(f.querySelectorAll('*').length < 200); e.parentNode.insertBefore(c, e); return 'insert'; }
-    case 6: if (e.querySelectorAll('*').length < 300) { held.push([e, e.parentNode]); e.remove(); } return 'remove';
-    case 7: { const h = held.pop(); if (h?.[1].isConnected) h[1].append(h[0]); return 'put back'; }
-    default: e.setAttribute(['hidden', 'aria-expanded', 'data-x', 'dir', 'title'][next(5)], ['true', 'rtl'][next(2)]); return 'attribute';
-  }
-}
 
 async function open(browser, id, still) {
   const dir = path.join(path.resolve(o.rec), id), { url } = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json')));
@@ -98,17 +63,6 @@ async function trace(bin, id, still) {
   } finally { await shut(browser); }
 }
 
-const text = x => JSON.stringify(x);
-function differs(a, b) {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const x = a[i]?.[1] ?? [], y = b[i]?.[1] ?? [];
-    if (text(x) === text(y)) continue;
-    let n = 0, first;
-    for (let k = 0; k < Math.max(x.length, y.length); k++) if (text(x[k]) !== text(y[k])) { n++; first ??= `box ${k}: ${text(x[k])?.slice(0, 160)} is now ${text(y[k])?.slice(0, 160)}`; }
-    return `${a[i]?.[0]}: ${n} of ${x.length} boxes differ, ${first}`;
-  }
-}
-
 let bad = 0;
 const queue = [...ids];
 await Promise.all(Array.from({ length: +(o.jobs ?? 4) }, async () => {
@@ -122,7 +76,7 @@ await Promise.all(Array.from({ length: +(o.jobs ?? 4) }, async () => {
       await keep(id);
       const [a, b] = await Promise.all([trace(o.before, id, true), trace(o.after, id, true)]), d = differs(a, b);
       if (d) bad++;
-      console.log(id.padEnd(10), a[0][1].length, 'boxes,', a.length, 'layouts,', createHash('sha256').update(text(a)).digest('hex').slice(0, 12), d ?? 'equal');
+      console.log(id.padEnd(10), a[0][1].length, 'boxes,', a.length, 'layouts,', createHash('sha256').update(JSON.stringify(a)).digest('hex').slice(0, 12), d ?? 'equal');
     } catch (e) { bad++; console.log(id.padEnd(10), 'failed:', e.message.split('\n')[0]); }
   }
 }));

@@ -1,26 +1,45 @@
 .intel_syntax noprefix
 # call stub: rax=callee, rsi=this, r10d=param:argc:dst:window, r11d=next
+cmp r8d,1
+jbe refuse
 push rbx
+mov rbx,rax
+shr rbx,48
+cmp ebx,0xfffb
+jne unsaved
+mov ebx,eax
+add rbx,3
+cmp rbx,rcx
+jae unsaved
+cmp BYTE PTR [rdx+rbx*8-20],18
+je script
+cmp BYTE PTR [rdx+rbx*8-20],19
+jne unsaved
+cmp DWORD PTR [r9+64],2
+je unsaved
+# A built-in. Hand over what is known: callee and receiver in the two words
+# that only the launcher reads, window:dst:argc:param and the next position in
+# upper halves. Exit 5: the driver makes this call and nothing else.
+mov [r9+96],rax
+mov [r9+88],rsi
+mov [r9+68],r10d
+mov [r9+108],r11d
+pop rbx
+mov eax,[r9+104]
+shl rax,32
+or rax,r8
+or rax,0x5000000
+jmp out
+script:
+sub rbx,3
 push rbp
 push r12
 push r13
 push r14
 push r15
-cmp r8d,1
-jbe fail
 mov rbp,[r9+24]
 cmp rbp,[rsp+72]
 jae fail
-mov rbx,rax
-shr rbx,48
-cmp ebx,0xfffb
-jne fail
-mov ebx,eax
-lea r12,[rbx+3]
-cmp r12,rcx
-jae fail
-cmp BYTE PTR [rdx+rbx*8+4],18
-jne fail
 mov r13d,[rdx+rbx*8+16]
 # Descriptors and targets are regions of the control slice.
 cmp r13,[r9+272]
@@ -274,9 +293,12 @@ pop r14
 pop r13
 pop r12
 pop rbp
+unsaved:
 pop rbx
+refuse:
 mov eax,[r9+104]
 shl rax,32
 or rax,r8
 or rax,0x1000000
+out:
 ret

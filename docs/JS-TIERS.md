@@ -141,8 +141,9 @@ The constants TW_*, TF_* and TD_* in tier_driver.blood name them.
 | 34, 33 | number of functions, and the word their descriptors begin at |
 | 1, 2 and 42, 43 | inner and outer deferred handler: owner depth and PC+1, saved environment. The outer pair is used only while the inner one is |
 | 3 to 7 | relative frame depth, stack top, stack limit, handler depth, global |
-| 8, 9, 10 | call mode, native calls, native returns |
-| 11, 12, 13 | entry base, entry target, exit PC |
+| 8, 9, 10 | call mode (low half), native calls, native returns |
+| 11, 12, 13 | entry base, entry target, exit PC (low half) |
+| 8, 11, 12, 13 at exit 5 | window, destination, argument count and parameter (upper half of 8); receiver; callee; next PC (upper half of 13) |
 | 14, 15 | epoch, realm |
 | 16, 17, 32 | call stub, return stub, launcher |
 | 18, 19 | bump and its end |
@@ -155,13 +156,27 @@ The constants TW_*, TF_* and TD_* in tier_driver.blood name them.
 | 39 | the policy that every entry reads: cost of an exit, window, profiling |
 | 41 | native bytecodes of closed windows |
 
-The driver writes what an entry needs in one go and enters again after a side
-exit without validating again while the activation stays the same: a new
-generation, a function given up or coverage recording show as a missing
-target. The frequent exits are run by tier_step from the decoded operands, by
-the functions the interpreter's arms use; the rest run one instruction of the
-dispatch loop. Counters are moved to the page's statistics when
-Blood.getJitStats asks, for every document's heap.
+`turns` is the one place that enters. It runs the instruction of an exit (from
+the decoded operands, by the functions the interpreter's arms use) and goes in
+again for as long as the same activation comes out, without validating again: a
+new generation, a function given up or coverage recording show as a missing
+target. Everything else goes back to the loop of `tier_dispatch`: returns,
+calls of script, other activations, handlers, a full window, a position without
+code. An exit that `turns` has met and not counted is handed over whole
+(STEP_PACKET). Two things make the common ones short:
+
+* `write_again` writes only the words that can have changed since
+  `write_entry`; it compares depth, stack top and realm with the control words,
+  because nested entries write them too.
+* Exit reason 5: the call stub found a built-in. It leaves callee, receiver,
+  window and next position in the control words, so the driver calls it
+  (`step_native`) without decoding or looking up anything. It counts as
+  unsupported/call in the statistics. Constructors, `call`, `apply` and
+  built-ins that run from text take the ordinary way.
+
+What neither covers runs one instruction of the dispatch loop. Counters are
+moved to the page's statistics when Blood.getJitStats asks, for every
+document's heap.
 
 The attempts word is written **per block entered, not per bytecode**: when a call
 enters the function (at the bytecode after the copied arguments, which every

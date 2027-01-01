@@ -5,6 +5,8 @@ namespace js
 priv const STEP_OTHER: u32 = 0xffff_ffff
 /// Done, and another activation is on top.
 priv const STEP_FRAME: u32 = 0xffff_fffe
+/// From `turns` only: an exit that the general loop has to take.
+priv const STEP_PACKET: u32 = 0xffff_fffd
 
 /// Operands of the instruction generated code left at, as they were decoded
 /// when it was compiled. Registers are places in the stack.
@@ -160,21 +162,59 @@ priv fn step_property(mut rt:Runtime,s:Step) -> u32 needs { jsjit.RunGenerated }
     rt.frames[fi].pc = next
     let func = rt.frames[fi].func
     if slot == NIL {
-        if read && push_getter(mut rt,fi,site,o,dst)? { return STEP_FRAME }
-        let v = accessor_hit(mut rt,site,o,rt.stack[dst],read,rt.funcs[func].strict)?
-        if read { rt.stack[dst] = v }
+        if read {
+            let f = Value { bits:rt.heap[accessor_pair(rt,site,o)+1] }
+            if rt.class_of(f) == CLASS_FUNCTION && push_getter(mut rt,fi,f,o,dst)? { return STEP_FRAME }
+            rt.stack[dst] = call_getter(mut rt,f,o)?
+        } else { let _ = accessor_hit(mut rt,site,o,rt.stack[dst],false,rt.funcs[func].strict)? }
     } else { property_miss(mut rt,func,read,dst,site,o)? }
     next
 }
 
-/// A getter written in script runs as a call of this activation, not as an
-/// entry of its own from a built-in. False for any other, with nothing done.
-priv fn push_getter(mut rt:Runtime,fi:u64,site:u32,o:Value,dst:u32) -> bool needs { jsjit.RunGenerated } fails { Throw } {
-    if rt.fuel <= 1 { return false }
+/// A call of a built-in that the code has looked up and found to be one. The
+/// window is the call's own, as the interpreter would fill it. STEP_OTHER,
+/// with nothing done, for those that go on as script.
+@inline(always)
+@overflow(wrap)
+priv fn step_native(mut rt:Runtime,call:NativeCall,fi:u64,base:u32) -> u32 needs { jsjit.RunGenerated } fails { Throw } {
+    let f = call.callee
+    if rt.fuel <= 1 { return STEP_OTHER }
+    let raw = rt.heap[f.ix()+2]
+    let m = raw & 4095
+    let id = (raw>>12) & 65535
+    let q = if m < 32 && id < 128 { rt.quick[(m<<7)|id] } else { 0u8 }
+    if q >= Q_SELFHOSTED || q == Q_CALL || (q == 0 && f == rt.proto(F_FUNCTION_APPLY)) { return STEP_OTHER }
+    let window = base+(call.packed&255)
+    let argc = (call.packed>>16)&255
+    let param = call.packed>>24
+    rt.stack[window+1] = call.this
+    if param != 0 && param != 255 { rt.stack[window+2] = rt.stack[base+param-1] }
+    rt.fuel -= 1
+    // The numbers below Q_LOWER are all quick_native's: they neither throw
+    // nor look at the function.
+    let result = if q != 0 && q < Q_LOWER { quick_native(mut rt,q,window,argc) } else { EMPTY }
+    if result.is_empty() {
+        rt.stack[window] = f
+        rt.frames[fi].pc = call.next
+        if q >= Q_LOWER { result = quick_call(mut rt,q,window,argc)? }
+        else if q == 0 && raw & (NATIVE_NODE_METHOD.to_u64()<<36) != 0 { result = node_call(mut rt,f,window,argc) }
+        if result.is_empty() { result = native_window(mut rt,f,window+2,argc)? }
+    }
+    rt.stack[base+((call.packed>>8)&255)] = result
+    call.next
+}
+
+/// Where the getter and setter are that a site has found in `o`.
+@inline
+priv fn accessor_pair(rt:Runtime,site:u32,o:Value) -> u32 {
     let at = rt.sites[site].holder
-    let pair = rt.heap[if rt.sites[site].slot == OWN_ACCESS { own_address(rt,o.ix(),at) } else { at }].to_u32()
-    let f = Value { bits: rt.heap[pair+1] }
-    if rt.class_of(f) != CLASS_FUNCTION { return false }
+    rt.heap[if rt.sites[site].slot == OWN_ACCESS { own_address(rt,o.ix(),at) } else { at }].to_u32()
+}
+
+/// A getter written in script runs as a call of this activation, not as an
+/// entry of its own from a built-in. False, with nothing done, for some.
+priv fn push_getter(mut rt:Runtime,fi:u64,f:Value,o:Value,dst:u32) -> bool needs { jsjit.RunGenerated } fails { Throw } {
+    if rt.fuel <= 1 { return false }
     let n = rt.heap[f.ix()+2].to_u32()
     // A getter that only reads a variable is quicker without a frame.
     if rt.funcs[n].expression.op != 0 || rt.funcs[n].generator || rt.funcs[n].async_fn { return false }

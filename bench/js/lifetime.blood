@@ -102,6 +102,23 @@ priv fn realms() -> u8 needs { jsjit.RunGenerated, std.sys.Stdio } fails { std.s
             }
             if rt.realm != from { return 8 }
         }
+        // Activations of two realms, alike in depth and size, one after the other from interpreted code: what one
+        // entry leaves in the control words is not the other's.
+        let twins:Vec<js.Value> = []
+        for r in 0u32..2 {
+            rt.realm = r
+            let f = rt.eval_script("(function(n){ let t=''; for(let i=0;i<3;i++){ t=t+n.toFixed(0); if(this!==globalThis)throw 'twin global $r' } return Object.getPrototypeOf([t])===Array.prototype ? t.length : NaN })","twin$r")?
+            let _ = rt.push(f)
+            twins.push(f)
+        }
+        rt.realm = 0
+        let both = rt.eval_script("(function(a,b){ let t=0; for(let i=0;i<400;i++){ t+=a(i)+b(i) } return t })","both")?
+        let _ = rt.push(both)
+        for _ in 0..3 {
+            let want = provide { jsjit.RunGenerated.Off } { rt.call_open(both,js.UNDEFINED,[twins[0],twins[1]])? }
+            let got = rt.call_open(both,js.UNDEFINED,[twins[0],twins[1]])?
+            if !rt.same_value(got,want) { return 10 }
+        }
         js.flush_tier(mut rt)
         std.sys.Stdio.write_out("two realms\t${rt.host.jit_stats[12]} compiled\t${rt.host.jit_stats[15]} entries\t${rt.host.jit_stats[10]} native calls\n")?
         if rt.host.jit_stats[12] < 4 { 9 } else { 0 }

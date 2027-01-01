@@ -5,6 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { args, here } from './lib.mjs';
 
 const o = args(), source = path.resolve(o.source ?? path.join(here, '../..')), top = +(o.top ?? 12);
@@ -54,7 +55,8 @@ export function split(file) {
   return { all, parts, names };
 }
 
-if (import.meta.main) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (!o._.length) throw Error('Expected profile.data [...]');
   const rows = o._.map(f => [path.basename(f, '.data'), split(f)]), order = new Map();
   for (const [, r] of rows) for (const [p, n] of r.parts) order.set(p, (order.get(p) ?? 0) + n / r.all);
   const cols = [...order].sort((a, b) => b[1] - a[1]).map(x => x[0]);

@@ -2,6 +2,7 @@
 //   PLAYWRIGHT=/dir/with/node_modules node bench/sites/record.mjs --out /outside/the/repository [--only bbc,css]
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { args, playwright, seeded, sites, sleep, view } from './lib.mjs';
 
 async function capture(browser, dir, url) {
@@ -50,7 +51,7 @@ export async function record(browser, dir, id, { url, follow }) {
   } finally { fs.rmSync(next, { recursive: true, force: true }); }
 }
 
-if (import.meta.main) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const o = args();
   if (!o.out) throw Error('--out DIR, outside the repository');
   const queue = o.only ? o.only.split(',') : Object.keys(sites);

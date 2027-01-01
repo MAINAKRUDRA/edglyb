@@ -12,7 +12,7 @@ async function capture(browser, dir, url) {
     const p = await c.newPage();
     const r = await p.goto(url, { waitUntil: 'load', timeout: 60000 });
     if (!r?.ok()) throw Error(`Navigation failed: ${r?.status() ?? 'no response'}`);
-    await p.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    await p.waitForLoadState('networkidle', { timeout: 15000 }).catch(e => { if (e.name !== 'TimeoutError') throw e; });
     await sleep(2000);
     const seen = await p.evaluate(() => ({ title: document.title, text: document.body.innerText.length, elements: document.querySelectorAll('*').length }));
     await p.screenshot({ path: path.join(dir, 'recorded.png') });
@@ -26,7 +26,8 @@ export async function record(browser, dir, id, { url, follow }) {
     const c = await browser.newContext(view);
     try {
       const p = await c.newPage();
-      await p.goto(url, { waitUntil: 'domcontentloaded' });
+      const response = await p.goto(url, { waitUntil: 'domcontentloaded' });
+      if (!response?.ok()) throw Error('Could not load the page linking to the recording');
       url = await p.locator(follow).first().evaluate(a => a.href);
     } finally { await c.close(); }
   }

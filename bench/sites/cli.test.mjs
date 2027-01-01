@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -23,4 +25,22 @@ test('site commands reject empty selections and invalid sample counts before lau
   fails('bench/sites/edits.mjs', ['--rec', 'bench/sites'], /No recorded sites/);
   fails('bench/sites/run.mjs', ['--runs', 'bad'], /--runs integer/);
   fails('bench/sites/run.mjs', ['--rec', '.', '--only', 'bbc'], /--browser NAME=BIN/);
+});
+
+test('a failed profile exits nonzero and removes its perf workspace', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'load-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stub = path.join(root, 'node_modules/playwright');
+  fs.mkdirSync(stub, { recursive: true });
+  fs.writeFileSync(path.join(stub, 'index.js'), `
+    exports.chromium = { launch: async () => ({
+      newContext: async () => { throw Error('cannot set up replay'); },
+      contexts: () => [], close: async () => require('fs').writeFileSync(process.env.TMPDIR + '/closed', '')
+    }) };
+  `);
+  fs.mkdirSync(path.join(root, 'bbc'));
+  fs.writeFileSync(path.join(root, 'bbc/meta.json'), '{"url":"https://example.test/"}');
+  fails('bench/sites/run.mjs', ['--rec', root, '--browser', 'stub=/stub', '--profile', root],
+    /cannot set up replay/, { PLAYWRIGHT: root, TMPDIR: root });
+  assert.deepEqual(fs.readdirSync(root).sort(), ['bbc', 'closed', 'node_modules']);
 });

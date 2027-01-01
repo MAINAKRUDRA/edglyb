@@ -20,7 +20,7 @@ test('still HTML uses the redirected URL and recorded stylesheet offline', async
   fs.writeFileSync(path.join(dir, 'still.html'), 'old snapshot without its URL');
   const html = '<link rel="stylesheet" href="style.css"><p>still</p>';
   const page = {
-    async goto(url) { this.address = url; },
+    async goto(url) { this.address = url; return { ok: () => true }; },
     async waitForLoadState() {},
     async evaluate() { return html; },
     url() { return final; }, // HAR redirects /entry to /article/index.html.

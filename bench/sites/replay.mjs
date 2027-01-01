@@ -19,16 +19,18 @@ export async function open(browser, dir, still) {
       return r.fulfill({ contentType: 'text/html; charset=utf-8', body: fs.readFileSync(file) });
     });
   }
-  await page.goto(url, { waitUntil: 'load', timeout: 60000 });
-  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+  const response = await page.goto(url, { waitUntil: 'load', timeout: 60000 });
+  if (!response?.ok()) throw Error(`Navigation failed: ${response?.status() ?? 'no response'}`);
+  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(e => { if (e.name !== 'TimeoutError') throw e; });
   await sleep(still ? 300 : 2000);
   return page;
 }
 
 /// Requests can still be on their way through the recording.
 export async function shut(browser) {
-  for (const c of browser.contexts()) await c.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
-  await browser.close().catch(() => {});
+  try {
+    for (const c of browser.contexts()) await c.unrouteAll({ behavior: 'ignoreErrors' });
+  } finally { await browser.close(); }
 }
 
 export async function keep(chromium, dir) {
@@ -52,7 +54,10 @@ export async function keep(chromium, dir) {
     // Publish the URL last. A missing sidecar also upgrades old snapshots.
     fs.rmSync(address, { force: true });
     fs.writeFileSync(file, html);
-    fs.writeFileSync(address + '.tmp', url);
-    fs.renameSync(address + '.tmp', address);
+    const tmp = address + '.tmp';
+    try {
+      fs.writeFileSync(tmp, url);
+      fs.renameSync(tmp, address);
+    } finally { fs.rmSync(tmp, { force: true }); }
   } finally { await shut(browser); }
 }

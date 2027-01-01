@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { shut } from './replay.mjs';
 import { args, count, browserOptions, median, playwright, seeded, shell, recordings, sleep, view } from './lib.mjs';
 
 const o = args(), runs = count(o.runs ?? 5, 'runs'), quiet = count(o.idle ?? 20000, 'idle');
@@ -18,17 +19,20 @@ const browsers = options.map(([label, spec]) => {
   return { label, bin: bin === 'chromium' ? shell(chromium) : path.resolve(bin),
     env: Object.fromEntries(env.map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)])) };
 });
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-'));
+if (process.platform !== 'linux') throw Error('This benchmark requires Linux perf');
 const COUNTERS = ['instructions:u', 'cycles:u', 'instructions:k', 'cycles:k', 'task-clock'];
 
 /// `perf` around the browser, counting only between `on` and `off`.
 function counted(b, tag, record) {
-  const at = path.join(tmp, tag), q = s => `'${s}'`;
+  const at = path.join(tmp, tag), q = s => "'" + s.replaceAll("'", "'\\''") + "'";
   for (const f of ['ctl', 'ack']) { fs.rmSync(at + f, { force: true }); }
-  os.platform() === 'linux' && execFileSync('mkfifo', [at + 'ctl', at + 'ack']);
+  execFileSync('mkfifo', [at + 'ctl', at + 'ack']);
   const how = record ? `record -q -F 1999 -e cycles:u -o ${q(record)}` : `stat -x, -e ${COUNTERS} -o ${q(at + 'out')}`;
-  fs.writeFileSync(at, `#!/bin/sh\nexec perf ${how} -D -1 --control fifo:${at}ctl,${at}ack -- ${q(b.bin)} "$@"\n`, { mode: 0o755 });
-  const ctl = fs.openSync(at + 'ctl', fs.constants.O_RDWR), ack = fs.openSync(at + 'ack', fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
+  fs.writeFileSync(at, `#!/bin/sh\nexec perf ${how} -D -1 --control ${q(`fifo:${at}ctl,${at}ack`)} -- ${q(b.bin)} "$@"\n`, { mode: 0o755 });
+  const ctl = fs.openSync(at + 'ctl', fs.constants.O_RDWR);
+  let ack;
+  try { ack = fs.openSync(at + 'ack', fs.constants.O_RDWR | fs.constants.O_NONBLOCK); }
+  catch (e) { fs.closeSync(ctl); throw e; }
   const say = async word => {
     fs.writeSync(ctl, word + '\n');
     for (let i = 0; i < 2000; i++) {
@@ -37,20 +41,29 @@ function counted(b, tag, record) {
     }
     throw Error('perf does not answer');
   };
-  return { bin: at, on: () => say('enable'), off: () => say('disable'), read() {
-    fs.closeSync(ctl); fs.closeSync(ack);
-    if (record) return {};
-    const c = {};
-    for (const l of fs.readFileSync(at + 'out', 'utf8').split('\n')) { const f = l.split(','); if (f.length > 3) c[f[2]] = +f[0]; }
-    return { instructions: c['instructions:u'], cycles: c['cycles:u'], kernel: c['cycles:k'], cpu: c['task-clock'] };
-  } };
+  return { bin: at, on: () => say('enable'), off: () => say('disable'),
+    close() { fs.closeSync(ctl); fs.closeSync(ack); },
+    read() {
+      if (record) {
+        if (!fs.statSync(record).size) throw Error('Empty profile: ' + record);
+        return {};
+      }
+      const c = {};
+      for (const l of fs.readFileSync(at + 'out', 'utf8').split('\n')) { const f = l.split(','); if (f.length > 3) c[f[2]] = +f[0]; }
+      for (const key of ['instructions:u', 'cycles:u', 'task-clock']) {
+        if (!Number.isFinite(c[key])) throw Error('Missing perf counter: ' + key);
+      }
+      return { instructions: c['instructions:u'], cycles: c['cycles:u'], kernel: c['cycles:k'], cpu: c['task-clock'] };
+    },
+  };
 }
 
 async function load(id, b, tag, record) {
   const dir = path.join(path.resolve(o.rec), id), { url } = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json')));
   const perf = counted(b, tag, record), row = {};
-  const browser = await chromium.launch({ executablePath: perf.bin, env: { ...process.env, ...b.env }, timeout: 30000 });
+  let browser;
   try {
+    browser = await chromium.launch({ executablePath: perf.bin, env: { ...process.env, ...b.env }, timeout: 30000 });
     const context = await browser.newContext(view);
     await context.addInitScript(seeded);
     await context.routeFromHAR(path.join(dir, 'page.har'), { notFound: 'abort' });
@@ -63,44 +76,55 @@ async function load(id, b, tag, record) {
     await page.goto('data:text/html,<p>ready');
     await perf.on();
     const start = performance.now();
-    const r = await page.goto(url, { waitUntil: 'load', timeout: 60000 }).catch(e => (errors.unshift(e.message.split('\n')[0]), null));
-    row.status = r?.status(); row.load = performance.now() - start;
-    await page.waitForLoadState('networkidle', { timeout: quiet }).then(() => { row.idle = performance.now() - start; }, () => {});
+    const r = await page.goto(url, { waitUntil: 'load', timeout: 60000 });
+    if (!r?.ok()) throw Error(`Navigation failed: ${r?.status() ?? 'no response'}`);
+    row.status = r.status(); row.load = performance.now() - start;
+    try {
+      await page.waitForLoadState('networkidle', { timeout: quiet });
+      row.idle = performance.now() - start;
+    } catch (e) {
+      // Busy pages can legitimately hit the measurement limit.
+      if (e.name !== 'TimeoutError') throw e;
+    }
     await perf.off();
     const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(x => [x.name, x.value]));
     for (const k of ['ScriptDuration', 'LayoutDuration', 'RecalcStyleDuration', 'TaskDuration', 'LayoutCount', 'RecalcStyleCount', 'LayoutObjects', 'Nodes']) row[k] = m[k];
-    Object.assign(row, await page.evaluate(() => ({ text: document.body?.innerText.length, elements: document.querySelectorAll('*').length })).catch(() => ({})));
+    Object.assign(row, await page.evaluate(() => ({ text: document.body?.innerText.length, elements: document.querySelectorAll('*').length })));
     Object.assign(row, { errors, failed });
-  } catch (e) { row.broken = e.message.split('\n')[0]; }
-  await browser.close().catch(() => {});
+  } finally {
+    try { if (browser) await shut(browser); }
+    finally { perf.close(); }
+  }
   for (let i = 0; i < 100 && !record && !fs.existsSync(path.join(tmp, tag + 'out')); i++) await sleep(20);
   await sleep(50);
   return Object.assign(row, perf.read());
 }
 
 
-const results = {};
-for (const id of ids) {
-  const all = results[id] = Object.fromEntries(browsers.map(b => [b.label, []]));
-  if (o.profile) {
-    fs.mkdirSync(o.profile, { recursive: true });
-    for (const b of browsers) await load(id, b, `${id}-${b.label}`, path.join(path.resolve(o.profile), `${id}-${b.label}.data`));
-    console.log(id, 'profiled');
-    continue;
-  }
-  for (let i = -1; i < runs; i++) {
-    for (let k = 0; k < browsers.length; k++) {
-      const b = browsers[(k + i + browsers.length) % browsers.length], row = await load(id, b, `${id}-${b.label}-${i}`);
-      // The first round fills the caches of the system.
-      if (i >= 0) all[b.label].push(row);
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sites-'));
+try {
+  const results = {};
+  for (const id of ids) {
+    const all = results[id] = Object.fromEntries(browsers.map(b => [b.label, []]));
+    if (o.profile) {
+      fs.mkdirSync(o.profile, { recursive: true });
+      for (const b of browsers) await load(id, b, `${id}-${b.label}`, path.join(path.resolve(o.profile), `${id}-${b.label}.data`));
+      console.log(id, 'profiled');
+      continue;
     }
+    for (let i = -1; i < runs; i++) {
+      for (let k = 0; k < browsers.length; k++) {
+        const b = browsers[(k + i + browsers.length) % browsers.length], row = await load(id, b, `${id}-${b.label}-${i}`);
+        // The first round fills the caches of the system.
+        if (i >= 0) all[b.label].push(row);
+      }
+    }
+    for (const b of browsers) {
+      const at = k => median(all[b.label].map(r => r[k])), n = (v, d = 0) => v == null ? '-' : v.toFixed(d), last = all[b.label].at(-1);
+      console.log([id.padEnd(10), b.label.padEnd(9), 'load', n(at('load')), 'idle', n(at('idle')), 'cpu', n(at('cpu')), 'Ginstr', n(at('instructions') / 1e9, 2), 'Gcyc', n(at('cycles') / 1e9, 2),
+        '| script', n(at('ScriptDuration') * 1e3), 'layout', n(at('LayoutDuration') * 1e3), 'x' + n(at('LayoutCount')), 'style', n(at('RecalcStyleDuration') * 1e3), 'x' + n(at('RecalcStyleCount')), 'task', n(at('TaskDuration') * 1e3),
+        '| text', n(at('text')), 'elements', n(at('elements')), 'errors', last.errors?.length ?? '-', last.errors?.[0]?.split('\n')[0].slice(0, 120) ?? ''].join(' '));
+    }
+    if (o.out) fs.writeFileSync(o.out, JSON.stringify(results));
   }
-  for (const b of browsers) {
-    const at = k => median(all[b.label].map(r => r[k])), n = (v, d = 0) => v == null ? '-' : v.toFixed(d), last = all[b.label].at(-1);
-    console.log([id.padEnd(10), b.label.padEnd(9), 'load', n(at('load')), 'idle', n(at('idle')), 'cpu', n(at('cpu')), 'Ginstr', n(at('instructions') / 1e9, 2), 'Gcyc', n(at('cycles') / 1e9, 2),
-      '| script', n(at('ScriptDuration') * 1e3), 'layout', n(at('LayoutDuration') * 1e3), 'x' + n(at('LayoutCount')), 'style', n(at('RecalcStyleDuration') * 1e3), 'x' + n(at('RecalcStyleCount')), 'task', n(at('TaskDuration') * 1e3),
-      '| text', n(at('text')), 'elements', n(at('elements')), 'errors', last.errors?.length ?? '-', last.broken ?? last.errors?.[0]?.split('\n')[0].slice(0, 120) ?? ''].join(' '));
-  }
-  if (o.out) fs.writeFileSync(o.out, JSON.stringify(results));
-}
-fs.rmSync(tmp, { recursive: true, force: true });
+} finally { fs.rmSync(tmp, { recursive: true, force: true }); }

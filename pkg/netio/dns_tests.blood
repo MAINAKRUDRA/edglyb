@@ -430,3 +430,29 @@ test "a server that answers with EDNS keeps it after one lost question" {
     let .Some((_, b, _)) = next.ask(d, 0) else { fail std.NotFound {} }
     assert std.bytes.load_u16_be(b, 10) == 1
 }
+
+test "a working EDNS server keeps EDNS after packet loss or a timed out TCP fallback" {
+    for truncated in [false, true] {
+        let d = test_dns("nameserver 10.0.0.2\n", "")
+        let l = Lookup.new(d, "first.test", 0, [1, 2])
+        let .Some((_, a, _)) = l.ask(d, 0) else { fail std.NotFound {} }
+        if truncated {
+            let r = dns_error(a, 0)
+            r[2] = 0x83
+            assert l.take(r, 1) is .AskStream
+            d.learn(l)
+            assert l.ask_stream(d, 2).is_some()
+            assert l.expired(d) is .NextTry
+            let .Some((_, retry, _)) = l.ask(d, DNS_TRY_NS + 2) else { fail std.NotFound {} }
+            assert std.bytes.load_u16_be(retry, 10) == 1
+        } else {
+            assert l.take(dns_a_answer(a), 1) is .Waiting
+            d.learn(l)
+        }
+        let next = Lookup.new(d, "second.test", 0, [3, 4])
+        let _ = next.ask(d, 0)
+        assert next.expired(d) is .NextTry
+        let .Some((_, q, _)) = next.ask(d, DNS_TRY_NS) else { fail std.NotFound {} }
+        assert std.bytes.load_u16_be(q, 10) == 1
+    }
+}

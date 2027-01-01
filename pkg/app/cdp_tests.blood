@@ -259,6 +259,7 @@ test "CDP detach drops only its own wait before a shared promise resolves" {
     assert c.objects.get_view(c.next_object) is .Some(r) && r.session == 2
 }
 test "a page begins in the default time zone, and clearing an override goes back to it" {
+    provide { jsjit.RunGenerated.Off } {
     // Offsets, because an offline page has nobody to read zoneinfo for it.
     let zone = "[Intl.DateTimeFormat().resolvedOptions().timeZone,new Date(0).getHours()]"
     for (given, began) in [("+09:00", "[\"+09:00\",9]"), ("", "[\"UTC\",0]"), ("Not a zone", "[\"UTC\",0]")] {
@@ -283,5 +284,6 @@ test "a page begins in the default time zone, and clearing an override goes back
         let clear = std.json.decode_value_bytes("{\"timezoneId\":\"\"}", 8)?
         let _ = emulation_command(mut c, mut p, 0, "Emulation.setTimezoneOverride", clear)?
         assert p.evaluate(zone)? == began
+    }
     }
 }

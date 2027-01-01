@@ -114,6 +114,8 @@ pub struct Regex {
     slots: u64
     /// Which search of `regexp_forms` the pattern gets in Latin-1 text, a `FORM_` number.
     form: u8 = 0
+    /// What `test` has to do, `ONCE` and its like.
+    pub manner: u8 = 0
     /// How many instructions of `code` are for the matchers. Those of `RUNS` and `LINE` come after them in the
     /// same list, so that the runtime reaches no more lists than before: it is close to the number that the
     /// compiler's ownership check can follow.

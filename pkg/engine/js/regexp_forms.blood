@@ -27,6 +27,7 @@ priv const FORM_LINE: u8 = 3
 @overflow(wrap)
 priv fn plan_form(mut r: Regex) {
     r.body = r.code.len()
+    r.manner = if r.group_count > 9 { MANY } else if r.flags.sticky { THERE } else if r.flags.global { ONWARD } else if r.headed { PLAIN } else { ONCE }
     if r.headed { r.form = FORM_HEAD; return }
     let first: Inst = r.code[0]
     if r.code.len() == 2 && r.group_count == 0 {
@@ -220,6 +221,21 @@ priv fn next_head(r: Regex, xs: [u8], from: u64, to: u64, sticky: bool) -> u64 {
     if !sticky { return find_head(r, xs, from, to) }
     if from <= to && r.head_len <= to - from && has_head(r, xs, from) { from } else { to }
 }
+
+/// How a pattern is tested: one search from the start, with `g` from `lastIndex` on, with `y` only there.
+/// `MANY` for more than nine groups. `PLAIN` is `ONCE` for a pattern that `find_plain` finds.
+pub const ONCE: u8 = 0
+pub const PLAIN: u8 = 1
+pub const ONWARD: u8 = 2
+pub const THERE: u8 = 3
+pub const MANY: u8 = 4
+
+/// Where a pattern of nothing but settled units stands first in the text `lo..hi` of `xs`, or `hi`.
+@inline
+pub fn find_plain(r: Regex, xs: [u8], lo: u64, hi: u64) -> u64 { find_head(r, xs, lo, hi) }
+
+/// How many units such a match has.
+pub fn Regex.plain_len(r: Regex) -> u64 { r.head_len }
 
 /// The first match from `start` units into the text `lo..hi` of `xs`, or only there if `sticky`. Answers
 /// like `compact`, and with places counted from `lo`.

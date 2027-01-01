@@ -2534,7 +2534,8 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
         parameter = s.parameter.to_u32()
         argc = if parameter == 0 { 0 } else { 1 }
         if parameter == 0 { parameter = 255 }
-        else if parameter > f.regs { return false }
+        // Register 254 has the number that stands for no argument.
+        else if parameter > f.regs || parameter == 255 { return false }
         else { args.push(parameter-1) }
         if d.b >= f.regs { return false }
         this = d.b
@@ -2600,7 +2601,8 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
         c.write_builtin(rt,q,this,args,d.a)
         return true
     }
-    if native_quick(rt,first) == Q_CALL && this != NIL && mode != 2 && (d.op == INVOKE || argc != 0) {
+    // `transfer` has a byte for each register, and this window is one further on.
+    if native_quick(rt,first) == Q_CALL && this != NIL && mode != 2 && (d.op == INVOKE || (argc != 0 && window < 255)) {
         // f.call(x, ...): the arguments are where a call of f has them, one
         // register further, and the first is the receiver.
         let receiver = if d.op == INVOKE { if argc == 0 { fixed(UNDEFINED.bits) } else { reg_operand(parameter-1) } } else { reg_operand(window+2) }

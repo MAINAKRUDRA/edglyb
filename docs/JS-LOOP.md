@@ -21,6 +21,7 @@ From its machine code, for a MOV of 59:
 
 - The registers of the frame are one slice of 256 values, `regs`, checked when a frame begins or comes back. An operand of
   one byte is inside it by construction, so the compiler drops the check. A bad index elsewhere is a trap as before.
+  A register next to an operand isn't: the receiver of a call can be 256. Mask only what came out of the instruction.
 - The first byte with the wide bit selects the arm, 256 ways and one jump. An arm decodes the operands it has.
 - It holds little else. The other vectors are read from `rt` where they are used: as local slices they were loop
   variables, stored and loaded on every turn. Fuel and `top` stay in `rt` too.

@@ -328,7 +328,9 @@ priv fn journal_arrive(mut h: Host, doc: u32, how: Arrival, from: str, blank: bo
         let e = Showing { context, url: base.own(url), doc, share, text: text.clone() }
         if move (std.mem.take(mut h.carry)) is .Some(c) && c.0 == context { e.kept = .Some(move c.1) }
         let instead = old.is_none() || blank || how is .Replace | .Reload | .Traverse || (how is .Auto && from == url)
-        let before: Option<Showing> = if !blank && old is .Some(x) && same_origin_url(x.url, url) { .Some(x.clone()) } else { .None }
+        // navigation.activation needs entry metadata, not a second upload.
+        let before: Option<Showing> = if !blank && old is .Some(x) && same_origin_url(x.url, url) { let prev = x.clone(); prev.sent = .None; .Some(move prev) } else { .None }
+
         h.came.insert(context, Came { how: if instead { .Replace } else { .Push }, from: move before })
         if old.is_none() || blank || how is .Replace | .Reload | .Traverse || (how is .Auto && from == url) { j.set_entry(move e) } else { j.push_entry(move e) }
     }
@@ -646,6 +648,9 @@ pub fn Host.answers(mut h: Host, doc: u32, req: net.Request) {
         headers.retain({ x => std.text.eq_ignore_ascii_case(x.name, "content-type") })
         now.sent = if req.method == "GET" { .None } else { .Some(net.Request {
             url: "", dest: .Document, mode: .Navigate, stream: true, method: req.method.clone(), body: req.body.clone(), blob_upload: req.blob_upload, disk_parts: req.disk_parts.clone(), referer_policy: req.referer_policy.clone()
+            referrer: req.referrer.clone(), referer_source: req.referer_source.clone()
+            form_origin: req.form_origin.clone(), form_action: req.form_action.clone()
+            chain: net.Chain { form_submission: req.chain.form_submission, secure_context: req.chain.secure_context }
             headers: move headers
         }) }
         j.set_entry(move now)
@@ -660,9 +665,7 @@ pub fn Host.sends_again(h: Host, doc: u32, url: str) -> Option<net.Request> {
     if h.journals.get_view(h.window_of(doc)) is .Some(j) && j.entry(context_of(h, doc), j.at) is .Some(e) && e.url == url && e.sent is .Some(old) {
         let req = old.clone()
         req.url = base.own(url)
-        req.referrer = frame_tree(h, doc).url.clone()
         return .Some(req)
     }
     .None
 }
-

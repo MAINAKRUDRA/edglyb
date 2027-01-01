@@ -112,6 +112,7 @@ t('reloading the answer to a form sends it again, but not behind a redirect',asy
   const sent='POST a=1 application/x-www-form-urlencoded',submit=(where,to)=>where.setContent(`<form method=post action="${to}"><input name=a value=1></form>`).then(()=>where.evaluate(()=>document.forms[0].submit()));
   await page.goto(base+'/');
   eq(await asked('/headers',()=>submit(page,'/headers')),[sent]);
+  await page.evaluate(()=>addEventListener("beforeunload",()=>history.replaceState(1,"")));
   eq(await asked('/headers',()=>page.reload()),[sent]);
   eq(await asked('/headers',()=>page.reload()),[sent]);
   eq(await asked('/headers',()=>page.evaluate(()=>{location.reload()})),[sent]);

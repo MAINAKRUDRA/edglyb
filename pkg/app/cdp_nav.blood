@@ -21,6 +21,10 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
     if session != 0 { let doc = c.frames[frame].doc; p.host.view_at(doc) { v => v.arrival = .Auto } }
     let u = std.url.parse(url) catch { std.Malformed { .. } => fail cdp_fail("Cannot navigate to invalid URL") }
     let target = u.text.clone()
+    // Snapshot before beforeunload can rewrite the entry. A canceled
+    // departure drops the local copy instead of arming the next navigation.
+    let submission = std.mem.take(mut c.form)
+    if submission.is_none() { submission = p.host.sends_again(c.frames[frame].doc, target) }
     // Chrome's own address for it. The front tells clients that the page has crashed.
     if frame == 0 && cmd != 0 && target is "chrome://crash" | "chrome://crash/" { assert false }
     let fid = c.frames[frame].id.clone()
@@ -44,8 +48,8 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
         c.start_loading(frame)
         let req = net.Request { url: target.clone(), dest: .Frame, mode: .Navigate, stream: true, referrer: if referrer == "" { c.frames[c.frames[frame].parent].url.clone() } else { base.own(referrer) } }
         req.referer_policy = if cmd != 0 && referrer != "" { "unsafe-url" } else { base.own(policy) }
-        if c.form.is_none() { c.form = p.host.sends_again(c.frames[frame].doc, target) }
-        if std.mem.take(mut c.form) is .Some(f) {
+        if submission is .Some(f) {
+            req.referrer = f.referrer.clone()
             req.method = f.method.clone()
             req.headers = f.headers.clone()
             take_body(mut req, f)
@@ -63,10 +67,10 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
     if c.unreached == target && p.host.view.arrival is .Auto { p.host.view.arrival = .Replace }
     // Clients hear that it starts before the page may object to leaving.
     let loader = c.fresh_id()
-    let form_navigation = c.form.is_some()
+    let form_navigation = submission.is_some()
     let said = force_load || form_navigation || !same_but_fragment(c.frames[0].url, target)
     if said {
-        if cmd == 0 && c.form is .Some(req) {
+        if cmd == 0 && submission is .Some(req) {
             let reason = if req.method == "POST" { "formSubmissionPost" } else { "anchorClick" }
             c.emit(.Page, "Page.frameRequestedNavigation", "{\"frameId\":\"$fid\",\"reason\":\"$reason\",\"url\":${q(target)},\"disposition\":\"currentTab\"}")
         } else if cmd == 0 && c.requested != "" {
@@ -127,7 +131,7 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
     c.start_loading(0)
     if target.starts_with("about:") {
         replace_document(mut c, mut p, target, loader)
-        let rule = if c.form is .Some(f) { f.referer_policy.clone() } else { base.own(policy) }
+        let rule = if submission is .Some(f) { f.referer_policy.clone() } else { base.own(policy) }
         p.host.view.referrer = web.document_referrer_policy(referrer, target, rule)
         p.host.view.referer_policy = move rule
         let _ = p.host.set_content("", target)
@@ -138,8 +142,8 @@ priv fn navigate(mut c: Cdp, mut p: web.Page, frame: u32, url: str, referrer: st
     // An explicit browser-supplied Referer isn't the old document's
     // policy. Keep normal policy for page-initiated navigations.
     req.referer_policy = if cmd != 0 && referrer != "" { "unsafe-url" } else { base.own(policy) }
-    if c.form.is_none() { c.form = p.host.sends_again(p.top, target) }
-    if std.mem.take(mut c.form) is .Some(f) {
+    if submission is .Some(f) {
+        req.referrer = f.referrer.clone()
         req.method = f.method.clone()
         req.headers = f.headers.clone()
         take_body(mut req, f)

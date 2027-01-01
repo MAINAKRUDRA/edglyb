@@ -188,3 +188,20 @@ test "history: a reload sends a form again, but not what came by GET" {
     assert fetched_by(mut p, "location.reload()") == "GET /order"
 }
 }
+
+test "history: replay keeps submission restrictions but starts a fresh redirect chain" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = form_action_page("form-action 'self'", "<form method=post action=/order><input name=a value=1></form>")?
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = fetched_by(mut p, "document.forms[0].submit()")
+    let first = p.host.io.tap.held[0].1.clone()
+    assert !first.form_action.is_empty()
+    let _ = fetched_by(mut p, "location.reload()")
+    let replay = p.host.io.tap.held[0].1.clone()
+    assert replay.method == "POST" && replay.chain.secure_context && replay.chain.form_submission
+    assert replay.form_origin == first.form_origin && replay.form_action == first.form_action
+    assert replay.referrer == first.referrer && replay.referer_policy == first.referer_policy
+    assert replay.chain.hops == 0
+    }
+}

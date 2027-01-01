@@ -146,6 +146,32 @@ test "resumed solves give the boxes of a cold layout" (seed:u64) {
     e.set_sheets([css.parse_sheet(if seed % 8 == 5 { "$MIXED$LINES" } else { base.own(MIXED) },"")])
     let db = fonts.FontDb.new()
     let o = Options { viewport:base.Size { w:311.25,h:200.0 },retain:true,cache_prefix:true }
+    // In half the documents, vary an earlier float independently of a
+    // nested clear. Its probe and the final collapsed top can be far apart.
+    let side = base.NO_NODE
+    if seed % 4 < 2 {
+        let r = seed
+        side = d.create_element("div")
+        d.append(root,side)
+        d.set_attr(side,base.atom.STYLE,"float:left;width:20px;height:40px")
+        let gap = d.create_element("div")
+        d.append(root,gap)
+        d.set_attr(gap,base.atom.STYLE,"height:${draw(mut r,100)}px")
+        let parent = d.create_element("div")
+        d.append(root,parent)
+        d.set_attr(parent,base.atom.STYLE,"padding-top:${draw(mut r,4)}px")
+        for _ in 0..draw(mut r,4) {
+            let inner = d.create_element("div")
+            d.append(parent,inner)
+            parent = inner
+        }
+        let clear = d.create_element("div")
+        d.append(parent,clear)
+        let which = ["left","right","both"][draw(mut r,3)]
+        d.set_attr(clear,base.atom.STYLE,"clear:$which;margin-top:-${draw(mut r,50)}px")
+        let leaf = add_label(mut d,clear,"div","words")
+        d.set_attr(leaf,base.atom.STYLE,"margin-top:${draw(mut r,60)}px")
+    }
     let tags = ["div","span","span","p","b","table","tr","td","ul","li","img","input","br","button","i","section","main","caption","col","textarea","details","summary","ol","ruby","rt","optgroup","progress","meter"]
     let words = ["one two three four","soft\u{AD}hyphen and more"," ","tab\there","שלום abc","漢字かな","x","a longer sentence that wraps over some lines","AV","To","Ta,"]
     let calm = "abcdefghijklmnopqrstuvwxyz"
@@ -195,7 +221,11 @@ test "resumed solves give the boxes of a cold layout" (seed:u64) {
     let extra:Vec<base.NodeId> = []
     let s = e.style_all(mut d)
     let t = run(d,s,mut db,Map.new(),o)
-    for _ in 0..40 {
+    for i in 0..40 {
+        if side.is_some() && i % 3 == 0 {
+            let edge = if i % 2 == 0 { "left" } else { "right" }
+            d.set_attr(side,base.atom.STYLE,"float:$edge;width:20px;height:${(rng >> 32) % 120}px")
+        }
         for _ in 0..1+draw(mut rng,3) {
             let n = nodes[draw(mut rng,nodes.len())]
             let old = d.attr(n,base.atom.STYLE) ?? ""

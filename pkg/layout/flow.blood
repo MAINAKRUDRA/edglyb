@@ -46,7 +46,7 @@ pub struct Bfc {
     pub low: f32 = -1.0e9
     pub clear_l: f32 = -1.0e9
     pub clear_r: f32 = -1.0e9
-    /// Floats placed so far, and the highest place that anything was put since the block now open began.
+    /// Floats placed so far, and the highest place probed since the block now open began.
     priv placed: u32 = 0
     priv least: f32 = std.f32.INFINITY
 }
@@ -1162,7 +1162,11 @@ pub fn Ctx.flow_child(mut c: Ctx, mut f: Bfc, mut k: Cont, b: u32) {
         if f.pend.len() > 0 { c.resolve(mut f, mut k) }
         let to = f.clear_to(c.ls[i].clear)
         let mt = c.t.boxes[b].margin.t
-        if to > -FAR && f.y + fmax(f.pos, mt) + fmin(f.neg, mt) < to {
+        // A descendant's margin may later push the resolved top below this
+        // probe. A float reaching just the probe still changes the outcome.
+        let probe = f.y + fmax(f.pos, mt) + fmin(f.neg, mt)
+        f.least = fmin(f.least,probe)
+        if to > -FAR && probe < to {
             c.resolve(mut f, mut k)
             f.y = to
             cleared = true

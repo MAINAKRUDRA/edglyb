@@ -58,3 +58,60 @@ test "sizes off the grid of layout units come out as from a cold layout further 
 test "a change inside columns lays out those columns and nothing around them" {
     assert continued(".root>div:nth-child(21){column-count:2}","height:53px") >= 39
 }
+
+test "a float reaches the clearance probe before the collapsed top" {
+    let d = dom.Document.new()
+    let root = d.create_element("div")
+    d.append(d.root,root)
+    let side = d.create_element("div")
+    let spacer = d.create_element("div")
+    let block = d.create_element("div")
+    let child = d.create_element("div")
+    let grandchild = d.create_element("div")
+    d.append(root,side)
+    d.append(root,spacer)
+    d.append(root,block)
+    d.append(block,child)
+    d.append(child,grandchild)
+    d.set_attr(side,base.atom.STYLE,"float:left;width:10px;height:70px")
+    d.set_attr(spacer,base.atom.STYLE,"height:100px")
+    d.set_attr(block,base.atom.STYLE,"padding-top:1px")
+    d.set_attr(child,base.atom.STYLE,"clear:both;margin-top:-20px")
+    d.set_attr(grandchild,base.atom.STYLE,"margin-top:30px;height:10px")
+    grow_float(mut d,side)
+}
+
+test "a through margin sees whether all earlier floats were skipped" {
+    let d = dom.Document.new()
+    let root = d.create_element("div")
+    d.append(d.root,root)
+    let side = d.create_element("div")
+    d.append(root,side)
+    d.set_attr(side,base.atom.STYLE,"float:left;width:10px;height:70px")
+    for style in ["height:80px","float:right;width:0;height:1px","height:20px"] {
+        let n = d.create_element("div")
+        d.append(root,n)
+        d.set_attr(n,base.atom.STYLE,style)
+    }
+    let block = d.create_element("div")
+    d.append(root,block)
+    d.append(block,d.create_element("div"))
+    let last = d.create_element("div")
+    d.append(block,last)
+    d.set_attr(last,base.atom.STYLE,"margin-top:30px;height:10px")
+    grow_float(mut d,side)
+}
+
+priv fn grow_float(mut d:dom.Document, side:base.NodeId) needs { std.test.Asserts } {
+    let e = css.Engine.new(css.Media {})
+    let db = fonts.FontDb.new()
+    let o = Options { viewport:base.Size { w:300.0,h:200.0 },retain:true }
+    d.log_mutations = true
+    let s = e.style_all(mut d)
+    let t = run(d,s,mut db,Map.new(),o)
+    d.changes.clear()
+    d.set_attr(side,base.atom.STYLE,"float:left;width:10px;height:90px")
+    e.restyle(mut d,mut s)
+    assert t.try_restyle(d,s,mut db,Map.new(),o,[])
+    assert t.same_result(run(d,s,mut db,Map.new(),o))
+}

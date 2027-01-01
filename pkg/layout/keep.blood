@@ -69,7 +69,8 @@ priv fn child_grain(c:Ctx,b:u32) -> u8 {
 priv fn keep_flow(mut c:Ctx,f:Bfc,up:Cont,b:u32,x:f32,top:f32,y:f32,pos:f32,neg:f32,placed:u32) {
     if b >= c.notes.len() || c.quirks || c.start != 0 || f.placed != placed || !f.pend.is_empty() || f.low > f.least ||
         f.standard || f.remaining != NONE || !(c.tx(b).mode is .HorizontalTb) { return }
-    c.notes[b] = Note { flow:grain_of(c,b),x,cw:up.w,ph:up.ph,top,y,pos,neg,least:f.least,end:f.y,end_pos:f.pos,end_neg:f.neg,alone:f.floats.is_empty(),..c.notes[b] }
+    c.notes[b] = Note { flow:grain_of(c,b),x,cw:up.w,ph:up.ph,top,y,pos,neg,least:f.least,end:f.y,end_pos:f.pos,end_neg:f.neg,
+        alone:f.floats.is_empty(),outstanding:f.skip < f.floats.len(),..c.notes[b] }
 }
 
 /// Put `b` in its place without looking inside. False when it has to be laid out.
@@ -78,7 +79,8 @@ priv fn pass_over(mut c:Ctx,mut f:Bfc,mut up:Cont,b:u32,x:f32,w:f32) -> bool {
     let k = c.notes[b]
     let g = k.flow
     if g == 0 || f.standard || f.remaining != NONE || !f.pend.is_empty() || c.t.boxes[b].w != w { return false }
-    if k.alone != f.floats.is_empty() || k.x != x || k.cw != up.w || !same(k.ph,up.ph) || k.pos != f.pos || k.neg != f.neg { return false }
+    if k.alone != f.floats.is_empty() || k.outstanding != (f.skip < f.floats.len()) { return false }
+    if k.x != x || k.cw != up.w || !same(k.ph,up.ph) || k.pos != f.pos || k.neg != f.neg { return false }
     let d = f.y - k.y
     if d != 0.0 {
         let most = reach(g)

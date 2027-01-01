@@ -12,7 +12,36 @@ if (!dirs.length) throw Error('Expected BEFORE AFTER ROOT DIR [...]');
 const edits = integer(o.edits ?? 6, 'edits', 0), jobs = integer(o.jobs ?? 8, 'jobs');
 const shard = o.shard ?? '0/1', [part, parts] = shard.split('/').map(Number);
 if (!/^\d+\/\d+$/.test(shard) || !Number.isSafeInteger(parts) || part >= parts) throw Error('Expected --shard i/n with 0 <= i < n');
-const types = { '.html': 'text/html', '.htm': 'text/html', '.xht': 'application/xhtml+xml', '.xhtml': 'application/xhtml+xml', '.svg': 'image/svg+xml', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.gif': 'image/gif' };
+// WPT tools/wptserve/wptserve/constants.py content_types at tests/lab/wpt.json.
+// handlers.guess_content_type uses octet-stream for every other extension.
+const types = new Map([
+  ['.json', 'application/json'],
+  ['.wasm', 'application/wasm'],
+  ['.xht', 'application/xhtml+xml'], ['.xhtm', 'application/xhtml+xml'], ['.xhtml', 'application/xhtml+xml'],
+  ['.xml', 'application/xml'],
+  ['.xpi', 'application/x-xpinstall'],
+  ['.m4a', 'audio/mp4'],
+  ['.mp3', 'audio/mpeg'],
+  ['.oga', 'audio/ogg'],
+  ['.weba', 'audio/webm'],
+  ['.wav', 'audio/x-wav'],
+  ['.avif', 'image/avif'],
+  ['.bmp', 'image/bmp'],
+  ['.gif', 'image/gif'],
+  ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'],
+  ['.jxl', 'image/jxl'],
+  ['.png', 'image/png'],
+  ['.svg', 'image/svg+xml'],
+  ['.manifest', 'text/cache-manifest'],
+  ['.css', 'text/css'],
+  ['.event_stream', 'text/event-stream'],
+  ['.htm', 'text/html'], ['.html', 'text/html'],
+  ['.js', 'text/javascript'], ['.mjs', 'text/javascript'],
+  ['.txt', 'text/plain'], ['.md', 'text/plain'],
+  ['.vtt', 'text/vtt'],
+  ['.mp4', 'video/mp4'], ['.m4v', 'video/mp4'],
+  ['.webm', 'video/webm'],
+]);
 const checkout = fs.realpathSync(root);
 function inside(file) {
   const relative = path.relative(checkout, file);
@@ -26,7 +55,7 @@ const files = dirs.flatMap(d => {
 }).filter(f => /\.(html?|xht|svg)$/.test(f) && !/crash|support[\\/]/.test(f) && fs.statSync(path.join(root, f)).isFile())
   .sort().filter((_, i) => i % parts === part);
 if (!files.length) throw Error('No layout documents selected');
-const { chromium } = playwright(), count = { same: 0, differ: 0, failed: 0, unsupported: 0, unstable: 0, layouts: 0 };
+const { chromium } = playwright(), count = { documents: files.length, same: 0, differ: 0, failed: 0, unsupported: 0, unstable: 0, layouts: 0 };
 
 const open = bin => chromium.launch({ executablePath: path.resolve(bin) });
 // tools/serve/serve.py builds the product of these labels to depth two.
@@ -51,6 +80,23 @@ async function comparePage(browser, file, state) {
   const p = await browser.newPage({ viewport: { width: 800, height: 600 }, serviceWorkers: 'block', offline: true });
   try {
     const context = p.context();
+    let navigated = false, requested = false;
+    p.on('framenavigated', frame => {
+      if (frame !== p.mainFrame()) return;
+      if (navigated || frame.url() !== documentURL(file)) state.unsupported ??= 'navigation or reload';
+      navigated = true;
+    });
+    p.on('pageerror', e => { state.unsupported ??= 'script exception: ' + e.message.split('\n')[0]; });
+    p.on('requestfailed', r => {
+      if (['script', 'stylesheet', 'document'].includes(r.resourceType())) state.unsupported ??= 'failed request: ' + r.url();
+    });
+    await context.addInitScript(() => {
+      // Module dependency and parse failures need not produce a pageerror.
+      addEventListener('error', e => {
+        if (e.target?.localName === 'script' || e instanceof ErrorEvent) window.__layoutScriptError = true;
+      }, true);
+      addEventListener('unhandledrejection', () => { window.__layoutScriptError = true; });
+    });
     await context.routeWebSocket('**', socket => {
       state.unsupported ??= socket.url();
       return socket.close();
@@ -68,15 +114,27 @@ async function comparePage(browser, file, state) {
         if (!URL.canParse(raw) && request.frame().url()) url = new URL(raw, request.frame().url());
       } catch { return unsupported(); }
       if (!fixtureOrigin(url)) return unsupported();
+      if (request.isNavigationRequest?.() && request.frame() === p.mainFrame()) {
+        if (requested || url.href !== documentURL(file)) {
+          state.unsupported ??= 'navigation or reload';
+          return route.abort();
+        }
+        requested = true;
+      }
       let pathname;
       try { pathname = decodeURIComponent(url.pathname); } catch { return unsupported(); }
       const f = path.join(checkout, pathname);
       if (!inside(f)) return unsupported();
+      const missing = () => {
+        if (['script', 'stylesheet', 'document'].includes(request.resourceType()) || /\.(m?js|css)$/.test(f))
+          state.unsupported ??= 'missing setup: ' + pathname;
+        return route.fulfill({ status: 404, body: '' });
+      };
       try {
-        if (!fs.existsSync(f)) return route.fulfill({ status: 404, body: '' });
+        if (!fs.existsSync(f)) return missing();
         if (!inside(fs.realpathSync(f))) return unsupported();
-        if (!fs.statSync(f).isFile()) return route.fulfill({ status: 404, body: '' });
-        return route.fulfill({ contentType: types[path.extname(f)] ?? 'application/octet-stream', body: fs.readFileSync(f) });
+        if (!fs.statSync(f).isFile()) return missing();
+        return route.fulfill({ contentType: types.get(path.extname(f)) ?? 'application/octet-stream', body: fs.readFileSync(f) });
       } catch (error) {
         state.error ??= error;
         return route.abort();
@@ -84,6 +142,10 @@ async function comparePage(browser, file, state) {
     });
     p.on('dialog', d => d.dismiss().catch(() => {}));
     return await trace(p, file, state);
+  } catch (e) {
+    if (!e.message.includes('Unsupported geometry:')) throw e;
+    state.unsupported ??= e.message.split('Unsupported geometry:')[1].split('\n')[0].trim();
+    return [];
   } finally { await p.close(); }
 }
 
@@ -91,14 +153,19 @@ async function trace(p, f, state) {
   const out = [];
   const response = await p.goto(documentURL(f), { waitUntil: 'load', timeout: 8000 });
   if (!response?.ok()) throw Error('Cannot load ' + f);
+  if (state.unsupported) return [];
   // A test's own script may still be changing things: it has to come to rest in both.
   const waiting = await p.evaluate(async () => {
     const frames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    await frames(); document.body?.offsetHeight; await document.fonts.ready; await frames();
-    return document.documentElement.classList.contains('reftest-wait');
+    await frames(); document.body?.offsetHeight; await document.fonts?.ready; await frames();
+    const root = document.documentElement;
+    if (!root.classList.contains('reftest-wait')) return false;
+    root.dispatchEvent(new Event('TestRendered', { bubbles: true }));
+    return true;
   });
   // Some reftests deliberately mutate several frames after load.
   if (waiting) {
+    state.rendered = true;
     try {
       await p.waitForFunction(() => !document.documentElement.classList.contains('reftest-wait'), null, { timeout: 2000 });
     } catch (e) {
@@ -107,16 +174,29 @@ async function trace(p, f, state) {
       return [];
     }
   }
-  await p.evaluate(() => {
+  await p.evaluate(async rendered => {
+    if (rendered) {
+      await document.fonts?.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
     // Whatever moves by the clock is somewhere else in each of them.
     for (const a of document.getAnimations()) a.cancel();
     const still = document.createElementNS('http://www.w3.org/1999/xhtml', 'style');
     still.textContent = '*, ::before, ::after { animation: none !important; transition: none !important }';
     (document.head ?? document.documentElement).append(still);
-  });
-  out.push(['load', JSON.parse(await p.evaluate(boxes))]);
-  if (!await p.evaluate(() => !!document.body?.querySelector('*'))) return out;
-  for (let i = 0; i < edits; i++) { const what = await p.evaluate(edit, i); out.push([`edit ${i}: ${what}`, JSON.parse(await p.evaluate(boxes))]); }
+  }, waiting);
+  async function sample(step) {
+    const rows = JSON.parse(await p.evaluate(boxes));
+    if (!rows.length) throw Error('Empty geometry');
+    if (process.env.LAYOUT_TRACE_COVERAGE && rows.some(row => row[0] === '#document')) state.child = true;
+    out.push([step, rows]);
+  }
+  await sample('load');
+  if (!await p.evaluate(() => !!(document.body ?? document.documentElement).querySelector('*'))) return out;
+  for (let i = 0; i < edits && !state.unsupported; i++) {
+    const what = await p.evaluate(edit, i);
+    await sample(`edit ${i}: ${what}`);
+  }
   return out;
 }
 
@@ -133,6 +213,8 @@ async function worker() {
       for (let attempt = 0; attempt < 2; attempt++) {
         const state = {};
         const r = await Promise.allSettled(browsers.map(b => comparePage(b, f, state)));
+        if (state.child) console.error('child', f);
+        if (state.rendered && process.env.LAYOUT_TRACE_COVERAGE) console.error('rendered', f);
         if (state.error) throw state.error;
         if (state.unsupported !== undefined) {
           count.unsupported++;
@@ -148,7 +230,7 @@ async function worker() {
         }
         const d = differs(r[0].value, r[1].value);
         if (d && !attempt) continue;
-        if (attempt && !d) { count.unstable++; break; }
+        if (attempt && !d) { count.unstable++; console.error(f, 'unstable'); break; }
         count.layouts += r[0].value.length;
         if (d) { count.differ++; console.log(f, d); } else count.same++;
         break;

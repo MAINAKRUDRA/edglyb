@@ -15,7 +15,7 @@ test('layout comparison fails on missing work and closes partially launched pair
       if (executablePath.endsWith('broken')) throw Error('launch failure');
       return {
         isConnected: () => true,
-        newPage: async () => ({ context: () => ({ route() {}, routeWebSocket() {} }), close() {}, on() {}, goto() { throw Error('navigation failure'); } }),
+        newPage: async () => ({ context: () => ({ addInitScript() {}, route() {}, routeWebSocket() {} }), close() {}, on() {}, goto() { throw Error('navigation failure'); } }),
         close: async () => require('fs').appendFileSync(process.env.PLAYWRIGHT + '/closed', 'x')
       };
     } };
@@ -57,7 +57,7 @@ test('WPT aliases serve checkout CSS; other hosts and ports never compare equal'
         assert.equal(options.serviceWorkers, 'block');
         let handle;
         return {
-          context: () => ({ route(pattern, fn) { handle = fn; }, routeWebSocket() {} }),
+          context: () => ({ addInitScript() {}, route(pattern, fn) { handle = fn; }, routeWebSocket() {} }),
           on() {}, close() {},
           async goto() {
             for (const origin of JSON.parse(process.env.ORIGINS)) {
@@ -72,7 +72,7 @@ test('WPT aliases serve checkout CSS; other hosts and ports never compare equal'
             }
             return { ok: () => true };
           },
-          evaluate(fn) { return fn.name === 'boxes' ? '[]' : fn.constructor.name === 'AsyncFunction'; },
+          evaluate(fn) { return fn.name === 'boxes' ? '[["html"]]' : fn.constructor.name === 'AsyncFunction'; },
           async waitForFunction() {
             if (process.env.WAIT === 'stuck') throw Object.assign(Error('stuck'), { name: 'TimeoutError' });
           }
@@ -104,5 +104,63 @@ test('WPT aliases serve checkout CSS; other hosts and ports never compare equal'
   for (const origin of ['https://www.web-platform.test.invalid', 'http://www.web-platform.test:8443',
     'http://nonexistent.web-platform.test', 'https://www.www.www.not-web-platform.test']) {
     check('unsupported', [origin]);
+  }
+});
+
+test('reftest events, module MIME and broken setup are handled before claiming equality', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ready-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stub = path.join(root, 'node_modules/playwright');
+  fs.mkdirSync(stub, { recursive: true });
+  fs.mkdirSync(path.join(root, 'cases'));
+  fs.writeFileSync(path.join(root, 'cases/page.html'), '<html class="reftest-wait">');
+  fs.writeFileSync(path.join(root, 'setup.mjs'), 'export default 1');
+  fs.writeFileSync(path.join(stub, 'index.js'), `
+    exports.chromium = { launch: async () => ({
+      close() {}, isConnected: () => true,
+      async newPage() {
+        let handle, events = {}, rendered = 0;
+        const mode = process.env.MODE;
+        const root = {
+          classList: { contains: () => !rendered },
+          dispatchEvent(e) { if (e.type === 'TestRendered' && e.bubbles) rendered++; }
+        };
+        global.document = { documentElement: root, fonts: { ready: Promise.resolve() } };
+        global.requestAnimationFrame = cb => cb();
+        const p = {
+          context: () => ({ addInitScript() {}, route(pattern, fn) { handle = fn; }, routeWebSocket() {} }),
+          on(k, fn) { events[k] = fn; }, close() {}, mainFrame: () => p,
+          url: () => 'http://wpt.test/cases/page.html',
+          async goto() {
+            if (mode === 'module') await handle({
+              request: () => ({ url: () => 'http://wpt.test/setup.mjs', resourceType: () => 'script' }),
+              fulfill({ contentType }) { if (contentType !== 'text/javascript') throw Error('bad module MIME'); }
+            });
+            if (mode === 'throw') events.pageerror?.(Error('setup failed'));
+            if (mode === 'reload') { events.framenavigated?.(p); events.framenavigated?.(p); }
+            return { ok: () => true };
+          },
+          async evaluate(fn) {
+            if (mode === 'event' && fn.constructor.name === 'AsyncFunction' && !fn.length) {
+              const value = await Function('document', 'return (' + fn + ')()')({ documentElement: root, fonts: { ready: Promise.resolve() } });
+              if (rendered !== 1) throw Error('missing or duplicate TestRendered');
+              return value;
+            }
+            return fn.name === 'boxes' ? '[["html"]]' : false;
+          },
+          async waitForFunction() {}
+        };
+        return p;
+      }
+    }) };
+  `);
+  for (const mode of ['event', 'module', 'throw', 'reload']) {
+    const r = spawnSync(process.execPath, ['builds.mjs', 'a', 'b', root, 'cases'], {
+      cwd: import.meta.dirname, encoding: 'utf8', timeout: 15000,
+      env: { ...process.env, PLAYWRIGHT: root, MODE: mode },
+    });
+    const good = ['module', 'event'].includes(mode);
+    assert.equal(r.status, good ? 0 : 1, mode + r.stderr);
+    assert.equal(JSON.parse(r.stdout)[good ? 'same' : 'unsupported'], 1);
   }
 });

@@ -231,6 +231,10 @@ priv fn fetch_command(mut c: Cdp, mut p: web.Page, session: u32, cmd: i64, metho
     let head = rec.head.clone()
     if rec.auth_wait != (method == "Fetch.continueWithAuth") { fail cdp_params("Invalid interception stage") }
     let paused = p.host.io.tap.gate.paused.contains(raw)
+    // An ordinary synchronous wait can release a request before its owner replies.
+    if !paused && !rec.auth_wait && !p.host.io.tap.held.any({ item => item.0 == id }) {
+        fail cdp_params("Invalid InterceptionId.")
+    }
     let taken = rec.taken
     // Validate before releasing either kind of pause. Only an omitted field keeps the body.
     if method == "Fetch.continueRequest" && v.get_view("postData") is .Some(data) {
@@ -331,6 +335,9 @@ priv fn continue_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, move req: n
     // The I/O thread adds these itself; a client only sends back what it was shown.
     req.headers.retain { h => !std.text.eq_ignore_ascii_case(h.name, "referer") && !std.text.eq_ignore_ascii_case(h.name, "content-length") && !std.text.eq_ignore_ascii_case(h.name, "cookie") }
     strip_redirect_fields(mut req)
+    // An ordinary synchronous timeout sends the tap's copy directly.
+    let i = p.host.io.tap.held.find_index({ item => item.0 == id }) ?? fail cdp_params("Invalid InterceptionId.")
+    p.host.io.tap.held[i].1 = req.clone()
     edit(mut c.net.reqs, id.raw, { mut r =>
         r.paused = ""
         r.req = req.clone()
@@ -339,9 +346,6 @@ priv fn continue_request(mut c: Cdp, mut p: web.Page, id: net.ReqId, move req: n
         }
         r.owner = NONE_IX
     })
-    // An ordinary synchronous timeout sends the tap's copy directly.
-    let i = p.host.io.tap.held.find_index({ r => r.0 == id }) ?? return
-    p.host.io.tap.held[i] = (id, move req)
     advance_request(mut c, mut p, id)
 }
 

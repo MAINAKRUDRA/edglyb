@@ -379,6 +379,19 @@ priv fn first_step(mut c: Cdp, mut p: web.Page, f: u32) {
 /// Shadow trees count: a frame there is a frame of the page.
 priv fn in_document(d: dom.Document, n: base.NodeId) -> bool { n.is_some() && n.ix < d.nodes.len() && web.connected(d, n) }
 
+/// A removed frame can stay parked with its loads. Cancel its intercepted
+/// loads before a listener can hand them on, even when the page owns the pause.
+priv fn cancel_frame_pauses(mut c: Cdp, mut p: web.Page, doc: u32) {
+    let ids = std.slice.to_vec(p.host.io.tap.gate.paused.keys_view())
+    for held in p.host.io.tap.held { ids.push(held.0.raw) }
+    for raw in ids {
+        let .Some(load) = p.host.loads.get_view(raw) else { continue }
+        if load.doc != doc || p.host.network.persistent.contains(raw) { continue }
+        finish_pause(mut c, raw)
+        p.host.io.cancel(net.ReqId { raw })
+    }
+}
+
 /// `inner`: the frame around it goes too.
 priv fn drop_frame(mut c: Cdp, mut p: web.Page, f: u32, inner: bool = false) {
     if !c.frames[f].live { return }
@@ -390,6 +403,8 @@ priv fn drop_frame(mut c: Cdp, mut p: web.Page, f: u32, inner: bool = false) {
         c.tell_front("{\"op\":\"worker_gone\",\"id\":\"${c.frames[f].id}\"}")
         return
     }
+    let doc = c.frames[f].doc
+    cancel_frame_pauses(mut c, mut p, doc)
     for i in 1..c.frames.len() { if c.frames[i].live && c.frames[i].parent == f { drop_frame(mut c, mut p, i.to_u32(), true) } }
     c.drop_worlds(mut p, f)
     c.frames[f].live = false

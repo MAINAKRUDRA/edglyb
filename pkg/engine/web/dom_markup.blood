@@ -170,6 +170,9 @@ priv fn fold_markup(mut h: Host, parent: base.NodeId, f: base.NodeId, made: u64)
         if h.doc.nodes[start+i].text != h.doc.nodes[made+i].text {
             let text = std.mem.take(mut h.doc.nodes[made+i].text)
             h.doc.set_text(base.NodeId { ix: (start+i).to_u32() }, text)
+            // The original insertion hasn't been styled yet. Force a full
+            // restyle rather than journaling each intermediate text buffer.
+            if h.doc.log_mutations { h.doc.log_restyle() }
         }
     }
     // Only the just-parsed scratch root, its contents and its fragment.

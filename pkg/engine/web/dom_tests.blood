@@ -319,3 +319,32 @@ test "innerHTML does not fold exposed nodes, snapshots or observer records" {
         q.length===2 && q[0].addedNodes[0]===q[1].removedNodes[0] && q[0].removedNodes[0]!==host.firstChild
         ""","true")?
 }
+
+test "innerHTML preserves an unwrapped node returned to a native caller" {
+    let p = input_page("<div id=t></div>")?
+    defer p.close()
+    let _ = p.evaluate("t.innerHTML='<p>old</p>'")?
+    let saved = p.find("#t p")?
+    let _ = p.evaluate("t.innerHTML='<p>new</p>'")?
+    assert !p.host.doc.is_connected(saved)
+    assert p.outer_html(saved) == "<p>old</p>"
+    let current = p.find("#t p")?
+    assert current != saved && p.outer_html(current) == "<p>new</p>"
+}
+
+test "innerHTML folds changed text without retaining the old buffers for style" {
+    let rt = js.Runtime.new()?
+    defer rt.close()
+    lab(mut rt, "<!doctype html><div id=t></div>")
+    rt.host.doc.log_mutations = true
+    let _ = run(mut rt, "t.innerHTML='<p>old</p>'")
+    let size = rt.host.doc.nodes.len()
+    let version = rt.host.doc.version
+    let _ = run(mut rt, """
+        for(let i=0;i<32;i++) t.innerHTML='<p>'+(i%2?'b':'a').repeat(8192)+'</p>'
+        """)
+    assert rt.host.doc.nodes.len() == size
+    assert rt.host.doc.version > version
+    assert rt.host.doc.changes.len() <= 1
+    assert run(mut rt, "t.textContent==='b'.repeat(8192) && t.offsetHeight>0") == "true"
+}

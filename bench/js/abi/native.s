@@ -69,17 +69,16 @@
 	jne commit\special
 	# A built-in with text keeps its caller's frame, like the native it stands for.
 	cmp DWORD PTR [r12+8],-1
-	je 1f
+	jne 1f
 	mov DWORD PTR [r9+64],0
 	jmp commit\special
-1:	# Require a normal frame without handlers and no tail window already.
-	cmp DWORD PTR [rbp-56],-1
-	jne fail
+1:	# Require a normal frame without handlers.
 	cmp DWORD PTR [rbp-24],0
 	jne fail
 	mov esi,[r9+48]
 	cmp DWORD PTR [rbp-48],esi
-	jne fail
+	je tail
+	jmp fail
 .endif
 commit\special:
 	# Next Frame, trusted metadata and stack space have been checked.
@@ -159,10 +158,6 @@ window\special:
 	dec ebx
 	jnz 3b
 4:
-.if \special
-	cmp DWORD PTR [r9+64],1
-	je slide
-.endif
 	mov rdi,r11
 	inc QWORD PTR [r9+24]
 	inc QWORD PTR [r9+72]
@@ -269,48 +264,80 @@ room:
 	ja fail
 received:
 	BODY 1
-slide:
-	# Move arguments and the initialized prefix down into our own frame.
-	# Destinations are below sources. No borrowed caller args overwritten.
-	push rax
-	mov ebx,[rbp+28]
-	add ebx,2
-	xor eax,eax
-6:	mov rsi,[r10+rax*8]
-	mov [rdi+rax*8],rsi
-	inc eax
-	cmp eax,ebx
-	jb 6b
-	mov eax,[rbp-40]
-	mov [rbp-56],eax
-	lea esi,[rax+2]
+tail:
+	# The callee takes our Frame and our place on the stack, from the first
+	# register that was ours before any tail call. Everything moves down or
+	# stays, lowest first, so nothing is overwritten before it is read; our
+	# caller's registers are below.
+	mov esi,[rbp+20]
+	shl rsi,5
+	inc QWORD PTR [r9+rsi+360]
+	# r10: two registers in front of the arguments
+	mov esi,r10d
+	shr esi,24
+	jz 1f
+	# INVOKE: the one argument, if there is one, is a register of its own.
+	lea r10,[rdi+rsi*8-24]
+	jmp 2f
+1:	movzx r10d,r10b
+	lea r10,[rdi+r10*8]
+2:	mov esi,[rbp-56]
+	cmp esi,-1
+	je 3f
+	# A tail call brought us here: our registers began lower than now.
+	sub esi,[rbp-40]
+	movsxd rsi,esi
+	lea rdi,[rdi+rsi*8]
+	jmp 4f
+3:	mov esi,[rbp-40]
+	mov [rbp-56],esi
+4:	xor esi,esi
+	cmp esi,[rbp+28]
+	jae 6f
+5:	movq xmm0,QWORD PTR [r10+rsi*8+16]
+	movq QWORD PTR [rdi+rsi*8+16],xmm0
+	inc esi
+	cmp esi,[rbp+28]
+	jb 5b
+6:	lea r10,[rdi+rsi*8+16]
+	mov rsi,[r11+24]
+	mov [rdi],rsi
+	mov rsi,[r11+16]
+	mov [rdi+8],rsi
+	# r10: the callee's registers
+	mov rsi,[r11+8]
+	mov [r10+8],rsi
+	mov rsi,[r11+16]
+	mov [r10+16],rsi
+	mov rsi,[r11+24]
+	mov [r10+24],rsi
+	movabs rsi,0xfffa000000000000
+	mov [r10],rsi
+	mov [r10+32],rsi
+	test ebx,ebx
+	jz 8f
+7:	mov rsi,[rdi+rbx*8+8]
+	mov [r10+rbx*8+32],rsi
+	dec ebx
+	jnz 7b
+8:	mov esi,[rbp-56]
+	add esi,2
 	mov [rbp-52],esi
-	add eax,ebx
-	mov [rbp-40],eax
-	add eax,[r12+4]
-	mov DWORD PTR [r9+32],eax
-	mov eax,[rbp+12]
-	mov [rbp-44],eax
-	mov eax,[rbp+20]
-	mov [rbp-36],eax
-	mov eax,[rbp+52]
-	mov [rbp-4],eax
-	mov eax,[rbp+28]
-	mov [rbp-28],eax
-	lea rdi,[rdi+rbx*8]
-	mov ebx,[r12+12]
-	cmp eax,ebx
-	cmovb ebx,eax
-	add ebx,5
-	xor eax,eax
-7:	mov rsi,[r11+rax*8]
-	mov [rdi+rax*8],rsi
-	inc eax
-	cmp eax,ebx
-	jb 7b
+	mov ebx,[rbp+28]
+	mov [rbp-28],ebx
+	add esi,ebx
+	mov [rbp-40],esi
+	add esi,[r12+4]
+	mov [r9+32],rsi
+	mov esi,[rbp+12]
+	mov [rbp-44],esi
+	mov esi,[rbp+20]
+	mov [rbp-36],esi
+	mov esi,[r12+8]
+	mov [rbp-4],esi
+	mov rdi,r10
 	inc QWORD PTR [r9+72]
 	dec r8d
-	pop rax
 	pop r12
 	pop rbp
 	pop rbx

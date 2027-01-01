@@ -163,7 +163,7 @@ pub fn Runtime.alloc_slow(mut rt: Runtime, words: u32) -> u32 {
     }
     rt.bump_end = end + grow
     hand_out(mut rt, end, end + grow)
-    rt.charge(grow.to_u64() * 8)
+    grew(mut rt, grow.to_u64() * 8, words)
     let at = rt.bump
     rt.bump += words
     at
@@ -173,8 +173,10 @@ pub fn Runtime.alloc_slow(mut rt: Runtime, words: u32) -> u32 {
 @inline(never)
 pub fn Runtime.ensure_bump(mut rt: Runtime, words: u32) {
     if rt.bump_end - rt.bump >= words { return }
-    let n = rt.runs.len()
-    for back in 0u64..std.num.min(n, 8) {
+    // All runs: memory that was used before costs less than memory that the system has to hand out first.
+    let n = if rt.max_run >= words { rt.runs.len() } else { 0 }
+    let best: u32 = 0
+    for back in 0u64..n {
         let i = n - 1 - back
         let run = rt.runs[i]
         let len = (run >> 32).to_u32()
@@ -187,7 +189,9 @@ pub fn Runtime.ensure_bump(mut rt: Runtime, words: u32) {
             rt.bump_end = at + len
             return
         }
+        if len > best { best = len }
     }
+    if n > 0 { rt.max_run = best }
     let end = rt.heap.len().to_u32()
     if rt.bump_end != end {
         rt.retire(rt.bump, rt.bump_end)
@@ -204,7 +208,16 @@ pub fn Runtime.ensure_bump(mut rt: Runtime, words: u32) {
     }
     rt.bump_end = end + grow
     hand_out(mut rt, end, end + grow)
-    rt.charge(grow.to_u64() * 8)
+    grew(mut rt, grow.to_u64() * 8, words)
+}
+
+/// The heap has `bytes` more, for a cell of `words`. That a small one found no room says that what was free is used up;
+/// a large one may just not fit.
+priv fn grew(mut rt: Runtime, bytes: u64, words: u32) {
+    rt.charge(bytes)
+    if words >= 1024 { return }
+    rt.grown += bytes
+    if rt.grown > rt.grow_at && !rt.gc_due { rt.want_gc() }
 }
 
 /// Remember that what lies in `from..to` was allocated under the present `entry`.
@@ -672,8 +685,40 @@ pub fn Runtime.safepoint(mut rt: Runtime) {
         rt.collect()
     } else if rt.gc_due || rt.gc_stress {
         if rt.no_gc == 0 { rt.collect() }
-        else if rt.no_gc == rt.entry.level { rt.collect_young() }
+        else if rt.no_gc == rt.entry.level {
+            // A partial collection marks the whole heap too and only finds what was made since `entry`. When that is
+            // little the one that is due can wait until the natives are done: see `leave`.
+            if rt.gc_stress || fresh_words(rt) * 16 >= budget(rt, rt.settled) || heap_pressure(rt) { rt.collect_young() }
+            else { rt.gc_due = false }
+        }
     }
+}
+
+/// Words handed out since `entry` that no collection has been through.
+@inline
+priv fn fresh_words(rt: Runtime) -> u64 {
+    let seen = rt.sifted_to.saturating_sub(std.num.max(rt.sifted_from, rt.entry.handed))
+    (rt.handed - rt.entry.handed).saturating_sub(seen)
+}
+
+/// `bytes` of `live_bytes` and `debt` without what collections don't free.
+@inline
+priv fn in_cells(rt: Runtime, bytes: u64) -> u64 { bytes.saturating_sub(rt.metadata_bytes) }
+
+/// Whether collections under natives had to leave as much as may be allocated between two full ones.
+priv fn passed_over(rt: Runtime) -> bool {
+    let cells = in_cells(rt, rt.live_bytes)
+    cells > rt.settled && cells - rt.settled > budget(rt, rt.settled)
+}
+
+/// How much may be allocated after a collection that left `live` bytes of cells and text. A larger budget costs memory,
+/// 0.9 ms for a megabyte that the system has to hand out, and a smaller one more collections, each about 0.5 ms for
+/// every megabyte that lives. For a page that goes on to allocate A MB the sum is least at the root of 0.55 A times
+/// `live`; this is that for 37 MB, which interactive pages allocate in a few steps. A small heap may grow by more than
+/// it holds, since nearly always it is one that is being filled.
+priv fn budget(rt: Runtime, live: u64) -> u64 {
+    let root = (live.to_f64().sqrt() * 4500.0).to_u64()
+    std.num.max(rt.gc_min, std.num.max(root, live / 2))
 }
 
 /// `safepoint` for a host between scripts. What ran out of memory gets another chance.
@@ -744,9 +789,7 @@ priv fn last_chance(mut rt: Runtime, result: Value) {
     if rt.entry.level == 0 || rt.no_gc != rt.entry.level { return }
     // A collection further in has been through part of it already. With natives inside natives each would
     // else begin again on the way out.
-    let seen = rt.sifted_to.saturating_sub(std.num.max(rt.sifted_from, rt.entry.handed))
-    let words = rt.handed - rt.entry.handed - seen
-    if !worth_collecting(rt, words) { return }
+    if !worth_collecting(rt, fresh_words(rt)) { return }
     let top = rt.top
     let _ = rt.push(result)
     rt.collect_young()
@@ -771,9 +814,9 @@ priv fn leave(mut rt: Runtime, before: Entry) {
             rt.sifted_from = 0
             rt.sifted_to = 0
         }
-        // A full collection marks all that lives. Let as much be allocated first as growth may take (`gc_at`): with a
-        // quarter of it, a page of 25 MB marked them for every 8 MB that event handlers and callbacks left behind.
-        if rt.handed * 8 >= std.num.max(LEFTOVER, rt.live_bytes) { rt.full_due = true }
+        // What collections under natives had to leave, or didn't look for. Only growth counts. Garbage in memory that
+        // the heap has anyway is no reason to mark all that lives.
+        if rt.debt > rt.gc_at || rt.grown > rt.grow_at || passed_over(rt) { rt.full_due = true }
     }
 }
 
@@ -867,7 +910,21 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     rt.gc_due = false
     rt.sifted_from = if partial { rt.entry.handed } else { 0 }
     rt.sifted_to = rt.handed
-    if !partial { rt.gc_at = std.num.max(rt.gc_min, rt.live_bytes) }
+    if !partial { rt.settled = in_cells(rt, rt.live_bytes) }
+    rt.gc_at = budget(rt, rt.settled)
+    rt.grown = 0
+    // What is free already is part of the budget. Without that every collection would allow as much on top of it, and
+    // a heap of mostly garbage would grow for as long as the script runs.
+    let room = rt.gc_at
+    let free: u64 = 0
+    let large: u64 = 0
+    for r in rt.runs {
+        free += r >> 32
+        if r >> 32 >= 1024 { large += r >> 32 }
+    }
+    // A quarter more in any case, for what doesn't fit into the runs. Where there is plenty the next region is one
+    // too many.
+    rt.grow_at = if large * 4 >= room { REGION.to_u64() * 8 - 1 } else { std.num.max(room / 4, room.saturating_sub(free * 8)) }
     let size = std.perf.rss_bytes() ?? 0
     rt.gc_size = enough(size)
     rt.gc_ns += std.perf.now_ns() - t0
@@ -876,7 +933,7 @@ priv fn collection(mut rt: Runtime, partial: bool) {
     // collection can clear that provisional failure. Never resume the
     // interrupted task: only set_deadline can clear terminated.
     if !partial && rt.full_due && rt.live_bytes <= rt.heap_limit { rt.out_of_memory = false }
-    rt.full_due = partial && (rt.full_due || heap_pressure(rt) || rt.live_bytes > rt.gc_at.saturating_mul(2))
+    rt.full_due = partial && (rt.full_due || heap_pressure(rt) || passed_over(rt))
     if rt.live_bytes > rt.heap_limit { rt.out_of_memory = true }
 }
 
@@ -1002,6 +1059,8 @@ priv fn sweep(mut rt: Runtime, partial: bool) {
         if !partial && run >= 2 { rt.heap.truncate(run.to_u64()) }
         else { rt.retire(run, end) }
     }
+    // Runs are taken from the end: the lowest first, so that the heap stays in as little memory as it can.
+    rt.runs.reverse()
     rt.heap[0] = KIND_LIST.to_u64() << 32
     if compact { compact_text(mut rt) }
     rt.live_bytes = live * 8 + rt.latin.len() + rt.wide.len() * 2 + rt.buffer_bytes + rt.metadata_bytes
@@ -1091,11 +1150,18 @@ priv fn compact_text(mut rt: Runtime) {
     rt.wide.truncate(to)
 }
 
+/// Words that a heap of more than 1.3 MB reserves: 42 MB.
+priv const ROOMY: u64 = 5_242_880
+
 const NO_WORDS: [u64; 256] = [0; 256]
 
 priv fn grow_words(mut rt: Runtime, n: u64) {
     let len = rt.heap.len()
-    if len + n > rt.heap.cap() { rt.heap.reserve(std.num.max(n, len)) }
+    if len + n > rt.heap.cap() {
+        // The allocator maps a block of this size on its own, and growing one only moves its pages. A smaller one it
+        // copies: a heap on its way to 67 MB wrote 50 MB twice. What isn't used yet takes no memory.
+        rt.heap.reserve(if len >= ROOMY / 32 && len < ROOMY { std.num.max(n, ROOMY - len) } else { std.num.max(n, len) })
+    }
     let i: u64 = 0
     while i < n {
         std.buf.copy_from_slice<u64>(mut rt.heap.items, len + i, NO_WORDS, 0, std.num.min(256, n - i))

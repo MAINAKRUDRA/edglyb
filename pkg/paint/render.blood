@@ -231,7 +231,7 @@ priv fn overflow_box(v: View, b: u32) -> RBox {
     edge.l += v.tree.boxes[b].gutter_l
     edge.r += v.tree.boxes[b].gutter_r
     let round = shrink(radii(v.css, s, border_box(v, b), r), edge)
-    if s.overflow_x is .Visible || s.overflow_y is .Visible {
+    if !clips_x(s) || !clips_y(s) {
         return plain(clip_axes(s, rect(0.0 - FAR, 0.0 - FAR, 2.0 * FAR, 2.0 * FAR), round.r))
     }
     round

@@ -117,16 +117,19 @@ priv fn has_mask(s: css.ComputedStyle) -> bool {
     false
 }
 
+/// Paint containment clips both axes, whatever `overflow` says. `content-visibility: auto` comes with it.
 @inline
-priv fn clips_overflow(s: css.ComputedStyle) -> bool { !(s.overflow_x is .Visible) || !(s.overflow_y is .Visible) }
+priv fn clips_x(s: css.ComputedStyle) -> bool { !(s.overflow_x is .Visible) || s.contain & 4 != 0 }
+@inline
+priv fn clips_y(s: css.ComputedStyle) -> bool { !(s.overflow_y is .Visible) || s.contain & 4 != 0 }
 
 /// `overflow` applies to block containers, flex, grid and replaced boxes, not to inline ones or
 /// table parts.
 priv fn clips(v: View, b: u32) -> bool {
-    if b == v.scene.viewport_overflow || b == 0 { return false }
+    if b == 0 || b == v.scene.viewport_overflow && style(v, b).contain & 4 == 0 { return false }
     if v.tree.boxes[b].node.is_none() && v.tree.boxes[b].pseudo is .None { return false }
     if v.tree.boxes[b].kind is .Inline | .Text | .Table | .TableRow | .TableGroup | .TableColumn { return false }
-    clips_overflow(style(v, b))
+    clips_x(style(v, b)) || clips_y(style(v, b))
 }
 
 priv fn build(tree: layout.Tree, doc: dom.Document, st: css.Styles) -> Scene {
@@ -204,7 +207,7 @@ priv fn find_canvas(tree: layout.Tree, doc: dom.Document, st: css.Styles, mut sc
     }
     let hs: view css.ComputedStyle = used_style(sc,st,tree.boxes[hb].style)
     let dark = st.texts[hs.text].dark
-    let clips = clips_overflow(hs)
+    let clips = !(hs.overflow_x is .Visible) || !(hs.overflow_y is .Visible)
     sc.canvas_bg = if has_background(hs) || bb == NONE { hb } else { bb }
     sc.dark_canvas = dark
     sc.viewport_overflow = if clips || bb == NONE { hb } else { bb }
@@ -363,7 +366,8 @@ priv fn measure_ink(tree: layout.Tree, st: css.Styles, mut sc: Scene) {
         }
         let s: view css.ComputedStyle = used_style(sc,st,tree.boxes[b].style)
         let boxed = !(tree.boxes[b].kind is .Inline | .Text)
-        if boxed && b != 0 && b != sc.viewport_overflow && clips_overflow(s) { inner = clip_axes(s, inner, r) }
+        let part = tree.boxes[b].kind is .Table | .TableRow | .TableGroup | .TableColumn
+        if boxed && !part && b != 0 && (b != sc.viewport_overflow || s.contain & 4 != 0) { inner = clip_axes(s, inner, r) }
         if tree.boxes[b].kind is .Marker | .Replaced { inner = inner.union(grow(r, st.texts[s.text].size)) }
         let own = if boxed { own_ink(s, r) } else { EMPTY }
         sc.ink[b] = sc.ink[b].union(own).union(inner)
@@ -405,13 +409,13 @@ priv fn measure_ink(tree: layout.Tree, st: css.Styles, mut sc: Scene) {
     }
 }
 
-/// `overflow-x` and `overflow-y` clip one axis each when the other is `visible` or `clip`.
+/// `overflow-x` and `overflow-y` clip one axis each when the other is `visible` or `clip`. Returns `r` when nothing clips.
 priv fn clip_axes(s: css.ComputedStyle, r: base.Rect, to: base.Rect) -> base.Rect {
     if r.is_empty() { return r }
-    let l = if s.overflow_x is .Visible { r.x } else { max2(r.x, to.x) }
-    let rt = if s.overflow_x is .Visible { r.right() } else { min2(r.right(), to.right()) }
-    let t = if s.overflow_y is .Visible { r.y } else { max2(r.y, to.y) }
-    let b = if s.overflow_y is .Visible { r.bottom() } else { min2(r.bottom(), to.bottom()) }
+    let l = if !clips_x(s) { r.x } else { max2(r.x, to.x) }
+    let rt = if !clips_x(s) { r.right() } else { min2(r.right(), to.right()) }
+    let t = if !clips_y(s) { r.y } else { max2(r.y, to.y) }
+    let b = if !clips_y(s) { r.bottom() } else { min2(r.bottom(), to.bottom()) }
     ltrb(l, t, rt, b)
 }
 

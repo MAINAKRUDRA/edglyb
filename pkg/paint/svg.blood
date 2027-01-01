@@ -411,7 +411,14 @@ priv fn shapes_ink(g: Svg, n: base.NodeId, old: Pen, at: base.Affine, depth: u32
     // Bound the stretch on each output axis, even under shear or
     // non-uniform scaling where the determinant can be tiny.
     let stretch = max2(abs1(t.a)+abs1(t.c),abs1(t.b)+abs1(t.d))
-    let line = if a.stroke.a > 0 || a.paint_stroke.is_some() { a.width*4.0*max2(1.0,stretch) } else { 0.0 }
+    let line: f32 = 0.0
+    if a.width > 0.0 && (a.stroke.a > 0 || a.paint_stroke.is_some()) {
+        // Keep the usual slack, but allow a sharp miter to extend up to
+        // the stroke radius times the same limit used by svg_stroke.
+        let reach = if a.join is .Miter { max2(4.0,0.5*svg_miter_limit(g,n)) } else { 4.0 }
+        line = a.width*reach*max2(1.0,stretch)
+        if !line.is_finite() || line > SVG_REACH { return false }
+    }
     out = out.union(grow(map_rect(t,path_bounds(q)),line+1.0))
     true
 }

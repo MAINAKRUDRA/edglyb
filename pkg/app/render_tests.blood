@@ -950,6 +950,15 @@ test "an svg with visible overflow reaches past line and layer bounds" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let start = "<!doctype html><body style='margin:0'>"
         let icon = "<svg width='20' height='20' style='overflow:visible;"
+        // A sharp join can reach far past both the path and the opacity layer's viewport.
+        for (limit, long_tip) in [("", false), ("stroke-miterlimit='2'", false), ("stroke-miterlimit='100'", true)] {
+            let svg = "$icon position:absolute;left:0;top:20px;opacity:.5'><path d='M0 2L100 0L0 -2' fill='none' stroke='blue' stroke-width='10' $limit/></svg>"
+            let shot = render(Job { width:240, height:40, html:.Some("$start$svg") })
+            assert shot.ok()
+            let png = image.decode(shot.body, image.Caps.default())?
+            let tip = (20*240+200)*4
+            assert (png.pixels[tip] < 200) == long_tip
+        }
         let far = "<div style='height:1000px'></div>"
         let mark = "<rect width='20' height='20' fill='blue' y='-1000'/></svg>"
         let label = "<text x='0' font-size='16' y='"

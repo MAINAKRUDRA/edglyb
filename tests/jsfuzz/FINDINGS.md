@@ -14,7 +14,7 @@ the stress part, adds jsprobe and writes 69e870d/testing.txt. ~/fuzz-runs/cf816c
 
 What the move showed:
 
-- regress.sh: cases 80, failing 0, also with poison=1 at three heats and retirement settings. C5 is off cases/known.txt and
+- regress.sh: cases 80, failing 0, also with poison=1 added to each of the three tier settings. C5 is off cases/known.txt and
   C6 off traps.txt, so either would count as new.
 - recheck of the 100 tier differences that cf816c4/a and b recorded: eight of `callbacks` (C5) and three traps (C6) are gone.
   Left are four programs that reach the heap limit only in the tier (C3) and 85 that differ in notes only (C2 and C4).

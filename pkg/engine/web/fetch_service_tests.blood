@@ -311,14 +311,14 @@ test "service worker registration and CacheStorage replicate to a second tab in 
         assert replace_service_image(mut ctx_services, move decoded)
     }
     let ctx_caches: Vec<CacheImage> = []
-    for img in p1.host.take_cache_images() {
-        let encoded = std.json.encode<CacheImage>(img)
-        let decoded = std.json.decode<CacheImage>(encoded)?
-        assert replace_cache_image(mut ctx_caches, move decoded)
+    for op in p1.host.take_cache_ops() {
+        let encoded = std.json.encode<CacheOp>(op)
+        let decoded = std.json.decode<CacheOp>(encoded)?
+        assert apply_cache_op_to_list(mut ctx_caches, move decoded)
     }
     assert ctx_services.len() == 1 && ctx_caches.len() == 1
     // Second take with no further mutations is empty.
-    assert p1.host.take_service_images().is_empty() && p1.host.take_cache_images().is_empty()
+    assert p1.host.take_service_images().is_empty() && p1.host.take_cache_ops().is_empty()
     p1.close()
 
     // A brand-new tab opened after the first tab closed inherits the context's worker and caches.
@@ -366,6 +366,6 @@ test "service worker registration and CacheStorage replicate to a second tab in 
         """)?
     assert worker_wait(mut p2,"cleaned === true")
     for img in p2.host.take_service_images() { assert replace_service_image(mut ctx_services, img.clone()) }
-    for img in p2.host.take_cache_images() { assert replace_cache_image(mut ctx_caches, img.clone()) }
+    for op in p2.host.take_cache_ops() { assert apply_cache_op_to_list(mut ctx_caches, op.clone()) }
     assert ctx_services.is_empty() && ctx_caches.is_empty()
 }

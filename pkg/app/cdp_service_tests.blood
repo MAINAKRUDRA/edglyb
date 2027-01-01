@@ -1,6 +1,6 @@
 namespace app
 
-test "service worker and CacheStorage snapshots round-trip and merge in context order" {
+test "service worker and CacheStorage ops round-trip and merge concurrent writes" {
     let services: Vec<web.ServiceImage> = []
     let sw = web.ServiceImage {
         origin: "https://a.test",
@@ -10,6 +10,7 @@ test "service worker and CacheStorage snapshots round-trip and merge in context 
         source: "onfetch = e => {};",
         csp: ["default-src 'self'"],
         csp_report: [],
+        claimed: false,
         removed: false
     }
     let frame = service_frame(sw)
@@ -18,35 +19,58 @@ test "service worker and CacheStorage snapshots round-trip and merge in context 
     let sw2 = std.json.decode<web.ServiceImage>(j_at(parsed, "item").encode())?
     assert web.replace_service_image(mut services, sw2.clone())
     // Duplicate snapshot is a no-op.
-    assert !web.replace_service_image(mut services, move sw2)
-    assert services.len() == 1 && services[0].url == "https://a.test/sw.js" && services[0].module
+    assert !web.replace_service_image(mut services, sw2.clone())
+    // Policy-only or claim-only updates are NOT dropped.
+    sw2.csp = ["default-src 'none'"]
+    assert web.replace_service_image(mut services, sw2.clone())
+    sw2.claimed = true
+    assert web.replace_service_image(mut services, move sw2)
+    assert services.len() == 1 && services[0].claimed && services[0].csp == ["default-src 'none'"]
     assert web.replace_service_image(mut services, web.ServiceImage { origin: "https://a.test", scope: "https://a.test/", removed: true })
     assert services.is_empty()
     assert !web.replace_service_image(mut services, web.ServiceImage { origin: "https://a.test", scope: "https://a.test/", removed: true })
 
+    // Concurrent puts from two tabs merge instead of overwriting each other.
     let caches: Vec<web.CacheImage> = []
-    let entry = web.CacheEntryImage {
-        url: "https://a.test/x",
-        request: [web.CacheHeaderImage { name: "accept", value: "*/*" }],
-        vary: ["accept"],
+    let name: Vec<u16> = [118u16, 49u16]
+    let e1 = web.CacheEntryImage {
+        url: "https://a.test/a",
         status: 200,
         text: "OK",
-        response_url: "https://a.test/x",
-        redirected: false,
+        response_url: "https://a.test/a",
         kind: "basic",
-        fields: [web.CacheHeaderImage { name: "x-tag", value: "ok" }],
+        fields: [web.CacheHeaderImage { name: "x-tag", value: "one" }],
         present: true,
-        body: std.enc.base64_str(b"from-cache", .Standard)
+        body: std.enc.base64_str(b"first", .Standard)
     }
-    let cache = web.CacheImage { origin: "https://a.test", name: [118u16, 49u16], live: true, entries: [move entry] }
-    let cframe = cache_frame(cache)
-    let cparsed = std.json.Value.parse(cframe) ?? .Null
-    assert j_str(cparsed, "op") == "cache"
-    let decoded = std.json.decode<web.CacheImage>(j_at(cparsed, "item").encode())?
-    assert web.replace_cache_image(mut caches, move decoded)
-    assert caches.len() == 1 && caches[0].name == [118u16, 49u16] && caches[0].entries.len() == 1
-    assert std.enc.base64_decode_vec(caches[0].entries[0].body, .Standard)? == std.bytes.of_str("from-cache")
-    assert web.replace_cache_image(mut caches, web.CacheImage { origin: "https://a.test", name: [118u16, 49u16], live: false })
+    let e2 = web.CacheEntryImage {
+        url: "https://a.test/b",
+        status: 200,
+        text: "OK",
+        response_url: "https://a.test/b",
+        kind: "basic",
+        present: true,
+        body: std.enc.base64_str(b"second", .Standard)
+    }
+    let op1 = web.CacheOp { op: "put", origin: "https://a.test", name: name.clone(), entries: [move e1] }
+    let op2 = web.CacheOp { op: "put", origin: "https://a.test", name: name.clone(), entries: [move e2] }
+    let f1 = cache_op_frame(op1)
+    let p1 = std.json.Value.parse(f1) ?? .Null
+    assert j_str(p1, "op") == "cache_op"
+    let d1 = std.json.decode<web.CacheOp>(j_at(p1, "item").encode())?
+    let d2 = std.json.decode<web.CacheOp>(std.json.encode<web.CacheOp>(op2))?
+    assert web.apply_cache_op_to_list(mut caches, move d1)
+    assert web.apply_cache_op_to_list(mut caches, move d2)
+    assert caches.len() == 1 && caches[0].entries.len() == 2
+    assert std.enc.base64_decode_vec(caches[0].entries[0].body, .Standard)? == std.bytes.of_str("first")
+    assert std.enc.base64_decode_vec(caches[0].entries[1].body, .Standard)? == std.bytes.of_str("second")
+
+    // Deleting one entry leaves the other intact.
+    assert web.apply_cache_op_to_list(mut caches, web.CacheOp { op: "delete_entry", origin: "https://a.test", name: name.clone(), url: "https://a.test/a" })
+    assert caches[0].entries.len() == 1 && caches[0].entries[0].url == "https://a.test/b"
+
+    // Deleting the cache removes it from the context list.
+    assert web.apply_cache_op_to_list(mut caches, web.CacheOp { op: "delete_cache", origin: "https://a.test", name: name.clone() })
     assert caches.is_empty()
-    assert !web.replace_cache_image(mut caches, web.CacheImage { origin: "https://a.test", name: [118u16, 49u16], live: false })
+    assert !web.apply_cache_op_to_list(mut caches, web.CacheOp { op: "delete_cache", origin: "https://a.test", name: move name })
 }

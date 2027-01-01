@@ -240,7 +240,7 @@ priv fn page_control(mut f: Front, t: u64, body: [u8]) needs { std.sys.Host, std
         }
         "database" => share_database(mut f, ctx, t, v)
         "service" => share_service(mut f, ctx, t, v)
-        "cache" => share_cache(mut f, ctx, t, v)
+        "cache_op" => share_cache_op(mut f, ctx, t, v)
         "broadcast" => {
             let origin = j_str(v,"origin")
             if origin.is_empty() || origin == "null" { return }

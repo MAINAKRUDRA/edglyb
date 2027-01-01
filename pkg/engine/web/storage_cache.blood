@@ -35,11 +35,23 @@ pub struct CacheImage {
     pub entries: Vec<CacheEntryImage> = []
 }
 
+@derive(std.Json)
+pub struct CacheOp {
+    pub op: str
+    pub origin: str
+    pub name: Vec<u16> = []
+    pub entries: Vec<CacheEntryImage> = []
+    pub url: str = ""
+    pub request: Vec<CacheHeaderImage> = []
+    pub ignore_search: bool = false
+    pub ignore_method: bool = false
+    pub ignore_vary: bool = false
+}
+
 priv struct ObjectCache {
     origin: str
     name: Vec<u16>
     live: bool = true
-    dirty: bool = false
     entries: Vec<CacheItem> = []
 }
 priv struct CacheItem {
@@ -107,7 +119,8 @@ pub fn CacheStorage_open(mut rt: js.Runtime, value: js.Value) -> js.Value fails 
     if id == NO_SLOT {
         id = rt.host.services.caches.len().to_u32()
         if id >= 512 { fail dom_error(mut rt,"QuotaExceededError","Too many caches") }
-        rt.host.services.caches.push(ObjectCache { origin:move origin,name:name.clone(),dirty:true })
+        rt.host.services.cache_ops.push(CacheOp { op: "open", origin: origin.clone(), name: name.clone() })
+        rt.host.services.caches.push(ObjectCache { origin:move origin,name:name.clone() })
     }
     // Each open gets a new wrapper over the same backing collection.
     let h = add_cache(mut rt,Cache { id })
@@ -118,7 +131,7 @@ pub fn CacheStorage_delete(mut rt: js.Runtime, value: js.Value) -> js.Value fail
     let id = object_cache_id(rt,name)
     if id == NO_SLOT { return js.FALSE }
     rt.host.services.caches[id].live = false
-    rt.host.services.caches[id].dirty = true
+    rt.host.services.cache_ops.push(CacheOp { op: "delete_cache", origin: rt.host.services.caches[id].origin.clone(), name: rt.host.services.caches[id].name.clone() })
     js.TRUE
 }
 pub fn CacheStorage_keys(mut rt: js.Runtime) -> js.Value {
@@ -222,7 +235,18 @@ pub fn Cache_delete(mut rt: js.Runtime, this: Handle, request: RequestInfo, opts
     let id = rt.host.slots.cache.at[this.ix].id
     let q = cache_key(mut rt,request)?
     let removed = cache_remove(mut rt.host.services.caches[id],q,opts)
-    if removed { rt.host.services.caches[id].dirty = true }
+    if removed && rt.host.services.caches[id].live {
+        rt.host.services.cache_ops.push(CacheOp {
+            op: "delete_entry",
+            origin: rt.host.services.caches[id].origin.clone(),
+            name: rt.host.services.caches[id].name.clone(),
+            url: q.url.clone(),
+            request: cache_headers_to_images(q.headers),
+            ignore_search: opts.ignore_search,
+            ignore_method: opts.ignore_method,
+            ignore_vary: opts.ignore_vary
+        })
+    }
     js.Value.bool(removed)
 }
 priv fn cache_commit(mut rt: js.Runtime, dest: Handle, move batch: Vec<CacheItem>) fails { js.Throw } {
@@ -247,12 +271,22 @@ priv fn cache_commit(mut rt: js.Runtime, dest: Handle, move batch: Vec<CacheItem
     if size > 134217728 || batch.len()+rt.host.services.caches[id].entries.len() > 4096 {
         fail dom_error(mut rt,"QuotaExceededError","Cache limit exceeded")
     }
+    let put_entries: Vec<CacheEntryImage> = []
+    let track = rt.host.services.caches[id].live
     for e in move batch {
+        if track { put_entries.push(cache_item_to_image(e)) }
         let q = CacheKey {url:e.url.clone(),method:"GET",headers:e.request.clone()}
         let _ = cache_remove(mut rt.host.services.caches[id],q,CacheQueryOptions {})
         rt.host.services.caches[id].entries.push(move e)
     }
-    rt.host.services.caches[id].dirty = true
+    if track && !put_entries.is_empty() {
+        rt.host.services.cache_ops.push(CacheOp {
+            op: "put",
+            origin: rt.host.services.caches[id].origin.clone(),
+            name: rt.host.services.caches[id].name.clone(),
+            entries: move put_entries
+        })
+    }
 }
 pub fn Cache_put(mut rt: js.Runtime, this: Handle, request: RequestInfo, response: Handle) -> js.Value fails { js.Throw } {
     let key = cache_key(mut rt,request)?
@@ -349,96 +383,164 @@ priv fn cache_headers_from_images(move list: Vec<CacheHeaderImage>) -> Vec<net.H
     out
 }
 
-priv fn cache_to_image(c: ObjectCache) -> CacheImage {
-    let entries: Vec<CacheEntryImage> = []
-    if c.live {
-        for e in c.entries {
-            entries.push(CacheEntryImage {
-                url: e.url.clone(),
-                request: cache_headers_to_images(e.request),
-                vary: e.vary.clone(),
-                status: e.response.status,
-                text: e.response.text.clone(),
-                response_url: e.response.url.clone(),
-                redirected: e.response.redirected,
-                kind: base.own(e.response.kind.text()),
-                fields: cache_headers_to_images(e.response.fields),
-                present: e.response.present,
-                body: if e.response.bytes.is_empty() { "" } else { std.enc.base64_str(e.response.bytes.view_of(), .Standard) }
-            })
+priv fn cache_item_to_image(e: CacheItem) -> CacheEntryImage {
+    CacheEntryImage {
+        url: e.url.clone(),
+        request: cache_headers_to_images(e.request),
+        vary: e.vary.clone(),
+        status: e.response.status,
+        text: e.response.text.clone(),
+        response_url: e.response.url.clone(),
+        redirected: e.response.redirected,
+        kind: base.own(e.response.kind.text()),
+        fields: cache_headers_to_images(e.response.fields),
+        present: e.response.present,
+        body: if e.response.bytes.is_empty() { "" } else { std.enc.base64_str(e.response.bytes.view_of(), .Standard) }
+    }
+}
+
+priv fn cache_entry_from_image(move e: CacheEntryImage) -> CacheItem {
+    let bytes = if e.body.is_empty() { [] } else { std.enc.base64_decode_vec(e.body, .Standard) ?? [] }
+    CacheItem {
+        url: move e.url,
+        request: cache_headers_from_images(move e.request),
+        vary: move e.vary,
+        response: SavedResponse {
+            status: e.status,
+            text: move e.text,
+            url: move e.response_url,
+            redirected: e.redirected,
+            kind: ResponseType.parse(e.kind) ?? .Default,
+            fields: cache_headers_from_images(move e.fields),
+            present: e.present,
+            bytes: move bytes
         }
     }
-    CacheImage { origin: c.origin.clone(), name: c.name.clone(), live: c.live, entries: move entries }
 }
 
 priv fn cache_entries_from_image(move items: Vec<CacheEntryImage>) -> Vec<CacheItem> {
     let out: Vec<CacheItem> = []
-    for e in move items {
-        let bytes = if e.body.is_empty() { [] } else { std.enc.base64_decode_vec(e.body, .Standard) ?? [] }
-        out.push(CacheItem {
-            url: move e.url,
-            request: cache_headers_from_images(move e.request),
-            vary: move e.vary,
-            response: SavedResponse {
-                status: e.status,
-                text: move e.text,
-                url: move e.response_url,
-                redirected: e.redirected,
-                kind: ResponseType.parse(e.kind) ?? .Default,
-                fields: cache_headers_from_images(move e.fields),
-                present: e.present,
-                bytes: move bytes
-            }
-        })
-    }
+    for e in move items { out.push(cache_entry_from_image(move e)) }
     out
 }
 
-/// Snapshot any CacheStorage collections that changed since the last publish.
-pub fn Host.take_cache_images(mut h: Host) -> Vec<CacheImage> {
-    let out: Vec<CacheImage> = []
-    for c in mut h.services.caches {
-        if !c.dirty { continue }
-        c.dirty = false
-        out.push(cache_to_image(c))
+priv fn cache_header_image_lookup(list: Vec<CacheHeaderImage>, name: str) -> Option<str> {
+    for h in list {
+        if std.text.eq_ignore_ascii_case(h.name, name) { return .Some(h.value.clone()) }
     }
-    out
+    .None
 }
 
-/// Merge one CacheStorage snapshot into a browser context's list.
-pub fn replace_cache_image(mut list: Vec<CacheImage>, move item: CacheImage) -> bool {
-    let found = list.find_index({ x => x.origin == item.origin && x.name == item.name })
-    if !item.live {
-        if found is .Some(i) {
-            let _ = try list.remove(i)
-            return true
+priv fn cache_entry_image_matches(item: CacheEntryImage, url: str, request: Vec<CacheHeaderImage>, ignore_search: bool, ignore_method: bool, ignore_vary: bool) -> bool {
+    let _ = ignore_method
+    let a = item.url.find("#") ?? item.url.len()
+    let b = url.find("#") ?? url.len()
+    if ignore_search {
+        a = item.url[..a].find("?") ?? a
+        b = url[..b].find("?") ?? b
+    }
+    if item.url[..a] != url[..b] { return false }
+    if !ignore_vary {
+        for key in item.vary {
+            if cache_header_image_lookup(request, key) != cache_header_image_lookup(item.request, key) { return false }
         }
-        return false
     }
-    if found is .Some(i) {
-        list[i] = move item
-        return true
-    }
-    list.push(move item)
     true
 }
 
-/// Apply a CacheStorage snapshot received from another tab in the same context.
-pub fn Host.apply_cache_image(mut h: Host, move item: CacheImage) {
-    let found = h.services.caches.find_index({ c => c.origin == item.origin && c.name == item.name })
-    if !item.live {
-        if found is .Some(i) {
-            h.services.caches[i].live = false
-            h.services.caches[i].entries = []
+/// Drain CacheStorage mutations recorded since the last publish.
+pub fn Host.take_cache_ops(mut h: Host) -> Vec<CacheOp> {
+    std.mem.take(mut h.services.cache_ops)
+}
+
+/// Merge one CacheStorage operation into a browser context's authoritative cache list.
+pub fn apply_cache_op_to_list(mut list: Vec<CacheImage>, move op: CacheOp) -> bool {
+    let found = list.find_index({ x => x.origin == op.origin && x.name == op.name })
+    match op.op {
+        "open" => {
+            if found.is_some() { return false }
+            if list.len() >= 512 { return false }
+            list.push(CacheImage { origin: move op.origin, name: move op.name, live: true, entries: [] })
+            true
         }
+        "delete_cache" => {
+            if found is .Some(i) {
+                let _ = try list.remove(i)
+                return true
+            }
+            false
+        }
+        "put" => {
+            let idx = if found is .Some(i) { i } else {
+                if list.len() >= 512 { return false }
+                let n = list.len()
+                list.push(CacheImage { origin: move op.origin, name: move op.name, live: true, entries: [] })
+                n
+            }
+            for e in move op.entries {
+                list[idx].entries.retain { existing => !cache_entry_image_matches(existing, e.url, e.request, false, false, false) }
+                list[idx].entries.push(move e)
+            }
+            true
+        }
+        "delete_entry" => {
+            let .Some(i) = found else { return false }
+            let before = list[i].entries.len()
+            list[i].entries.retain { existing => !cache_entry_image_matches(existing, op.url, op.request, op.ignore_search, op.ignore_method, op.ignore_vary) }
+            list[i].entries.len() != before
+        }
+        _ => false
+    }
+}
+
+/// Apply a CacheStorage operation received from another tab in the same context.
+/// Named updates only ever touch the current live store; deleted handles keep their data.
+pub fn Host.apply_cache_op(mut h: Host, move op: CacheOp) {
+    let found = h.services.caches.find_index({ c => c.live && c.origin == op.origin && c.name == op.name })
+    match op.op {
+        "open" => {
+            if found.is_some() || h.services.caches.len() >= 512 { return }
+            h.services.caches.push(ObjectCache { origin: move op.origin, name: move op.name, live: true, entries: [] })
+        }
+        "delete_cache" => {
+            if found is .Some(i) { h.services.caches[i].live = false }
+        }
+        "put" => {
+            let idx = if found is .Some(i) { i } else {
+                if h.services.caches.len() >= 512 { return }
+                let n = h.services.caches.len()
+                h.services.caches.push(ObjectCache { origin: move op.origin, name: move op.name, live: true, entries: [] })
+                n
+            }
+            for e in move op.entries {
+                let item = cache_entry_from_image(move e)
+                let q = CacheKey { url: item.url.clone(), method: "GET", headers: item.request.clone() }
+                let _ = cache_remove(mut h.services.caches[idx], q, CacheQueryOptions {})
+                h.services.caches[idx].entries.push(move item)
+            }
+        }
+        "delete_entry" => {
+            let .Some(i) = found else { return }
+            let q = CacheKey { url: move op.url, method: "GET", headers: cache_headers_from_images(move op.request) }
+            let opts = CacheQueryOptions { ignore_search: op.ignore_search, ignore_method: op.ignore_method, ignore_vary: op.ignore_vary }
+            let _ = cache_remove(mut h.services.caches[i], q, opts)
+        }
+        _ => {}
+    }
+}
+
+/// Apply an initial CacheStorage snapshot sent when seeding a newly opened target.
+pub fn Host.apply_cache_image(mut h: Host, move item: CacheImage) {
+    let found = h.services.caches.find_index({ c => c.live && c.origin == item.origin && c.name == item.name })
+    if !item.live {
+        if found is .Some(i) { h.services.caches[i].live = false }
         return
     }
     let entries = cache_entries_from_image(move item.entries)
     if found is .Some(i) {
-        h.services.caches[i].live = true
         h.services.caches[i].entries = move entries
         return
     }
     if h.services.caches.len() >= 512 { return }
-    h.services.caches.push(ObjectCache { origin: move item.origin, name: move item.name, live: true, dirty: false, entries: move entries })
+    h.services.caches.push(ObjectCache { origin: move item.origin, name: move item.name, live: true, entries: move entries })
 }

@@ -12,6 +12,7 @@ pub struct ServiceImage {
     pub source: str = ""
     pub csp: Vec<str> = []
     pub csp_report: Vec<str> = []
+    pub claimed: bool = false
     pub removed: bool = false
 }
 
@@ -39,6 +40,7 @@ priv struct Registration {
 }
 pub struct ServiceState {
     priv caches: Vec<ObjectCache> = []
+    priv cache_ops: Vec<CacheOp> = []
     priv registrations: Vec<Registration> = []
     priv control: Map<u32,u32> = Map.new()
     priv handles: Map<u64,js.Root> = Map.new()
@@ -65,7 +67,7 @@ pub struct ServiceWorkerRegistration { pub reg:u32 = NO_SLOT }
 pub struct Client { pub doc:u32 = NO_SLOT, pub reg:u32 = NO_SLOT, pub number:u64 = 0 }
 
 priv fn service_reset(mut state: ServiceState) {
-    state.caches.retain { c => c.live || c.dirty }
+    state.caches.retain { c => c.live }
     state.control.clear()
     state.handles.clear()
     state.work.clear()
@@ -434,7 +436,10 @@ pub fn Clients_claim(mut rt:js.Runtime) -> js.Value fails { js.Throw } {
         fail dom_error(mut rt,"InvalidStateError","Worker is not active")
     }
     rt.host.services.registrations[reg].claimed = true
-    if rt.host.services.registrations[reg].phase == "activated" { service_clients(mut rt.host,reg) }
+    if rt.host.services.registrations[reg].phase == "activated" {
+        rt.host.services.registrations[reg].dirty = true
+        service_clients(mut rt.host,reg)
+    }
     js.UNDEFINED
 }
 
@@ -581,6 +586,13 @@ priv fn service_run(mut rt:js.Runtime, id:u32) fails { js.Throw } {
     }
 }
 
+priv fn service_notify_clients(mut h: Host, reg: u32) {
+    if !h.view.retired && !h.view.opaque_origin && scope_match(h, h.doc.url, true) == reg {
+        service_post(mut h, h.at, ServiceJob { reg, op: 5 })
+    }
+    service_clients(mut h, reg)
+}
+
 /// Snapshot any activated or unregistered service workers that changed since the last publish.
 pub fn Host.take_service_images(mut h: Host) -> Vec<ServiceImage> {
     let out: Vec<ServiceImage> = []
@@ -598,6 +610,7 @@ pub fn Host.take_service_images(mut h: Host) -> Vec<ServiceImage> {
                 source: r.source.clone(),
                 csp: r.csp_raw.clone(),
                 csp_report: r.csp_report_raw.clone(),
+                claimed: r.claimed,
                 removed: false
             })
         }
@@ -617,7 +630,8 @@ pub fn replace_service_image(mut list: Vec<ServiceImage>, move item: ServiceImag
     }
     if found is .Some(i) {
         if list[i].url == item.url && list[i].module == item.module && list[i].source == item.source
-            && list[i].csp == item.csp && list[i].csp_report == item.csp_report { return false }
+            && list[i].csp == item.csp && list[i].csp_report == item.csp_report
+            && list[i].claimed == item.claimed { return false }
         list[i] = move item
         return true
     }
@@ -648,20 +662,38 @@ pub fn Host.apply_service_image(mut h: Host, move item: ServiceImage) {
     for i in 0..h.services.registrations.len() {
         let r: view Registration = h.services.registrations[i]
         if !r.removed && r.origin == item.origin && r.scope == item.scope && r.phase == "activated"
-            && r.url == item.url && r.module == item.module && r.source == item.source {
+            && r.url == item.url && r.module == item.module && r.source == item.source
+            && r.csp_raw == item.csp && r.csp_report_raw == item.csp_report {
+            if item.claimed && !h.services.registrations[i].claimed {
+                h.services.registrations[i].claimed = true
+                service_notify_clients(mut h, i.to_u32())
+            }
             return
         }
     }
     for i in 0..h.services.registrations.len() {
-        if !h.services.registrations[i].removed && h.services.registrations[i].origin == item.origin && h.services.registrations[i].scope == item.scope {
+        if h.services.registrations[i].removed || h.services.registrations[i].origin != item.origin || h.services.registrations[i].scope != item.scope { continue }
+        let reg = i.to_u32()
+        let in_use = false
+        for controlled in h.services.control.values_view() {
+            if controlled == reg { in_use = true; break }
+        }
+        if in_use {
+            // Preserve the old controller for already-controlled documents until
+            // claimed or navigated, while removing it from future scope matches.
+            h.services.registrations[i].removed = true
+        } else {
             h.services.registrations[i].phase = "redundant"
             h.services.registrations[i].source = ""
+            let ix = h.services.registrations[i].worker
+            retire_worker(mut h, ix)
         }
     }
     if h.services.registrations.len() >= 128 { return }
     let policies: Vec<CspPolicy> = []
     csp_parse(item.csp, false, mut policies)
     csp_parse(item.csp_report, true, mut policies)
+    let reg = h.services.registrations.len().to_u32()
     h.services.registrations.push(Registration {
         url: move item.url,
         scope: move item.scope,
@@ -673,6 +705,8 @@ pub fn Host.apply_service_image(mut h: Host, move item: ServiceImage) {
         csp_report_raw: move item.csp_report,
         phase: "activated",
         source: move item.source,
-        valid: true
+        valid: true,
+        claimed: item.claimed
     })
+    service_notify_clients(mut h, reg)
 }

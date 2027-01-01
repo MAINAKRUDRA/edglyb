@@ -145,9 +145,13 @@ priv fn cache_frame(item: web.CacheImage) -> str {
     "{\"op\":\"cache\",\"item\":${std.json.encode<web.CacheImage>(item)}}"
 }
 
+priv fn cache_op_frame(item: web.CacheOp) -> str {
+    "{\"op\":\"cache_op\",\"item\":${std.json.encode<web.CacheOp>(item)}}"
+}
+
 priv fn publish_services(mut c: Cdp, mut p: web.Page) {
     for item in p.host.take_service_images() { c.tell_front(service_frame(item)) }
-    for item in p.host.take_cache_images() { c.tell_front(cache_frame(item)) }
+    for item in p.host.take_cache_ops() { c.tell_front(cache_op_frame(item)) }
 }
 
 /// Seed a new target with active service workers and CacheStorage of its context before navigation.
@@ -171,9 +175,9 @@ priv fn share_service(mut f: Front, ctx: u64, from: u64, v: std.json.Value) need
     }
 }
 
-priv fn share_cache(mut f: Front, ctx: u64, from: u64, v: std.json.Value) needs { std.sys.Poll, Sys } {
-    let .Ok(item) = try std.json.decode<web.CacheImage>(j_at(v, "item").encode()) else { return }
-    if !web.replace_cache_image(mut f.contexts[ctx].caches, move item) { return }
+priv fn share_cache_op(mut f: Front, ctx: u64, from: u64, v: std.json.Value) needs { std.sys.Poll, Sys } {
+    let .Ok(item) = try std.json.decode<web.CacheOp>(j_at(v, "item").encode()) else { return }
+    if !web.apply_cache_op_to_list(mut f.contexts[ctx].caches, move item) { return }
     let msg = v.encode()
     for i in 0..f.targets.len() {
         if i != from && f.targets[i].live && f.targets[i].ctx == f.contexts[ctx].id { control(mut f, i, msg) }
@@ -189,6 +193,12 @@ priv fn apply_service_frame(mut p: web.Page, v: std.json.Value) {
 priv fn apply_cache_frame(mut p: web.Page, v: std.json.Value) {
     if move (try std.json.decode<web.CacheImage>(j_at(v, "item").encode())) is .Ok(item) {
         p.host.apply_cache_image(move item)
+    }
+}
+
+priv fn apply_cache_op_frame(mut p: web.Page, v: std.json.Value) {
+    if move (try std.json.decode<web.CacheOp>(j_at(v, "item").encode())) is .Ok(item) {
+        p.host.apply_cache_op(move item)
     }
 }
 

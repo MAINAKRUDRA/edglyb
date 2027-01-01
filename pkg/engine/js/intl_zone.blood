@@ -41,8 +41,7 @@ priv fn ic_zone(mut rt: Runtime, o: Value) -> str needs { jsjit.RunGenerated } f
 priv fn ic_zone_identifier(mut rt: Runtime, o: Value) -> str needs { jsjit.RunGenerated } fails { Throw } {
     let v = ic_read(mut rt,o,"timeZone")?
     if v.is_undefined() {
-        if rt.host.tools.zone_name.is_empty() { return "UTC" }
-        v = rt.str(rt.host.tools.zone_name)
+        v = rt.str(rt.date_zone.name)
     }
     let name = std.text.ascii_lower_str(rt.to_text(v)?)
     if name == "utc" { return "UTC" }

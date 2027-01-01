@@ -110,7 +110,6 @@ pub linear struct Tools {
     pub client_hints: std.json.Value = .Null
     pub offline: bool = false
     pub zone: Option<js.date.Zone> = .None
-    pub zone_name: str = ""
     pub touch: bool = false
     pub orientation: str = ""
     pub orientation_angle: u16 = 0
@@ -358,19 +357,61 @@ pub fn Page.commit_frame(mut p: Page, doc: u32, id: net.ReqId, referrer: str, mo
 /// event. True when something was done.
 pub fn Page.catch_up(mut p: Page) -> bool needs { jsjit.RunGenerated } { script_tasks(mut p) }
 
+/// The zoneinfo roots a named time zone is looked up in, most specific first: the
+/// operator's `TZDIR`, then the standard tree, then the common `/etc` one for systems
+/// that relocate it there (NixOS and the like).
+pub fn zone_roots(zoneinfo_dir: str) -> Vec<str> {
+    let roots: Vec<str> = Vec.with_capacity<str>(3)
+    if zoneinfo_dir.starts_with("/") { roots.push(zoneinfo_dir.clone()) }
+    roots.push("/usr/share/zoneinfo")
+    roots.push("/etc/zoneinfo")
+    roots
+}
+
+/// Check both the requested path and any target read from tzdata.zi.
+priv fn zone_leaf(name: str) -> bool {
+    if name.is_empty() || name.len() > 255 || name.ends_with("/") || name.starts_with("/") { return false }
+    for c in name.chars() { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ':' || c == '_' || c == '-' || c == '+' || c == '/') { return false } }
+    true
+}
+
 /// Minimal installations may ship IANA links only in the source index.
-/// Resolve a single link, never a path supplied by a remote client.
-priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
-    if p.read_file("/usr/share/zoneinfo/$name") is .Some(data) { return .Some(data.clone()) }
-    let index = p.read_file("/usr/share/zoneinfo/tzdata.zi") ?? return .None
-    if index.len() > 1048576 { return .None }
-    let text = std.text.from_utf8_lossy(index)
+/// One root answers the whole question, the name, its link, then its alternate
+/// names, before the next root is tried: a relocated tree keeps ruling a zone it
+/// spells differently, instead of the standard tree winning by spelling.
+priv fn zone_file(mut p: Page, name: str) -> Option<(Vec<u8>, bool)> {
+    let roots = zone_roots(p.host.o.zoneinfo_dir)
+    let spellings = js.zone_spellings(name)
+    for r in roots {
+        let configured = r == p.host.o.zoneinfo_dir
+        if p.read_file("$r/$name") is .Some(data) { return .Some((data.clone(), configured)) }
+        let index = zone_index(mut p, r)
+        if zone_link(mut p, r, index, name) is .Some(data) { return .Some((data.clone(), configured)) }
+        for other in spellings {
+            if p.read_file("$r/$other") is .Some(data) { return .Some((data.clone(), configured)) }
+            if zone_link(mut p, r, index, other) is .Some(data) { return .Some((data.clone(), configured)) }
+        }
+    }
+    .None
+}
+
+priv fn zone_index(mut p: Page, root: str) -> str {
+    let index = p.read_file("$root/tzdata.zi") ?? return ""
+    if index.len() > 1048576 { return "" }
+    std.text.from_utf8_lossy(index)
+}
+
+/// Resolve a single IANA link in this root, including for alternate spellings.
+priv fn zone_link(mut p: Page, root: str, text: str, name: str) -> Option<Vec<u8>> {
+    if text.is_empty() { return .None }
     let suffix = " $name"
     for line in text.split("\n") {
         if line.starts_with("L ") && line.ends_with(suffix) {
             let fields = line.split(" ")
-            if fields.len() != 3 || fields[1].contains(".") || fields[1].starts_with("/") { return .None }
-            return p.read_file("/usr/share/zoneinfo/${fields[1]}")
+            if fields.len() != 3 || !zone_leaf(fields[1]) { return .None }
+            let target = fields[1].clone()
+            if p.read_file("$root/$target") is .Some(data) { return .Some(data.clone()) }
+            return .None
         }
     }
     .None
@@ -379,24 +420,20 @@ priv fn zone_file(mut p: Page, name: str) -> Option<Vec<u8>> {
 /// Use the time zone `name` from now on, "" for UTC. Named zones need a readable Unix zoneinfo tree; fixed UTC and numeric offsets do not. False when unavailable.
 pub fn Page.set_zone(mut p: Page, name: str) -> bool {
     let zone = js.date.Zone.utc()
-    let label = base.own(name)
     if name != "" && name != "UTC" {
-        if name.len() > 255 || name.starts_with("/") { return false }
-        for c in name.chars() { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ':' || c == '_' || c == '-' || c == '+' || c == '/') { return false } }
+        if !zone_leaf(name) { return false }
         if js.zone_offset(name) is .Some(m) {
             // `GMT+5:30` and the like go by the offset alone: +05:30.
             let far = if m < 0 { -m } else { m }
-            label = "${if m < 0 { "-" } else { "+" }}${far / 600}${far / 60 % 10}:${far % 60 / 10}${far % 10}"
+            let label = "${if m < 0 { "-" } else { "+" }}${far / 600}${far / 60 % 10}:${far % 60 / 10}${far % 10}"
             zone = js.date.Zone.fixed(label, m)
         } else {
-            let found = zone_file(mut p, name)
-            if found is .None { for other in js.zone_spellings(name) { if found is .None { found = p.read_file("/usr/share/zoneinfo/$other") } } }
-            let bytes = found ?? return false
+            let (bytes, configured) = zone_file(mut p, name) ?? return false
             let .Some(z) = js.date.Zone.parse(name, bytes) else { return false }
             zone = z.clone()
+            zone.configured = configured
         }
     }
-    p.host.tools.zone_name = label
     p.host.tools.zone = .Some(zone.clone())
     for i in 0..p.runtimes.len_linear() { p.runtimes[i].date_zone = zone.clone() }
     true

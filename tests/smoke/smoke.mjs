@@ -204,6 +204,42 @@ if (process.platform === 'win32') {
 await workerCleanup(bin, check);
 await depth(bin, check);
 if (process.argv.includes('--js')) await registers(bin, check);
+// Named time zones from a relocated zoneinfo tree: TZDIR is read before the standard roots
+// (#755). The fixture copies Europe/London in as America/New_York, so a January date that
+// formats with an hour offset proves the bytes came from TZDIR, not the system tree.
+const zoneSrc = '/usr/share/zoneinfo/Europe/London';
+if (fs.existsSync(zoneSrc)) {
+  const zones = path.join(dir, 'zoneinfo');
+  fs.mkdirSync(path.join(zones, 'America'), { recursive: true });
+  fs.writeFileSync(path.join(zones, 'America', 'New_York'), fs.readFileSync(zoneSrc));
+  const tzRun = (args) => new Promise((resolve) => {
+    const p = spawn(bin, args, { timeout: 20000, env: { ...process.env, TZDIR: zones } }), out = [], err = [];
+    p.stdout.on('data', (d) => out.push(d)); p.stderr.on('data', (d) => err.push(d));
+    p.on('close', (code, signal) => resolve({ code, signal, out: Buffer.concat(out), err: Buffer.concat(err).toString() }));
+  });
+  const z = await tzRun(['eval', 'data:text/html,x', '--timezone', 'America/New_York', '--script',
+    "Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric' }).format(1768478400000)"]);
+  const t = z.out.toString();
+  // London in its zone says 12:00 PM at that moment; a system New_York would say 7:00 AM.
+  check('tz: named zone read from a relocated TZDIR before the system tree',
+    z.code === 0 && t.includes('12:00') && !t.includes('7:00'), `${t}${z.err}`);
+  // The alternate name reaches the same fixture by spelling resolution, not by
+  // falling back to the system tree: the fixture has no US/Eastern at all.
+  const za = await tzRun(['eval', 'data:text/html,x', '--timezone', 'US/Eastern', '--script',
+    "Intl.DateTimeFormat('en-US', { timeZone: 'US/Eastern', hour: 'numeric', minute: 'numeric' }).format(1768478400000)"]);
+  const ta = za.out.toString();
+  check('tz: an alternate name keeps reading from the relocated TZDIR',
+    za.code === 0 && ta.includes('12:00') && !ta.includes('7:00'), `${ta}${za.err}`);
+  // The only alternate spelling can itself be an index link.
+  fs.renameSync(path.join(zones, 'America', 'New_York'), path.join(zones, 'Local'));
+  fs.writeFileSync(path.join(zones, 'tzdata.zi'), 'L Local US/Eastern\n');
+  const linked = await tzRun(['eval', 'data:text/html,x', '--timezone', 'America/New_York', '--script',
+    'new Date(1768478400000).getTimezoneOffset()']);
+  check('tz: an alternate spelling can be an index link in TZDIR',
+    linked.code === 0 && linked.out.toString().trim() === '0', linked.err);
+} else {
+  console.log('skip tz: no /usr/share/zoneinfo/Europe/London to build the fixture from');
+}
 server.close(); fs.rmSync(dir, { recursive: true });
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

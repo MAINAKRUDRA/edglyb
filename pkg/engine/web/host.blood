@@ -58,6 +58,10 @@ pub struct PageOptions {
     pub lcd_text: bool = false
     /// Optional installed family for the generic monospace preference.
     pub fixed_font: str = ""
+    /// A zoneinfo tree named time zones are read from before the standard roots: the
+    /// operator's `TZDIR`, for systems that keep it out of `/usr/share`. Empty reads the
+    /// standard roots only.
+    pub zoneinfo_dir: str = ""
     pub print: bool = false
     pub scripts: bool = false
     /// Off when only the text matters: no image, font or frame is loaded, and with `styles` off no

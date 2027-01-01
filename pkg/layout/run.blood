@@ -12,6 +12,11 @@ pub fn run_inside(doc: dom.Document, parent: base.NodeId, styles: css.Styles, mu
 }
 
 priv fn solve_tree(doc: dom.Document, parent: base.NodeId, styles: css.Styles, mut db: fonts.FontDb, replaced: Map<u32, Replaced>, o: Options, move previous: Vec<Tree>,local:bool,only:base.NodeId = base.NO_NODE) -> Tree {
+    solve_begun(boxes_of(doc,parent,styles,replaced,o,only),doc,styles,mut db,replaced,o,move previous,local)
+}
+
+/// The boxes of what is inside `parent`, with no text measured and nothing in its place.
+priv fn boxes_of(doc:dom.Document,parent:base.NodeId,styles:css.Styles,replaced:Map<u32,Replaced>,o:Options,only:base.NodeId) -> Begun {
     let v = base.Size { w: fmax(sane(o.viewport.w),0.0), h: fmax(sane(o.viewport.h),0.0) }
     let n = doc.nodes.len()
     // Allow room for anonymous wrappers and markers without doubling
@@ -57,6 +62,13 @@ priv fn solve_tree(doc: dom.Document, parent: base.NodeId, styles: css.Styles, m
         area_aliases(mut c.grid_alias,doc.atoms,grid.rows)
         area_edges(mut c.grid_alias,doc.atoms,grid.areas)
     }
+    Begun { c:move c,texts:std.mem.take(mut builder.texts),prep:Prep.new() }
+}
+
+priv fn solve_begun(move begun:Begun,doc:dom.Document,styles:css.Styles,mut db:fonts.FontDb,replaced:Map<u32,Replaced>,o:Options,move previous:Vec<Tree>,local:bool) -> Tree {
+    let Begun { c,texts,prep,.. } = move begun
+    let root:u32 = 0
+    let v = c.t.viewport
     let keep = (o.retain || !previous.is_empty()) && c.t.boxes.len() <= 100000
     let some = keep && !previous.is_empty() && !previous[0].retained.is_empty()
     let valid = some && previous[0].retained[0].version == db.version
@@ -81,9 +93,9 @@ priv fn solve_tree(doc: dom.Document, parent: base.NodeId, styles: css.Styles, m
             }
         }
         previous.clear()
-        c.prepare(doc,styles,mut db,builder.texts)
+        c.prepare(mut prep,doc,styles,mut db,texts)
     }
-    c.gen_texts = std.mem.take(mut builder.texts)
+    c.gen_texts = move texts
     previous.clear()
     metric_sizes(mut c,styles)
     ch_sizes(mut c,styles)

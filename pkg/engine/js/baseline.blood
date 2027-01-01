@@ -60,9 +60,21 @@ priv const ALWAYS:u8 = jsjit.ALWAYS
 /// a header is the class, byte 5 the first flags (see heap.blood).
 @inline(always)
 priv fn cell(index:u8, disp:u32) -> jsjit.Mem { jsjit.indexed(RDX,index,disp) }
-/// A heap word at a fixed index.
-@inline(always)
-priv fn word_at(index:u32) -> jsjit.Mem { jsjit.at(RDX,index*8) }
+/// Whether a displacement gets from the start of the heap to byte `byte` of a cell. It has 32 bits and a
+/// sign. Cells never move and the heap's address is read at every entry, so what reaches one now always will.
+@inline
+priv fn reaches(index:u32, byte:u32=0) -> bool { index.to_u64()*8+byte.to_u64() < 0x8000_0000 }
+/// Byte `byte` of the heap cell with this index. Every fixed address goes through here: for one out of reach
+/// the function is not compiled.
+fn Lower.word_at(mut c:Lower, index:u32, byte:u32=0) -> jsjit.Mem {
+    if !reaches(index,byte) { c.beyond = true; return jsjit.at(RDX,0) }
+    jsjit.at(RDX,index*8+byte)
+}
+/// Byte `byte` of the lookup entry whose place FIND left in R11.
+fn Lower.looked(mut c:Lower, rt:Runtime, byte:u32=0) -> jsjit.Mem {
+    if !reaches(rt.lookup,byte) { c.beyond = true; return cell(R11,0) }
+    cell(R11,rt.lookup*8+byte)
+}
 /// A control word; docs/JS-TIERS.md lists them.
 @inline(always)
 priv fn control(word:u32) -> jsjit.Mem { jsjit.at(R9,word*8) }
@@ -249,6 +261,8 @@ struct Lower {
     /// Calls of which nothing was known.
     blind:Vec<u32> = []
     built:Vec<u64> = []
+    /// An address was out of reach: the code must not be used.
+    beyond:bool = false
     epoch:u32 = 0
     /// Addresses of the routines that the realm's functions share, 0 for one
     /// that each keeps; empty when there are none.
@@ -535,7 +549,7 @@ priv fn Lower.known(mut c:Lower, list:Vec<Known>, read:bool, done:u32, other:u32
         if e.address != 0 {
             c.m.cmp_id(control(14),c.epoch)
             c.m.jump(NOT_EQUAL,other)
-            at = word_at(e.address)
+            at = c.word_at(e.address)
         } else if e.offset & OVERFLOW_OFFSET != 0 {
             c.m.load(false,RAX,cell(RAX,12))
             c.inside(RAX,other)
@@ -829,7 +843,8 @@ priv fn Lower.slow_path(mut c:Lower, rt:Runtime, w:Later) {
             c.m.jump(NOT_EQUAL,w.target)
             c.m.cmp_id(control(14),(w.x.bits>>32).to_u32())
             c.m.jump(NOT_EQUAL,w.target)
-            c.m.load(false,RAX,word_at(w.k))
+            let pair = c.word_at(w.k)
+            c.m.load(false,RAX,pair)
             c.m.load(true,RAX,cell(RAX,8))
             c.m.slot(true,RSI,w.y.reg)
             c.transfer(0,0,w.dst,0,0)
@@ -886,7 +901,7 @@ pub fn baseline_routines(rt:Runtime) -> Baseline {
     for r in 0u32..ROUTINES { if r != EXTEND && r != WRITE_KEYED { c.m.keep(c.routines+r) } }
     c.write_routines(rt)
     c.write_pool()
-    if !c.m.resolve() { return Baseline {} }
+    if !c.m.resolve() || c.beyond { return Baseline {} }
     Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:ROUTINES, start:c.routines }
 }
 
@@ -1601,7 +1616,8 @@ priv fn Lower.read_routine(mut c:Lower, rt:Runtime, ask:bool) {
     c.m.bind(find)
     c.call(FIND)
     c.m.jump(BELOW,no)
-    c.m.load(true,R10,cell(R11,rt.lookup*8+8))
+    let what = c.looked(rt,8)
+    c.m.load(true,R10,what)
     c.m.test(false,R10,R10)
     c.m.hop(NEGATIVE,spill)
     c.m.test_imm(R10,LOOK_FIXED | LOOK_VALUE)
@@ -1670,7 +1686,8 @@ priv fn Lower.write_routine(mut c:Lower, rt:Runtime) {
     c.m.alu_imm(jsjit.OR,false,R10,LOOK_WRITE)
     c.call(FIND)
     c.m.hop(BELOW,add)
-    c.m.load(false,R10,cell(R11,rt.lookup*8+8))
+    let what = c.looked(rt,8)
+    c.m.load(false,R10,what)
     c.m.test(false,R10,R10)
     c.m.hop(NEGATIVE,old)
     c.m.alu(jsjit.ADD,true,RAX,R10)
@@ -1687,14 +1704,16 @@ priv fn Lower.write_routine(mut c:Lower, rt:Runtime) {
     c.m.alu_imm(jsjit.OR,false,R10,LOOK_ADD)
     c.call(FIND)
     c.m.jump(BELOW,no)
-    c.m.load(true,R10,cell(R11,rt.lookup*8+8))
+    let added = c.looked(rt,8)
+    c.m.load(true,R10,added)
     c.m.mov(true,RSI,R10)
     c.m.shift(jsjit.SHR,true,RSI,32)
     c.m.alu_load(jsjit.CMP,false,RSI,control(14))
     c.m.jump(NOT_EQUAL,no)
     c.m.test_byte(cell(RAX,5),3) // HF_WATCHED | HF_LAZY
     c.m.jump(NOT_EQUAL,no)
-    c.m.load(false,R11,cell(R11,rt.lookup*8+16))
+    let after = c.looked(rt,16)
+    c.m.load(false,R11,after)
     c.m.test(false,R10,R10)
     c.m.hop(NEGATIVE,spill)
     c.m.store(false,cell(RAX,0),R11)
@@ -1760,10 +1779,11 @@ priv fn Lower.find_routine(mut c:Lower, rt:Runtime) {
     c.m.shift(jsjit.SHL,true,RSI,32)
     c.m.alu(jsjit.OR,true,R10,RSI)
     c.m.shift(jsjit.SHR,true,RSI,32)
-    c.m.alu_store(jsjit.CMP,true,cell(R11,rt.lookup*8),R10)
+    let name = c.looked(rt)
+    c.m.alu_store(jsjit.CMP,true,name,R10)
     c.m.hop(EQUAL,yes)
     c.m.alu_imm(jsjit.XOR,false,R11,4)
-    c.m.alu_store(jsjit.CMP,true,cell(R11,rt.lookup*8),R10)
+    c.m.alu_store(jsjit.CMP,true,name,R10)
     c.m.hop(EQUAL,yes)
     c.m.stc()
     c.m.bind(yes)
@@ -1835,9 +1855,11 @@ priv fn Lower.extend_routine(mut c:Lower, rt:Runtime) {
     c.m.test_byte(cell(RAX,5),((HF_FROZEN_ELEMS|HF_SEALED_ELEMS|HF_NO_EXTEND|HF_FIXED_LENGTH|HF_PROTO)>>40).to_u8())
     c.m.jump(NOT_EQUAL,no)
     for (at,s) in [(array,a),(object,b)] {
-        c.m.cmp_id(word_at(at),s)
+        let own = c.word_at(at)
+        let list = c.word_at(at,8)
+        c.m.cmp_id(own,s)
         c.m.jump(NOT_EQUAL,no)
-        c.m.alu_mem(jsjit.CMP,false,jsjit.at(RDX,at*8+8),0)
+        c.m.alu_mem(jsjit.CMP,false,list,0)
         c.m.jump(NOT_EQUAL,no)
     }
     let room = c.m.label()
@@ -1975,7 +1997,8 @@ priv fn Lower.step_routine(mut c:Lower, rt:Runtime) {
     c.m.alu_imm(jsjit.OR,false,R10,LOOK_STEP)
     c.call(FIND)
     c.m.hop(BELOW,no)
-    c.m.load(false,R10,cell(R11,rt.lookup*8+8))
+    let what = c.looked(rt,8)
+    c.m.load(false,R10,what)
     c.m.imm(RSI,1u64<<32)
     c.m.alu(jsjit.ADD,true,RSI,RAX)
     c.m.mov(true,R11,RSI)
@@ -2074,7 +2097,8 @@ priv fn Lower.named_routine(mut c:Lower, rt:Runtime) {
     c.call(FIND)
     c.m.jump(BELOW,no)
     // Both shapes on the way must be the same.
-    c.m.load(true,RSI,cell(R11,rt.lookup*8+16))
+    let shapes = c.looked(rt,16)
+    c.m.load(true,RSI,shapes)
     c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,0))
     c.m.hop(NOT_EQUAL,no)
     c.m.shift(jsjit.SHR,true,RSI,32)
@@ -2083,7 +2107,8 @@ priv fn Lower.named_routine(mut c:Lower, rt:Runtime) {
     c.m.alu_load(jsjit.CMP,false,RSI,cell(RAX,0))
     c.m.hop(NOT_EQUAL,no)
     c.m.bind(own)
-    c.m.load(false,R10,cell(R11,rt.lookup*8+8))
+    let what = c.looked(rt,8)
+    c.m.load(false,R10,what)
     c.m.test(false,R10,R10)
     c.m.hop(NEGATIVE,spill)
     c.m.alu(jsjit.ADD,true,RAX,R10)
@@ -2399,12 +2424,16 @@ priv fn Lower.write_builtin(mut c:Lower, rt:Runtime, q:u8, this:u32, args:Vec<u3
             c.m.imm(R10,rt.proto(F_REGEXP).bits)
             c.m.alu_load(jsjit.CMP,true,R10,cell(RAX,40))
             c.m.jump(NOT_EQUAL,miss)
-            c.m.cmp_id(word_at(p),parent)
+            let head = c.word_at(p)
+            c.m.cmp_id(head,parent)
             c.m.jump(NOT_EQUAL,miss)
             c.m.imm(R10,rt.proto(F_RX_EXEC).bits)
-            if slot < inline { c.m.alu_load(jsjit.CMP,true,R10,word_at(p+2+rt.shapes[parent].hidden.to_u32()+slot)) }
-            else {
-                c.m.load(false,R11,jsjit.at(RDX,p*8+12))
+            if slot < inline {
+                let exec = c.word_at(p+2+rt.shapes[parent].hidden.to_u32()+slot)
+                c.m.alu_load(jsjit.CMP,true,R10,exec)
+            } else {
+                let spill = c.word_at(p,12)
+                c.m.load(false,R11,spill)
                 c.m.alu_load(jsjit.CMP,true,R10,cell(R11,(1+slot-inline)*8))
             }
             c.m.jump(NOT_EQUAL,miss)
@@ -2651,7 +2680,8 @@ priv fn Lower.top(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp, write:bool) -> 
     let shape = h.scope
     if level == 0 {
         let scope = rt.realms[rt.realm].lexical.ix()
-        c.m.cmp_id(word_at(scope),h.scope)
+        let head = c.word_at(scope)
+        c.m.cmp_id(head,h.scope)
         c.m.jump(NOT_EQUAL,slow)
         if h.owner == 0 { c.m.imm32(RAX,scope) }
     } else {
@@ -2662,7 +2692,8 @@ priv fn Lower.top(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp, write:bool) -> 
     if h.owner != 0 {
         // The global object, or another module's scope for an import.
         let target = if h.module != 0 { h.module } else { rt.global().ix() }
-        c.m.cmp_id(word_at(target),h.owner)
+        let head = c.word_at(target)
+        c.m.cmp_id(head,h.owner)
         c.m.jump(NOT_EQUAL,slow)
         c.m.imm32(RAX,target)
         shape = h.owner
@@ -3205,7 +3236,8 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.m.load(false,RSI,low(y.reg))
             c.call(FIND)
             c.m.jump(BELOW,miss)
-            c.m.load(true,R10,cell(R11,rt.lookup*8+8))
+            let what = c.looked(rt,8)
+            c.m.load(true,R10,what)
             c.m.mov(false,RAX,R10)
             c.m.shift(jsjit.SHR,true,R10,32)
             c.m.alu_load(jsjit.CMP,false,R10,control(14))
@@ -3362,7 +3394,8 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.m.jump(NOT_EQUAL,miss)
             c.m.alu_mem(jsjit.CMP,false,cell(RAX,8),0)
             c.m.jump(NOT_EQUAL,miss)
-            c.m.alu_mem(jsjit.CMP,false,jsjit.at(RDX,rt.proto(P_OBJECT).ix()*8+8),0)
+            let elements = c.word_at(rt.proto(P_OBJECT).ix(),8)
+            c.m.alu_mem(jsjit.CMP,false,elements,0)
             c.m.jump(NOT_EQUAL,miss)
             c.m.load(false,R10,cell(RAX,0))
             c.m.alu_imm(jsjit.OR,false,R10,LOOK_KEYS)
@@ -3370,7 +3403,8 @@ priv fn Lower.instruction(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> u32 
             c.m.load(false,RAX,cell(RAX,0))
             c.call(FIND)
             c.m.jump(BELOW,miss)
-            c.m.load(false,R10,cell(R11,rt.lookup*8+12))
+            let since = c.looked(rt,12)
+            c.m.load(false,R10,since)
             c.m.alu_load(jsjit.CMP,false,R10,control(14))
             c.m.jump(NOT_EQUAL,miss)
             c.m.slot(false,RAX,a)
@@ -3661,6 +3695,9 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
     // Prototypes, intrinsics and the lexical scope below are the realm's.
     if rt.realm != rt.units[f.unit].realm { return Baseline {} }
     if f.end <= f.start || f.end > rt.code.len() || f.end-f.start > 65536 || f.end > 0x10_0000 || f.regs >= 0x100_0000 { return Baseline {} }
+    // What the shared routines name. Without them no function gets code, and the arena must not be begun
+    // again for their sake.
+    if !reaches(rt.lookup,16) || !reaches(rt.proto(P_ARRAY).ix(),8) || !reaches(rt.proto(P_OBJECT).ix(),8) { return Baseline {} }
     let words = (f.end-f.start).to_u64()
     let c = Lower { m:jsjit.X64.new(), id:function_id, epoch:rt.epoch, profile }
     c.m.reserve_plan(words)
@@ -3732,6 +3769,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
     }
     c.write_routines(rt)
     c.write_pool()
+    if c.beyond { return Baseline {} }
     if !c.m.resolve() { return Baseline { far:c.m.far, asm64:std.mem.replace(mut c.m,jsjit.X64.new()) } }
     Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:count, calls:c.calls, start:f.start, blind:std.mem.replace(mut c.blind,[]), built:std.mem.replace(mut c.built,[]) }
 }
@@ -3779,5 +3817,48 @@ test "a built-in that code names lives as long as the code" {
     assert rt.tier[ROW_BUILT].is_empty()
     rt.collect()
     assert !rt.all_objects().contains(imul.ix())
+    }
+}
+
+test "no code names a cell that a displacement can't reach" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let last = 0x0fff_ffffu32
+    assert reaches(last) && reaches(last,7) && !reaches(last,8) && !reaches(last+1)
+    assert !reaches(0x2000_0000) && !reaches(0xffff_ffff,16)
+    // The holder of a property, as a site knows it.
+    let c = Lower { m:jsjit.X64.new(), id:0, epoch:rt.epoch }
+    let done = c.m.label()
+    let other = c.m.label()
+    c.known([Known { shape:1, offset:0, address:last }],true,done,other)
+    assert !c.beyond
+    c.known([Known { shape:1, offset:0, address:last+1 }],true,done,other)
+    assert c.beyond
+    // The scope of a name. The compiler only names the cell here, it doesn't read it.
+    let _ = rt.eval_script("let y = 0; function f(){y = 1} f(); f()","far.js")?
+    let f = rt.eval_script("f","far.js")?
+    let info = rt.funcs[rt.heap[f.ix()+2].to_u32()]
+    let n = 0u64
+    while rt.units[info.unit].bindings[n].scope == 0 || !rt.units[info.unit].bindings[n].writable { n += 1 }
+    assert baseline_compile(rt,info).instructions > 1
+    rt.units[info.unit].bindings[n].owner = rt.units[info.unit].bindings[n].scope
+    rt.units[info.unit].bindings[n].module = last
+    assert baseline_compile(rt,info).instructions > 1
+    rt.units[info.unit].bindings[n].module = last+1
+    assert baseline_compile(rt,info).instructions == 0
+    rt.units[info.unit].bindings[n].owner = 0
+    rt.units[info.unit].bindings[n].module = 0
+    // The lookup table, in the shared routines.
+    make_lookup(mut rt)
+    let table = rt.lookup
+    assert baseline_compile(rt,info).instructions > 1 && baseline_routines(rt).instructions != 0
+    rt.lookup = last-2
+    assert baseline_compile(rt,info).instructions > 1 && baseline_routines(rt).instructions != 0
+    for n in [last-1,last,last+1,0x4000_0000u32] {
+        rt.lookup = n
+        assert baseline_compile(rt,info).instructions == 0 && baseline_routines(rt).instructions == 0
+    }
+    rt.lookup = table
     }
 }

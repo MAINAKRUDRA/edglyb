@@ -1127,14 +1127,16 @@ priv fn selfhost_lower(mut c: Lower, rt: Runtime, f: Func, d: BaselineOp) -> u32
 priv fn selfhost_same(mut c: Lower, at: u32, bits: u64) {
     let miss = c.out()
     c.constant(RSI, bits)
-    c.m.alu_store(jsjit.CMP, true, word_at(at), RSI)
+    let word = c.word_at(at)
+    c.m.alu_store(jsjit.CMP, true, word, RSI)
     c.m.jump(NOT_EQUAL, miss)
 }
 
 /// Leave unless the object at `at` has this shape.
 priv fn selfhost_shape(mut c: Lower, at: u32, shape: u32) {
     let miss = c.out()
-    c.m.cmp_id(word_at(at), shape)
+    let head = c.word_at(at)
+    c.m.cmp_id(head, shape)
     c.m.jump(NOT_EQUAL, miss)
 }
 

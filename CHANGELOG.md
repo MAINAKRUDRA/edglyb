@@ -6,6 +6,23 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Changed
 
+- Made ordinary JavaScript run with about a quarter fewer instructions on a React
+  application: the interpreter executes frequent instructions in a loop of their own.
+- Made scripts called by built-ins and browser functions start with less work:
+  callbacks of `forEach`, `sort` and `replace`, event listeners and accessors.
+- Made `slice`, `concat` and spreading of short arrays cheaper, and reading `id`
+  and `className` of elements.
+- Made garbage collection cheaper on pages with many weak maps or DOM wrappers.
+- Functions of another window or realm make objects of their own realm also when
+  that realm's first call comes from outside.
+- Made the first layout of a page run once, by loading the fonts its text uses
+  before solving it, and made a continued layout pass over blocks that did not
+  change. A small change to a large page costs up to eight times less.
+- Linux release programs are now linked with ThinLTO, which lets small functions be inlined across
+  packages: a React application under Playwright takes 14% fewer CPU cycles and public pages 7% fewer.
+- Sped up regular expressions: most patterns need no matcher any more, `test`
+  allocates nothing, and `replace`, `match`, `matchAll`, `split` and
+  `replaceAll` set a search up once for all matches of a text.
 - Sped up case-insensitive attribute selector matching by comparing without
   allocating lower-case copies of the element and selector values.
 - Reduced script memory use by allocating property-key and top-level name
@@ -46,6 +63,11 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- A `::before` that appears or goes in front of a first letter no longer leaves
+  the old letter behind, and every upright word of vertical text gets its line
+  height, not only the first.
+- `Performance.getMetrics` counts every style pass in `RecalcStyleCount` and
+  `RecalcStyleDuration`.
 - PowerShell tab completion lists the commands again. It reads the sections of the new
   command-line help.
 - `Page.addScriptToEvaluateOnNewDocument` with `runImmediately` and a `worldName`
@@ -54,6 +76,10 @@ All notable changes to Blood Browser are documented in this file.
   without touching the field when a control can't hold the value.
 - MCP and agent tools find controls by role and name on a freshly opened page,
   before anything else has laid it out.
+- Markdown no longer turns check marks and crosses in comparison tables around. An icon
+  labelled "Not included" became a check mark, and a check mark with a class such as
+  `gap-x-3` became a cross. Such labels are written out, and text for screen readers tells
+  what an unknown icon means.
 - Clicks go through the parts of an element that `clip-path` cuts away.
 
 The repository's earlier history does not provide a maintained changelog. See

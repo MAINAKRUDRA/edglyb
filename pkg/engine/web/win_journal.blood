@@ -131,9 +131,13 @@ priv fn save_form_state(mut h: Host) {
         let root = h.doc.root
         let ordinal: u32 = 0
         let bytes: u64 = 0
-        let at = h.doc.next_in(root, root)
-        while at.is_some() {
-            let control = html_tag(h.doc, at) is "input" | "textarea"
+        // Nothing is behind the last of them.
+        let left: u64 = 0
+        for n in h.doc.form_parts() { if (h.doc.is_element(n, base.atom.INPUT) || h.doc.is_element(n, base.atom.TEXTAREA)) && h.doc.root_of(n) == root { left += 1 } }
+        let at = if left > 0 { h.doc.next_in(root, root) } else { base.NO_NODE }
+        while at.is_some() && left > 0 {
+            let control = h.doc.is_element(at, base.atom.INPUT) || h.doc.is_element(at, base.atom.TEXTAREA)
+            if control { left -= 1 }
             if control && form_restorable(h.doc, at) {
                 let tag = html_tag(h.doc, at)
                 let value = if tag == "textarea" { history_textarea_value(h, at) } else { history_input_value(h, at) }

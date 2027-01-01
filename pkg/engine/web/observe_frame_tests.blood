@@ -510,3 +510,105 @@ test "a page that asks for no frame gets none" {
     assert p.host.scheduler.ticks.lookup(doc) == last
     for a in p.host.scheduler.alarms { assert !(a.kind is .Animation) }
 }
+
+/// Freeze between ticks so the engine's frame and a subsequent callback request
+/// cannot straddle a refresh boundary just because the test machine was busy.
+priv fn focus_tick_free(mut p: Page) -> bool fails { LoadError, ScriptError } {
+    let doc = p.host.at
+    let before = p.host.scheduler.ticks.lookup(doc) ?? 0
+    p.execute("x.append('more')")?
+    if !p.step_time(0) { return false }
+    let tick = p.host.scheduler.ticks.lookup(doc) ?? 0
+    if tick <= before || frame_slot(p.host, tick + 1000) != tick + FRAME_NS { return false }
+    p.execute("var called = false; requestAnimationFrame(() => called = true)")?
+    if !p.step_time(0) { return false }
+    p.evaluate("called")? == "true" && p.host.scheduler.heard_ticks.lookup(doc) == .Some(tick)
+}
+
+test "a finished transition leaves the focus tick free" {
+    let p = input_page("<style>#x { opacity: 0; transition: opacity 20ms } #x.on { opacity: 1 }</style><input id=i><p id=x>text</p>")?
+    defer p.close()
+    let _ = p.pause_time()
+    p.execute("i.focus(); var ends = 0; x.ontransitionend = () => ends++; x.offsetWidth; x.className = 'on'")?
+    assert p.step_time(FRAME_NS * 6)
+    assert p.evaluate("ends")? == "1"
+    assert p.host.cssom.anims.len() == 1 && p.host.cssom.anims[0].ended
+    assert focus_tick_free(mut p)?
+}
+
+test "a cancelled animation leaves the focus tick free after cancel is delivered" {
+    let p = input_page("<input id=i><p id=x>text</p>")?
+    defer p.close()
+    let _ = p.pause_time()
+    p.execute("i.focus(); var a = x.animate({ opacity: [0,1] }, 5000), cancels = 0; a.oncancel = () => cancels++")?
+    assert p.step_time(FRAME_NS * 3)
+    p.execute("a.cancel()")?
+    assert p.step_time(0)
+    assert p.evaluate("cancels")? == "1"
+    assert p.host.scheduler.heard_ticks.lookup(p.host.at) == p.host.scheduler.ticks.lookup(p.host.at)
+    assert p.step_time(FRAME_NS * 3)
+    assert p.host.cssom.anims.len() == 1
+    assert focus_tick_free(mut p)?
+}
+
+test "a frame that starts a transition takes its tick before any style read" {
+    let p = input_page("<style>#x { opacity: 0; transition: opacity 5s } #x.on { opacity: 1 }</style><input id=i><p id=x>text</p>")?
+    defer p.close()
+    let _ = p.pause_time()
+    p.execute("i.focus(); x.offsetWidth")?
+    assert p.step_time(FRAME_NS * 3)
+    p.execute("x.className = 'on'")?
+    assert p.step_time(0)
+    assert p.host.cssom.anims.len() == 1 && p.host.cssom.anims[0].start is .Some(_)
+    p.execute("var called = false; requestAnimationFrame(() => called = true)")?
+    assert p.step_time(0)
+    assert p.evaluate("called")? == "false"
+    assert p.step_time(FRAME_NS)
+    assert p.evaluate("called")? == "true"
+}
+
+test "pending and running animations keep their ticks through end events and callbacks" {
+    let p = input_page("<style>@keyframes k { to { left: 9px } } #x { transition: opacity 20ms }</style><input id=i><p id=x>text</p>")?
+    defer p.close()
+    let _ = p.pause_time()
+    p.execute("i.focus(); x.offsetWidth")?
+    assert p.step_time(FRAME_NS * 3)
+    p.execute("""
+        var log = [], record = e => log.push(e.type);
+        x.ontransitionend = x.onanimationend = record;
+        x.style.opacity = '0'; x.style.animation = 'k 20ms';
+        x.animate({ color: ['red','blue'] }, 20).onfinish = record;
+        x.offsetWidth;
+        """)?
+    assert p.step_time(0)
+    p.execute("requestAnimationFrame(() => { log.push('first'); requestAnimationFrame(() => log.push('second')) })")?
+    assert p.step_time(0)
+    assert p.evaluate("log.length")? == "0"
+    assert p.step_time(FRAME_NS)
+    assert p.evaluate("log.join()")? == "\"first\""
+    assert p.step_time(FRAME_NS)
+    assert p.evaluate("log.slice(1,4).sort().join()")? == "\"animationend,finish,transitionend\""
+    assert p.evaluate("log[4]")? == "\"second\""
+}
+
+test "only this document's active animations take the focus tick" {
+    let p = input_page("<input id=i><p id=x>text</p><iframe id=f srcdoc='<p id=y>inner</p>'></iframe>")?
+    defer p.close()
+    p.wait(.Load, 2000)?
+    let _ = p.pause_time()
+    p.execute("""
+        i.focus();
+        f.contentDocument.getElementById('y').animate({ opacity: [0,1] }, 5000);
+        var a = x.animate({ opacity: [0,1] }, 5000);
+        a.pause();
+        """)?
+    assert p.step_time(FRAME_NS * 3)
+    assert p.host.cssom.anims.len() == 2
+    assert focus_tick_free(mut p)?
+    p.execute("a.play()")?
+    assert p.step_time(FRAME_NS * 3)
+    p.execute("x.append('more')")?
+    assert p.step_time(0)
+    let tick = p.host.scheduler.ticks.lookup(p.host.at) ?? 0
+    assert page_slot(p.host, tick + 1000) == tick + FRAME_NS
+}

@@ -420,12 +420,18 @@ priv fn padded(c: css.ComputedStyle, side: u64) -> bool {
     sum > 1.0
 }
 
+priv fn tiny(d: css.Dim) -> bool {
+    if d is .Len(l) { if l is .Px(p) { return p <= 1.0 } }
+    false
+}
+
 /// Bound a box before layout using only definite sizes. CSS minima win over maxima.
 priv fn axis_bound(size: css.Dim, maximum: css.Dim, minimum: css.Dim) -> f32 {
     let bound = std.f32.INFINITY
     if size is .Len(l) && l is .Px(p) { bound = p }
     if maximum is .Len(l) && l is .Px(p) { bound = std.f32.min(bound, p) }
     if minimum is .Len(l) && l is .Px(p) { bound = std.f32.max(bound, p) }
+    else if !(minimum is .Auto) { return std.f32.INFINITY }
     bound
 }
 

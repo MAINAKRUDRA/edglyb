@@ -290,7 +290,7 @@ test "whitespace and hidden cells do not add extra columns" {
 }
 
 test "reader images honor minimum dimensions on either axis" {
-    for rule in ["min-width:100px", "min-height:100px", "min-width:100px;min-height:100px"] {
+    for rule in ["min-width:100%", "min-width:100px", "min-height:100px", "min-width:100px;min-height:100px"] {
         let d = page("<p>Story<img class=sr-only alt=Logo src='#logo'></p>")
         let s = styled(mut d, ".sr-only{display:inline;width:1px;height:1px;max-width:1px;max-height:1px;overflow:hidden;$rule}")
         assert markdown(d, .Some(s), Options {}) == "Story![Logo](https://example.org/a/#logo)\n"

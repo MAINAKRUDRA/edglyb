@@ -384,6 +384,29 @@ t('route on a context, and unroute', async ({ page, context, base, eq }) => { le
 
 // Contexts
 t('user agent, locale, viewport options', async ({ browser, base, eq, ok }) => { const c = await browser.newContext({ userAgent: 'Lab/2', locale: 'de-DE', viewport: { width: 333, height: 222 } }); const p = await c.newPage(); await p.goto(base + '/headers'); ok((await p.textContent('#h')).includes('Lab/2')); eq(await p.evaluate(() => [navigator.userAgent, navigator.language, innerWidth, innerHeight]), ['Lab/2', 'de-DE', 333, 222]); eq(await p.evaluate(() => (1234.5).toLocaleString()), '1.234,5'); await c.close(); });
+t('a page stays visible while another one opens', async ({ page, context, base, eq, ok }) => {
+  await page.goto(base + '/');
+  await page.evaluate(() => {
+    window.changes = []; window.polls = 0;
+    document.addEventListener('visibilitychange', () => changes.push(document.visibilityState));
+    setInterval(() => { if (document.visibilityState === 'visible') polls++; }, 10);
+  });
+  const other = await context.newPage(); await other.goto(base + '/second');
+  const before = await page.evaluate(() => polls);
+  await page.waitForFunction(n => polls > n + 3, before, { timeout: 3000 });
+  eq(await page.evaluate(() => [document.hidden, document.hasFocus(), changes]), [false, true, []]);
+  eq(await other.evaluate(() => document.visibilityState), 'visible');
+  await other.close();
+});
+t('a background tab is hidden unless its focus is emulated', async ({ page, context, base, eq }) => {
+  await page.goto(base + '/');
+  await page.evaluate(() => { window.changes = []; document.addEventListener('visibilitychange', () => changes.push(document.visibilityState)); });
+  const other = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  for (const enabled of [false, true]) await cdp.send('Emulation.setFocusEmulationEnabled', { enabled });
+  eq(await page.evaluate(() => changes), ['hidden', 'visible']);
+  await other.close();
+});
 t('timezone option', async ({ browser, eq }) => { const c = await browser.newContext({ timezoneId: 'Asia/Tokyo' }); const p = await c.newPage(); eq(await p.evaluate(() => [new Date(0).getHours(), Intl.DateTimeFormat().resolvedOptions().timeZone]), [9, 'Asia/Tokyo']); await c.close(); });
 t('device scale and mobile options', async ({ browser, base, eq }) => { const c = await browser.newContext({ viewport: { width: 100, height: 50 }, deviceScaleFactor: 3 }); const p = await c.newPage(); await p.goto(base + '/boxes'); eq(await p.evaluate(() => devicePixelRatio), 3); eq(size(await p.screenshot()), [300, 150]); await c.close(); });
 t('color scheme and reduced motion', async ({ browser, page, eq }) => { const c = await browser.newContext({ colorScheme: 'dark', reducedMotion: 'reduce' }); const p = await c.newPage(); eq(await p.evaluate(() => [matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-reduced-motion: reduce)').matches]), [true, true]); await c.close(); await page.emulateMedia({ media: 'print' }); eq(await page.evaluate(() => matchMedia('print').matches), true); });

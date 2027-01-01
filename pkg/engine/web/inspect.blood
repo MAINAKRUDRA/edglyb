@@ -161,6 +161,9 @@ pub linear struct Tools {
     pub out: Option<ToolSink> = .None
 }
 
+/// Whether the page is in a tab or window that nobody sees. As in Chrome, emulated focus keeps it visible.
+pub fn Tools.out_of_sight(t: Tools) -> bool { t.minimized && !t.force_focus }
+
 /// Shares the channel to the writer thread. `Host.close` releases it.
 pub linear struct ToolSink { pub tx: ToolWriter }
 

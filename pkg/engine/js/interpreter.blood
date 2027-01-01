@@ -1284,7 +1284,7 @@ priv fn slow_op(mut rt: Runtime, frame: Frame, op: u32, dst: u32, b: u32, c: u32
         OBJECT => { out = rt.new_object() }
         SPREAD => {
             let v = rt.stack[base + b]
-            if spread_dense(mut rt, x, v)? { return }
+            if spreads_plainly(rt, v) { spread_plainly(mut rt, x, v)?; return }
             let it = rt.iterate(v)?
             append_rest(mut rt, x, it)?
             return
@@ -1604,46 +1604,6 @@ priv fn resolve_name(mut rt: Runtime, env: Value, key: Key) -> (Value, u32) need
         return (UNDEFINED, NIL)
     }
     (if rt.has(global, key)? { global } else { UNDEFINED }, NIL)
-}
-
-/// A data slot on the actual prototype, not an accessor that might
-/// expose the iterator or replace its next method.
-priv fn intrinsic_slot(rt: Runtime, proto: Value, key: Key, expected: Value) -> bool {
-    let shape = rt.shape_of(proto.ix())
-    let i = rt.find_prop(shape, key)
-    if i == NIL { return false }
-    let p = rt.prop_at(shape, i)
-    p.flags & ACCESSOR == 0 && rt.val(rt.slot_at(proto.ix(), shape, p.slot)) == expected
-}
-
-/// SPREAD's destination is a fresh literal or argument array. Check the
-/// whole bounded source before writing: even one hole may run user code.
-priv fn spread_dense(mut rt: Runtime, out: Value, src: Value) -> bool needs { jsjit.RunGenerated } fails { Throw } {
-    if !rt.is_dense(src) || !rt.is_dense(out) || out == src { return false }
-    let n = rt.array_len(src.ix())
-    let start = rt.array_len(out.ix())
-    if n >= 16_384 || start >= 16_384 { return false }
-    let shape = rt.shape_of(src.ix())
-    let proto = rt.proto(P_ARRAY)
-    if rt.shapes[shape].proto != proto.ix() || rt.find_prop(shape, js.sym.AT_ITERATOR) != NIL ||
-        !intrinsic_slot(rt, proto, js.sym.AT_ITERATOR, rt.proto(F_ARRAY_VALUES)) ||
-        !intrinsic_slot(rt, rt.proto(P_ARRAY_ITERATOR), js.sym.NEXT, rt.proto(F_ARRAY_ITERATOR_NEXT)) { return false }
-    let data = rt.elems(src.ix())
-    for i in 0u32..n { if rt.list_get(data, i).is_empty() { return false } }
-    // Preserve append_rest's per-item ticks and its two end checks.
-    let list = rt.elems(out.ix())
-    for i in 0u32..n {
-        rt.tick()?
-        if i == 0 && start + n > rt.list_cap(list) {
-            list = rt.grow_list(list, start + n + 1)
-            set_elems(mut rt, out.ix(), list)
-        }
-        rt.heap[list + 1 + start + i] = rt.heap[data + 1 + i]
-    }
-    rt.set_array_len(out.ix(), start + n)
-    rt.tick()?
-    rt.tick()?
-    true
 }
 
 priv fn elements(mut rt: Runtime, list: Value) -> Vec<Value> needs { jsjit.RunGenerated } fails { Throw } {

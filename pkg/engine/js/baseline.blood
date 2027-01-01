@@ -14,6 +14,8 @@ pub struct Baseline {
     pub far:u32 = 0
     /// Positions of calls of which nothing was known.
     pub blind:Vec<u32> = []
+    /// Built-ins that the code compares a callee with.
+    pub built:Vec<u64> = []
 }
 
 // Register conventions: RDI is the frame's first register, RDX and RCX
@@ -246,6 +248,7 @@ struct Lower {
     guess:Vec<u64> = []
     /// Calls of which nothing was known.
     blind:Vec<u32> = []
+    built:Vec<u64> = []
     epoch:u32 = 0
     /// Addresses of the routines that the realm's functions share, 0 for one
     /// that each keeps; empty when there are none.
@@ -2618,8 +2621,10 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
     true
 }
 
-/// Jump unless a register holds this very value.
+/// Jump unless a register holds this very function. It has to live as long as the code: another cell
+/// in its place would pass for it.
 priv fn Lower.expect(mut c:Lower, reg:u8, bits:u64, other:u32) {
+    if !c.built.contains(bits) { c.built.push(bits) }
     c.m.imm(R10,bits)
     c.m.alu(jsjit.CMP,true,reg,R10)
     c.m.jump(NOT_EQUAL,other)
@@ -3728,7 +3733,7 @@ pub fn baseline_compile(rt:Runtime, f:Func, profile:bool=false, function_id:u32=
     c.write_routines(rt)
     c.write_pool()
     if !c.m.resolve() { return Baseline { far:c.m.far, asm64:std.mem.replace(mut c.m,jsjit.X64.new()) } }
-    Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:count, calls:c.calls, start:f.start, blind:std.mem.replace(mut c.blind,[]) }
+    Baseline { asm64:std.mem.replace(mut c.m,jsjit.X64.new()), instructions:count, calls:c.calls, start:f.start, blind:std.mem.replace(mut c.blind,[]), built:std.mem.replace(mut c.built,[]) }
 }
 
 test "baseline labels identify decoded instructions, not wide operands" {
@@ -3752,5 +3757,27 @@ test "baseline labels identify decoded instructions, not wide operands" {
         n == p.instructions && n > 1
     } catch { Throw { v } => false }
     assert ok
+    }
+}
+
+test "a built-in that code names lives as long as the code" {
+    provide { jsjit.RunGenerated.Off } {
+    let rt = Runtime.new()?
+    defer rt.close()
+    let _ = rt.eval_script("function f(i){return Math.imul(i,3)} f(1); f(2)","built.js")?
+    let imul = rt.eval_script("Math.imul","built.js")?
+    let f = rt.eval_script("f","built.js")?
+    let info = rt.funcs[rt.heap[f.ix()+2].to_u32()]
+    let plan = baseline_compile(rt,info)
+    assert plan.built.len() == 1 && plan.built[0] == imul.bits
+    init_tier(mut rt)
+    rt.tier[ROW_BUILT].push(imul.bits)
+    let _ = rt.eval_script("delete Math.imul; Math.sign(1)","built.js")?
+    rt.collect()
+    assert rt.all_objects().contains(imul.ix())
+    forget_tier(mut rt)
+    assert rt.tier[ROW_BUILT].is_empty()
+    rt.collect()
+    assert !rt.all_objects().contains(imul.ix())
     }
 }

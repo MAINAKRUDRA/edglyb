@@ -138,6 +138,9 @@ pub struct Frame {
     pub first_site: u32
 }
 
+/// A cached getter or setter entered without a native frame. Pay the return tick
+/// before resuming the interrupted property instruction's caller.
+pub const FRAME_ACCESSOR: u32 = 8
 pub const FRAME_ENTRY: u32 = 1
 pub const FRAME_CONSTRUCT: u32 = 2
 /// Nesting that `JSON` and `structuredClone` follow.

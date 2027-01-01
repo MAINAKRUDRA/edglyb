@@ -404,7 +404,7 @@ priv fn AxMaker.generated(mut m: AxMaker, text: str, move at: AxPlace) {
 }
 
 priv fn ax_title(h: web.Host) -> str {
-    let t = h.doc.find(h.doc.root, base.atom.TITLE)
+    let t = h.doc.title_of(h.doc.root)
     if t.is_none() { "" } else { web.collapse(h.doc.text_content(t)) }
 }
 

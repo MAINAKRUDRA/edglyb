@@ -121,6 +121,23 @@ priv fn form_identity(d: dom.Document, n: base.NodeId, ordinal: u32) -> str {
     "[$ordinal]"
 }
 
+/// How many inputs and textareas the tree under `root` has: the walk for them ends behind the last. Where there are more
+/// than an entry can keep the walk ends by itself, so they aren't counted: the answer is that there is no end to them.
+priv fn form_controls(d: dom.Document, root: base.NodeId) -> u64 {
+    let found: u64 = 0
+    let seen: u64 = 0
+    let n = d.next_form_part(0)
+    while n.is_some() {
+        if d.is_element(n, base.atom.INPUT) || d.is_element(n, base.atom.TEXTAREA) {
+            seen += 1
+            if seen > MAX_FORM_STATE { return std.u64.MAX }
+            if d.root_of(n) == root { found += 1 }
+        }
+        n = d.next_form_part(n.ix + 1)
+    }
+    found
+}
+
 priv fn save_form_state(mut h: Host) {
     if h.view.opaque_origin || !(h.doc.url.starts_with("https://") || h.doc.url.starts_with("http://")) { return }
     let context = context_of(h, h.at)
@@ -131,9 +148,11 @@ priv fn save_form_state(mut h: Host) {
         let root = h.doc.root
         let ordinal: u32 = 0
         let bytes: u64 = 0
-        let at = h.doc.next_in(root, root)
-        while at.is_some() {
-            let control = html_tag(h.doc, at) is "input" | "textarea"
+        let left = form_controls(h.doc, root)
+        let at = if left > 0 { h.doc.next_in(root, root) } else { base.NO_NODE }
+        while at.is_some() && left > 0 {
+            let control = h.doc.is_element(at, base.atom.INPUT) || h.doc.is_element(at, base.atom.TEXTAREA)
+            if control { left -= 1 }
             if control && form_restorable(h.doc, at) {
                 let tag = html_tag(h.doc, at)
                 let value = if tag == "textarea" { history_textarea_value(h, at) } else { history_input_value(h, at) }

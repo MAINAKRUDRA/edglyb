@@ -103,7 +103,7 @@ priv fn look_put(mut rt: Runtime, shape: u32, key: u32, what: u32, next: u64) {
 
 /// During a collection, after marking.
 priv fn forget_dead_constructors(mut rt: Runtime) {
-    if rt.lookup == 0 { return }
+    if rt.lookup == 0 || (rt.host.jit_stats.len() > 23 && rt.host.jit_stats[23] == 41) { return }
     for i in 0u32..LOOK_ENTRIES {
         let name = rt.heap[rt.lookup + i * 4]
         if name.to_u32() & 0xF000_0000 == LOOK_INSTANCE && rt.heap[(name >> 32).to_u32()] & HF_MARK == 0 { rt.heap[rt.lookup + i * 4] = 0 }

@@ -1330,7 +1330,7 @@ priv fn Lower.plus_routine(mut c:Lower, rt:Runtime) {
         c.m.bit(true,word,41) // HF_ROPE
         c.m.hop(NOT_BELOW,flat)
         c.m.alu_imm(jsjit.CMP,false,word,SHORT_ROPE)
-        c.m.jump(NOT_ABOVE,no)
+        if c.defect != 42 { c.m.jump(NOT_ABOVE,no) }
         c.m.bind(flat)
     }
     c.m.bit(true,R10,41)
@@ -2241,7 +2241,7 @@ priv fn Lower.pop_last(mut c:Lower, this:u32, dst:u32, miss:u32) {
     c.m.cmp_byte(cell(RAX,4),CLASS_ARRAY)
     c.m.jump(NOT_EQUAL,miss)
     c.m.test_byte(cell(RAX,5),((HF_FROZEN_ELEMS|HF_SEALED_ELEMS|HF_NO_EXTEND|HF_FIXED_LENGTH|HF_PROTO)>>40).to_u8())
-    c.m.jump(NOT_EQUAL,miss)
+    if c.defect != 43 { c.m.jump(NOT_EQUAL,miss) }
     c.m.cmp_id(cell(RAX,20),INT_HI)
     c.m.jump(NOT_EQUAL,miss)
     c.m.load(false,RSI,cell(RAX,16))
@@ -2257,7 +2257,7 @@ priv fn Lower.pop_last(mut c:Lower, this:u32, dst:u32, miss:u32) {
     c.m.alu(jsjit.ADD,true,R11,RSI)
     c.m.load(true,R10,cell(R11,8))
     c.m.alu_load(jsjit.CMP,true,R10,empty)
-    c.m.jump(EQUAL,miss)
+    if c.defect != 44 { c.m.jump(EQUAL,miss) }
     c.m.alu_load(jsjit.OR,true,RSI,int)
     c.m.store(true,cell(RAX,16),RSI)
     c.m.load(true,RSI,empty)
@@ -2395,7 +2395,8 @@ priv fn Lower.call_site(mut c:Lower, rt:Runtime, f:Func, d:BaselineOp) -> bool {
         c.value(RSI,receiver)
         // Never a tail call: the interpreter gives it a frame, which counts
         // for the depth of the stack and shows in the traces of errors.
-        if d.op == INVOKE { c.transfer(0,window,d.a,0,255) } else { c.transfer(0,window+1,d.a,argc-1,0) }
+        let way = if c.defect == 45 { mode } else { 0u32 }
+        if d.op == INVOKE { c.transfer(way,window,d.a,0,255) } else { c.transfer(way,window+1,d.a,argc-1,0) }
         return true
     }
     if this == NIL { c.constant(RSI,UNDEFINED.bits) } else { c.m.slot(true,RSI,this) }

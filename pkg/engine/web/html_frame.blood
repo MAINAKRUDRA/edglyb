@@ -178,7 +178,8 @@ priv fn load_blank_frames(mut rt: js.Runtime, first: u32) needs { jsjit.RunGener
         rt.host.view.loading_blank = id
         let _ = fire_event(mut rt, node_target(rt.host.doc, owner), "load", false, false, false)
         rt.host.view.loading_blank = previous
-        load_ended(mut rt.host)
+        // Without page scripts, maybe_complete already notified the parent via left_frame.
+        if rt.host.o.scripts { load_ended(mut rt.host) }
     }
 }
 

@@ -384,3 +384,22 @@ test "HTML: an existing frame stays accessible on blank navigation during initia
         """)? == "\"true,true,true,true,ok,true,true,true,true,ok\""
     }
 }
+
+test "HTML: initial blank load leaves another frame pending with page scripts off" {
+    provide { jsjit.RunGenerated.Off } {
+    let p = Page.open(net.Handle.offline()?, PageOptions { scripts: false, visuals: true })
+    defer p.close()
+    p.host.io.tap.mode = .Hold
+    let _ = p.set_content("<body><iframe src='/held'></iframe></body>", "https://events.test/")
+    assert p.host.view.pending == 1 && p.host.view.phase is .Interactive
+    assert p.evaluate("""
+        var seen = 0, f = document.createElement('iframe');
+        f.onload = () => seen++;
+        document.body.append(f);
+        seen
+        """)? == "1"
+    assert p.host.view.pending == 1 && p.host.view.phase is .Interactive
+    object_answer(mut p, "https://events.test/held", "https://events.test/held", "text/html", "<p>done</p>")
+    assert p.host.view.pending == 0 && p.host.view.phase is .Complete
+    }
+}

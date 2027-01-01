@@ -97,15 +97,19 @@ test "a formatter keeps the configured zone rules after the page zone changes" {
 }
 
 test "the rules kept for a zone outlive the page zone they came from" {
-    let zones: Vec<(str, js.date.Zone)> = []
+    let zones: Vec<js.date.Zone> = []
     let name = "America/New_York"
     let first = ic_remember_zone(mut zones, name.clone(), js.date.Zone.fixed(name, -60))
     assert ic_zone_slot(zones, name) == .Some(first)
+    let alias = js.date.Zone.fixed("US/Eastern", -60)
+    assert ic_remember_zone(mut zones, name.clone(), alias) == first
+    assert alias.name == "US/Eastern"
+    assert zones.len() == 1
     assert ic_zone_slot(zones, "Europe/London") is .None
     let next = ic_remember_zone(mut zones, name.clone(), js.date.Zone.fixed(name, -240))
     assert ic_zone_slot(zones, name) == .Some(next)
-    assert zones[first].1.offset_at(0) == -3600
-    assert zones[next].1.offset_at(0) == -14400
+    assert zones[first].offset_at(0) == -3600
+    assert zones[next].offset_at(0) == -14400
 }
 
 test "Intl month names next to a year" {

@@ -111,7 +111,6 @@ pub linear struct Tools {
     pub client_hints: std.json.Value = .Null
     pub offline: bool = false
     pub zone: Option<js.date.Zone> = .None
-    pub zone_name: str = ""
     pub touch: bool = false
     pub orientation: str = ""
     pub orientation_angle: u16 = 0
@@ -390,13 +389,12 @@ priv fn zone_link(mut p: Page, root: str, text: str, name: str) -> Option<Vec<u8
 /// Use the time zone `name` from now on, "" for UTC. Named zones need a readable Unix zoneinfo tree; fixed UTC and numeric offsets do not. False when unavailable.
 pub fn Page.set_zone(mut p: Page, name: str) -> bool {
     let zone = js.date.Zone.utc()
-    let label = base.own(name)
     if name != "" && name != "UTC" {
         if !zone_leaf(name) { return false }
         if js.zone_offset(name) is .Some(m) {
             // `GMT+5:30` and the like go by the offset alone: +05:30.
             let far = if m < 0 { -m } else { m }
-            label = "${if m < 0 { "-" } else { "+" }}${far / 600}${far / 60 % 10}:${far % 60 / 10}${far % 10}"
+            let label = "${if m < 0 { "-" } else { "+" }}${far / 600}${far / 60 % 10}:${far % 60 / 10}${far % 10}"
             zone = js.date.Zone.fixed(label, m)
         } else {
             let (bytes, configured) = zone_file(mut p, name) ?? return false
@@ -405,7 +403,6 @@ pub fn Page.set_zone(mut p: Page, name: str) -> bool {
             zone.configured = configured
         }
     }
-    p.host.tools.zone_name = label
     p.host.tools.zone = .Some(zone.clone())
     for i in 0..p.runtimes.len_linear() { p.runtimes[i].date_zone = zone.clone() }
     true

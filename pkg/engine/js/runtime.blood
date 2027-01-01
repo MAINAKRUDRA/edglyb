@@ -344,7 +344,7 @@ pub linear struct Runtime {
     /// Zones an `Intl.DateTimeFormat` was made for while the page read them from the configured
     /// zoneinfo tree, by resolved name, with the rules in force then: the formatter keeps its
     /// answers when the page's zone changes later. Empty unless `zoneinfo_dir` is set.
-    pub intl_zones: Vec<(str, js.date.Zone)> = []
+    pub intl_zones: Vec<js.date.Zone> = []
 }
 
 // -- Arguments ------------------------------------------------------------------------------------

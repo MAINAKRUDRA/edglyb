@@ -78,7 +78,10 @@ pub fn Host.sources_changed(mut h: Host, parent: base.NodeId) {
 
 /// Only the real base element reports violations; predictions use NO_NODE.
 priv fn allowed_base(mut h: Host, from: str, href: str, n: base.NodeId) -> Option<str> {
-    let .Some(v) = url_resolve(from, href) else { return .None }
+    let label = h.doc.encoding.clone()
+    let raw = base.own(href)
+    let encoded = legacy_query(mut h, from, raw, label)
+    let .Some(v) = url_resolve(from, encoded) else { return .None }
     if !csp_url(mut h, "base-uri", v.text, n, true, n.is_none()) || v.scheme is "data" | "javascript" { return .None }
     .Some(v.text.clone())
 }

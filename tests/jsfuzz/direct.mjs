@@ -16,6 +16,8 @@ export const plans=(process.env.TIERS?process.env.TIERS.split(';'):['none','heat
 const shim=`const document = { createElement() { let r = $262.createRealm(); const f = { contentWindow: r.global, isConnected: true, remove() {}, set srcdoc(html) { const code = html.slice(8, -9); Promise.resolve().then(() => { r = $262.createRealm(); f.contentWindow = r.global; r.evalScript(code); f.onload(); }); } }; return f; }, body: { append() {} } };
 const setTimeout = (f) => { Promise.resolve().then(f); };
 `;
+// Generated programs leave promises rejected on purpose.
+process.on('unhandledRejection',()=>{});
 export function source(seed){
   const weights=JSON.parse(process.env.WEIGHTS||'{"realms":300,"shadow":40,"later":40,"turns":30}');
   for(let i=0;;i++){
@@ -67,7 +69,7 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
     fs.rmSync(dir,{recursive:true});
   }else if(id===undefined){
     fs.mkdirSync(out,{recursive:true});let crashes=0;
-    const start=j=>fork(fileURLToPath(import.meta.url),[first,count,out,jobs,j],{execArgv:['--experimental-shadow-realm','--no-warnings']}).on('exit',(c,s)=>{if(c===75||s&&crashes++<500)start(j);else if(c||s)console.error('worker',j,c,s);});
+    const start=j=>fork(fileURLToPath(import.meta.url),[first,count,out,jobs,j],{execArgv:['--experimental-shadow-realm','--no-warnings']}).on('exit',(c,s)=>{if(c===75||(c||s)&&crashes++<500){if(c!==75)console.error('worker',j,c,s,'restarted');start(j);}});
     for(let j=0;j<+jobs;j++)start(j);
   }else{
     const state=`${out}/stats-${id}.json`,stats=fs.existsSync(state)?JSON.parse(fs.readFileSync(state)):{next:+id,done:0,results:{},plans:{}};

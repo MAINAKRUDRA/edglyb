@@ -1,4 +1,4 @@
-# Edglyb
+# Edglyb Browser
 
 **A focused browser workspace for business owners and employees.**
 

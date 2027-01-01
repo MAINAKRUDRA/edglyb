@@ -1,12 +1,10 @@
 export const site = {
-  name: 'Edglyb',
-  title: 'Edglyb — Edge AI Lab',
+  name: 'Edglyb Browser',
+  title: 'Edglyb Browser — Edge AI Lab',
   description: 'Edglyb business browsing workspace and automation engine documentation. Desktop preview, local AI and research tools.',
   repo: 'https://github.com/MAINAKRUDRA/edglyb',
   /** Where the site will live, for canonical and social addresses. */
   url: process.env.NEXT_PUBLIC_SITE_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000',
-  /** Every link to Context.dev: a short link that counts visits from this site. Keep rel="noopener" without noreferrer. */
-  context: 'https://link.context.dev/blood',
   clone: 'https://github.com/MAINAKRUDRA/edglyb.git',
   branch: process.env.RENDER_GIT_BRANCH || 'feat/edglyb-desktop',
 };

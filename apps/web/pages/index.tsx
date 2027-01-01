@@ -1,8 +1,7 @@
-import { readFileSync } from 'node:fs';
 import type { GetStaticProps, PageConfig } from 'next';
 import Head from 'next/head';
 import { Comparison } from '@/components/comparison';
-import { BrandLinks, ContextBadge, ContextLink } from '@/components/badge';
+import { BrandLinks } from '@/components/badge';
 import { type Panel, Section, Tabs } from '@/components/parts';
 import { bench, type Bench } from '@/lib/bench';
 import { examples } from '@/lib/examples';
@@ -14,7 +13,7 @@ import { site } from '@/lib/site';
 export const config: PageConfig = { unstable_runtimeJS: false };
 
 interface Props {
-  tabs: Panel[]; install: Panel[]; works: Item[]; missing: Item[]; data: Bench | null; drop: string;
+  tabs: Panel[]; install: Panel[]; works: Item[]; missing: Item[]; data: Bench | null;
   docs: { title: string; text: string; href: string; art: string }[];
   links: { install: string; limits: string; bench: string };
 }
@@ -32,7 +31,6 @@ export const getStaticProps: GetStaticProps<Props> = async () => {
       install: await Promise.all(install.map(async ({ id, label, code, lang }) => ({ id, label, code, html: await highlight(code, lang, 'window') }))),
       ...support(),
       data: bench(),
-      drop: readFileSync('public/art/drop.svg', 'utf8'),
       docs: [
         { title: 'Get started', text: 'Install it, then a first script from the command line, Playwright or Puppeteer.', href: docsPage('install'), art: 'terminal' },
         { title: 'Guides', text: 'Scraping, screenshots, waiting, forms, sessions, proxies and many pages at once.', href: docsPage('guides/scraping'), art: 'route' },
@@ -47,7 +45,7 @@ export const getStaticProps: GetStaticProps<Props> = async () => {
   };
 };
 
-export default function Home({ tabs, install, works, missing, data, drop, docs, links }: Props) {
+export default function Home({ tabs, install, works, missing, data, docs, links }: Props) {
   return (
     <>
       <Head>
@@ -58,9 +56,9 @@ export default function Home({ tabs, install, works, missing, data, drop, docs, 
         <meta property="og:description" content={site.description} />
         <meta property="og:url" content={`${site.url}/`} />
         <meta property="og:type" content="website" />
-        <meta property="og:image" content={`${site.url}/brand/og.png`} />
-        <meta property="og:image:width" content="1200" />
-        <meta property="og:image:height" content="630" />
+        <meta property="og:image" content={`${site.url}/brand/edglyb-icon.png`} />
+        <meta property="og:image:width" content="1280" />
+        <meta property="og:image:height" content="1280" />
         <meta name="twitter:card" content="summary_large_image" />
         <link rel="canonical" href={`${site.url}/`} />
       </Head>
@@ -91,9 +89,9 @@ export default function Home({ tabs, install, works, missing, data, drop, docs, 
         </section>
         <div className="hero">
           <div className="col">
-            <p className="eyebrow">Edglyb automation engine</p>
-            <h1>Research with focus.<br /><em className="keep">Automate with Edglyb.</em></h1>
-            <p className="lead">A separate lightweight engine for scraping and automation, inherited from Blood Browser. It supports Playwright, Puppeteer and Selenium. Edglyb desktop uses Chromium; these engine details do not describe the desktop app.</p>
+            <p className="eyebrow">Edglyb Browser automation</p>
+            <h1>Research with focus.<br /><em>Automate with Edglyb.</em></h1>
+            <p className="lead">A separate lightweight engine for scraping and automation, available alongside Edglyb Browser. It supports Playwright, Puppeteer and Selenium. Edglyb desktop uses Chromium; these engine details do not describe the desktop app.</p>
             <p className="buttons"><a className="pill" href="#install">Install it</a><a className="pill line" href="/docs">Read the docs</a></p>
             <div className="panel">
               <div className="work"><Tabs name="example" label="Examples" panels={tabs} /></div>
@@ -102,7 +100,7 @@ export default function Home({ tabs, install, works, missing, data, drop, docs, 
         </div>
 
         <Section id="engine" title="An open-source engine" accent="to build on."
-          lead="The upstream automation engine implements HTML, CSS, layout, painting and JavaScript in Blood. This is separate from the Chromium-based Edglyb desktop.">
+          lead="The open-source automation engine implements HTML, CSS, layout, painting and JavaScript. This is separate from the Chromium-based Edglyb desktop.">
           <div className="cards two">
             <article className="card">
               <h3>It loads the page</h3>
@@ -160,28 +158,27 @@ export default function Home({ tabs, install, works, missing, data, drop, docs, 
               <p className="lead">Install it, then grab your first page’s HTML.</p>
               <p className="buttons"><a className="pill onblood" href="#install">Install it</a><a className="pill onblood line" href="/docs">Read the docs</a></p>
             </div>
-            <div className="fill" aria-hidden="true" dangerouslySetInnerHTML={{ __html: drop }} />
+            <div className="fill" aria-hidden="true"><img src="/brand/edglyb-icon.png" alt="" width={220} height={220} /></div>
           </div>
         </section>
       </main>
       <footer className="footer">
         <div className="col">
           <div className="about">
-            <ContextLink className="logo"><img src="/brand/context-dev-logo-red-white.svg" alt="Context.dev" width={137} height={24} /></ContextLink>
-            <p>Edglyb builds on Blood Browser, originally by <ContextLink />.<br />The engine, the command line and the service are all written in Blood.</p>
+            <BrandLinks />
+            <p>Business browsing. Local AI. Intelligent automation.<br />Built for business owners and the people moving work forward.</p>
           </div>
           <nav aria-label="Footer">
             <div><h3>Browser</h3><a href="#engine">Engine</a><a href="#install">Install</a><a href="#support">What works</a></div>
             <div><h3>Docs</h3><a href="/docs">Documentation</a><a href={links.install}>Install guide</a><a href={links.limits}>Known limits</a></div>
             <div><h3>For agents</h3><a href="/llms.txt">llms.txt</a><a href="/llms-full.txt">Every page as text</a></div>
-            <div><h3>Project</h3><a href={site.repo}>Repository</a><a href={site.context} target="_blank" rel="noopener">Context.dev</a></div>
+            <div><h3>Project</h3><a href={site.repo}>Repository</a><a href={`${site.repo}/blob/${site.branch}/LICENSE`}>License &amp; attribution</a></div>
           </nav>
         </div>
         <p className="word" aria-hidden="true">
-          <img src="/art/word-blood.svg" alt="" width={1008} height={308} /><img src="/art/word-browser.svg" alt="" width={1428} height={308} />
+          <span className="edglyb-footer-word">edglyb browser</span>
         </p>
       </footer>
-      <ContextBadge />
     </>
   );
 }

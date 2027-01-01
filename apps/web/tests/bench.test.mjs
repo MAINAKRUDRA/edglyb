@@ -73,7 +73,7 @@ test('recorded pages: each browser says what it waited for and how many pages it
   assert.equal(blood.wait, 'Waits for the page to settle, its default');
   assert.match(shell.wait, /load event on 20 pages .* on 12$/);
   assert.deepEqual([blood.note, shell.note], ['30 of 32 pages right', '32 of 32 pages right']);
-  assert.ok(g.measures.every((m) => m.values.every((v) => ['Blood Browser', 'Headless Chromium'].includes(v.name))));
+  assert.ok(g.measures.every((m) => m.values.every((v) => ['Upstream engine', 'Headless Chromium'].includes(v.name))));
 });
 test('recorded pages are refused when discarded, generated or below the content gate', () => {
   for (const bad of [{ discard: true }, { complete: false }, { scoreMiss: true }, { windows: [{ name: 'a', rejected: 'steal' }] }]) assert.throws(() => bench(speed(dir(), bad)), /uncontended run/);

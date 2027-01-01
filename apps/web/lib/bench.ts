@@ -21,7 +21,7 @@ export interface Measure { title: string; note: string; unit: string; values: Va
 export interface Group { id: string; title: string; text: string; machine: string; measures: Measure[] }
 export interface Bench { rivals: string; groups: Group[]; sample: boolean }
 
-const names = { blood: 'Blood Browser', shell: 'Headless Chromium', chrome: 'Chrome with a window' } as const;
+const names = { blood: 'Upstream engine', shell: 'Headless Chromium', chrome: 'Chrome with a window' } as const;
 type Engine = keyof typeof names;
 /** The most processor time the machine may have lost to others: the bench's own limit. */
 const STEAL = 0.01;
@@ -120,7 +120,7 @@ function pages(dir: string): Group {
   if (meta.steal.html !== undefined) add('html', [['Pages a second to HTML', 'Both hand over the HTML, scripts run. Another machine of this size, slower at the time.', 'pages', (r) => r.pps]]);
   return {
     id: 'pages', title: 'Real pages to Markdown and HTML', machine: machine(meta),
-    text: `${meta.pages} pages of the live web, recorded once and replayed offline. Eight at a time on ${meta.browserCores} cores, each in a fresh context, in a browser that is already running. Medians of three rounds. For Markdown, Blood Browser writes it and Chromium only hands over its HTML, so Chromium has less to do. It loads no pictures. Our goal was ten times its pages a second.`,
+    text: `${meta.pages} pages of the live web, recorded once and replayed offline. Eight at a time on ${meta.browserCores} cores, each in a fresh context, in a browser that is already running. Medians of three rounds. For Markdown, the upstream engine writes it and Chromium only hands over its HTML, so Chromium has less to do. It loads no pictures. Our goal was ten times its pages a second.`,
   measures: out };
 }
 

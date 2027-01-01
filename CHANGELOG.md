@@ -4,6 +4,10 @@ All notable changes to Blood Browser are documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- A popup keeps its `Window` for its first same-origin page, so properties, listeners and timers the opener set right after `window.open` are no longer lost.
+
 ### Changed
 
 - Made ordinary JavaScript run with about a quarter fewer instructions on a React
@@ -44,6 +48,8 @@ All notable changes to Blood Browser are documented in this file.
   hidden samples are not shaded, so more of a scene fits the unchanged draw limits.
 - Made WebGL draws of small triangles faster on machines with four or more cores: they no longer
   move to a worker thread that has nothing to split.
+- Made indexed WebGL draws faster: a vertex shared by several triangles is usually
+  shaded once instead of once per triangle.
 
 ### Added
 
@@ -60,6 +66,8 @@ All notable changes to Blood Browser are documented in this file.
 
 ### Fixed
 
+- A file sent to an iframe, by its `src`, a form or a blob URL, is now a download that
+  DevTools clients hear of, instead of being dropped.
 - A `::before` that appears or goes in front of a first letter no longer leaves
   the old letter behind, and every upright word of vertical text gets its line
   height, not only the first.

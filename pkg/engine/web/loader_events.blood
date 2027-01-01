@@ -123,18 +123,9 @@ priv fn document_mime(head: net.Head) -> (str, str) {
     (move kind, move charset)
 }
 
-priv fn is_attached(head: net.Head) -> bool {
-    let field = header(head, "content-disposition")
-    std.text.eq_ignore_ascii_case(field[..field.find(";") ?? field.len()].trim(), "attachment")
-}
-
-/// Whether an answer leaves the page that asked where it is: it has no content, or is a file to save.
-/// Browsers do show a PDF, sound or film. This one can't, and says so instead of staying.
+/// No document commits for a download or a no-content response.
 priv fn keeps_page(head: net.Head) -> bool {
-    if head.status == 204 || head.status == 205 || is_attached(head) { return true }
-    let (kind, charset) = document_mime(head)
-    let _ = charset
-    !kind.is_empty() && shape_of(kind).is_none() && kind != "application/pdf" && !kind.starts_with("audio/") && !kind.starts_with("video/")
+    head.status == 204 || head.status == 205 || download_answer(head, false)
 }
 
 priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
@@ -145,7 +136,9 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
         if at is .Some(i) { h.loads.with_value_mut(i, { mut p => p.head = .Some(head.clone()) }) }
         return
     }
-    if framing_refused(h, head) is .Some(why) {
+    // Nobody frames a file that is saved, so its server can't object.
+    let file = saves_answer(h, head)
+    if !file && framing_refused(h, head) is .Some(why) {
         refuse_frame(mut h, id, head.url, why)
         return
     }
@@ -153,6 +146,11 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
     if object_refused(mut h, head, kind) {
         refuse_frame(mut h, id, head.url, "Failed to load '${head.url}' as a plugin: the server answered ${head.status.to_u32()}.")
         return
+    }
+    if file && !(h.io.tap.mode is .Off) {
+        // A client saves it, also when the frame or its page goes meanwhile.
+        h.io.tap.mark_file(id, h.at)
+        let _ = finish_load(mut h, id)
     }
     csp_document(mut h, head)
     key_cluster(mut h, head)
@@ -164,7 +162,7 @@ priv fn on_head(mut h: Host, id: u64, move head: net.Head) {
     let doc = h.at
     let url = h.doc.url.clone()
     journal_address(mut h, doc, url)
-    let attached = is_attached(head)
+    let attached = is_attachment(head)
     if head.navigation_referrer is .Some(value) { h.view.referrer = value.clone() }
     // Local documents keep their creator's policy. A new HTTP response
     // replaces it (even with the default) before declaring a refresh.

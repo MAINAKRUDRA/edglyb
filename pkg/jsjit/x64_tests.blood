@@ -114,3 +114,16 @@ test "constants behind the code, short jumps and calls" {
     far.bind(out)
     assert !far.resolve()
 }
+
+test "labels after raw bytes and words survive the first cursor write" {
+    let m = X64.new()
+    let start = m.label()
+    m.emit([0x90,0x90])
+    m.word(0x12345678)
+    m.bind(start)
+    m.jump(ALWAYS,start)
+    assert m.resolve()
+    assert m.bytes.len() == 11 && m.labels[start] == 6
+    assert std.bytes.load_u32_le(m.bytes,2) == 0x12345678
+    assert m.bytes[6] == 0xe9 && std.bytes.load_u32_le(m.bytes,7) == 0xffff_fffb
+}

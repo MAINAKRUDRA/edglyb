@@ -369,7 +369,10 @@ pub fn X64.label(mut m:X64) -> u32 {
     n
 }
 
-pub fn X64.bind(mut m:X64, id:u32) { m.labels[id] = m.pos.to_u32() }
+pub fn X64.bind(mut m:X64, id:u32) {
+    let offset = if m.code.is_empty() { m.bytes.len() } else { m.pos }
+    m.labels[id] = offset.to_u32()
+}
 
 /// Condition 16 denotes an unconditional jump.
 pub fn X64.jump(mut m:X64, cc:u8, id:u32) {

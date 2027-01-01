@@ -59,7 +59,8 @@ priv fn loop_native(mut rt: js.Runtime, id: u32, a: js.Args) -> js.Value fails {
     rt.host.scheduler.next = rt.host.scheduler.next.wrapping_add(1)
     let handle = rt.host.scheduler.next
     let repeat = id == 2
-    rt.host.view.scripts.callbacks.insert(handle, Timer { cause: rt.host.cause, fn_root, args, repeat, kind })
+    let ours = rt.host.tools.asked || rt.host.scheduler.client_callback || rt.realm != 0
+    rt.host.view.scripts.callbacks.insert(handle, Timer { cause: rt.host.cause, ours, fn_root, args, repeat, kind })
     rt.host.schedule(kind, handle, delay, repeat)
     js.Value.num(handle.to_f64())
 }
@@ -86,13 +87,16 @@ priv fn timer_call(mut rt: js.Runtime, kind: Callback, handle: u32, stamp: f64) 
     defer { rt.host.cause = previous }
     rt.host.cause = rt.host.live_cause(t.cause)
     let timeout = t.timeout
+    let ours = t.ours
     let f = rt.rooted(t.fn_root)
     let args: Vec<js.Value> = []
     for arg in t.args { args.push(rt.rooted(arg)) }
     if !t.repeat { release_timer(mut rt, handle) }
-    // While a client keeps scripts off, intervals go on without being called, and a timeout is lost.
-    // Those of a client's own world still run.
-    if rt.host.tools.scripts_off && (!rt.worlds || !rt.is_callable(f) || js.target_realm(mut rt, f)? == 0) { return }
+    // While a client keeps scripts off or CSP sandboxes scripts, page timers do not run.
+    // Callbacks scheduled by a client evaluation or isolated world still run.
+    if (rt.host.tools.scripts_off || rt.host.view.sandbox_scripts) && !ours && (!rt.worlds || !rt.is_callable(f) || js.target_realm(mut rt, f)? == 0) { return }
+    let previous_client = std.mem.replace(mut rt.host.scheduler.client_callback, ours)
+    defer { rt.host.scheduler.client_callback = previous_client }
     if kind is .Animation { args.push(js.Value.num(stamp)) }
     if kind is .Idle { args.push(win_idle_deadline(mut rt, timeout)) }
     if f.is_string() {

@@ -122,7 +122,7 @@ pub struct Def {
 
 /// Something to do when the script that is running has finished.
 @derive(Copy)
-pub struct Job { pub cause: web.Cause = web.Cause {}, pub kind: u8, pub a: Value, pub b: Value, pub c: Value, pub d: Value, pub realm: u32 }
+pub struct Job { pub client: bool = false, pub cause: web.Cause = web.Cause {}, pub kind: u8, pub a: Value, pub b: Value, pub c: Value, pub d: Value, pub realm: u32 }
 
 @derive(Copy)
 pub struct Frame {

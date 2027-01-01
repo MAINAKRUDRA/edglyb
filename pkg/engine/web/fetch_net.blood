@@ -23,6 +23,7 @@ priv fn report_blocked_redirect(mut h: Host, api: u32, event: net.Event) {
 /// The token is a root in the initiating JS heap, never a global slot
 /// index. Host.on_event already checked the request id and document.
 priv fn network_event(mut rt: js.Runtime, move e: BoundEvent) {
+    let client_fetch = e.client_fetch
     let previous = rt.host.cause
     defer { rt.host.cause = previous }
     rt.host.cause = rt.host.live_cause(e.cause)
@@ -64,6 +65,11 @@ priv fn network_event(mut rt: js.Runtime, move e: BoundEvent) {
     let root = js.Root { ix:token }
     let obj = rt.rooted(root)
     let h = value_handle(rt,obj)
+    // Upload credit can synchronously pull the client's stream. Carry only
+    // scheduling provenance, not the evaluation privileges of tools.asked.
+    let client = client_fetch && event is .UploadReady(_)
+    let previous_client = std.mem.replace(mut rt.host.scheduler.client_callback, client)
+    defer { rt.host.scheduler.client_callback = previous_client }
     fetch_event(mut rt,h,move event) catch { js.Throw { v } => fetch_failure(mut rt,h,v) }
     if last {
         let q = rt.host.slots.request.at[h.ix].quota
@@ -160,6 +166,11 @@ priv fn fetch_start(mut rt: js.Runtime, h: Handle, move bytes: Vec<u8>) fails { 
     // Opaque: the script itself asked not to be told what another origin says.
     let deaf = Request_keepalive(rt,h) || rt.host.slots.request.at[h.ix].mode is .NoCors && fetch_origin(req.url) != frame_origin(rt.host,rt.host.at)
     let id = submit_request(mut rt,move req,API_FETCH,root.ix,snapshot)
+    if rt.host.tools.asked || rt.host.scheduler.client_callback || rt.realm != 0 {
+        if rt.host.loads.index_of_opt(id.raw) is .Some(i) {
+            rt.host.loads.with_value_mut(i, { mut pending => pending.client_fetch = true })
+        }
+    }
     if deaf { mute_request(mut rt.host, id, before) }
     rt.host.slots.request.at[h.ix].id = id.raw
     if Request_keepalive(rt,h) { let _ = rt.host.network.persistent.insert(id.raw) }

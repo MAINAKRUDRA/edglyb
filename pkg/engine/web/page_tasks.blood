@@ -57,6 +57,8 @@ priv struct Alarm {
 }
 
 pub struct Scheduler {
+    /// Nested callbacks inherit client scheduling, not the evaluation's CSP privileges.
+    pub client_callback: bool = false
     priv alarms: Vec<Alarm> = []
     priv micro: Vec<(u32, u32)> = []
     priv next: u32 = 0
@@ -204,7 +206,10 @@ priv fn dispatch(mut p: Page, move task: Task) -> bool {
     if p.host.unsettled && !(task is .Evaluate(_) | .Awaited | .Predicate(_)) { return false }
     // With scripts off, page code never runs, but the caller's own may: input handling, evaluate and wait conditions.
     let asked = task is .Input(_) | .Evaluate(_) | .Awaited | .Predicate(_)
-    if (p.host.view.sandbox_scripts || !p.host.o.scripts) && !asked && !(p.host.tools.on && task is .None) { return false }
+    let client = p.host.tools.on && p.host.view.scripts.realm != NO_SLOT &&
+        (task is .Frame { .. } | .Callback { kind: .Timer | .Idle, .. } ||
+            (task is .Network(e) && e.client_fetch))
+    if (p.host.view.sandbox_scripts || !p.host.o.scripts) && !asked && !client && !(p.host.tools.on && task is .None) { return false }
     // Take the idle boundary *before* handing the last response back to
     // JavaScript: a polling promise can start its next fetch in the same turn.
     if p.host.settling && task is .Network(_) | .Callback { .. } | .Frame { .. } {

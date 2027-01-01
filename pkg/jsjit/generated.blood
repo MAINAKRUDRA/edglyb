@@ -1,15 +1,22 @@
 namespace jsjit
 
-/// A slot in a particular generation, not a native pointer. Only a
-/// successful publication can mint one. There is no constructor from a word.
-@derive(Copy)
+/// Only publish can mint a generation and offset. Cache the resolved address
+/// while publishing; no caller can construct an entry from an address.
+@repr(C) @derive(Copy)
 pub struct GeneratedEntry {
     priv generation: u64
     priv offset: u64
+    priv address: u64
+}
+
+@repr(C) @derive(Copy)
+pub struct EntryResult {
+    priv value: u64
+    priv ok: u64
 }
 
 pub shareable extern service GeneratedABI {
-    @indirect fn enter(fp: u64) -> u64
+    fn invoke(code: GeneratedEntry) -> EntryResult = "bb_code_invoke"
     /// Once, by the program's root. A setting of the process and not state of a layer: that would
     /// travel as a hidden argument through every function of the engine.
     fn allow(on: i32) = "bb_generated_allow"
@@ -31,7 +38,7 @@ pub layer Code.Live: Code needs { GeneratedABI } {
     fn release(at: u64, size: u64) -> bool { GeneratedABI.release(at, size) == 1 }
 }
 
-/// The lock stays held until put_arena, including during an indirect call.
+/// Only the owner can take the arena, and only outside generated code.
 /// process.c stores generation, used, count and the chunk addresses.
 priv fn take_arena() -> Option<Arena> needs { GeneratedABI } {
     let w: [u64; 35] = [0; 35]
@@ -59,10 +66,10 @@ pub fn publish(bytes: [u8]) -> Option<GeneratedEntry> needs { GeneratedABI, Code
     put_arena(a)
     if address == 0 { return .None }
     let i = a.chunks.len() - 1
-    .Some(GeneratedEntry { generation: a.generation, offset: i * ARENA_CHUNK + (address - a.chunks[i]) })
+    .Some(GeneratedEntry { generation: a.generation, offset: i * ARENA_CHUNK + (address - a.chunks[i]), address })
 }
 
-/// False on contention, a failed release (retry reset), or generation exhaustion.
+/// Only the idle owner can reset. Retry failed releases; generation exhaustion is terminal.
 pub fn reset() -> bool needs { GeneratedABI, Code } {
     let .Some(a) = take_arena() else { return false }
     let ok = Arena.reset(mut a)
@@ -83,15 +90,9 @@ pub shareable service PageProcess {
 }
 
 pub layer PageProcess.Live: PageProcess needs { GeneratedABI } {
-    fn enter(code: GeneratedEntry) -> Option<u64> {
-        if GeneratedABI.allowed() != 1 { return .None }
-        let .Some(a) = take_arena() else { return .None }
-        defer put_arena(a)
-        let i = code.offset / ARENA_CHUNK
-        let at = code.offset % ARENA_CHUNK
-        if a.generation == 0 || code.generation != a.generation || a.used > ARENA_CHUNK ||
-            i >= a.chunks.len() || at % 16 != 0 || (i+1 == a.chunks.len() && at >= a.used) { return .None }
-        .Some(GeneratedABI.enter(a.chunks[i] + at))
+    @inline(always) fn enter(code: GeneratedEntry) -> Option<u64> {
+        let result = GeneratedABI.invoke(code)
+        if result.ok == 0 { .None } else { .Some(result.value) }
     }
     fn resident_bytes() -> Option<u64> { std.perf.rss_bytes() }
 }

@@ -155,7 +155,7 @@ test "only a live publication can enter, including two functions sharing a page"
             assert first.offset == 0 && second.offset == 16
             assert PageProcess.enter(second) == .Some(0x5678)
             assert PageProcess.enter(first) == .Some(0x1234)
-            // A concurrent owner excludes all three operations.
+            // While editing, even this thread cannot enter or take the arena again.
             let state: [u64; 35] = [0; 35]
             assert GeneratedABI.take(mut state) == 1
             assert PageProcess.enter(first).is_none()

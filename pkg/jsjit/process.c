@@ -1,32 +1,65 @@
-/* One arena per process. Keep the opaque words out of the service layer:
- * layer state would travel through the interpreter even with compilation off.
- * The lock covers entry as well as mutation, not just the snapshot copy.
- * Contention is a refusal; never wait for a thread running generated code.
- */
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-// Same probe and root setting as before. Off until explicitly allowed.
+// The root claims one OS thread once, before starting any workers. Never
+// transfer ownership (not even on thread exit or a reused thread ID).
 extern int32_t bb_kernel_permitted(void);
-static _Atomic int32_t allowed;
-void bb_generated_allow(int32_t on) { allowed = on != 0 && bb_kernel_permitted(); }
-int32_t bb_generated_allowed(void) { return allowed; }
-
 enum { WORDS = 35 }; /* generation, used, count, 32 chunk bases */
 static uint64_t arena[WORDS] = {1};
-static atomic_flag taken = ATOMIC_FLAG_INIT;
+static atomic_flag claimed = ATOMIC_FLAG_INIT;
+static _Thread_local enum { NEW, OFF, READY, EDITING } state;
+
+// Other threads always see live == 0. Only the owner touches the arena
+// and depth. The depth counts calls in progress, not successful entries.
+static _Thread_local uint64_t live;
+static uint64_t depth;
+
+// A quarantined or exhausted arena can still be taken for a cleanup retry,
+// but it has no live entries.
+static void ready(void) {
+    state = READY;
+    live = arena[1] == UINT64_MAX ? 0 : arena[0];
+}
+
+void bb_generated_allow(int32_t on) {
+    if (state == NEW) {
+        if (atomic_flag_test_and_set_explicit(&claimed, memory_order_relaxed)) return;
+    }
+    if (state == EDITING || depth) return;
+    live = 0;
+    state = OFF;
+    if (on && bb_kernel_permitted()) ready();
+}
+
+int32_t bb_generated_allowed(void) { return live != 0; }
 
 int32_t bb_process_take(uint64_t *out, size_t n) {
-    if (n != WORDS || atomic_flag_test_and_set_explicit(&taken, memory_order_acquire)) return 0;
+    if (state != READY || depth || n != WORDS) return 0;
+    live = 0;
+    state = EDITING;
     memcpy(out, arena, sizeof arena);
     return 1;
 }
 
 void bb_process_put(const uint64_t *in, size_t n) {
-    if (n == WORDS) memcpy(arena, in, sizeof arena);
-    atomic_flag_clear_explicit(&taken, memory_order_release);
+    if (state != EDITING || n != WORDS) return;
+    memcpy(arena, in, sizeof arena);
+    ready();
+}
+
+// Mirrors the two repr(C) types in generated.blood. Only jsjit.publish
+// constructs an entry, after sealing the pages. A reset changes the live
+// generation before any other entry can run, even if a base is reused.
+struct entry { uint64_t generation, offset, address; };
+struct result { uint64_t value, ok; };
+struct result bb_code_invoke(const struct entry *code) {
+    if (__builtin_expect(!live || live != code->generation, 0)) return (struct result){0};
+    ++depth;
+    uint64_t value = ((uint64_t (*)(void))(uintptr_t)code->address)();
+    --depth;
+    return (struct result){value, 1};
 }
 
 // Keep platform-specific flags and unsupported-host stubs at the ABI
@@ -36,24 +69,25 @@ void bb_process_put(const uint64_t *in, size_t n) {
 #include <unistd.h>
 
 uint64_t bb_code_map(uint64_t size) {
-    if (sysconf(_SC_PAGESIZE) != 4096) return UINT64_MAX;
+    if (state != EDITING || sysconf(_SC_PAGESIZE) != 4096) return UINT64_MAX;
     return (uintptr_t)mmap(NULL, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 }
 
 int32_t bb_code_writable(uint64_t at, uint64_t size) {
     // Don't request READ here: READ_IMPLIES_EXEC can add execute permission.
-    return mprotect((void *)(uintptr_t)at, size, PROT_WRITE) == 0;
+    return state == EDITING && mprotect((void *)(uintptr_t)at, size, PROT_WRITE) == 0;
 }
 
 void bb_code_copy(uint64_t at, const uint8_t *bytes, size_t size) {
-    memcpy((void *)(uintptr_t)at, bytes, size);
+    if (state == EDITING) memcpy((void *)(uintptr_t)at, bytes, size);
 }
 
 int32_t bb_code_executable(uint64_t at, uint64_t size) {
-    return mprotect((void *)(uintptr_t)at, size, PROT_READ | PROT_EXEC) == 0;
+    return state == EDITING && mprotect((void *)(uintptr_t)at, size, PROT_READ | PROT_EXEC) == 0;
 }
 
 int32_t bb_code_release(uint64_t at, uint64_t size) {
+    if (state != EDITING) return 0;
     void *p = (void *)(uintptr_t)at;
     if (munmap(p, size) == 0) return 1;
     // The generation is dead. Revoke access if possible; in either case

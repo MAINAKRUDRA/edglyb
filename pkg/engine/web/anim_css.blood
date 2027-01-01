@@ -466,13 +466,19 @@ priv fn notice_phases(mut h: Host) {
     // Finishing the display effect alone need not trigger a new cascade.
     // Let other transitions ending on this frame emit their end events first.
     if ended.is_empty() { return }
+    // Script can change direction and fill. Sample the finished frame before
+    // deciding whether the exit actually hid the subtree.
+    sample_motion(mut h)
     for a in 0..h.cssom.anims.len().to_u32() {
         if h.cssom.anims[a].doc != doc || h.cssom.anims[a].loose || h.cssom.anims[a].kind is .Script { continue }
         let ix = h.cssom.anims[a].effect
         if ix == NO_SLOT { continue }
         let at = h.cssom.effects[ix].target
         while at.is_some() {
-            if ended.contains(at.ix) { let_go(mut h, a); break }
+            if ended.contains(at.ix) && css.display_of(h.view.styles, css.style_id(h.view.styles, at, .None)) is .None {
+                let_go(mut h, a)
+                break
+            }
             at = flat_parent(h.doc, at)
         }
     }

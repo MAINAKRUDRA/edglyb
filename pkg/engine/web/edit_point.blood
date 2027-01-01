@@ -53,12 +53,12 @@ priv fn place_at(mut h: Host, n: base.NodeId, p: base.Point) -> Option<Bound> {
 priv fn lined_boxes(h: Host, n: base.NodeId) -> Vec<u32> {
     let t: view layout.Tree = h.view.tree
     let out: Vec<u32> = []
+    if t.boxes.is_empty() { return out }
     let top = if n.ix < t.of_node.len() { t.of_node[n.ix] } else { layout.NONE }
-    // What is in the top layer hangs below the viewport, whatever it is in.
-    if top == layout.NONE || top == 0 || !h.doc.top_layer.is_empty() {
-        for i in 0u32..t.boxes.len().to_u32() { if t.boxes[i].lines_from != t.boxes[i].lines_to { out.push(i) } }
-        return out
-    }
+    // Top-layer boxes hang below the viewport. Even when searching from
+    // there, follow child links: the arena also holds unlinked boxes for
+    // hidden content such as the text of a closed <details>.
+    if top == layout.NONE || !h.doc.top_layer.is_empty() { top = 0 }
     // An element can have boxes beside its own in what was made around that.
     while t.boxes[top].parent != layout.NONE && t.boxes[top].parent != 0 && t.boxes[t.boxes[top].parent].node.is_none() { top = t.boxes[top].parent }
     if t.boxes[top].kind is .Inline {

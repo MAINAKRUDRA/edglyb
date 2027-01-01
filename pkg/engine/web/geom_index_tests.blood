@@ -248,3 +248,26 @@ test "a press finds the nearest text of what it is on, wherever the lines of it 
         } }
     }
 }
+
+test "a click beside closed details cannot put the caret in hidden text" {
+    for overlay in [false, true] {
+        let p = input_page("<div id=w style='height:200px'><details id=d>more</details></div><div popover=manual id=pop>on top</div>")?
+        defer p.close()
+        // An unrelated top-layer box makes the search start at the viewport.
+        if overlay { p.execute("pop.showPopover()")? }
+        let w = p.find("#w")?
+        let at = base.Point { x: 300.0, y: 120.0 }
+        for open in [false, true] {
+            if open { p.execute("d.open = true")? }
+            assert p.host.doc.top_layer.is_empty() == !overlay
+            let n = input_coordinate(mut p, at.x, at.y)?
+            assert n == w
+            // Use the pointer path: Page.click_at only places carets in editors.
+            let .Some(heap) = p.open_heap(0) else { assert false; return }
+            user_down(mut p.runtimes[heap.ix], n, Pointer { at, buttons: 1, count: 1 })
+            user_up(mut p.runtimes[heap.ix], n, Pointer { at, count: 1 })
+            p.close_heap(heap)
+            assert p.evaluate("getSelection().anchorNode === d.firstChild")? == (if open { "true" } else { "false" })
+        }
+    }
+}

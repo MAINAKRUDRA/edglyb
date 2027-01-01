@@ -27,7 +27,7 @@ test('site commands reject empty selections and invalid sample counts before lau
   fails('bench/sites/run.mjs', ['--rec', '.', '--only', 'bbc'], /--browser NAME=BIN/);
 });
 
-test('a failed profile exits nonzero and removes its perf workspace', t => {
+test('a failed profile exits nonzero and removes its perf workspace', { skip: process.platform !== 'linux' }, t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'load-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const stub = path.join(root, 'node_modules/playwright');

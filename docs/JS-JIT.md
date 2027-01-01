@@ -179,6 +179,34 @@ forms with clang and checks both `pkg/jsjit/x64.tsv` and the generated
 the forms. Run `blood test pkg/jsjit` to compare the assembler's bytes with
 those references and test label resolution and linking.
 
+## Code memory for the assembler
+
+`pkg/jsjit/code.blood` and `process.c` provide a separate, process-owned arena.
+There is no general JavaScript compiler using it yet. Only the package tests
+publish and enter assembler output. The browser still probes the platform
+for the existing worker; the new arena maps nothing until publication.
+
+Only a trusted host with `GeneratedABI` and `Code.Live` may publish or reset.
+Publication is not a validator: never pass it bytes from a page. The current
+entry ABI is a leaf function of no arguments returning a `u64`. It must not
+call out or retain control. The engine's [permission](generated-code-permission.md)
+can ask to enter a `GeneratedEntry`, not construct one from a number. The handle
+identifies a generation and an offset, never an address supplied by JavaScript.
+
+On supported Linux x86-64 hosts the arena packs 16-byte-aligned functions in
+up to 32 private 1 MiB chunks. A function can span pages but not chunks.
+Pages start inaccessible. During the copy all affected pages are writable
+and **not executable**; before publication they become readable and executable
+and **not writable**. This includes a page shared with an earlier function.
+The same lock excludes entry, publication and reset for their entire duration.
+
+Contention, insufficient room and OS refusals return control to the caller
+to interpret instead. A failed protection change retires the whole generation,
+as does reset. If unmapping fails, the arena keeps the failed mappings for
+retry and refuses both publication and entry until reset succeeds. A policy
+that kills the process instead of returning an error still requires disabling
+the tier before launch.
+
 ## Check a release build
 
 ```sh

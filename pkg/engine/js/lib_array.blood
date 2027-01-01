@@ -1,7 +1,7 @@
 namespace js
 
 priv fn install_lib_array(mut rt: Runtime) {
-    let m = rt.add_mod(NativeMod { f: lib_array_dispatch })
+    let m = rt.add_mod(NativeMod.LibArray)
     let p = rt.proto(P_ARRAY)
     rt.install(p, m, [
         Def { name: "flat", id: 0 }
@@ -16,14 +16,14 @@ priv fn install_lib_array(mut rt: Runtime) {
     rt.define_flags(p, js.sym.AT_UNSCOPABLES, skip, CONFIGURABLE)
 }
 
-priv fn lib_array_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool {
+priv fn lib_array_dispatch(mut rt: Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     let a = Args { base, argc }
     let v = lib_array_extra(mut rt, id, a) catch { Throw { v } => { return rt.threw(v) } }
     rt.ret = v
     true
 }
 
-priv fn lib_array_extra(mut rt: Runtime, id: u32, a: Args) -> Value fails { Throw } {
+priv fn lib_array_extra(mut rt: Runtime, id: u32, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let o = rt.to_object(rt.this(a))?
     let len = rt.length_of(o)?
     if id == 2 {
@@ -86,7 +86,7 @@ priv struct FlatFrame { src: Value, index: u64, len: u64, depth: f64 }
 
 /// Only a default species guarantees a fresh dense array. Never bulk
 /// copy to a user-provided array: it can be frozen or even the source.
-priv fn array_species_ctor(mut rt: Runtime, src: Value) -> Value fails { Throw } {
+priv fn array_species_ctor(mut rt: Runtime, src: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if !rt.is_array(src)? { return UNDEFINED }
     let ctor = rt.get(src, js.sym.CONSTRUCTOR)?
     if rt.is_constructor(ctor) {
@@ -102,25 +102,25 @@ priv fn array_species_ctor(mut rt: Runtime, src: Value) -> Value fails { Throw }
     ctor
 }
 
-priv fn array_alloc(mut rt: Runtime, ctor: Value, n: u64) -> Value fails { Throw } {
+priv fn array_alloc(mut rt: Runtime, ctor: Value, n: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if rt.is_constructor(ctor) && ctor != rt.proto(F_ARRAY) { return rt.construct(ctor, [Value.uint(n)])? }
     if n > 0xffff_ffff { fail rt.range_error("Invalid array length") }
     rt.new_array_sized(n.to_u32())
 }
 
-priv fn lib_species_array(mut rt: Runtime, o: Value, n: u64) -> Value fails { Throw } {
+priv fn lib_species_array(mut rt: Runtime, o: Value, n: u64) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let ctor = array_species_ctor(mut rt, o)?
     array_alloc(mut rt, ctor, n)?
 }
 
-priv fn lib_array_of(mut rt: Runtime, ctor: Value, a: Args) -> Value fails { Throw } {
+priv fn lib_array_of(mut rt: Runtime, ctor: Value, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     let result = array_alloc(mut rt, ctor, a.argc.to_u64())?
     for i in 0u32..a.argc { rt.create(result, Key.index(i), rt.arg(a, i))? }
     rt.set(result, js.sym.LENGTH, Value.uint(a.argc.to_u64()))?
     result
 }
 
-priv fn lib_array_from(mut rt: Runtime, ctor: Value, src: Value, map: Value, this: Value) -> Value fails { Throw } {
+priv fn lib_array_from(mut rt: Runtime, ctor: Value, src: Value, map: Value, this: Value) -> Value needs { jsjit.RunGenerated } fails { Throw } {
     if !map.is_undefined() && !rt.is_callable(map) { fail rt.type_error("Invalid mapping function") }
     let f = rt.get_method(src, js.sym.AT_ITERATOR)?
     if !f.is_undefined() {
@@ -155,8 +155,36 @@ priv fn lib_array_from(mut rt: Runtime, ctor: Value, src: Value, map: Value, thi
     result
 }
 
-priv fn lib_array_concat(mut rt: Runtime, o: Value, a: Args) -> Value fails { Throw } {
-    let result = lib_species_array(mut rt, o, 0)?
+/// How many places the result of `concat` will fill. 0 if a getter or a trap could change that, if a list has
+/// holes, or if it takes more than 0x0010_0000 steps to tell: nothing here runs a script or looks at the deadline.
+priv fn concat_size(rt: Runtime, o: Value, a: Args) -> u64 {
+    let size: u64 = 0
+    let left: u64 = 0x0010_0000
+    for j in 0u32..=a.argc {
+        let src = if j == 0 { o } else { rt.arg(a, j - 1) }
+        if left == 0 { return 0 }
+        left -= 1
+        let at = if src.is_object() { src.ix() } else { 0 }
+        while at != 0 {
+            if left == 0 || rt.kind_of(at) == CLASS_PROXY || rt.find_prop(rt.shape_of(at), js.sym.AT_IS_CONCAT_SPREADABLE) != NIL { return 0 }
+            left -= 1
+            at = rt.shapes[rt.shape_of(at)].proto
+        }
+        if rt.class_of(src) != CLASS_ARRAY { size += 1; continue }
+        let n = rt.array_len(src.ix())
+        if !rt.is_dense(src) || n.to_u64() > left { return 0 }
+        left -= n.to_u64()
+        let list = rt.elems(src.ix())
+        for i in 0u32..n { if rt.list_get(list, i).is_empty() { return 0 } }
+        size += n.to_u64()
+    }
+    size
+}
+
+priv fn lib_array_concat(mut rt: Runtime, o: Value, a: Args) -> Value needs { jsjit.RunGenerated } fails { Throw } {
+    let ctor = array_species_ctor(mut rt, o)?
+    // Make room for everything at once. Growing step by step leaves a trail of outgrown lists.
+    let result = array_alloc(mut rt, ctor, if ctor.is_undefined() { concat_size(rt, o, a) } else { 0 })?
     let index: u64 = 0
     for j in 0u32..=a.argc {
         let src = if j == 0 { o } else { rt.arg(a, j - 1) }

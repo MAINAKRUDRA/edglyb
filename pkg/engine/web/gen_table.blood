@@ -1244,38 +1244,38 @@ pub fn member_at(area: u8, i: u32) -> web.Member {
     }
 }
 
-/// The dispatcher of a module: the high half of a native reference.
-pub fn module_fn(m: u32) -> js.NativeMod {
+/// Dispatch by IDL area without erasing the ambient service row.
+pub fn invoke_binding(m: u32, mut rt: js.Runtime, id: u32, base: u32, argc: u32) -> bool needs { jsjit.RunGenerated } {
     match m {
-        1 => js.NativeMod { f: web.bind.call_reflect }
-        2 => js.NativeMod { f: web.bind.call_handler }
-        3 => js.NativeMod { f: web.bind.call_iter }
-        4 => js.NativeMod { f: web.gen.call_animations }
-        5 => js.NativeMod { f: web.gen.call_canvas }
-        6 => js.NativeMod { f: web.gen.call_crypto }
-        7 => js.NativeMod { f: web.gen.call_cssom }
-        8 => js.NativeMod { f: web.gen.call_device }
-        9 => js.NativeMod { f: web.gen.call_document }
-        10 => js.NativeMod { f: web.gen.call_dom }
-        11 => js.NativeMod { f: web.gen.call_events }
-        12 => js.NativeMod { f: web.gen.call_fetch }
-        13 => js.NativeMod { f: web.gen.call_fileapi }
-        14 => js.NativeMod { f: web.gen.call_geometry }
-        15 => js.NativeMod { f: web.gen.call_html }
-        16 => js.NativeMod { f: web.gen.call_navigation }
-        17 => js.NativeMod { f: web.gen.call_observers }
-        18 => js.NativeMod { f: web.gen.call_performance }
-        19 => js.NativeMod { f: web.gen.call_storage }
-        20 => js.NativeMod { f: web.gen.call_streams }
-        21 => js.NativeMod { f: web.gen.call_svg }
-        22 => js.NativeMod { f: web.gen.call_typedom }
-        23 => js.NativeMod { f: web.gen.call_url }
-        24 => js.NativeMod { f: web.gen.call_webaudio }
-        25 => js.NativeMod { f: web.gen.call_websockets }
-        26 => js.NativeMod { f: web.gen.call_window }
-        27 => js.NativeMod { f: web.gen.call_workers }
-        28 => js.NativeMod { f: web.gen.call_xhr }
-        _ => js.NativeMod { f: web.bind.call_ctor }
+        1 => web.bind.call_reflect(mut rt, id, base, argc)
+        2 => web.bind.call_handler(mut rt, id, base, argc)
+        3 => web.bind.call_iter(mut rt, id, base, argc)
+        4 => web.gen.call_animations(mut rt, id, base, argc)
+        5 => web.gen.call_canvas(mut rt, id, base, argc)
+        6 => web.gen.call_crypto(mut rt, id, base, argc)
+        7 => web.gen.call_cssom(mut rt, id, base, argc)
+        8 => web.gen.call_device(mut rt, id, base, argc)
+        9 => web.gen.call_document(mut rt, id, base, argc)
+        10 => web.gen.call_dom(mut rt, id, base, argc)
+        11 => web.gen.call_events(mut rt, id, base, argc)
+        12 => web.gen.call_fetch(mut rt, id, base, argc)
+        13 => web.gen.call_fileapi(mut rt, id, base, argc)
+        14 => web.gen.call_geometry(mut rt, id, base, argc)
+        15 => web.gen.call_html(mut rt, id, base, argc)
+        16 => web.gen.call_navigation(mut rt, id, base, argc)
+        17 => web.gen.call_observers(mut rt, id, base, argc)
+        18 => web.gen.call_performance(mut rt, id, base, argc)
+        19 => web.gen.call_storage(mut rt, id, base, argc)
+        20 => web.gen.call_streams(mut rt, id, base, argc)
+        21 => web.gen.call_svg(mut rt, id, base, argc)
+        22 => web.gen.call_typedom(mut rt, id, base, argc)
+        23 => web.gen.call_url(mut rt, id, base, argc)
+        24 => web.gen.call_webaudio(mut rt, id, base, argc)
+        25 => web.gen.call_websockets(mut rt, id, base, argc)
+        26 => web.gen.call_window(mut rt, id, base, argc)
+        27 => web.gen.call_workers(mut rt, id, base, argc)
+        28 => web.gen.call_xhr(mut rt, id, base, argc)
+        _ => web.bind.call_ctor(mut rt, id, base, argc)
     }
 }
 
@@ -3002,7 +3002,7 @@ pub fn add_abort_controller(mut rt: js.Runtime, move x: web.AbortController) -> 
 
 /// The JavaScript object for a AbortController, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_abort_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_abort_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.abort_controller.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3017,7 +3017,7 @@ pub fn add_abstract_range(mut rt: js.Runtime, move x: web.AbstractRange) -> web.
 
 /// The JavaScript object for a AbstractRange, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_abstract_range(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_abstract_range(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.abstract_range.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3032,7 +3032,7 @@ pub fn add_animation_effect(mut rt: js.Runtime, move x: web.AnimationEffect) -> 
 
 /// The JavaScript object for a AnimationEffect, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_animation_effect(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_animation_effect(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.animation_effect.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3047,7 +3047,7 @@ pub fn add_animation_timeline(mut rt: js.Runtime, move x: web.AnimationTimeline)
 
 /// The JavaScript object for a AnimationTimeline, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_animation_timeline(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_animation_timeline(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.animation_timeline.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3062,7 +3062,7 @@ pub fn add_audio_buffer(mut rt: js.Runtime, move x: web.AudioBuffer) -> web.Hand
 
 /// The JavaScript object for a AudioBuffer, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_audio_buffer(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_audio_buffer(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.audio_buffer.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3077,7 +3077,7 @@ pub fn add_audio_buffer_source_node(mut rt: js.Runtime, move x: web.AudioBufferS
 
 /// The JavaScript object for a AudioBufferSourceNode, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_audio_buffer_source_node(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_audio_buffer_source_node(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.audio_buffer_source_node.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3092,7 +3092,7 @@ pub fn add_audio_destination_node(mut rt: js.Runtime, move x: web.AudioDestinati
 
 /// The JavaScript object for a AudioDestinationNode, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_audio_destination_node(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_audio_destination_node(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.audio_destination_node.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3107,7 +3107,7 @@ pub fn add_blob(mut rt: js.Runtime, move x: web.Blob) -> web.Handle { rt.host.sl
 
 /// The JavaScript object for a Blob, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_blob(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_blob(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.blob.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3122,7 +3122,7 @@ pub fn add_byte_length_queuing_strategy(mut rt: js.Runtime, move x: web.ByteLeng
 
 /// The JavaScript object for a ByteLengthQueuingStrategy, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_byte_length_queuing_strategy(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_byte_length_queuing_strategy(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.byte_length_queuing_strategy.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3137,7 +3137,7 @@ pub fn add_css_numeric_array(mut rt: js.Runtime, move x: web.CSSNumericArray) ->
 
 /// The JavaScript object for a CSSNumericArray, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_css_numeric_array(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_css_numeric_array(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.css_numeric_array.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3152,7 +3152,7 @@ pub fn add_css_rule(mut rt: js.Runtime, move x: web.CSSRule) -> web.Handle { rt.
 
 /// The JavaScript object for a CSSRule, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_css_rule(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_css_rule(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.css_rule.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3167,7 +3167,7 @@ pub fn add_css_rule_list(mut rt: js.Runtime, move x: web.CSSRuleList) -> web.Han
 
 /// The JavaScript object for a CSSRuleList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_css_rule_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_css_rule_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.css_rule_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3182,7 +3182,7 @@ pub fn add_css_style_declaration(mut rt: js.Runtime, move x: web.CSSStyleDeclara
 
 /// The JavaScript object for a CSSStyleDeclaration, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_css_style_declaration(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_css_style_declaration(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.css_style_declaration.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3197,7 +3197,7 @@ pub fn add_css_style_value(mut rt: js.Runtime, move x: web.CSSStyleValue) -> web
 
 /// The JavaScript object for a CSSStyleValue, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_css_style_value(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_css_style_value(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.css_style_value.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3212,7 +3212,7 @@ pub fn add_css_transform_component(mut rt: js.Runtime, move x: web.CSSTransformC
 
 /// The JavaScript object for a CSSTransformComponent, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_css_transform_component(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_css_transform_component(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.css_transform_component.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3227,7 +3227,7 @@ pub fn add_css_variable_reference_value(mut rt: js.Runtime, move x: web.CSSVaria
 
 /// The JavaScript object for a CSSVariableReferenceValue, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_css_variable_reference_value(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_css_variable_reference_value(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.css_variable_reference_value.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3242,7 +3242,7 @@ pub fn add_cache(mut rt: js.Runtime, move x: web.Cache) -> web.Handle { rt.host.
 
 /// The JavaScript object for a Cache, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_cache(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_cache(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.cache.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3257,7 +3257,7 @@ pub fn add_canvas_gradient(mut rt: js.Runtime, move x: web.CanvasGradient) -> we
 
 /// The JavaScript object for a CanvasGradient, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_canvas_gradient(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_canvas_gradient(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.canvas_gradient.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3272,7 +3272,7 @@ pub fn add_canvas_pattern(mut rt: js.Runtime, move x: web.CanvasPattern) -> web.
 
 /// The JavaScript object for a CanvasPattern, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_canvas_pattern(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_canvas_pattern(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.canvas_pattern.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3287,7 +3287,7 @@ pub fn add_canvas_rendering_context2_d(mut rt: js.Runtime, move x: web.CanvasRen
 
 /// The JavaScript object for a CanvasRenderingContext2D, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_canvas_rendering_context2_d(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_canvas_rendering_context2_d(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.canvas_rendering_context2_d.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3302,7 +3302,7 @@ pub fn add_caret_position(mut rt: js.Runtime, move x: web.CaretPosition) -> web.
 
 /// The JavaScript object for a CaretPosition, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_caret_position(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_caret_position(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.caret_position.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3317,7 +3317,7 @@ pub fn add_client(mut rt: js.Runtime, move x: web.Client) -> web.Handle { rt.hos
 
 /// The JavaScript object for a Client, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_client(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_client(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.client.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3332,7 +3332,7 @@ pub fn add_clipboard_item(mut rt: js.Runtime, move x: web.ClipboardItem) -> web.
 
 /// The JavaScript object for a ClipboardItem, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_clipboard_item(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_clipboard_item(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.clipboard_item.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3347,7 +3347,7 @@ pub fn add_compression_stream(mut rt: js.Runtime, move x: web.CompressionStream)
 
 /// The JavaScript object for a CompressionStream, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_compression_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_compression_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.compression_stream.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3362,7 +3362,7 @@ pub fn add_count_queuing_strategy(mut rt: js.Runtime, move x: web.CountQueuingSt
 
 /// The JavaScript object for a CountQueuingStrategy, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_count_queuing_strategy(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_count_queuing_strategy(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.count_queuing_strategy.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3377,7 +3377,7 @@ pub fn add_crypto_key(mut rt: js.Runtime, move x: web.CryptoKey) -> web.Handle {
 
 /// The JavaScript object for a CryptoKey, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_crypto_key(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_crypto_key(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.crypto_key.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3392,7 +3392,7 @@ pub fn add_custom_state_set(mut rt: js.Runtime, move x: web.CustomStateSet) -> w
 
 /// The JavaScript object for a CustomStateSet, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_custom_state_set(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_custom_state_set(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.custom_state_set.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3407,7 +3407,7 @@ pub fn add_dom_exception(mut rt: js.Runtime, move x: web.DOMException) -> web.Ha
 
 /// The JavaScript object for a DOMException, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_exception(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_exception(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_exception.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3422,7 +3422,7 @@ pub fn add_dom_implementation(mut rt: js.Runtime, move x: web.DOMImplementation)
 
 /// The JavaScript object for a DOMImplementation, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_implementation(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_implementation(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_implementation.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3437,7 +3437,7 @@ pub fn add_dom_matrix_read_only(mut rt: js.Runtime, move x: web.DOMMatrixReadOnl
 
 /// The JavaScript object for a DOMMatrixReadOnly, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_matrix_read_only(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_matrix_read_only(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_matrix_read_only.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3452,7 +3452,7 @@ pub fn add_dom_parser(mut rt: js.Runtime, move x: web.DOMParser) -> web.Handle {
 
 /// The JavaScript object for a DOMParser, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_parser(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_parser(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_parser.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3467,7 +3467,7 @@ pub fn add_dom_point_read_only(mut rt: js.Runtime, move x: web.DOMPointReadOnly)
 
 /// The JavaScript object for a DOMPointReadOnly, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_point_read_only(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_point_read_only(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_point_read_only.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3482,7 +3482,7 @@ pub fn add_dom_quad(mut rt: js.Runtime, move x: web.DOMQuad) -> web.Handle { rt.
 
 /// The JavaScript object for a DOMQuad, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_quad(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_quad(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_quad.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3497,7 +3497,7 @@ pub fn add_dom_rect_list(mut rt: js.Runtime, move x: web.DOMRectList) -> web.Han
 
 /// The JavaScript object for a DOMRectList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_rect_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_rect_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_rect_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3512,7 +3512,7 @@ pub fn add_dom_rect_read_only(mut rt: js.Runtime, move x: web.DOMRectReadOnly) -
 
 /// The JavaScript object for a DOMRectReadOnly, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_rect_read_only(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_rect_read_only(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_rect_read_only.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3527,7 +3527,7 @@ pub fn add_dom_string_list(mut rt: js.Runtime, move x: web.DOMStringList) -> web
 
 /// The JavaScript object for a DOMStringList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_string_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_string_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_string_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3542,7 +3542,7 @@ pub fn add_dom_string_map(mut rt: js.Runtime, move x: web.DOMStringMap) -> web.H
 
 /// The JavaScript object for a DOMStringMap, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_string_map(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_string_map(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_string_map.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3557,7 +3557,7 @@ pub fn add_dom_token_list(mut rt: js.Runtime, move x: web.DOMTokenList) -> web.H
 
 /// The JavaScript object for a DOMTokenList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_dom_token_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_dom_token_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.dom_token_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3572,7 +3572,7 @@ pub fn add_data_transfer(mut rt: js.Runtime, move x: web.DataTransfer) -> web.Ha
 
 /// The JavaScript object for a DataTransfer, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_data_transfer(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_data_transfer(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.data_transfer.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3587,7 +3587,7 @@ pub fn add_data_transfer_item(mut rt: js.Runtime, move x: web.DataTransferItem) 
 
 /// The JavaScript object for a DataTransferItem, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_data_transfer_item(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_data_transfer_item(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.data_transfer_item.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3602,7 +3602,7 @@ pub fn add_data_transfer_item_list(mut rt: js.Runtime, move x: web.DataTransferI
 
 /// The JavaScript object for a DataTransferItemList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_data_transfer_item_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_data_transfer_item_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.data_transfer_item_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3617,7 +3617,7 @@ pub fn add_decompression_stream(mut rt: js.Runtime, move x: web.DecompressionStr
 
 /// The JavaScript object for a DecompressionStream, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_decompression_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_decompression_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.decompression_stream.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3632,7 +3632,7 @@ pub fn add_element_internals(mut rt: js.Runtime, move x: web.ElementInternals) -
 
 /// The JavaScript object for a ElementInternals, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_element_internals(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_element_internals(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.element_internals.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3647,7 +3647,7 @@ pub fn add_event(mut rt: js.Runtime, move x: web.Event) -> web.Handle { rt.host.
 
 /// The JavaScript object for a Event, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_event(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_event(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.event.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3662,7 +3662,7 @@ pub fn add_event_target(mut rt: js.Runtime, move x: web.EventTarget) -> web.Hand
 
 /// The JavaScript object for a EventTarget, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_event_target(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_event_target(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.event_target.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3677,7 +3677,7 @@ pub fn add_abort_signal(mut rt: js.Runtime, move x: web.AbortSignal) -> web.Hand
 
 /// The JavaScript object for a AbortSignal, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_abort_signal(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_abort_signal(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.abort_signal.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3692,7 +3692,7 @@ pub fn add_animation(mut rt: js.Runtime, move x: web.Animation) -> web.Handle { 
 
 /// The JavaScript object for a Animation, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_animation(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_animation(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.animation.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3707,7 +3707,7 @@ pub fn add_broadcast_channel(mut rt: js.Runtime, move x: web.BroadcastChannel) -
 
 /// The JavaScript object for a BroadcastChannel, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_broadcast_channel(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_broadcast_channel(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.broadcast_channel.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3722,7 +3722,7 @@ pub fn add_close_watcher(mut rt: js.Runtime, move x: web.CloseWatcher) -> web.Ha
 
 /// The JavaScript object for a CloseWatcher, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_close_watcher(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_close_watcher(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.close_watcher.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3737,7 +3737,7 @@ pub fn add_event_source(mut rt: js.Runtime, move x: web.EventSource) -> web.Hand
 
 /// The JavaScript object for a EventSource, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_event_source(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_event_source(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.event_source.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3752,7 +3752,7 @@ pub fn add_file_reader(mut rt: js.Runtime, move x: web.FileReader) -> web.Handle
 
 /// The JavaScript object for a FileReader, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_file_reader(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_file_reader(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.file_reader.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3767,7 +3767,7 @@ pub fn add_font_face_set(mut rt: js.Runtime, move x: web.FontFaceSet) -> web.Han
 
 /// The JavaScript object for a FontFaceSet, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_font_face_set(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_font_face_set(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.font_face_set.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3782,7 +3782,7 @@ pub fn add_idb_database(mut rt: js.Runtime, move x: web.IDBDatabase) -> web.Hand
 
 /// The JavaScript object for a IDBDatabase, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_idb_database(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_idb_database(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.idb_database.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3797,7 +3797,7 @@ pub fn add_idb_request(mut rt: js.Runtime, move x: web.IDBRequest) -> web.Handle
 
 /// The JavaScript object for a IDBRequest, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_idb_request(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_idb_request(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.idb_request.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3812,7 +3812,7 @@ pub fn add_idb_transaction(mut rt: js.Runtime, move x: web.IDBTransaction) -> we
 
 /// The JavaScript object for a IDBTransaction, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_idb_transaction(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_idb_transaction(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.idb_transaction.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3827,7 +3827,7 @@ pub fn add_idle_detector(mut rt: js.Runtime, move x: web.IdleDetector) -> web.Ha
 
 /// The JavaScript object for a IdleDetector, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_idle_detector(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_idle_detector(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.idle_detector.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3842,7 +3842,7 @@ pub fn add_media_query_list(mut rt: js.Runtime, move x: web.MediaQueryList) -> w
 
 /// The JavaScript object for a MediaQueryList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_media_query_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_media_query_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.media_query_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3857,7 +3857,7 @@ pub fn add_message_port(mut rt: js.Runtime, move x: web.MessagePort) -> web.Hand
 
 /// The JavaScript object for a MessagePort, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_message_port(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_message_port(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.message_port.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3872,7 +3872,7 @@ pub fn add_navigation(mut rt: js.Runtime, move x: web.Navigation) -> web.Handle 
 
 /// The JavaScript object for a Navigation, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_navigation(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_navigation(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.navigation.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3887,7 +3887,7 @@ pub fn add_navigation_history_entry(mut rt: js.Runtime, move x: web.NavigationHi
 
 /// The JavaScript object for a NavigationHistoryEntry, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_navigation_history_entry(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_navigation_history_entry(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.navigation_history_entry.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3902,7 +3902,7 @@ pub fn add_notification(mut rt: js.Runtime, move x: web.Notification) -> web.Han
 
 /// The JavaScript object for a Notification, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_notification(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_notification(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.notification.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3917,7 +3917,7 @@ pub fn add_offscreen_canvas(mut rt: js.Runtime, move x: web.OffscreenCanvas) -> 
 
 /// The JavaScript object for a OffscreenCanvas, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_offscreen_canvas(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_offscreen_canvas(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.offscreen_canvas.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3932,7 +3932,7 @@ pub fn add_permission_status(mut rt: js.Runtime, move x: web.PermissionStatus) -
 
 /// The JavaScript object for a PermissionStatus, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_permission_status(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_permission_status(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.permission_status.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3947,7 +3947,7 @@ pub fn add_service_worker(mut rt: js.Runtime, move x: web.ServiceWorker) -> web.
 
 /// The JavaScript object for a ServiceWorker, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_service_worker(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_service_worker(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.service_worker.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3962,7 +3962,7 @@ pub fn add_service_worker_registration(mut rt: js.Runtime, move x: web.ServiceWo
 
 /// The JavaScript object for a ServiceWorkerRegistration, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_service_worker_registration(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_service_worker_registration(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.service_worker_registration.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3977,7 +3977,7 @@ pub fn add_shared_worker(mut rt: js.Runtime, move x: web.SharedWorker) -> web.Ha
 
 /// The JavaScript object for a SharedWorker, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_shared_worker(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_shared_worker(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.shared_worker.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -3992,7 +3992,7 @@ pub fn add_speech_synthesis(mut rt: js.Runtime, move x: web.SpeechSynthesis) -> 
 
 /// The JavaScript object for a SpeechSynthesis, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_speech_synthesis(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_speech_synthesis(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.speech_synthesis.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4007,7 +4007,7 @@ pub fn add_speech_synthesis_utterance(mut rt: js.Runtime, move x: web.SpeechSynt
 
 /// The JavaScript object for a SpeechSynthesisUtterance, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_speech_synthesis_utterance(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_speech_synthesis_utterance(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.speech_synthesis_utterance.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4022,7 +4022,7 @@ pub fn add_text_track(mut rt: js.Runtime, move x: web.TextTrack) -> web.Handle {
 
 /// The JavaScript object for a TextTrack, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_text_track(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_text_track(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.text_track.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4037,7 +4037,7 @@ pub fn add_text_track_cue(mut rt: js.Runtime, move x: web.TextTrackCue) -> web.H
 
 /// The JavaScript object for a TextTrackCue, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_text_track_cue(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_text_track_cue(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.text_track_cue.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4052,7 +4052,7 @@ pub fn add_text_track_list(mut rt: js.Runtime, move x: web.TextTrackList) -> web
 
 /// The JavaScript object for a TextTrackList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_text_track_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_text_track_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.text_track_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4067,7 +4067,7 @@ pub fn add_visual_viewport(mut rt: js.Runtime, move x: web.VisualViewport) -> we
 
 /// The JavaScript object for a VisualViewport, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_visual_viewport(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_visual_viewport(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.visual_viewport.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4082,7 +4082,7 @@ pub fn add_wake_lock_sentinel(mut rt: js.Runtime, move x: web.WakeLockSentinel) 
 
 /// The JavaScript object for a WakeLockSentinel, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_wake_lock_sentinel(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_wake_lock_sentinel(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.wake_lock_sentinel.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4097,7 +4097,7 @@ pub fn add_web_socket(mut rt: js.Runtime, move x: web.WebSocket) -> web.Handle {
 
 /// The JavaScript object for a WebSocket, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_web_socket(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_web_socket(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.web_socket.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4112,7 +4112,7 @@ pub fn add_worker(mut rt: js.Runtime, move x: web.Worker) -> web.Handle { rt.hos
 
 /// The JavaScript object for a Worker, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_worker(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_worker(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.worker.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4127,7 +4127,7 @@ pub fn add_xml_http_request(mut rt: js.Runtime, move x: web.XMLHttpRequest) -> w
 
 /// The JavaScript object for a XMLHttpRequest, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_xml_http_request(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_xml_http_request(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.xml_http_request.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4142,7 +4142,7 @@ pub fn add_xml_http_request_upload(mut rt: js.Runtime, move x: web.XMLHttpReques
 
 /// The JavaScript object for a XMLHttpRequestUpload, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_xml_http_request_upload(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_xml_http_request_upload(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.xml_http_request_upload.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4157,7 +4157,7 @@ pub fn add_file_list(mut rt: js.Runtime, move x: web.FileList) -> web.Handle { r
 
 /// The JavaScript object for a FileList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_file_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_file_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.file_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4172,7 +4172,7 @@ pub fn add_file_reader_sync(mut rt: js.Runtime, move x: web.FileReaderSync) -> w
 
 /// The JavaScript object for a FileReaderSync, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_file_reader_sync(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_file_reader_sync(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.file_reader_sync.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4187,7 +4187,7 @@ pub fn add_font_face(mut rt: js.Runtime, move x: web.FontFace) -> web.Handle { r
 
 /// The JavaScript object for a FontFace, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_font_face(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_font_face(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.font_face.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4202,7 +4202,7 @@ pub fn add_form_data(mut rt: js.Runtime, move x: web.FormData) -> web.Handle { r
 
 /// The JavaScript object for a FormData, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_form_data(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_form_data(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.form_data.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4217,7 +4217,7 @@ pub fn add_geolocation_coordinates(mut rt: js.Runtime, move x: web.GeolocationCo
 
 /// The JavaScript object for a GeolocationCoordinates, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_geolocation_coordinates(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_geolocation_coordinates(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.geolocation_coordinates.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4232,7 +4232,7 @@ pub fn add_geolocation_position(mut rt: js.Runtime, move x: web.GeolocationPosit
 
 /// The JavaScript object for a GeolocationPosition, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_geolocation_position(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_geolocation_position(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.geolocation_position.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4247,7 +4247,7 @@ pub fn add_geolocation_position_error(mut rt: js.Runtime, move x: web.Geolocatio
 
 /// The JavaScript object for a GeolocationPositionError, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_geolocation_position_error(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_geolocation_position_error(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.geolocation_position_error.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4262,7 +4262,7 @@ pub fn add_html_all_collection(mut rt: js.Runtime, move x: web.HTMLAllCollection
 
 /// The JavaScript object for a HTMLAllCollection, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_html_all_collection(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_html_all_collection(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.html_all_collection.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4277,7 +4277,7 @@ pub fn add_html_collection(mut rt: js.Runtime, move x: web.HTMLCollection) -> we
 
 /// The JavaScript object for a HTMLCollection, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_html_collection(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_html_collection(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.html_collection.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4292,7 +4292,7 @@ pub fn add_headers(mut rt: js.Runtime, move x: web.Headers) -> web.Handle { rt.h
 
 /// The JavaScript object for a Headers, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_headers(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_headers(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.headers.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4307,7 +4307,7 @@ pub fn add_idb_cursor(mut rt: js.Runtime, move x: web.IDBCursor) -> web.Handle {
 
 /// The JavaScript object for a IDBCursor, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_idb_cursor(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_idb_cursor(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.idb_cursor.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4322,7 +4322,7 @@ pub fn add_idb_index(mut rt: js.Runtime, move x: web.IDBIndex) -> web.Handle { r
 
 /// The JavaScript object for a IDBIndex, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_idb_index(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_idb_index(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.idb_index.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4337,7 +4337,7 @@ pub fn add_idb_key_range(mut rt: js.Runtime, move x: web.IDBKeyRange) -> web.Han
 
 /// The JavaScript object for a IDBKeyRange, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_idb_key_range(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_idb_key_range(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.idb_key_range.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4352,7 +4352,7 @@ pub fn add_idb_object_store(mut rt: js.Runtime, move x: web.IDBObjectStore) -> w
 
 /// The JavaScript object for a IDBObjectStore, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_idb_object_store(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_idb_object_store(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.idb_object_store.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4367,7 +4367,7 @@ pub fn add_idb_record(mut rt: js.Runtime, move x: web.IDBRecord) -> web.Handle {
 
 /// The JavaScript object for a IDBRecord, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_idb_record(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_idb_record(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.idb_record.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4382,7 +4382,7 @@ pub fn add_idle_deadline(mut rt: js.Runtime, move x: web.IdleDeadline) -> web.Ha
 
 /// The JavaScript object for a IdleDeadline, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_idle_deadline(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_idle_deadline(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.idle_deadline.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4397,7 +4397,7 @@ pub fn add_image_bitmap(mut rt: js.Runtime, move x: web.ImageBitmap) -> web.Hand
 
 /// The JavaScript object for a ImageBitmap, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_image_bitmap(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_image_bitmap(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.image_bitmap.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4412,7 +4412,7 @@ pub fn add_image_bitmap_rendering_context(mut rt: js.Runtime, move x: web.ImageB
 
 /// The JavaScript object for a ImageBitmapRenderingContext, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_image_bitmap_rendering_context(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_image_bitmap_rendering_context(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.image_bitmap_rendering_context.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4427,7 +4427,7 @@ pub fn add_image_data(mut rt: js.Runtime, move x: web.ImageData) -> web.Handle {
 
 /// The JavaScript object for a ImageData, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_image_data(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_image_data(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.image_data.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4442,7 +4442,7 @@ pub fn add_intersection_observer(mut rt: js.Runtime, move x: web.IntersectionObs
 
 /// The JavaScript object for a IntersectionObserver, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_intersection_observer(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_intersection_observer(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.intersection_observer.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4457,7 +4457,7 @@ pub fn add_intersection_observer_entry(mut rt: js.Runtime, move x: web.Intersect
 
 /// The JavaScript object for a IntersectionObserverEntry, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_intersection_observer_entry(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_intersection_observer_entry(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.intersection_observer_entry.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4472,7 +4472,7 @@ pub fn add_location(mut rt: js.Runtime, move x: web.Location) -> web.Handle { rt
 
 /// The JavaScript object for a Location, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_location(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_location(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.location.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4487,7 +4487,7 @@ pub fn add_lock(mut rt: js.Runtime, move x: web.Lock) -> web.Handle { rt.host.sl
 
 /// The JavaScript object for a Lock, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_lock(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_lock(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.lock.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4502,7 +4502,7 @@ pub fn add_media_error(mut rt: js.Runtime, move x: web.MediaError) -> web.Handle
 
 /// The JavaScript object for a MediaError, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_media_error(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_media_error(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.media_error.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4517,7 +4517,7 @@ pub fn add_media_list(mut rt: js.Runtime, move x: web.MediaList) -> web.Handle {
 
 /// The JavaScript object for a MediaList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_media_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_media_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.media_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4532,7 +4532,7 @@ pub fn add_media_metadata(mut rt: js.Runtime, move x: web.MediaMetadata) -> web.
 
 /// The JavaScript object for a MediaMetadata, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_media_metadata(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_media_metadata(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.media_metadata.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4547,7 +4547,7 @@ pub fn add_message_channel(mut rt: js.Runtime, move x: web.MessageChannel) -> we
 
 /// The JavaScript object for a MessageChannel, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_message_channel(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_message_channel(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.message_channel.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4562,7 +4562,7 @@ pub fn add_mime_type(mut rt: js.Runtime, move x: web.MimeType) -> web.Handle { r
 
 /// The JavaScript object for a MimeType, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_mime_type(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_mime_type(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.mime_type.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4577,7 +4577,7 @@ pub fn add_mutation_observer(mut rt: js.Runtime, move x: web.MutationObserver) -
 
 /// The JavaScript object for a MutationObserver, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_mutation_observer(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_mutation_observer(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.mutation_observer.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4592,7 +4592,7 @@ pub fn add_mutation_record(mut rt: js.Runtime, move x: web.MutationRecord) -> we
 
 /// The JavaScript object for a MutationRecord, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_mutation_record(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_mutation_record(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.mutation_record.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4607,7 +4607,7 @@ pub fn add_named_node_map(mut rt: js.Runtime, move x: web.NamedNodeMap) -> web.H
 
 /// The JavaScript object for a NamedNodeMap, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_named_node_map(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_named_node_map(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.named_node_map.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4622,7 +4622,7 @@ pub fn add_navigation_activation(mut rt: js.Runtime, move x: web.NavigationActiv
 
 /// The JavaScript object for a NavigationActivation, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_navigation_activation(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_navigation_activation(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.navigation_activation.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4637,7 +4637,7 @@ pub fn add_navigation_destination(mut rt: js.Runtime, move x: web.NavigationDest
 
 /// The JavaScript object for a NavigationDestination, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_navigation_destination(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_navigation_destination(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.navigation_destination.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4652,7 +4652,7 @@ pub fn add_navigation_precommit_controller(mut rt: js.Runtime, move x: web.Navig
 
 /// The JavaScript object for a NavigationPrecommitController, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_navigation_precommit_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_navigation_precommit_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.navigation_precommit_controller.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4667,7 +4667,7 @@ pub fn add_navigation_transition(mut rt: js.Runtime, move x: web.NavigationTrans
 
 /// The JavaScript object for a NavigationTransition, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_navigation_transition(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_navigation_transition(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.navigation_transition.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4682,7 +4682,7 @@ pub fn add_node_iterator(mut rt: js.Runtime, move x: web.NodeIterator) -> web.Ha
 
 /// The JavaScript object for a NodeIterator, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_node_iterator(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_node_iterator(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.node_iterator.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4697,7 +4697,7 @@ pub fn add_node_list(mut rt: js.Runtime, move x: web.NodeList) -> web.Handle { r
 
 /// The JavaScript object for a NodeList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_node_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_node_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.node_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4712,7 +4712,7 @@ pub fn add_offline_audio_context(mut rt: js.Runtime, move x: web.OfflineAudioCon
 
 /// The JavaScript object for a OfflineAudioContext, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_offline_audio_context(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_offline_audio_context(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.offline_audio_context.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4727,7 +4727,7 @@ pub fn add_offscreen_canvas_rendering_context2_d(mut rt: js.Runtime, move x: web
 
 /// The JavaScript object for a OffscreenCanvasRenderingContext2D, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_offscreen_canvas_rendering_context2_d(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_offscreen_canvas_rendering_context2_d(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.offscreen_canvas_rendering_context2_d.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4742,7 +4742,7 @@ pub fn add_origin(mut rt: js.Runtime, move x: web.Origin) -> web.Handle { rt.hos
 
 /// The JavaScript object for a Origin, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_origin(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_origin(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.origin.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4757,7 +4757,7 @@ pub fn add_path2_d(mut rt: js.Runtime, move x: web.Path2D) -> web.Handle { rt.ho
 
 /// The JavaScript object for a Path2D, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_path2_d(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_path2_d(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.path2_d.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4772,7 +4772,7 @@ pub fn add_performance_entry(mut rt: js.Runtime, move x: web.PerformanceEntry) -
 
 /// The JavaScript object for a PerformanceEntry, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_performance_entry(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_performance_entry(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.performance_entry.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4787,7 +4787,7 @@ pub fn add_performance_observer(mut rt: js.Runtime, move x: web.PerformanceObser
 
 /// The JavaScript object for a PerformanceObserver, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_performance_observer(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_performance_observer(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.performance_observer.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4802,7 +4802,7 @@ pub fn add_performance_observer_entry_list(mut rt: js.Runtime, move x: web.Perfo
 
 /// The JavaScript object for a PerformanceObserverEntryList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_performance_observer_entry_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_performance_observer_entry_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.performance_observer_entry_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4817,7 +4817,7 @@ pub fn add_performance_server_timing(mut rt: js.Runtime, move x: web.Performance
 
 /// The JavaScript object for a PerformanceServerTiming, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_performance_server_timing(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_performance_server_timing(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.performance_server_timing.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4832,7 +4832,7 @@ pub fn add_plugin(mut rt: js.Runtime, move x: web.Plugin) -> web.Handle { rt.hos
 
 /// The JavaScript object for a Plugin, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_plugin(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_plugin(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.plugin.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4847,7 +4847,7 @@ pub fn add_push_subscription(mut rt: js.Runtime, move x: web.PushSubscription) -
 
 /// The JavaScript object for a PushSubscription, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_push_subscription(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_push_subscription(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.push_subscription.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4862,7 +4862,7 @@ pub fn add_push_subscription_options(mut rt: js.Runtime, move x: web.PushSubscri
 
 /// The JavaScript object for a PushSubscriptionOptions, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_push_subscription_options(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_push_subscription_options(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.push_subscription_options.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4877,7 +4877,7 @@ pub fn add_readable_byte_stream_controller(mut rt: js.Runtime, move x: web.Reada
 
 /// The JavaScript object for a ReadableByteStreamController, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_readable_byte_stream_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_readable_byte_stream_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.readable_byte_stream_controller.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4892,7 +4892,7 @@ pub fn add_readable_stream(mut rt: js.Runtime, move x: web.ReadableStream) -> we
 
 /// The JavaScript object for a ReadableStream, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_readable_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_readable_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.readable_stream.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4907,7 +4907,7 @@ pub fn add_readable_stream_byob_reader(mut rt: js.Runtime, move x: web.ReadableS
 
 /// The JavaScript object for a ReadableStreamBYOBReader, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_readable_stream_byob_reader(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_readable_stream_byob_reader(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.readable_stream_byob_reader.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4922,7 +4922,7 @@ pub fn add_readable_stream_byob_request(mut rt: js.Runtime, move x: web.Readable
 
 /// The JavaScript object for a ReadableStreamBYOBRequest, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_readable_stream_byob_request(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_readable_stream_byob_request(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.readable_stream_byob_request.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4937,7 +4937,7 @@ pub fn add_readable_stream_default_controller(mut rt: js.Runtime, move x: web.Re
 
 /// The JavaScript object for a ReadableStreamDefaultController, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_readable_stream_default_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_readable_stream_default_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.readable_stream_default_controller.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4952,7 +4952,7 @@ pub fn add_readable_stream_default_reader(mut rt: js.Runtime, move x: web.Readab
 
 /// The JavaScript object for a ReadableStreamDefaultReader, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_readable_stream_default_reader(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_readable_stream_default_reader(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.readable_stream_default_reader.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4967,7 +4967,7 @@ pub fn add_reporting_observer(mut rt: js.Runtime, move x: web.ReportingObserver)
 
 /// The JavaScript object for a ReportingObserver, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_reporting_observer(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_reporting_observer(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.reporting_observer.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4982,7 +4982,7 @@ pub fn add_request(mut rt: js.Runtime, move x: web.Request) -> web.Handle { rt.h
 
 /// The JavaScript object for a Request, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_request(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_request(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.request.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -4997,7 +4997,7 @@ pub fn add_resize_observer(mut rt: js.Runtime, move x: web.ResizeObserver) -> we
 
 /// The JavaScript object for a ResizeObserver, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_resize_observer(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_resize_observer(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.resize_observer.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5012,7 +5012,7 @@ pub fn add_resize_observer_entry(mut rt: js.Runtime, move x: web.ResizeObserverE
 
 /// The JavaScript object for a ResizeObserverEntry, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_resize_observer_entry(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_resize_observer_entry(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.resize_observer_entry.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5027,7 +5027,7 @@ pub fn add_resize_observer_size(mut rt: js.Runtime, move x: web.ResizeObserverSi
 
 /// The JavaScript object for a ResizeObserverSize, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_resize_observer_size(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_resize_observer_size(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.resize_observer_size.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5042,7 +5042,7 @@ pub fn add_response(mut rt: js.Runtime, move x: web.Response) -> web.Handle { rt
 
 /// The JavaScript object for a Response, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_response(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_response(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.response.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5057,7 +5057,7 @@ pub fn add_svg_angle(mut rt: js.Runtime, move x: web.SVGAngle) -> web.Handle { r
 
 /// The JavaScript object for a SVGAngle, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_svg_angle(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_svg_angle(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.svg_angle.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5072,7 +5072,7 @@ pub fn add_svg_animated_length(mut rt: js.Runtime, move x: web.SVGAnimatedLength
 
 /// The JavaScript object for a SVGAnimatedLength, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_svg_animated_length(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_svg_animated_length(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.svg_animated_length.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5087,7 +5087,7 @@ pub fn add_svg_animated_rect(mut rt: js.Runtime, move x: web.SVGAnimatedRect) ->
 
 /// The JavaScript object for a SVGAnimatedRect, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_svg_animated_rect(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_svg_animated_rect(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.svg_animated_rect.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5102,7 +5102,7 @@ pub fn add_svg_animated_string(mut rt: js.Runtime, move x: web.SVGAnimatedString
 
 /// The JavaScript object for a SVGAnimatedString, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_svg_animated_string(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_svg_animated_string(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.svg_animated_string.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5117,7 +5117,7 @@ pub fn add_svg_length(mut rt: js.Runtime, move x: web.SVGLength) -> web.Handle {
 
 /// The JavaScript object for a SVGLength, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_svg_length(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_svg_length(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.svg_length.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5132,7 +5132,7 @@ pub fn add_svg_length_list(mut rt: js.Runtime, move x: web.SVGLengthList) -> web
 
 /// The JavaScript object for a SVGLengthList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_svg_length_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_svg_length_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.svg_length_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5147,7 +5147,7 @@ pub fn add_svg_number(mut rt: js.Runtime, move x: web.SVGNumber) -> web.Handle {
 
 /// The JavaScript object for a SVGNumber, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_svg_number(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_svg_number(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.svg_number.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5162,7 +5162,7 @@ pub fn add_svg_preserve_aspect_ratio(mut rt: js.Runtime, move x: web.SVGPreserve
 
 /// The JavaScript object for a SVGPreserveAspectRatio, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_svg_preserve_aspect_ratio(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_svg_preserve_aspect_ratio(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.svg_preserve_aspect_ratio.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5177,7 +5177,7 @@ pub fn add_svg_transform(mut rt: js.Runtime, move x: web.SVGTransform) -> web.Ha
 
 /// The JavaScript object for a SVGTransform, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_svg_transform(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_svg_transform(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.svg_transform.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5192,7 +5192,7 @@ pub fn add_sanitizer(mut rt: js.Runtime, move x: web.Sanitizer) -> web.Handle { 
 
 /// The JavaScript object for a Sanitizer, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_sanitizer(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_sanitizer(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.sanitizer.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5207,7 +5207,7 @@ pub fn add_scheduler(mut rt: js.Runtime, move x: web.Scheduler) -> web.Handle { 
 
 /// The JavaScript object for a Scheduler, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_scheduler(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_scheduler(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.scheduler.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5222,7 +5222,7 @@ pub fn add_selection(mut rt: js.Runtime, move x: web.Selection) -> web.Handle { 
 
 /// The JavaScript object for a Selection, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_selection(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_selection(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.selection.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5237,7 +5237,7 @@ pub fn add_storage(mut rt: js.Runtime, move x: web.Storage) -> web.Handle { rt.h
 
 /// The JavaScript object for a Storage, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_storage(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_storage(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.storage.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5252,7 +5252,7 @@ pub fn add_style_property_map_read_only(mut rt: js.Runtime, move x: web.StylePro
 
 /// The JavaScript object for a StylePropertyMapReadOnly, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_style_property_map_read_only(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_style_property_map_read_only(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.style_property_map_read_only.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5267,7 +5267,7 @@ pub fn add_style_sheet(mut rt: js.Runtime, move x: web.StyleSheet) -> web.Handle
 
 /// The JavaScript object for a StyleSheet, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_style_sheet(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_style_sheet(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.style_sheet.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5282,7 +5282,7 @@ pub fn add_style_sheet_list(mut rt: js.Runtime, move x: web.StyleSheetList) -> w
 
 /// The JavaScript object for a StyleSheetList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_style_sheet_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_style_sheet_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.style_sheet_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5297,7 +5297,7 @@ pub fn add_text_decoder(mut rt: js.Runtime, move x: web.TextDecoder) -> web.Hand
 
 /// The JavaScript object for a TextDecoder, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_text_decoder(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_text_decoder(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.text_decoder.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5312,7 +5312,7 @@ pub fn add_text_decoder_stream(mut rt: js.Runtime, move x: web.TextDecoderStream
 
 /// The JavaScript object for a TextDecoderStream, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_text_decoder_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_text_decoder_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.text_decoder_stream.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5327,7 +5327,7 @@ pub fn add_text_encoder(mut rt: js.Runtime, move x: web.TextEncoder) -> web.Hand
 
 /// The JavaScript object for a TextEncoder, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_text_encoder(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_text_encoder(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.text_encoder.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5342,7 +5342,7 @@ pub fn add_text_encoder_stream(mut rt: js.Runtime, move x: web.TextEncoderStream
 
 /// The JavaScript object for a TextEncoderStream, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_text_encoder_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_text_encoder_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.text_encoder_stream.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5357,7 +5357,7 @@ pub fn add_text_metrics(mut rt: js.Runtime, move x: web.TextMetrics) -> web.Hand
 
 /// The JavaScript object for a TextMetrics, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_text_metrics(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_text_metrics(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.text_metrics.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5372,7 +5372,7 @@ pub fn add_text_track_cue_list(mut rt: js.Runtime, move x: web.TextTrackCueList)
 
 /// The JavaScript object for a TextTrackCueList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_text_track_cue_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_text_track_cue_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.text_track_cue_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5387,7 +5387,7 @@ pub fn add_time_ranges(mut rt: js.Runtime, move x: web.TimeRanges) -> web.Handle
 
 /// The JavaScript object for a TimeRanges, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_time_ranges(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_time_ranges(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.time_ranges.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5402,7 +5402,7 @@ pub fn add_touch(mut rt: js.Runtime, move x: web.Touch) -> web.Handle { rt.host.
 
 /// The JavaScript object for a Touch, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_touch(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_touch(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.touch.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5417,7 +5417,7 @@ pub fn add_touch_list(mut rt: js.Runtime, move x: web.TouchList) -> web.Handle {
 
 /// The JavaScript object for a TouchList, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_touch_list(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_touch_list(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.touch_list.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5432,7 +5432,7 @@ pub fn add_transform_stream(mut rt: js.Runtime, move x: web.TransformStream) -> 
 
 /// The JavaScript object for a TransformStream, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_transform_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_transform_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.transform_stream.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5447,7 +5447,7 @@ pub fn add_transform_stream_default_controller(mut rt: js.Runtime, move x: web.T
 
 /// The JavaScript object for a TransformStreamDefaultController, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_transform_stream_default_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_transform_stream_default_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.transform_stream_default_controller.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5462,7 +5462,7 @@ pub fn add_tree_walker(mut rt: js.Runtime, move x: web.TreeWalker) -> web.Handle
 
 /// The JavaScript object for a TreeWalker, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_tree_walker(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_tree_walker(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.tree_walker.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5477,7 +5477,7 @@ pub fn add_trusted_html(mut rt: js.Runtime, move x: web.TrustedHTML) -> web.Hand
 
 /// The JavaScript object for a TrustedHTML, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_trusted_html(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_trusted_html(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.trusted_html.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5492,7 +5492,7 @@ pub fn add_trusted_script(mut rt: js.Runtime, move x: web.TrustedScript) -> web.
 
 /// The JavaScript object for a TrustedScript, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_trusted_script(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_trusted_script(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.trusted_script.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5507,7 +5507,7 @@ pub fn add_trusted_script_url(mut rt: js.Runtime, move x: web.TrustedScriptURL) 
 
 /// The JavaScript object for a TrustedScriptURL, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_trusted_script_url(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_trusted_script_url(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.trusted_script_url.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5522,7 +5522,7 @@ pub fn add_trusted_type_policy(mut rt: js.Runtime, move x: web.TrustedTypePolicy
 
 /// The JavaScript object for a TrustedTypePolicy, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_trusted_type_policy(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_trusted_type_policy(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.trusted_type_policy.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5537,7 +5537,7 @@ pub fn add_url(mut rt: js.Runtime, move x: web.URL) -> web.Handle { rt.host.slot
 
 /// The JavaScript object for a URL, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_url(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_url(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.url.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5552,7 +5552,7 @@ pub fn add_url_pattern(mut rt: js.Runtime, move x: web.URLPattern) -> web.Handle
 
 /// The JavaScript object for a URLPattern, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_url_pattern(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_url_pattern(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.url_pattern.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5567,7 +5567,7 @@ pub fn add_url_search_params(mut rt: js.Runtime, move x: web.URLSearchParams) ->
 
 /// The JavaScript object for a URLSearchParams, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_url_search_params(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_url_search_params(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.url_search_params.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5582,7 +5582,7 @@ pub fn add_validity_state(mut rt: js.Runtime, move x: web.ValidityState) -> web.
 
 /// The JavaScript object for a ValidityState, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_validity_state(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_validity_state(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.validity_state.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5597,7 +5597,7 @@ pub fn add_video_playback_quality(mut rt: js.Runtime, move x: web.VideoPlaybackQ
 
 /// The JavaScript object for a VideoPlaybackQuality, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_video_playback_quality(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_video_playback_quality(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.video_playback_quality.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5612,7 +5612,7 @@ pub fn add_view_transition(mut rt: js.Runtime, move x: web.ViewTransition) -> we
 
 /// The JavaScript object for a ViewTransition, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_view_transition(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_view_transition(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.view_transition.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5627,7 +5627,7 @@ pub fn add_writable_stream(mut rt: js.Runtime, move x: web.WritableStream) -> we
 
 /// The JavaScript object for a WritableStream, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_writable_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_writable_stream(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.writable_stream.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5642,7 +5642,7 @@ pub fn add_writable_stream_default_controller(mut rt: js.Runtime, move x: web.Wr
 
 /// The JavaScript object for a WritableStreamDefaultController, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_writable_stream_default_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_writable_stream_default_controller(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.writable_stream_default_controller.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5657,7 +5657,7 @@ pub fn add_writable_stream_default_writer(mut rt: js.Runtime, move x: web.Writab
 
 /// The JavaScript object for a WritableStreamDefaultWriter, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_writable_stream_default_writer(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_writable_stream_default_writer(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.writable_stream_default_writer.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5672,7 +5672,7 @@ pub fn add_xml_serializer(mut rt: js.Runtime, move x: web.XMLSerializer) -> web.
 
 /// The JavaScript object for a XMLSerializer, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_xml_serializer(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_xml_serializer(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.xml_serializer.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5687,7 +5687,7 @@ pub fn add_x_path_evaluator(mut rt: js.Runtime, move x: web.XPathEvaluator) -> w
 
 /// The JavaScript object for a XPathEvaluator, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_x_path_evaluator(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_x_path_evaluator(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.x_path_evaluator.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5702,7 +5702,7 @@ pub fn add_x_path_expression(mut rt: js.Runtime, move x: web.XPathExpression) ->
 
 /// The JavaScript object for a XPathExpression, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_x_path_expression(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_x_path_expression(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.x_path_expression.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5717,7 +5717,7 @@ pub fn add_x_path_result(mut rt: js.Runtime, move x: web.XPathResult) -> web.Han
 
 /// The JavaScript object for a XPathResult, made on first use. `null` for `NO_HANDLE`.
 @inline
-pub fn wrap_x_path_result(mut rt: js.Runtime, s: web.Handle) -> js.Value {
+pub fn wrap_x_path_result(mut rt: js.Runtime, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     if s.is_none() { return js.NULL }
     let o = rt.host.slots.x_path_result.obj[s.ix]
     if o != web.NO_OBJ { return if rt.worlds { web.seen_by_world(mut rt, o) } else { js.Value.object(o) } }
@@ -5728,7 +5728,7 @@ pub fn wrap_x_path_result(mut rt: js.Runtime, s: web.Handle) -> js.Value {
 }
 
 /// Which arena a class number belongs to is `IFACES[cls].store`.
-pub fn slot_wrap(mut rt: js.Runtime, store: u8, s: web.Handle) -> js.Value {
+pub fn slot_wrap(mut rt: js.Runtime, store: u8, s: web.Handle) -> js.Value needs { jsjit.RunGenerated } {
     match store {
         1 => wrap_abort_controller(mut rt, s)
         2 => wrap_abstract_range(mut rt, s)
@@ -6652,7 +6652,7 @@ pub fn slot_bind(mut rt: js.Runtime, store: u8, ix: u32, cls: u16, obj: u32) {
 
 /// The object of slot `ix`, which is of class `cls`: the one it has already, or a new one. Two objects
 /// for one slot would free it when the first is collected.
-pub fn slot_object(mut rt: js.Runtime, store: u8, ix: u32, cls: u16) -> js.Value {
+pub fn slot_object(mut rt: js.Runtime, store: u8, ix: u32, cls: u16) -> js.Value needs { jsjit.RunGenerated } {
     match store {
         1 => {
             rt.host.slots.abort_controller.cls[ix] = cls
@@ -7872,7 +7872,7 @@ pub fn slot_trace(h: web.Host, store: u8, ix: u32, mut m: web.Trace) {
     }
 }
 
-pub fn indexed_len(mut rt: js.Runtime, cls: u16, ix: u32) -> u32 fails { js.Throw } {
+pub fn indexed_len(mut rt: js.Runtime, cls: u16, ix: u32) -> u32 needs { jsjit.RunGenerated } fails { js.Throw } {
     match cls {
         CLS_CSS_KEYFRAMES_RULE => {
             web.CSSKeyframesRule_length(rt, web.Handle { ix })
@@ -7956,7 +7956,7 @@ pub fn indexed_len(mut rt: js.Runtime, cls: u16, ix: u32) -> u32 fails { js.Thro
     }
 }
 
-pub fn indexed_get(mut rt: js.Runtime, cls: u16, ix: u32, i: u32) -> js.Value fails { js.Throw } {
+pub fn indexed_get(mut rt: js.Runtime, cls: u16, ix: u32, i: u32) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
     match cls {
         CLS_CSS_KEYFRAMES_RULE => {
             let r = web.CSSKeyframesRule_indexed_get(mut rt, web.Handle { ix }, i)
@@ -8062,7 +8062,7 @@ pub fn indexed_get(mut rt: js.Runtime, cls: u16, ix: u32, i: u32) -> js.Value fa
     }
 }
 
-pub fn named_get(mut rt: js.Runtime, cls: u16, ix: u32, name: str) -> js.Value fails { js.Throw } {
+pub fn named_get(mut rt: js.Runtime, cls: u16, ix: u32, name: str) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
     match cls {
         CLS_CSS_STYLE_PROPERTIES => {
             let r: Option<str> = web.CSSStyleProperties_named_get(mut rt, web.Handle { ix }, name)
@@ -8112,7 +8112,7 @@ pub fn named_get(mut rt: js.Runtime, cls: u16, ix: u32, name: str) -> js.Value f
     }
 }
 
-pub fn named_keys(mut rt: js.Runtime, cls: u16, ix: u32) -> Vec<str> fails { js.Throw } {
+pub fn named_keys(mut rt: js.Runtime, cls: u16, ix: u32) -> Vec<str> needs { jsjit.RunGenerated } fails { js.Throw } {
     match cls {
         CLS_CSS_STYLE_PROPERTIES => {
             web.CSSStyleProperties_named_keys(web.Handle { ix })
@@ -8148,7 +8148,7 @@ pub fn named_keys(mut rt: js.Runtime, cls: u16, ix: u32) -> Vec<str> fails { js.
     }
 }
 
-pub fn indexed_set(mut rt: js.Runtime, cls: u16, ix: u32, i: u32, v: js.Value) -> () fails { js.Throw } {
+pub fn indexed_set(mut rt: js.Runtime, cls: u16, ix: u32, i: u32, v: js.Value) -> () needs { jsjit.RunGenerated } fails { js.Throw } {
     match cls {
         CLS_HTML_SELECT_ELEMENT => {
             let x: base.NodeId = web.bind.to_node_or_null(mut rt, v, web.CLS_HTML_OPTION_ELEMENT, web.CLS_HTML_OPTION_ELEMENT)?
@@ -8182,11 +8182,15 @@ pub fn indexed_set(mut rt: js.Runtime, cls: u16, ix: u32, i: u32, v: js.Value) -
     }
 }
 
-pub fn named_set(mut rt: js.Runtime, cls: u16, ix: u32, name: str, v: js.Value) -> () fails { js.Throw } {
+pub fn named_set(mut rt: js.Runtime, cls: u16, ix: u32, name: str, v: js.Value) -> () needs { jsjit.RunGenerated } fails { js.Throw } {
     match cls {
         CLS_CSS_STYLE_PROPERTIES => {
             let x: str = web.bind.to_text_or_empty(mut rt, v)?
-            web.CSSStyleProperties_named_set(mut rt, web.Handle { ix }, name, x)?
+            let ce = web.bind.ce_enter(mut rt)
+            let r = try web.CSSStyleProperties_named_set(mut rt, web.Handle { ix }, name, x)
+            web.bind.ce_leave(mut rt, ce)
+            r?
+            rt.ret = js.UNDEFINED
         }
         CLS_DOM_STRING_MAP => {
             let x: str = web.bind.to_text(mut rt, v)?
@@ -8204,7 +8208,7 @@ pub fn named_set(mut rt: js.Runtime, cls: u16, ix: u32, name: str, v: js.Value) 
     }
 }
 
-pub fn named_delete(mut rt: js.Runtime, cls: u16, ix: u32, name: str) -> () fails { js.Throw } {
+pub fn named_delete(mut rt: js.Runtime, cls: u16, ix: u32, name: str) -> () needs { jsjit.RunGenerated } fails { js.Throw } {
     match cls {
         CLS_DOM_STRING_MAP => {
             let ce = web.bind.ce_enter(mut rt)
@@ -8224,10 +8228,10 @@ pub fn has_named_set(cls: u16) -> bool { cls == 44 || cls == 108 || cls == 516 }
 pub fn has_named_delete(cls: u16) -> bool { cls == 108 || cls == 516 }
 
 /// Calls web.html_construct.
-pub fn hook_html_construct(mut rt: js.Runtime, new_target: js.Value, cls: u16) -> js.Value fails { js.Throw } { web.html_construct(mut rt, new_target, cls)? }
+pub fn hook_html_construct(mut rt: js.Runtime, new_target: js.Value, cls: u16) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } { web.html_construct(mut rt, new_target, cls)? }
 
 /// Calls web.event_handler_get.
-pub fn hook_event_handler_get(mut rt: js.Runtime, target: web.Ref, event: str) -> js.Value { web.event_handler_get(mut rt, target, event) }
+pub fn hook_event_handler_get(mut rt: js.Runtime, target: web.Ref, event: str) -> js.Value needs { jsjit.RunGenerated } { web.event_handler_get(mut rt, target, event) }
 
 /// Calls web.event_handler_set.
 pub fn hook_event_handler_set(mut rt: js.Runtime, target: web.Ref, event: str, v: js.Value) { web.event_handler_set(mut rt, target, event, v) }

@@ -211,10 +211,9 @@ test "rounding the descent down leaves the baseline alone" {
     assert m.ascent == 11.0 && m.descent == 2.0
 }
 
-/// Chrome on Linux asks fontconfig for coverage only, then thickens what it gets: bold Thai has the regular
-/// font's widths. On macOS the fallback order honours the requested weight (ensure_order), so bold Thai is the
-/// real bold face. A family the page names gives its real bold on both.
-test "script fallback follows platform bold selection" {
+/// Fallback glyphs honor the requested weight. The best available bold face wins; a regular-only fallback is
+/// synthesized. A family the page names also gives its real bold.
+test "script fallback honors requested bold weight" {
     let db = FontDb.new()
     db_add_entry(mut db,FaceInfo { families:["DejaVu Sans"],coverage:[32,126] },0,0)
     db_add_entry(mut db,FaceInfo { families:["Noto Sans"],coverage:[32,126] },0,0)
@@ -228,11 +227,7 @@ test "script fallback follows platform bold selection" {
     assert db.info(thai).postscript == "Thai-Regular"
     q.weight = 700
     let heavy = db.select(q, 0xE01)
-    if std.os.target() is .MacOs {
-        assert db.info(heavy).postscript == "Thai-Bold" && db.synth(heavy) == (false, false)
-    } else {
-        assert db.info(heavy).postscript == "Thai-Regular" && db.synth(heavy) == (true, false)
-    }
+    assert db.info(heavy).postscript == "Thai-Bold" && db.synth(heavy) == (false, false)
     q.families = ["Noto Sans Thai"]
     let named = db.select(q, 0xE01)
     assert db.info(named).postscript == "Thai-Bold" && db.synth(named) == (false, false)
@@ -357,4 +352,38 @@ test "a descent of the wrong sign is taken as it is written, so the font's lines
     assert a.ascent == b.ascent
     assert a.descent == 20.0
     assert b.descent == -20.0
+}
+
+test "into_installed and clear_web drop web fonts and fallback while keeping installed files" {
+    let db = fix_db(FIX_SIMPLE)
+    assert db.add_web(WebFace { family: "TempWeb" }, fix(FIX_WEB))
+    let _ = embedded(mut db, Query { families: ["Missing"] })
+    assert !db.web.is_empty() && db.last_resort.is_some()
+    assert db.clear_web()
+    assert db.web.is_empty() && db.last_resort.is_none() && db.has_file("/fix.ttf") && db.missing().is_empty()
+    assert db.path_of(db.select(Query { families: ["TempWeb", "Fix Sans"] }, 'A')) == "/fix.ttf"
+    assert db.add_web(WebFace { family: "TempWeb2" }, fix(FIX_WEB))
+    let _ = embedded(mut db, Query { families: ["Missing"] })
+    let .Some(clean) = FontDb.into_installed(move db) else { assert false; return }
+    assert clean.web.is_empty() && clean.last_resort.is_none() && clean.has_file("/fix.ttf")
+    assert clean.path_of(clean.select(Query { families: ["TempWeb2", "Fix Sans"] }, 'A')) == "/fix.ttf"
+}
+
+test "a failed installed font read requests a rebuild on navigation" {
+    let db = fix_db(FIX_SIMPLE)
+    assert db.add_web(WebFace { family: "TempWeb" }, fix(FIX_WEB))
+    db.add_file("/fix.ttf", [])
+    assert !db.clear_web()
+    assert db.has_file("/fix.ttf") && !db.web.is_empty()
+    // Follow the fallback used by clear_web_fonts. The next layout must ask again.
+    let saved = db.save_index()
+    let files: Map<str, (u64, i64)> = Map.new()
+    files.insert("/fix.ttf", (FIX_SIMPLE.len(), 0))
+    let next = FontDb.new()
+    assert next.load_index(saved, files) == 1
+    let face = next.select(Query { families: ["Fix Sans"] }, 'A')
+    let _ = next.metrics(face, 10.0)
+    assert next.missing() == ["/fix.ttf"]
+    next.add_file("/fix.ttf", fix(FIX_SIMPLE))
+    assert next.metrics(face, 10.0).ascent == 9.0
 }

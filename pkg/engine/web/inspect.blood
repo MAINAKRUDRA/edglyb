@@ -161,11 +161,12 @@ pub linear struct Tools {
 }
 
 /// Whether the page is in a tab or window that nobody sees. As in Chrome, emulated focus keeps it visible.
-pub fn Host.out_of_sight(h: Host) -> bool {
-    if !h.tools.minimized { return false }
-    let window = h.window_of(h.at)
-    !h.tools.sessions.any({ s => s.window == window && s.keep_visible })
+pub fn Host.out_of_sight(h: Host) -> bool { h.window_out_of_sight(h.window_of(h.at)) }
+pub fn Host.window_out_of_sight(h: Host, window: u32) -> bool {
+    h.tools.minimized && !h.tools.sessions.any({ s => s.window == window && s.keep_visible })
 }
+/// What `document.hidden` answers in document `doc`.
+pub fn Host.doc_hidden(h: Host, doc: u32) -> bool { frame_view(h, doc).hidden || h.window_out_of_sight(h.window_of(doc)) }
 
 /// Visibility is held by every requesting session. Focus follows the
 /// last command, even when it repeats an earlier enable.
@@ -179,10 +180,9 @@ pub fn Tools.emulate_focus(mut t: Tools, window: u32, session: u32, enabled: boo
     }
 }
 
-pub fn Host.out_of_focus(h: Host) -> bool {
-    if !h.tools.minimized { return false }
-    let window = h.window_of(h.at)
-    !h.tools.sessions.any({ s => s.window == window && s.force_focus })
+pub fn Host.out_of_focus(h: Host) -> bool { h.window_out_of_focus(h.window_of(h.at)) }
+pub fn Host.window_out_of_focus(h: Host, window: u32) -> bool {
+    h.tools.minimized && !h.tools.sessions.any({ s => s.window == window && s.force_focus })
 }
 
 /// Only live documents in this tab, never workers, sibling popups or parked pages.

@@ -210,11 +210,11 @@ pub fn Pool.idle(p: Pool) -> Option<u64> {
 }
 
 /// Gives `job` (as `Job.encode` wrote it) to the idle worker in `slot`. Any handoff grace is measured from `deadline`.
-pub fn Pool.give(mut p: Pool, mut poller: std.sys.Poller, slot: u64, ticket: u64, job: [u8], deadline: u64) needs { std.sys.Host, std.sys.ProcSys, Sys } {
+pub fn Pool.give(mut p: Pool, mut poller: std.sys.Poller, slot: u64, ticket: u64, job: [u8], deadline: u64, console_grace: u64 = 0) needs { std.sys.Host, std.sys.ProcSys, Sys } {
     p.workers[slot].state = .Busy
     p.workers[slot].ticket = ticket
     p.workers[slot].deadline = deadline
-    p.workers[slot].grace = std.num.max(p.workers[slot].grace, p.config.snapshot_grace)
+    p.workers[slot].grace = std.num.max(console_grace, p.config.snapshot_grace)
     p.workers[slot].tx.clear()
     p.workers[slot].tx.push_u32_le(job.len().to_u32())
     p.workers[slot].tx.push_bytes(job)
@@ -267,7 +267,7 @@ priv fn Pool.finish(mut p: Pool, mut poller: std.sys.Poller, slot: u64, move end
 /// A fully received snapshot is not a timeout just because the page used
 /// its whole script budget. A longer console grace never extends this window.
 priv fn late_snapshot(o: Output, elapsed: u64, grace: u64) -> bool {
-    elapsed < grace && o.ok() && o.notes.contains("page did not settle")
+    elapsed < grace && o.ok() && o.unsettled
 }
 
 /// Handles an event whose token has `WORKER_TOKEN`. What finished is in `p.finished` afterwards.

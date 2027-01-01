@@ -118,6 +118,7 @@ priv fn run_job(job: Job, timezone: str, move io: net.Handle, mut cache: web.Wor
     // finishes. Report that fact without changing the still-live page state.
     let pending = web.pending_script_requests(page.host)
     out.pending_requests = pending
+    out.unsettled = page.host.unsettled
     if pending > 0 { out.notes.push(pending_request_note(pending)) }
     if job.console {
         out.console = .Some(std.mem.take(mut page.host.platform.output))

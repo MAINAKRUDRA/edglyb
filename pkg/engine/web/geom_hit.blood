@@ -82,7 +82,7 @@ priv fn level_of(h: Host, b: u32, s: u32) -> i32 {
 /// A layer with the layers in it, the topmost first. True when nothing more is asked for.
 priv fn walk_layer(h: Host, b: u32, cx: f32, cy: f32, mut w: HitWalk, depth: u32) -> bool {
     if depth > layout.MAX_DEPTH { return false }
-    let seat = w.ix.seat[b]
+    let seat = seat_of(w.ix, b)
     // The point as this layer's own coordinates see it.
     let m = box_matrix(h, b, NO_BOX)
     let det = m.a * m.d - m.b * m.c
@@ -119,19 +119,21 @@ priv fn walk_layer(h: Host, b: u32, cx: f32, cy: f32, mut w: HitWalk, depth: u32
 priv fn walk_kids(h: Host, from: u32, to: u32, cx: f32, cy: f32, mut w: HitWalk, depth: u32) -> bool {
     let first = from.to_u64()
     let i = to.to_u64()
+    let px = cx + h.view.scroll.x
+    let py = cy + h.view.scroll.y
     while i > first {
         let j = i - 1
         // At the end of a run, or where the search begins: leave out the longest that is away.
         if i == to.to_u64() || i % RUN == 0 {
             let whole = RUN * RUN * RUN
-            if (i == to.to_u64() || i % whole == 0) && away(w.ix.far_rows, j / whole, cx, cy) { i = std.num.max(j / whole * whole, first); continue }
+            if (i == to.to_u64() || i % whole == 0) && away(w.ix.far_rows, j / whole, px, py) { i = std.num.max(j / whole * whole, first); continue }
             whole = RUN * RUN
-            if (i == to.to_u64() || i % whole == 0) && away(w.ix.far_runs, j / whole, cx, cy) { i = std.num.max(j / whole * whole, first); continue }
-            if away(w.ix.far_run, j / RUN, cx, cy) { i = std.num.max(j / RUN * RUN, first); continue }
+            if (i == to.to_u64() || i % whole == 0) && away(w.ix.far_runs, j / whole, px, py) { i = std.num.max(j / whole * whole, first); continue }
+            if away(w.ix.far_run, j / RUN, px, py) { i = std.num.max(j / RUN * RUN, first); continue }
         }
         i = j
         w.ix.looked += 1
-        if !away(w.ix.far, i, cx, cy) && walk_layer(h, w.ix.kids[i], cx, cy, mut w, depth + 1) { return true }
+        if !away(w.ix.far, i, px, py) && walk_layer(h, w.ix.kids[i], cx, cy, mut w, depth + 1) { return true }
     }
     false
 }
@@ -303,8 +305,8 @@ priv fn HitWalk.near(mut w: HitWalk, h: Host, b: u32, up: u32) -> u32 {
     let b = b
     while b != NO_BOX {
         w.ix.looked += 1
-        let g = w.ix.run[b]
-        if g != NO_BOX {
+        if w.ix.what[b] & H_RUN != 0 {
+            let g = w.ix.run[b]
             let at = w.spot(h, up)
             let x = w.x - at.x + h.view.tree.boxes[up].scroll_x
             let y = w.y - at.y + h.view.tree.boxes[up].scroll_y
@@ -329,7 +331,7 @@ priv fn walk_lines(h: Host, b: u32, from: u64, mut w: HitWalk, depth: u32) {
     let first = h.view.tree.boxes[b].lines_from.to_u64()
     let to = h.view.tree.boxes[b].lines_to.to_u64()
     if first >= to { return }
-    let runs = w.ix.line_run[b]
+    let runs = if w.ix.what[b] & H_LINES != 0 { w.ix.line_run[b] } else { NO_BOX }
     let small = (to - first + RUN - 1) / RUN
     let x: f32 = 0.0
     let y: f32 = 0.0

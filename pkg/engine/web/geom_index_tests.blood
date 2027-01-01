@@ -209,3 +209,14 @@ test "what script removed or moved between two hits is not found again" {
     assert p.evaluate("(() => { const s = h.attachShadow({mode:'open'}); s.innerHTML = '<i id=x style=\"position:absolute;inset:0\"></i>'; return [document.elementFromPoint(9,70).id, s.elementFromPoint(9,70).id].join() })()")? == "\"h,x\""
     assert p.evaluate("(() => { const all = document.elementsFromPoint(9,9).map(e => e.id || e.tagName).join(); b.style.display='none'; return all + '/' + document.elementsFromPoint(9,9).map(e => e.id || e.tagName).join() })()")? == "\"b,a,HTML/a,HTML\""
 }
+
+test "scrolling the viewport changes no place, unless something is pinned to it" {
+    let p = index_page("<div style='height:3000px'><b id=a style='position:absolute;top:20px;width:50px;height:20px'></b><b id=b style='position:absolute;top:620px;width:50px;height:20px;transform:rotate(1deg)'></b></div><script>const hit = (x, y) => document.elementFromPoint(x, y).id</script>")?
+    defer p.close()
+    assert p.evaluate("hit(9,25)")? == "\"a\""
+    let turn = p.host.view.hits.turn
+    assert p.evaluate("[(scrollTo(0,10), hit(9,15)), hit(9,35), (scrollTo(0,600), hit(25,30)), hit(9,15), (scrollTo(0,0), hit(9,25))].join()")? == "\"a,,b,,a\""
+    assert p.host.view.hits.turn == turn
+    assert p.evaluate("const f = document.createElement('i'); f.id = 'f'; f.style = 'position:fixed;top:100px;left:0;width:50px;height:20px'; document.body.append(f); [hit(9,110), (scrollTo(0,600), hit(9,110)), hit(25,30)].join()")? == "\"f,f,b\""
+    assert differs(mut p, 7) is .None
+}

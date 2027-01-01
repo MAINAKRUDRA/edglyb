@@ -1,5 +1,20 @@
 # Differential fuzzing of the compiled tier in the real browser
 
+## Next: the candidate 69e870d (origin perf/wip-cand)
+
+The testing patch for it is branch `fuzz-testing`, commit 04c1b20; `blood check` passes for pkg/engine/js, pkg/jsjit, pkg/app
+and tests/test262. New planted defect 29: a text hands its native whatever lies before the arguments (C5). When the
+binaries are in ~/builds:
+
+1. `tests/jsfuzz/regress.sh PLAIN JSPROBE`. C5 should be reported as now passing and C6 no longer fail. Then take the two
+   C5 lines out of cases/known.txt and the C6 line out of traps.txt.
+2. `BROWSER=PLAIN node tests/jsfuzz/browser.mjs recheck ~/fuzz-runs/cf816c4/a/eval ~/fuzz-runs/cf816c4/b/eval`: every program
+   recorded as a difference of the tier, again. What is left has to be C2, C3 or C4.
+3. `campaign.sh stop ~/fuzz-runs/cf816c4/b`, then campaign.sh with a new directory. Six of its eleven stress settings have
+   poison=1, and jsprobe runs it in two of twelve.
+
+New kind for W7's short arrays: `shorts` (slice, concat, spread, at, indexOf, includes around lengths 32, 48 and 4,096).
+
 ## Now: perf/js-tiers cf816c4, new driver and retirement rule
 
 **Running unattended** since 1 January, 00:10 UTC: ~/fuzz-runs/cf816c4/b, started by

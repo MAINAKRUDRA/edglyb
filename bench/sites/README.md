@@ -44,3 +44,17 @@ compares every rectangle of every element and line of text, and all scroll and
 client sizes, after loading and after each of 40 seeded edits. It loads the
 document that the page's scripts had made, without those scripts and animations, so
 that both builds lay out the same tree. Nothing may differ.
+
+## What one small change costs
+
+```sh
+node bench/sites/edits.mjs --rec /tmp/rec --browser main=/path/old --browser new=/path/new --browser chromium=chromium
+```
+
+changes one element at a time in the same documents (`geometry.mjs` makes them on
+its first run), reads the height of the page after each and prints the median
+in microseconds, beside a layout of everything.
+
+Pages that animate make another number of frames each time before they are idle:
+the instructions of one binary on cloudflare.com vary by a factor of two. Compare
+runs with equal numbers of layouts, which `--out` has for each run.

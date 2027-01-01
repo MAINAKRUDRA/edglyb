@@ -28,6 +28,21 @@ generate no box. Tag and all four of x, y, width and height must agree (within
 1 CSS px each). Missing/extra elements count as mismatches. Tree.page_rect
 doesn't include paint transforms.
 
+## Two builds against each other
+
+```sh
+export PLAYWRIGHT=/directory/with/playwright
+node tests/layout/wpt.mjs --fetch    # once, for the documents
+node tests/layout/builds.mjs /path/old /path/new ~/.cache/layout-wpt css/css-grid css/CSS2
+```
+
+Every document is laid out in both, then again after each of six seeded edits,
+and all rectangles and sizes that scripts can read have to be equal. This is
+for changes that must not change anything: a continued layout that goes wrong
+shows here on inputs nobody thought of. A difference counts when it is there again on
+fresh pages. Give one binary twice for the control; tests that move by a timer
+can still differ.
+
 ## Paired document modes
 
 Run `node tests/layout/compare.mjs --only quirks --strict` and repeat with

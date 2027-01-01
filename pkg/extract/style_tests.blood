@@ -255,3 +255,11 @@ test "flex items and floats stand apart in text, fields and link labels, padded 
     assert select_styled(d, .Some(s), r#"{"count":".row"}"#) == r#"{"count":"Releases\n21"}"#
     assert links(d, .Some(s), Options {})[0].text == "Issues 4"
 }
+
+test "blockified image alternatives start a separate word in link labels" {
+    for (sheet, want) in [("img{float:right}", "Sale -20%"), ("a{display:flex}", "Sale -20%"), ("", "Sale-20%"), ("img{display:none}", "Sale")] {
+        let d = page("<a href='/deal'>Sale<img alt='-20%'></a>")
+        let s = styled(mut d, sheet)
+        assert links(d, .Some(s), Options {})[0].text == want
+    }
+}

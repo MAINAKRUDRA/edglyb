@@ -10,7 +10,7 @@ pub fn Gauge_new(mut rt: js.Runtime, initial: i32) -> Handle {
 }
 pub fn Dial_new(mut rt: js.Runtime) -> Handle { Gauge_new(mut rt, 42) }
 pub fn Gauge_reading(rt: js.Runtime, this: Handle) -> i32 { rt.host.slots.gauge.at[this.ix].n }
-pub fn Gauge_set_reading(mut rt: js.Runtime, this: Handle, v: i32) fails { js.Throw } {
+pub fn Gauge_set_reading(mut rt: js.Runtime, this: Handle, v: i32) needs { jsjit.RunGenerated } fails { js.Throw } {
     if v < 0 { fail rt.range_error("negative") }
     rt.host.slots.gauge.at[this.ix].n = v
 }
@@ -77,7 +77,7 @@ pub fn Codes_has(this: Handle, key: i32) -> bool { key == 7 }
 pub fn Gauge_span(this: Handle, x: i32) -> i32 { x }
 pub fn Gauge_span_2(this: Handle, x: i32, y: i32, z: i32) -> i32 { z }
 pub fn Gauge_peer(this: Handle) -> Ref { WINDOW }
-pub fn Gauge_notify(mut rt: js.Runtime, this: Handle, listener: js.Value) -> js.Value fails { js.Throw } {
+pub fn Gauge_notify(mut rt: js.Runtime, this: Handle, listener: js.Value) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {
     let owner = wrap_gauge(mut rt, this)
     invoke_callback(mut rt, listener, owner, "handle", [])?
 }

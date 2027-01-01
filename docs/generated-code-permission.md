@@ -31,7 +31,9 @@ test "a name is read once" {
 
 It adds the rows, the providers and the package dependencies the tree lacks, runs `blood check`, repeats
 until that passes, and refreshes `tools/idl/effects.txt`. It prints what it added. What it cannot fix it
-names, with the reason, and exits 1. On a tree that is right it changes nothing. `--check` only lists.
+names, with the reason, and exits 1. On a tree that is right it changes nothing. `--check` lists what
+is missing and changes nothing; it runs `blood check` too, because only the compiler can tell which calls of a
+function with a `provide` block of its own are outside that block. `tools/thread_generated_test.py` tests the tool.
 
 ### What a missing row looks like
 

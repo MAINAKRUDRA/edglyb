@@ -115,7 +115,7 @@ pub fn moved_dispatch(mut rt:js.Runtime,id:u32,base:u32,argc:u32) -> bool needs 
         rt.ret = value
         return true
     }
-    invoke_binding(area, mut rt, id, base, argc)
+    invoke_binding(area, mut rt,id,base,argc)
 }
 
 priv fn moved_call(mut rt:js.Runtime, target:PeerRef, area:u32, id:u32, a:js.Args) -> js.Value needs { jsjit.RunGenerated } fails { js.Throw } {

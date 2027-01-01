@@ -60,7 +60,9 @@ priv struct Redo {
 }
 
 priv fn keep_solved(mut c:Ctx) -> Solved {
-    let odd = c.start != 0 || !c.exprs.shapes.is_empty()
+    // Extra grid tracks are shared in solve order. Even below the limit, an edit
+    // to an earlier grid can change the allowance for an untouched later one.
+    let odd = c.start != 0 || !c.exprs.shapes.is_empty() || c.long_tracks != 0
     for i in 0..c.w.len() {
         if c.w[i].flags & W_GONE != 0 && c.t.boxes[i].kind is .TableCell { odd = true; break }
     }
@@ -188,6 +190,8 @@ pub fn Tree.try_restyle(mut t:Tree,d:dom.Document,s:css.Styles,mut db:fonts.Font
         if c.t.spliced { c.unsure = true }
     }
     if ok { resume(mut c,s,mut db,dirty,now) }
+    // An edit can introduce the first long grid. Retry in full solve order.
+    if c.long_tracks != 0 { c.unsure = true; c.why = "long grid tracks" }
     // Only a new solve can use the boxes now, and it only takes the text.
     if c.unsure { ok = false }
     let unsure = c.unsure

@@ -78,25 +78,30 @@ async function runEngine(engine) {
         if (!engine.cdp) { try { cdp = await context.newCDPSession(page); before = await cdp.send('Blood.getJitStats'); } catch { cdp = null; } }
         const started = Date.now();
         await page.evaluate((n) => __tg.prepare(n), name);
-        // Warm-up curve: one call per round, timed inside the page.
+        // Warm-up curve: one call per round, timed inside the page. A kernel keeps no state,
+        // so every call must return the first call's value, alone or in a batch.
         const curve = [];
-        let checksum = 0;
+        let checksum = null;
         for (let r = 0; r < rounds; r++) {
           const [ms, s] = await page.evaluate((n) => __tg.once(n, 1), name);
           curve.push(ms);
-          checksum = (checksum + s) % 2147483647;
+          if (checksum === null) checksum = s;
+          else if (s !== checksum) errors.push(`call ${r + 1} returned ${s}, call 1 returned ${checksum}`);
         }
+        const batchSum = (k) => { let s = 0; for (let i = 0; i < k; i++) s = (s + checksum) % 2147483647; return s; };
+        const checked = async (k, what) => {
+          const [ms, s] = await page.evaluate(([n, c]) => __tg.once(n, c), [name, k]);
+          if (s !== batchSum(k)) errors.push(`${what} of ${k} calls returned ${s}, expected ${batchSum(k)}`);
+          return ms;
+        };
         // Steady state: size a batch to about TARGET_MS (two passes), then time BATCHES of them.
         let reps = 1;
         for (let pass = 0; pass < 2; pass++) {
-          const [ms] = await page.evaluate(([n, k]) => __tg.once(n, k), [name, reps]);
+          const ms = await checked(reps, 'sizing batch');
           reps = Math.max(1, Math.min(20000, Math.ceil(reps * TARGET_MS / Math.max(ms, 0.02))));
         }
         const batches = [];
-        for (let b = 0; b < BATCHES; b++) {
-          const [ms] = await page.evaluate(([n, k]) => __tg.once(n, k), [name, reps]);
-          batches.push(ms / reps);
-        }
+        for (let b = 0; b < BATCHES; b++) batches.push(await checked(reps, 'timed batch') / reps);
         let jit = null;
         if (cdp) { try { jit = { before, after: await cdp.send('Blood.getJitStats') }; } catch { jit = null; } }
         kernels[name] = { first: curve[0], curve, checksum, reps, steady: median(batches), batches, wallMs: Date.now() - started, jit, errors };
@@ -130,13 +135,17 @@ const table = {};
 for (const n of names) {
   table[n] = {};
   for (const l of labels) {
-    const xs = runs.filter((r) => r.label === l && r.kernels && r.kernels[n] && !r.kernels[n].error).map((r) => r.kernels[n]);
+    // A repeat that threw, logged a page error or returned a wrong value is kept in `runs` and out of the timings.
+    const xs = runs.filter((r) => r.label === l && r.kernels && r.kernels[n] && !r.kernels[n].error && !r.kernels[n].errors.length).map((r) => r.kernels[n]);
     table[n][l] = xs.length
       ? { steady: median(xs.map((x) => x.steady)), first: median(xs.map((x) => x.first)), checksum: [...new Set(xs.map((x) => x.checksum))], n: xs.length }
       : null;
   }
 }
-if (out) fs.writeFileSync(out, JSON.stringify({ engines, rounds, repeats, groups, table, runs }, null, 1));
+// Engines that disagree on a kernel's result make its timings meaningless: it fails and leaves the ratios.
+const sumsOf = (n) => new Set(labels.flatMap((l) => (table[n][l] ? table[n][l].checksum : [])));
+const differ = new Set(names.filter((n) => sumsOf(n).size > 1));
+if (out) fs.writeFileSync(out, JSON.stringify({ engines, rounds, repeats, groups, differ: [...differ], table, runs }, null, 1));
 
 const fmt = (x) => (x == null ? '-' : x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x >= 1 ? x.toFixed(2) : x.toFixed(4));
 const pick = [0, 1, 2, 4, 9, 19, 39].filter((i) => i < rounds);
@@ -144,8 +153,7 @@ console.log('## Steady state, ms per kernel call (median of repeats)');
 console.log('| kernel | ' + labels.join(' | ') + ' | checksums |');
 console.log('|---|' + labels.map(() => '---:').join('|') + '|---|');
 for (const n of names) {
-  const sums = new Set(labels.flatMap((l) => (table[n][l] ? table[n][l].checksum : [])));
-  console.log(`| ${n} | ` + labels.map((l) => fmt(table[n][l] && table[n][l].steady)).join(' | ') + ` | ${sums.size === 1 ? 'agree' : 'DIFFER ' + [...sums].join('/')} |`);
+  console.log(`| ${n} | ` + labels.map((l) => fmt(table[n][l] && table[n][l].steady)).join(' | ') + ` | ${differ.has(n) ? 'DIFFER ' + [...sumsOf(n)].join('/') : 'agree'} |`);
 }
 console.log('\n## First call, ms (median of repeats)');
 console.log('| kernel | ' + labels.join(' | ') + ' |');
@@ -157,19 +165,20 @@ if (ref && labels.includes(ref)) {
     console.log(`\n## ${kind}: geometric mean of time relative to ${ref} (lower is better)`);
     console.log('| group | kernels | ' + labels.join(' | ') + ' |');
     console.log('|---|---:|' + labels.map(() => '---:').join('|') + '|');
-    for (const [g, members] of Object.entries(groups)) {
+    for (const [g, all] of Object.entries(groups)) {
+      const members = all.filter((n) => table[n] && !differ.has(n));
       const cells = labels.map((l) => {
-        const xs = members.filter((n) => table[n] && table[n][l] && table[n][ref] && table[n][ref][key] > 0).map((n) => table[n][l][key] / table[n][ref][key]);
-        return xs.length === members.filter((n) => table[n]).length && xs.length ? fmt(geomean(xs)) : '-';
+        const xs = members.filter((n) => table[n][l] && table[n][ref] && table[n][ref][key] > 0).map((n) => table[n][l][key] / table[n][ref][key]);
+        return xs.length === members.length && xs.length ? fmt(geomean(xs)) : '-';
       });
-      console.log(`| ${g} | ${members.filter((n) => table[n]).length} | ` + cells.join(' | ') + ' |');
+      console.log(`| ${g} | ${members.length} | ` + cells.join(' | ') + ' |');
     }
   }
 }
 console.log('\n## Warm-up curves, ms per call at rounds ' + pick.map((i) => i + 1).join(', ') + ' (first repeat)');
 for (const n of names) {
   for (const l of labels) {
-    const r = runs.find((x) => x.rep === 0 && x.label === l && x.kernels && x.kernels[n] && !x.kernels[n].error);
+    const r = runs.find((x) => x.rep === 0 && x.label === l && x.kernels && x.kernels[n] && !x.kernels[n].error && !x.kernels[n].errors.length);
     if (r) console.log(`${n}\t${l}\t` + pick.map((i) => fmt(r.kernels[n].curve[i])).join('\t'));
   }
 }
@@ -185,4 +194,5 @@ for (const n of names) {
   }
 }
 const failed = runs.flatMap((r) => (r.error ? [`${r.label}: ${r.error}`] : Object.entries(r.kernels || {}).filter(([, v]) => v.error || (v.errors && v.errors.length)).map(([k, v]) => `${r.label}/${k}: ${v.error || v.errors.join('; ')}`)));
+for (const n of differ) failed.push(`${n}: engines disagree, ` + labels.filter((l) => table[n][l]).map((l) => `${l}=${table[n][l].checksum.join('/')}`).join(' '));
 if (failed.length) { console.log('\n## Failures'); for (const f of [...new Set(failed)]) console.log('- ' + f); process.exitCode = 1; }

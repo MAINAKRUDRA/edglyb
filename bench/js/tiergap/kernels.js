@@ -303,9 +303,10 @@ F.react_update = () => {
   const root = ReactDOM.createRoot(host);
   ReactDOM.flushSync(() => root.render(e(App, { items, sel: 0 })));
   return () => {
+    // Three re-renders that end on the selection the next call starts from.
     let s = 0;
-    for (let r = 0; r < 3; r++) {
-      ReactDOM.flushSync(() => root.render(e(App, { items, sel: (r * 7 + 1) % 300 })));
+    for (const sel of [1, 8, 0]) {
+      ReactDOM.flushSync(() => root.render(e(App, { items, sel })));
       s += host.querySelectorAll('tr.sel').length;
     }
     return s * 1000 + host.getElementsByTagName('td').length;

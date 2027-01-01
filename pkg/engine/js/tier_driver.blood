@@ -72,6 +72,8 @@ priv const ROW_DECODED:u64 = 1
 priv const ROW_TRIAL_NS:u64 = 2
 /// Shared routines by realm: what they hold, then their addresses.
 priv const ROW_COMMON:u64 = 3
+/// Built-ins that published code names, for the collector. They go with the addresses.
+priv const ROW_BUILT:u64 = 4
 priv const COMMON_WORDS:u64 = 3+ROUTINES.to_u64()
 
 /// Descriptor of a function for the call stub, eight words.
@@ -107,7 +109,7 @@ pub fn init_tier(mut rt:Runtime) {
     rt.tier.push(Vec.filled<u64>(TW_FUNCTIONS,0))
     rt.tier[ROW_CONTROL][TW_FUNCS_AT] = TW_FUNCTIONS
     rt.tier[ROW_CONTROL][TW_TARGETS_AT] = TW_FUNCTIONS
-    for _ in 0..3 { rt.tier.push([]) }
+    for _ in 0..4 { rt.tier.push([]) }
 }
 
 /// Room for function `n` and all bytecode there is. Counters stay where the
@@ -281,6 +283,7 @@ pub fn forget_tier(mut rt:Runtime) {
     for i in TW_FUNCTIONS..rt.tier[ROW_CONTROL].len() { rt.tier[ROW_CONTROL][i] = 0 }
     for i in 0..rt.tier[ROW_TRIAL_NS].len() { rt.tier[ROW_TRIAL_NS][i] = 0 }
     rt.tier[ROW_CONTROL][TW_LAUNCHER] = 0
+    rt.tier[ROW_BUILT].clear()
     forget_common(mut rt)
 }
 
@@ -352,6 +355,7 @@ priv fn tier_up(mut rt:Runtime, n:u32) needs { jsjit.RunGenerated } {
         rt.tier[ROW_DECODED][idx+2] = (ins&127) | (d.next.to_u64()<<32)
         rt.tier[ROW_CONTROL][targets+i.to_u64()] = p+off.to_u64()
     }
+    for v in plan.built { if !rt.tier[ROW_BUILT].contains(v) { rt.tier[ROW_BUILT].push(v) } }
     for pc in plan.blind { rt.tier[ROW_DECODED][pc.to_u64()*3+2] |= STEP_BLIND }
     let ix = rt.tier[ROW_CONTROL][TW_FUNCS_AT]+n.to_u64()*TD_WORDS
     let mode = if f.kind is .Normal | .Method { if f.strict { 1u64 } else { 2u64 } }

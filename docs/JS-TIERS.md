@@ -62,7 +62,9 @@ unmapped and the next generation begins. A Runtime compares its generation
 before every entry and in tier_check, and on a difference forgets targets,
 descriptors, stubs and counters. It keeps heat, so what still runs compiles
 again at its next event. Three refusals in a row end compilation for that
-Runtime. There is nothing to release when a heap dies, is traded, restored
+Runtime. A process that begins another page or job (`cdp_page`, `worker_main`) resets the
+arena too, so that no code of another browser context stays mapped. Navigation
+doesn't: other runtimes of the page may have code there. There is nothing to release when a heap dies, is traded, restored
 or parked, and `rt.tier = []` is always safe.
 
 What compiled code embeds, and why it stays true across collections:
@@ -71,6 +73,8 @@ What compiled code embeds, and why it stays true across collections:
 |---|---|
 | shape numbers, slot offsets | shapes are only appended, never renumbered; the fields used never change for a shape that is not a dictionary |
 | holder and watched slot addresses of a site | the epoch in control word 14, which any change to a watched object raises; the receiver's shape keeps the prototype chain marked |
+| a built-in that a call site compares its callee with | a tier row of them is a root until the code is forgotten |
+| numbers of cells in displacements | cells do not move, and RDX is the heap's address of this entry; a function that would name a cell from 2 GB on is not compiled (`Lower.word_at`) |
 | constants, unit names | both tables are roots and append-only; cells do not move |
 | intrinsics, lexical scope of a realm | roots, set once when the realm is made |
 | prototype and header of a constructor's instance | its root shape is never renewed and marks the prototype; the stub compares shape and prototype again |

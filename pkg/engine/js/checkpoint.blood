@@ -34,6 +34,11 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.handlers = source.handlers.clone()
     rt.consts = source.consts.clone()
     rt.funcs = source.funcs.clone()
+    rt.births = source.births.clone()
+    rt.maker_shape = source.maker_shape
+    rt.maker_slot = source.maker_slot
+    rt.array_shape = source.array_shape
+    rt.array_realm = source.array_realm
     // Their heat may say that there is code.
     for i in 0..rt.funcs.len() { rt.funcs[i].heat = 0 }
     // Precise coverage hit epochs are runtime state, not session state. Copy
@@ -107,6 +112,9 @@ pub fn copy_checkpoint(move source: Runtime, move h: web.Host, mut originals: Ve
     rt.full_due = source.full_due
     rt.debt = source.debt
     rt.gc_at = source.gc_at
+    rt.settled = source.settled
+    rt.grown = source.grown
+    rt.grow_at = source.grow_at
     rt.gc_min = source.gc_min
     rt.metadata_bytes = source.metadata_bytes
     rt.shed_at = source.shed_at

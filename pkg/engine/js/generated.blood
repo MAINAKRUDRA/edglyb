@@ -43,6 +43,8 @@ pub struct Tuning {
     /// the compiler counts them: a block adds its length in words, and runs
     /// about 0.44 of that. The interpreter spends 130 on one, the code 20.
     pub saves: u64 = 48
+    /// Machine instructions that a call taken natively saves, besides.
+    pub call_saves: u64 = 700
     /// Side exits, by their cost, before a function is judged.
     pub window: u64 = 256
     /// Compilations with the sites of the day before a cooldown.
@@ -65,6 +67,7 @@ pub fn Tuning.parse(text:str) -> Tuning {
             "heat" => t.heat = std.num.max(n,1)
             "exit" => t.exit_cost = n
             "saves" => t.saves = n
+            "calls" => t.call_saves = n
             "window" => t.window = std.num.max(n,1)
             "trials" => t.trials = n
             "cooldown" => t.cooldown = n

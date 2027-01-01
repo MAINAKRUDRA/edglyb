@@ -92,7 +92,7 @@ resumable functions, cross-realm activations and switch tables. Merely
 having other realms or a CDP session is not a veto.
 
 Policy is in jsjit.Tuning, which BLOOD_JS_TIER overrides for experiments
-("heat=64 exit=280 saves=48 window=256 trials=4 cooldown=65536"). A function compiles
+("heat=64 exit=280 saves=48 calls=700 window=256 trials=4 cooldown=65536"). A function compiles
 after `heat` calls and backedges in the interpreter, including OSR at a loop
 latch, when its inline caches are warm. Every side exit is charged to it in
 machine instructions: `exit` when the driver runs the operation and goes back
@@ -100,9 +100,9 @@ in, three times that when the interpreter goes on from there. For a built-in
 that the call stub found it is half (`exit_price`). When `window`
 exits' worth have come together it is judged, and given up if they cost more
 than its native bytecodes since the last judgement saved, at `saves` each, and
-the calls it took natively, at 700 each. It
-then compiles again at once, with the sites as the interpreter has filled them, `trials` times in
-all, before a cooldown. One thing else compiles a function again, out of the same trials: a call of which
+the calls it took natively, at `calls` each. It then
+compiles again at once, with the sites as the interpreter has filled them, and then after 8 and 64 times
+`heat` events, `trials` times in all, before a cooldown. One thing else compiles a function again, out of the same trials: a call of which
 nothing was known when it was compiled (`Baseline.blind`) leaves for a built-in that has a form in place
 (`now_known`). Heat (`Func.heat`) and the control words live in the Runtime, not
 in JS objects. Runtime.trade swaps them with their owner; checkpoints start
@@ -164,27 +164,26 @@ The constants TW_*, TF_* and TD_* in tier_driver.blood name them.
 | 39 | the policy that every entry reads: cost of an exit, window, profiling |
 | 41 | native bytecodes of closed windows |
 
-The inner loop of `tier_dispatch` is the one place that enters. It runs the
-instruction of an exit (from the decoded operands, by the functions the
-interpreter's arms use) and goes in again, without validating again: a new
-generation, a function given up or coverage recording show as a missing target.
-The same activation with the same stack is the usual case and is booked in
-place; `take_exit` books the others: other activations, handlers, a
-full window. What makes the common ones short:
+The driver writes what an entry needs in one go and enters again after a side
+exit without validating again while the activation stays the same: a new
+generation, a function given up or coverage recording show as a missing
+target. The frequent exits are run by tier_step from the decoded operands, by
+the functions the interpreter's arms use. Two kinds are shorter:
 
-* `write_again` writes only the words that can have changed since
-  `write_entry`; it compares depth, stack top and realm with the control words,
-  because nested entries write them too.
 * Exit reason 5: the call stub found a built-in. It leaves callee, receiver,
-  window and next position in the control words, so the loop calls it without
-  decoding or looking up anything. It counts as unsupported/call in the
+  window and next position in the control words, so `step_native` calls it
+  without decoding or looking up anything. It counts as unsupported/call in the
   statistics and is charged half of `exit`. Constructors, `call`, `apply` and
   built-ins that run from text take the ordinary way, and so do the first ones
   of a window, because that way learns what lets later code do them in place.
 * When the fuel is used up the driver polls itself (`poll_here`), as the
   interpreter does every 256 units, and goes on at the same instruction.
 
-What neither covers runs one instruction of the dispatch loop. Counters are
+The rest runs one instruction of the dispatch loop. Keep `tier_dispatch` small
+and `RunGenerated.enter` in one place: beyond some size the compiler makes a call
+of its wrapper around the extern function, and every entry passes the seven
+slices through memory. A loop of its own for the built-ins saved 100 instructions
+more on each and cost 50 to 490 on every other exit. Counters are
 moved to the page's statistics when Blood.getJitStats asks, for every
 document's heap.
 

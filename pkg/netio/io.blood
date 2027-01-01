@@ -623,6 +623,7 @@ priv fn Io.dns_done(mut io: Io, i: u64, addrs: Vec<std.sys.IpAddr>) needs { std.
     io.lookups[i].live = false
     let host = io.lookups[i].look.host.clone()
     let ttl = if addrs.is_empty() { 5 } else { io.lookups[i].look.ttl() }
+    io.dns.learn(io.lookups[i].look)
     if io.lookups[i].look.cacheable() { io.dns.remember(host, addrs, ttl, io.now) }
     io.dns_notify(host, addrs, false)
 }
@@ -750,7 +751,7 @@ priv fn dns_tick(mut io: Io, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.
         io.soon(std.num.min(io.lookups[i].look.retry_a_ns, io.lookups[i].look.deadline_ns))
         return
     }
-    match io.lookups[i].look.expired() {
+    match io.lookups[i].look.expired(io.dns) {
         .Done => io.dns_finish(i)
         _ => io.dns_send(i)
     }

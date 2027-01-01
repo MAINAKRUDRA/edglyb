@@ -743,4 +743,3 @@ pub fn X64.find_stub(mut m:X64) {
     m.emit([0x5e]) // 1f4: pop    rsi
     m.emit([0xc3]) // 1f5: ret
 }
-

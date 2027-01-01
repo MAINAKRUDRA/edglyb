@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as work:
             blob = ','.join('0x'+v for v in data.split())
             result.append(f'    m.emit([{blob}]) // {address.strip()} {op}\n')
         result.append('}\n\n')
-text = ''.join(result)
+text = ''.join(result).rstrip() + '\n'
 if '--write' in sys.argv:
     output.write_text(text)
 else:

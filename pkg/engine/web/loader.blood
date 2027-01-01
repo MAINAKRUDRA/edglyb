@@ -202,7 +202,9 @@ pub fn Host.fetch(mut h: Host, move req: net.Request, api: u32, token: u32) -> n
 }
 
 pub fn Host.note(mut h: Host, text: str) {
-    if h.notes.len() < 200 { h.notes.push(base.own(text)) }
+    if h.notes.len() >= 200 { return }
+    // A thrown string is a page note, not the renderer's memory warning.
+    h.notes.push(if text == MEMORY_NOTE { "Page message: $text" } else { base.own(text) })
 }
 
 pub const MEMORY_NOTE: str = "the page ran out of memory: some of its scripts did not finish"

@@ -485,3 +485,14 @@ test "canvas: a data document can read its decoded blob image after revocation" 
         })()
         """)? == "\"null|255,0,0,255|255,0,0,255\""
 }
+
+test "canvas: previewing a blob as an image document keeps its creator on the shared slot" {
+    let h = Host.offline()?
+    defer h.close()
+    let url = "blob:null/preview"
+    h.doc.url = base.own(url)
+    h.network.opaque_creators.insert(base.own(url), 7)
+    image_document(mut h, [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 5, 0, 0, 0, 4, 8, 2, 0, 0, 0, 201, 81, 98, 23, 0, 0, 0, 17, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 128, 140, 24, 72, 228, 3, 0, 145, 202, 19, 237, 188, 142, 212, 133, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130])
+    let ix = h.want_image(url)
+    assert h.images[ix].blob_creator == 7
+}

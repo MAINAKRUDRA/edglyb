@@ -153,15 +153,19 @@ for x, (call, asm) in zip(code[len(FORMS):], RESOLVED):
               f'    {call}', '    m.bind(next)', '    assert m.resolve()',
               f'    let expected:[u8;{len(x)}] = [{expected}]', '    assert m.bytes.len() == expected.len()',
               '    for i in 0..expected.len() { assert m.bytes[i] == expected[i] }', '}']
-want = '\n'.join(blood)+'\n'
-if '--refresh' in sys.argv:
-    table.write_text('\n'.join(lines)+'\n'); test.write_text(want)
-assert table.read_text().splitlines() == lines, 'x64.tsv differs from clang'
-assert test.read_text() == want, 'x64_forms_tests.blood is not the generated file'
+def check(path, lines):
+    expected = ('\n'.join(lines)+'\n').encode()
+    if '--refresh' in sys.argv:
+        path.write_bytes(expected)
+    if not path.exists() or path.read_bytes() != expected:
+        sys.exit(f'{path.name} differs from clang output; regenerate with --refresh')
+
+check(table, lines)
+check(test, blood)
 # Every operation that emits an instruction is listed. x64_tests.blood
 # and x64.blood cover those that take a label or an address outside.
 ops = set(re.findall(r'^pub fn X64\.(\w+)', (root/'pkg/jsjit/x64.blood').read_text(), re.M))
 ops -= set('emit word label bind resolve new used reserve_plan stamp keep link'.split())
 missing = ops - {re.match(r'm\.(\w+)', c)[1] for c, _ in forms} - {'jump', 'hop', 'call', 'call_out', 'jump_out', 'quad', 'lea_label'}
-assert not missing, ('no form listed for', missing)
+if missing: sys.exit(f'no form listed for {sorted(missing)}')
 print(len(forms), 'forms passed')

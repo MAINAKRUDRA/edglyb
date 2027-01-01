@@ -29,7 +29,19 @@ New kinds of programs in kinds-calls.mjs, each with changes of prototypes in the
 
 They count for accept.sh from now on, so its programs are others than before (HASH=1: 28fbd41c).
 
-@@RUNS@@
+87,062 programs at 04:19 UTC, one setting of the tier each, by seed: 64,436 against main with the tier off and 22,626, with more realms,
+frames and shared prototypes, against d8808a1 itself with the tier off. 19,225 have making, 13,018 tails, 15,412 literals, 14,660 keys
+and 10,991 mixed. Differences: 95 times C8 and nothing else of the compiler's, but for the two kinds below that the trunk has too.
+15,960 programs in jsprobe, where functions pass directly between realms: 21 times depth through callbacks (C4); 92 end at the
+time limit and say nothing. 1,198 scenarios of whole pages with 13,275 steps: no difference.
+
+Seed 6009140 ends at the heap limit with the tier and not without, on 781fa66 and e082f91 as well: strings of 400 million characters,
+converted to numbers. main's interpreter runs into the same limit with `for(...)try{z=i-g;g+=1.25+g}catch{}`. Not a finding.
+
+The new kinds on 64c8981 with a planted defect: 45, a tail call that pushes a frame, in 3 of 400 programs, by the hash of the
+stacks; 41 and 42 in none, they stay with the recorded cases. 53 to 56 wait for a testing build.
+
+Recorded cases on d8808a1, also with poison=1: only C7.
 
 Sixteen programs written by hand for the same places (every prototype by every key, 0 to 260 names over collections, private
 methods, 30,000 tail calls, polyfills between calls) are equal in five settings.
@@ -83,8 +95,11 @@ All planted collector defects are noticed: 46 and 51 by everything, 47 by 2 wron
 
 ### The interpreter's new loop against main's
 
-About 34,000 different programs with the tier off, and the 14,500 of the acceptance run: only depths, and every
+About 133,000 different programs with the tier off by now, and the 14,500 of the acceptance run: only depths, and every
 program that differs recurses through `.call`. Goes on in ~/fuzz-runs/e082f91/b.
+
+Seed 2010088645 is undecided: main, e082f91 and d8808a1 agree and node differs, in how often a patched next() of the array iterator
+is called (600 and 216) by a proxy's traps. The plain ways to call it are equal. Seed 2010054709 is a comparator that contradicts itself.
 
 ### Planted defects on 781fa66 (94d2a15): 18 of 20 noticed
 

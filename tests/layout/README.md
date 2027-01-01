@@ -36,11 +36,13 @@ node tests/layout/wpt.mjs --fetch    # once, for the documents
 node tests/layout/builds.mjs /path/old /path/new ~/.cache/layout-wpt css/css-grid css/CSS2
 ```
 
-Every document is laid out in both, then again after each of six seeded edits,
+The comparison selects .html, .htm, .xht and .svg files outside support directories,
+excluding paths containing "crash". Each is laid out in both builds, then again
+after each of six seeded edits if the body contains elements,
 and all rectangles and sizes that scripts can read have to be equal. This is
 for changes that must not change anything: a continued layout that goes wrong
 shows here on inputs nobody thought of. A difference counts when it is there again on
-fresh pages. Give one binary twice for the control; tests that move by a timer
+fresh pages. An empty selection or a failed trace also fails the command. Give one binary twice for the control; tests that move by a timer
 can still differ.
 
 ## Paired document modes

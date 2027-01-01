@@ -636,7 +636,8 @@ priv fn checked(d: dom.Document, n: base.NodeId, original: bool) -> bool {
         let .Some(t) = attribute(d, n, "type") else { return false }
         if !std.text.eq_ignore_ascii_case(t, "checkbox") && !std.text.eq_ignore_ascii_case(t, "radio") { return false }
     }
-    if !original && (el.name == base.atom.OPTION || el.flags & dom.F_CHECKED_DIRTY != 0) { return el.flags & dom.F_CHECKED != 0 }
+    if !original && el.name == base.atom.OPTION { return el.flags & dom.F_CHECKED != 0 }
+    if !original && input { return d.input_checked(n) }
     if d.atoms.text(el.name) == "option" { return has(d, n, "selected") }
     input && has(d, n, "checked")
 }

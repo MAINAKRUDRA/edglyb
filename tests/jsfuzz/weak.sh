@@ -15,5 +15,6 @@ BROWSER=$testing TIERS="gc=1 heat=1 exit=0;gc=7 heat=1 exit=0;gc=3 heat=1 exit=1
 BROWSER=$new BASE=$main bg node "$t/worlds.mjs" "$((s + 1200000000))" 10000000 "$out/worlds" 1
 w='{"lookup":30,"ropes":30,"sets":40,"instance":20,"convert":40,"forms":30,"handlers":25,"chain":20,"later":20,"getters":20,"adds":25,"callbacks":40,"sorts":30,"walks":20,"promises":25,"asyncgen":18,"delegate":25,"privates":25,"proxies":30,"through":30,"apps":40,"syntax":40,"bytes":15,"matches":15,"shorts":40,"ends":30,"lengths":40,"dying":15}'
 # The interpreter alone, against that of MAIN.
-WEIGHTS=$w BROWSER=$main TIERED=$new MODE=0 SETTINGS='heat=64' bg node "$t/browser.mjs" run "$((s + 2000000000))" 5000000 "$out/loop" 2
+# Its loop has a window of 256 registers: wide frames, calls, arguments and arithmetic count for more.
+WEIGHTS=${w%\}},'"wide":40,"calls":30,"methods":25,"closures":25,"args":25,"numeric":30,"unwind":20,"shapes":20,"long":1}' BROWSER=$main TIERED=$new MODE=0 SETTINGS='heat=64' bg node "$t/browser.mjs" run "$((s + 2000000000))" 5000000 "$out/loop" 2
 WEIGHTS=$w BROWSER=$new SETTINGS=';exit=0;heat=1 exit=0' bg node "$t/browser.mjs" run "$((s + 2100000000))" 5000000 "$out/tier" 1

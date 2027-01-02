@@ -6,9 +6,15 @@ Source: MAINAKRUDRA/os at 3af01e72685476c8ef12756a4e848fffc247201d. MIT license,
 
 Local, per-profile task records, client records, searchable knowledge notes, workflow checklists and campaign plans. Each record supports create, edit, delete with confirmation, planned/active/done status and Markdown export. This is a lightweight organizer, not a CRM sync service or workflow execution engine.
 
+## Added in Edglyb 0.2.0
+
+Connected business tools provide native adapters for IMAP/SMTP, Google Calendar, Attio, HubSpot, GoHighLevel, Zernio and Stripe; local Ollama drafts; and scheduled multi-step read/AI workflows. Credentials use the per-profile OS vault. External writes require review in a native confirmation dialog. See EDGLYB-CONNECTED-TOOLS.md for exact operations and account setup.
+
+These adapters are implemented and tested with mock provider transports. Authenticated production tests are pending user credentials. This is not full FounderOS parity.
+
 ## Not yet implemented
 
-Unified inbox, OAuth service connections, agents and agent scheduling, financial feeds, trading, social publication, paid advertising, content generation, analytics, knowledge-folder indexing, executable workflows, multi-user collaboration and server authentication. Each requires separate implementation and, where applicable, account credentials. The UI accurately labels live integrations as not configured. No demo company or fictional metrics are imported.
+Full email bodies/attachments and inbox management, one-click OAuth enrollment, continuous bidirectional CRM synchronization, autonomous external writes, hosted scheduling while Edglyb is closed, financial feeds/trading, paid advertising, creative studio, full analytics, knowledge-folder indexing, multi-user collaboration and server authentication. The remaining source connectors below are not included.
 
 ## Source page inventory
 
@@ -61,15 +67,15 @@ Unified inbox, OAuth service connections, agents and agent scheduling, financial
 
 - `apify` — not integrated into Edglyb
 - `arcads` — not integrated into Edglyb
-- `attio` — not integrated into Edglyb
+- `attio` — native subset implemented; see connected-tools guide; live account verification pending
 - `beehiiv` — not integrated into Edglyb
-- `email` — not integrated into Edglyb
+- `email` — native subset implemented; see connected-tools guide; live account verification pending
 - `fathom` — not integrated into Edglyb
 - `foreplay` — not integrated into Edglyb
 - `gbrain` — not integrated into Edglyb
-- `gcal` — not integrated into Edglyb
-- `ghl` — not integrated into Edglyb
-- `llm` — not integrated into Edglyb
+- `gcal` — native subset implemented; see connected-tools guide; live account verification pending
+- `ghl` — native subset implemented; see connected-tools guide; live account verification pending
+- `llm` — local Ollama drafts only; no general autonomous tool execution
 - `local-stack` — not integrated into Edglyb
 - `manychat` — not integrated into Edglyb
 - `manychat-webhook` — not integrated into Edglyb
@@ -78,7 +84,7 @@ Unified inbox, OAuth service connections, agents and agent scheduling, financial
 - `notion` — not integrated into Edglyb
 - `obsidian` — not integrated into Edglyb
 - `openai-stt` — not integrated into Edglyb
-- `payments` — not integrated into Edglyb
+- `payments` — native subset implemented; see connected-tools guide; live account verification pending
 - `phantom` — not integrated into Edglyb
 - `plaud` — not integrated into Edglyb
 - `robinhood` — not integrated into Edglyb
@@ -89,4 +95,4 @@ Unified inbox, OAuth service connections, agents and agent scheduling, financial
 - `whatsapp` — not integrated into Edglyb
 - `whatsapp-send` — not integrated into Edglyb
 - `wispr` — not integrated into Edglyb
-- `zernio` — not integrated into Edglyb
+- `zernio` — native subset implemented; see connected-tools guide; live account verification pending

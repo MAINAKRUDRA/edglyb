@@ -740,3 +740,11 @@ body.panel-open #page-error {
   border: 1px solid #363b44;
   margin-bottom: 20px;
 }
+
+.hub-workspace { overflow-wrap: anywhere; min-width: 0; }
+.hub-workspace label { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; color: var(--muted); font-size: 12px; }
+.hub-workspace input, .hub-workspace select, .hub-workspace textarea { display: block; box-sizing: border-box; width: 100%; min-width: 0; background: #101216; border: 1px solid #3c414c; color: #eceef2; padding: 10px; border-radius: 8px; }
+.hub-workspace textarea { min-height: 110px; resize: vertical; }
+.hub-workspace details { margin: 12px 0; padding: 10px 0; border-bottom: 1px solid #32363e; }
+.hub-workspace summary { cursor: pointer; font-weight: 600; }
+.hub-workspace .output { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }

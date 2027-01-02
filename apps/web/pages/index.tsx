@@ -76,25 +76,25 @@ export default function Home({ tabs, install, works, missing, data, docs, links 
               <span>GitHub</span>
             </a>
             <button type="button" className="theme" data-theme aria-label="Switch between light and dark"><i /></button>
-            <a className="pill small" href={`${site.repo}/releases/download/v0.1.5/Edglyb-Browser-Setup-0.1.5.exe`}>Download for Windows</a>
+            <a className="pill small" href={`${site.repo}/releases/download/v0.2.0/Edglyb-Browser-Setup-0.2.0.exe`}>Download for Windows</a>
           </div>
         </div>
       </header>
       <main id="main">
         <section className="edglyb-desktop-notice" aria-label="Edglyb desktop preview">
           <h2>Edglyb for business owners and teams</h2>
-          <p>Browse with Chromium, search with Google from the address bar, and switch between local Personal and work profiles with separate site sign-ins, tabs, history and bookmarks. Run up to five isolated background research pages, read snapshots and export Markdown. Installed Windows builds check for updates automatically and notify you when a new version is ready. Organize tasks, clients, notes, workflow checklists and campaign plans in your local business workspace. Use local AI summaries when needed. The engine documentation below describes the separate automation component, not desktop performance.</p>
-          <a className="pill" href={`${site.repo}/releases/download/v0.1.5/Edglyb-Browser-Setup-0.1.5.exe`}>Download Edglyb Browser for Windows</a>
-          <p><a className="pill line" href={`${site.repo}/releases/tag/v0.1.5`}>Linux AppImage / macOS DMG downloads</a></p>
+          <p>Browse with Chromium, search with Google from the address bar, and switch between local Personal and work profiles with separate site sign-ins, tabs, history and bookmarks. Run up to five isolated background research pages, read snapshots and export Markdown. Installed Windows builds check for updates automatically and notify you when a new version is ready. Organize tasks, clients, notes, workflow checklists and campaign plans in your local business workspace. Use local AI summaries when needed. Open Connected business tools for Gmail/IMAP email, Google Calendar, Attio/HubSpot/GoHighLevel contacts, Zernio social actions, Stripe payment links, Ollama agents and scheduled read workflows. Account setup is required; live account tests remain pending. The engine documentation below describes the separate automation component, not desktop performance.</p>
+          <a className="pill" href={`${site.repo}/releases/download/v0.2.0/Edglyb-Browser-Setup-0.2.0.exe`}>Download Edglyb Browser for Windows</a>
+          <p><a className="pill line" href={`${site.repo}/releases/tag/v0.2.0`}>Linux AppImage / macOS DMG downloads</a></p>
           <p>The same browser, profiles, research spaces and local business workspace run on all three desktop platforms. Linux and macOS packages appear on the release page after their builds pass. Automatic update installation currently supports Windows only. macOS packages are unsigned and not notarized; Linux and macOS use manual updates. Mobile operating systems are not supported.</p>
-          <p>Windows 10/11 · Version 0.1.5 preview · Unsigned installer. Windows may show a publisher warning. <a href={`${site.repo}/tree/${site.branch}/apps/desktop`}>View source</a>.</p>
+          <p>Windows 10/11 · Version 0.2.0 preview · Unsigned installer. Windows may show a publisher warning. <a href={`${site.repo}/tree/${site.branch}/apps/desktop`}>View source</a>.</p>
         </section>
         <div className="hero">
           <div className="col">
             <p className="eyebrow">Edglyb Browser automation</p>
             <h1>Research with focus.<br /><em>Automate with Edglyb.</em></h1>
             <p className="lead">A separate lightweight engine for scraping and automation, available alongside Edglyb Browser. It supports Playwright, Puppeteer and Selenium. Edglyb desktop uses Chromium; these engine details do not describe the desktop app.</p>
-            <p className="buttons"><a className="pill" href={`${site.repo}/releases/download/v0.1.5/Edglyb-Browser-Setup-0.1.5.exe`}>Download for Windows</a><a className="pill line" href="/docs">Read the docs</a></p>
+            <p className="buttons"><a className="pill" href={`${site.repo}/releases/download/v0.2.0/Edglyb-Browser-Setup-0.2.0.exe`}>Download for Windows</a><a className="pill line" href="/docs">Read the docs</a></p>
             <div className="panel">
               <div className="work"><Tabs name="example" label="Examples" panels={tabs} /></div>
             </div>

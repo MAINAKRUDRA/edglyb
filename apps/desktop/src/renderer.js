@@ -9,6 +9,7 @@ let current,
   toastTimer;
 const titles = {
   business: "Business workspace",
+  hub: "Connected business tools",
   bookmarks: "Saved sites",
   history: "Browsing history",
   downloads: "Downloads",
@@ -162,6 +163,7 @@ function render(state) {
     renderPanel();
   else if (state.panel === "automation") updateTask();
   if (state.panel === "business" && lastBusiness !== JSON.stringify(state.business)) { lastBusiness = JSON.stringify(state.business); renderPanel(); }
+  if (state.panel === "hub" && typeof updateHubStatus === "function") updateHubStatus(state.hub);
   const spaces = $("#research-spaces");
   if (spaces) spaces.replaceChildren(...(state.researchSpaces || []).map(job => {
     const row = el("div", undefined, "record");
@@ -177,10 +179,13 @@ function renderPanel() {
   const name = current.panel,
     body = $("#panel-body");
   body.replaceChildren();
+  body.classList.toggle("hub-workspace", name === "hub");
   if (!name) return;
   $("#panel-title").textContent = titles[name];
+  if (name === "hub") { renderHub(body, current.hub); return; }
   if (name === "business") {
     body.append(el("p", "Tasks, clients, notes, workflow checklists and campaigns for this profile. Saved locally on this computer.", "panel-description"));
+    body.append(button("Open email, calendar, CRM, social, payments and agents", () => fire("panel", "hub")));
     const search = el("input"); search.placeholder = "Search your records"; search.setAttribute("aria-label", "Search business records");
     const form = el("form"); let editingId;
     const type = el("select"); type.setAttribute("aria-label", "Category");
@@ -198,7 +203,7 @@ function renderPanel() {
       for(const row of rows){const card=el("div",undefined,"record");card.append(el("strong",row.title),el("small",`${row.type} · ${row.status}`),el("p",row.details.slice(0,400)),button("Edit",()=>{editingId=row.id;type.value=row.type;title.value=row.title;details.value=row.details;status.value=row.status;title.focus();}),button("Delete",()=>fire("business-delete",row.id)));list.append(card);}
     };
     search.addEventListener("input",draw);draw();
-    body.append(form,button("Export all records",()=>cmd("business-export").then(toast).catch(()=>{})),search,list,el("div",undefined,"divider"),el("h3","Live integrations"),el("p","Email & calendar, CRM, social publishing, and payments: not configured. This local workspace does not send messages, publish posts, charge customers, or run workflow steps automatically.","panel-description"));
+    body.append(form,button("Export all records",()=>cmd("business-export").then(toast).catch(()=>{})),search,list,el("div",undefined,"divider"),el("h3","Live integrations"),el("p","Open Connected business tools to configure accounts and run email, calendar, CRM, social, Stripe, local agents and scheduled read workflows.","panel-description"));
   }
   if (name === "profiles") {
     body.append(el("p", "Separate tabs, bookmarks, history, settings, and website sign-ins for each profile. Profiles stay on this computer; Google account sync is not included.", "panel-description"));

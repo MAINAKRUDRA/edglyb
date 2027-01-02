@@ -1,7 +1,7 @@
 {
   "name": "edglyb-desktop",
   "productName": "Edglyb",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Edglyb desktop browser and local AI research workspace",
   "author": "Mainak Rudra",
   "license": "MIT",

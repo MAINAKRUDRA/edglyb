@@ -1,4 +1,5 @@
 "use strict";
+const { cleanBusiness } = require("./business.cjs");
 const SEARCH = {
   duckduckgo: "https://duckduckgo.com/?q=",
   google: "https://www.google.com/search?q=",
@@ -67,6 +68,7 @@ function cleanRecords(records, limit) {
 }
 function cleanStore(data = {}) {
   return {
+    business: cleanBusiness(data.business),
     settings: settings(data.settings),
     bookmarks: cleanRecords(data.bookmarks, 500),
     history: cleanRecords(data.history, 1000),

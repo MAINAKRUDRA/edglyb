@@ -27,6 +27,7 @@ function renderHub(body, hub) {
   body.append(el("p", hub.keychain ? "Credential storage: OS keychain available." : "Credential storage unavailable: unlock your system keychain and restart. Local AI remains available.", "panel-description"));
   const busy = el("p"); busy.id = "hub-busy"; body.append(busy);
   const setup = el("details"); setup.append(el("summary", "Account setup"));
+  setup.append(button("Import Google Desktop client JSON", () => cmd("hub-google-import").then(toast).catch(()=>{})),button("Connect Gmail with Google", () => cmd("hub-google-connect","gmail").then(toast).catch(()=>{})),button("Connect Calendar with Google", () => cmd("hub-google-connect","calendar").then(toast).catch(()=>{})));
   for (const provider of hub.providers) {
     const section = el("details"); section.append(el("summary", provider.name));
     const status = el("p"); status.id = "hub-status-" + provider.id; section.append(status, el("p", provider.hint, "panel-description"));
@@ -36,7 +37,10 @@ function renderHub(body, hub) {
     form.addEventListener("submit", async event => { event.preventDefault(); save.disabled = true; try { await cmd("hub-configure", { provider: provider.id, credentials: Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, v.value])) }); Object.values(inputs).forEach(i => i.value = ""); toast("Saved. Run a read action to verify access."); } catch {} finally { save.disabled = !hub.keychain; } });
     section.append(form, button("Remove saved credentials", async () => { try { await cmd("hub-configure", { provider: provider.id, credentials: null }); toast("Credentials removed."); } catch {} })); setup.append(section);
   }
-  body.append(setup, el("div", undefined, "divider"), el("h3", "Actions"));
+  body.append(setup);
+  renderInbox(body);
+  renderCRM(body,hub);
+  body.append(el("div", undefined, "divider"), el("h3", "Actions"));
   const select = el("select"); select.setAttribute("aria-label", "Integration action");
   for (const [id, action] of Object.entries(hub.actions)) { const option = el("option", action.label + (action.write ? " · confirmation required" : "")); option.value = id; select.append(option); }
   const fields = el("div"), result = el("pre", "", "output"); result.id = "hub-result";
@@ -61,3 +65,31 @@ function renderHub(body, hub) {
   body.append(jobs,el("h3","Run history")); const history = el("div"); history.id = "hub-history"; body.append(history); updateHubStatus(hub);
 }
 function renderHubRefresh() { const body = document.getElementById("panel-body"); body.replaceChildren(); renderHub(body, current.hub); }
+
+function renderInbox(body) {
+  const section=el("details");section.append(el("summary","Inbox reader"));
+  const account=el("select");account.setAttribute("aria-label","Inbox account");
+  for(const [value,label] of [["email","IMAP account"],["gmail","Gmail OAuth"]]){const option=el("option",label);option.value=value;account.append(option);}
+  const folder=el("select");folder.setAttribute("aria-label","Mail folder");const initial=el("option","INBOX");initial.value="INBOX";folder.append(initial);
+  const list=el("div"),reader=el("div"),status=el("p");let page=0,hasMore=false;
+  const call=(action,input={})=>cmd("hub-inbox",{account:account.value,action,input});
+  const load=async()=>{reader.replaceChildren();status.textContent="Loading…";try{const data=await call("page",{folder:folder.value,page});hasMore=data.hasMore;status.textContent=`Page ${page+1} · ${data.total} messages`;list.replaceChildren(...data.messages.map(message=>button(`${message.unread?"Unread · ":""}${message.subject || "(No subject)"}`,()=>read(message))));}catch(error){status.textContent=error.message;}};
+  const read=async message=>{reader.replaceChildren();try{const data=await call("read",message);reader.append(el("h3",data.subject),el("p",data.from),el("pre",data.text,"output"));
+    for(const attachment of data.attachments)reader.append(button(`Save ${attachment.name} (${attachment.size} bytes)`,()=>cmd("hub-attachment",attachment.id).then(toast).catch(()=>{})));
+    reader.append(button("Mark read",()=>call("seen",message).then(load).catch(()=>{})),button("Mark unread",()=>call("unseen",message).then(load).catch(()=>{})));
+    const destination=hubField(reader,"destination");reader.append(button("Move to mailbox",()=>call("move",{...message,destination:destination.value}).then(load).catch(()=>{})));
+    const to=hubField(reader,"replyTo"),subject=hubField(reader,"replySubject"),text=hubField(reader,"text");to.value=data.replyTo;subject.value=/^Re:/i.test(data.subject)?data.subject:"Re: "+data.subject;
+    reader.append(button("Send reply",()=>cmd("hub-run",{action:account.value+".send",input:{to:to.value,subject:subject.value,text:text.value}}).then(value=>toast(value.cancelled?"Cancelled":"SMTP response received; check run history.")).catch(()=>{})));
+  }catch(error){reader.append(el("p",error.message));}};
+  section.append(account,folder,button("Load folders",async()=>{try{const data=await call("folders");folder.replaceChildren(...data.folders.map(f=>{const o=el("option",f.name);o.value=f.path;return o;}));page=0;await load();}catch{}}),button("Refresh messages",()=>{page=0;load();}),button("Newer",()=>{if(page>0){page--;load();}}),button("Older",()=>{if(hasMore){page++;load();}}),status,list,reader);
+  account.addEventListener("change",()=>{page=0;list.replaceChildren();reader.replaceChildren();});folder.addEventListener("change",()=>{page=0;load();});body.append(section);
+}
+
+function renderCRM(body,hub){
+  const section=el("details");section.append(el("summary","Synced CRM contacts"));
+  const provider=el("select");provider.setAttribute("aria-label","CRM provider");for(const id of ["attio","hubspot","ghl"]){const o=el("option",id);o.value=id;provider.append(o);}
+  const search=hubField(section,"searchContacts"),list=el("div");
+  const draw=()=>{const rows=(current.hub.contacts || []).filter(c=>c.provider===provider.value && JSON.stringify(c).toLowerCase().includes(search.value.toLowerCase()));list.replaceChildren(...rows.slice(0,100).map(contact=>{const row=el("details");row.append(el("summary",`${contact.firstName} ${contact.lastName} · ${contact.email}`));const first=hubField(row,"firstName"),last=hubField(row,"lastName"),email=hubField(row,"email");first.value=contact.firstName;last.value=contact.lastName;email.value=contact.email;row.append(button("Save to connected CRM",async()=>{try{await cmd("hub-run",{action:contact.provider+".update",input:{recordId:contact.id,firstName:first.value,lastName:last.value,email:email.value}});toast("Request finished. Sync again to verify remote state.");}catch{}}));return row;}));};
+  section.append(provider,button("Sync contacts now",async()=>{try{await cmd("hub-run",{action:provider.value+".sync",input:{}});draw();const s=current.hub.syncStatus[provider.value];toast(`${s.count} contacts fetched. ${s.complete?"Snapshot complete.":"Partial snapshot (1000-contact limit)."}`);}catch{}}),el("p","Add a CRM sync action to a scheduled workflow for automatic incoming sync while this profile is open. Confirm each outgoing edit. First 100 matching contacts are shown.","panel-description"),list);
+  search.addEventListener("input",draw);provider.addEventListener("change",draw);draw();body.append(section);
+}

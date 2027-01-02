@@ -12,9 +12,13 @@ Connected business tools provide native adapters for IMAP/SMTP, Google Calendar,
 
 These adapters are implemented and tested with mock provider transports. Authenticated production tests are pending user credentials. This is not full FounderOS parity.
 
+## Added in Edglyb 0.3.0
+
+An IMAP/Gmail inbox reader with text bodies, bounded attachment downloads, mailbox pagination, read/unread controls, moves and plain-text replies; Google Desktop OAuth client import and system-browser enrollment; paginated incoming CRM snapshots plus confirmed outgoing contact updates; optional hourly GitHub Actions read-only account monitoring. These are native subsets. OAuth registration, consent-screen verification, account credentials and authenticated end-to-end tests remain required.
+
 ## Not yet implemented
 
-Full email bodies/attachments and inbox management, one-click OAuth enrollment, continuous bidirectional CRM synchronization, autonomous external writes, hosted scheduling while Edglyb is closed, financial feeds/trading, paid advertising, creative studio, full analytics, knowledge-folder indexing, multi-user collaboration and server authentication. The remaining source connectors below are not included.
+Full inbox parity (outgoing attachments, thread grouping, multiple accounts), bundled public OAuth registration, continuous bidirectional CRM synchronization with conflict resolution, autonomous external writes, hosted scheduling while Edglyb is closed, financial feeds/trading, paid advertising, creative studio, full analytics, knowledge-folder indexing, multi-user collaboration and server authentication. The remaining source connectors below are not included.
 
 ## Source page inventory
 

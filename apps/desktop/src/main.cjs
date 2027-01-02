@@ -9,6 +9,7 @@ const {
   Menu,
   clipboard,
   Notification,
+  safeStorage,
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -19,6 +20,8 @@ const { destination, webURL, settings, cleanStore } = require("./policy.cjs");
 const { record: businessRecord } = require("./business.cjs");
 const { ResearchSpaces } = require("./research-spaces.cjs");
 const researchSpaces = new ResearchSpaces(() => emit());
+const { Hub } = require("./hub.cjs");
+let hub;
 let updates;
 app.setName("Edglyb");
 app.enableSandbox();
@@ -78,6 +81,7 @@ function state() {
     profileId,
     downloads,
     business: store.business,
+    hub: hub?.state(),
     update: updates?.state() || { status: "unavailable" },
     researchSpaces: researchSpaces.list(),
     automation: { configured: !!store.bloodPath, busy },
@@ -362,6 +366,12 @@ function runEngine(url) {
 async function command(action, value) {
   const t = tabs.get(active);
   switch (action) {
+    case "hub-configure": return hub.configure(value);
+    case "hub-run": return hub.run(value.action, value.input);
+    case "hub-job-save": return hub.saveJob(value);
+    case "hub-job-run": return hub.runJob(value);
+    case "hub-job-delete": return hub.deleteJob(value);
+
     case "business-save": {
       const item = businessRecord(value);
       if (!store.business.some(row => row.id === item.id) && store.business.length >= 500) throw new Error("Export or remove records before adding more (500-record limit).");
@@ -439,6 +449,7 @@ async function command(action, value) {
           "settings",
           "automation",
           "business",
+          "hub",
           "profiles",
         ].includes(value) && panel !== value
           ? value
@@ -612,6 +623,11 @@ app.whenReady().then(() => {
   saveProfiles();
   const profileDir = profileId === "default" ? app.getPath("userData") : path.join(app.getPath("userData"), "profiles", profileId);
   fs.mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  hub = new Hub({ dir: profileDir, safeStorage, changed: emit, confirm: async (title, detail) => {
+    const answer = await dialog.showMessageBox(win, { type: "question", message: title, detail: detail + "\n\nThis changes your connected account. Review all details before continuing.", buttons: ["Cancel", "Confirm action"], defaultId: 0, cancelId: 0 });
+    return answer.response === 1;
+  }});
+  const hubTimer = setInterval(() => hub.tick(), 30000); hubTimer.unref();
   profile = path.join(profileDir, "workspace.json");
   try {
     store = cleanStore(JSON.parse(fs.readFileSync(profile, "utf8")));

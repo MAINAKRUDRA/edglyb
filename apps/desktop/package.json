@@ -1,7 +1,7 @@
 {
   "name": "edglyb-desktop",
   "productName": "Edglyb",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "Edglyb desktop browser and local AI research workspace",
   "author": "Mainak Rudra",
   "license": "MIT",
@@ -67,6 +67,8 @@
   },
   "desktopName": "edglyb.desktop",
   "dependencies": {
-    "electron-updater": "6.8.11"
+    "electron-updater": "6.8.11",
+    "imapflow": "2.16.0",
+    "nodemailer": "11.4.1"
   }
 }

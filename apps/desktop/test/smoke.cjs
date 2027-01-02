@@ -75,6 +75,16 @@ const assert = require("node:assert/strict");
     await page.waitForFunction(() =>
       document.querySelector("#address").value.endsWith("/next"),
     );
+    // The address field updates before Chromium commits navigation.
+    let committed = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      committed = await app.evaluate(({ webContents }, expected) =>
+        webContents.getAllWebContents().some(w =>
+          w.getURL() === expected && !w.isLoading() && w.navigationHistory.canGoBack()), url + "/next");
+      if (committed) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.equal(committed, true, "Next page must commit before Back");
     await command("back");
     await page.waitForFunction(
       () => !document.querySelector("#address").value.endsWith("/next"),

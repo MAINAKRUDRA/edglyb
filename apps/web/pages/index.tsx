@@ -85,6 +85,8 @@ export default function Home({ tabs, install, works, missing, data, docs, links 
           <h2>Edglyb for business owners and teams</h2>
           <p>Browse with Chromium, search with Google from the address bar, and switch between local Personal and work profiles with separate site sign-ins, tabs, history and bookmarks. Run up to five isolated background research pages, read snapshots and export Markdown. Installed Windows builds check for updates automatically and notify you when a new version is ready. Organize tasks, clients, notes, workflow checklists and campaign plans in your local business workspace. Use local AI summaries when needed. The engine documentation below describes the separate automation component, not desktop performance.</p>
           <a className="pill" href={`${site.repo}/releases/download/v0.1.5/Edglyb-Browser-Setup-0.1.5.exe`}>Download Edglyb Browser for Windows</a>
+          <p><a className="pill line" href={`${site.repo}/releases/tag/v0.1.5`}>Linux AppImage / macOS DMG downloads</a></p>
+          <p>The same browser, profiles, research spaces and local business workspace run on all three desktop platforms. Linux and macOS packages appear on the release page after their builds pass. Automatic update installation currently supports Windows only. macOS packages are unsigned and not notarized; Linux and macOS use manual updates. Mobile operating systems are not supported.</p>
           <p>Windows 10/11 · Version 0.1.5 preview · Unsigned installer. Windows may show a publisher warning. <a href={`${site.repo}/tree/${site.branch}/apps/desktop`}>View source</a>.</p>
         </section>
         <div className="hero">

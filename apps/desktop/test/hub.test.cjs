@@ -85,3 +85,10 @@ test('credentials are removed from successful provider results and persisted run
   const result=await hub.run('stripe.balance');assert.equal(result.access_token,'[redacted]');assert.equal(result.text,'echo [redacted]');
   assert.ok(!fs.readFileSync(path.join(dir,'integrations.json'),'utf8').includes('test-secret'));
 });
+
+test('email confirmation identifies the actual sending account',async t=>{
+  let details;
+  const {hub}=fixture(t,{confirm:async(_title,body)=>{details=JSON.parse(body);return false;}});
+  await hub.run('email.send',{to:'recipient@example.com',subject:'Review',text:'Message'});
+  assert.equal(details.from,'owner@example.com');assert.equal(details.to,'recipient@example.com');
+});

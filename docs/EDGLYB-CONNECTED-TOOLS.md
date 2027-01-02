@@ -1,4 +1,4 @@
-# Edglyb 0.3.0 connected business tools
+# Edglyb 0.3.1 connected business tools
 
 Open the Connected business tools button in the left sidebar, or use the shortcut inside Business workspace. These are native Edglyb adapters inspired by FounderOS, not a bundled copy of its entire server application.
 

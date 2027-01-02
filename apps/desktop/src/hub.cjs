@@ -176,7 +176,7 @@ class Hub {
     this.busy = true; this.changed();
     const provider = action.split(".")[0];
     try {
-      if (ACTIONS[action].write && !await this.confirm(ACTIONS[action].label, JSON.stringify(clean, null, 2))) return { cancelled: true };
+      if (ACTIONS[action].write && !await this.confirm(ACTIONS[action].label, JSON.stringify(action.endsWith(".send") ? {from:this.vault.get(provider)?.user,...clean} : clean, null, 2))) return { cancelled: true };
       const response = await this.perform(action, clean);
       const secrets = Object.values(this.vault.values).flatMap(c => Object.entries(c).filter(([k]) => /token|secret|password/i.test(k)).map(([,v]) => v)).filter(v => typeof v === "string" && v.length >= 4);
       const scrub = value => {

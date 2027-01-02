@@ -139,6 +139,17 @@ const assert = require("node:assert/strict");
     assert.match(await command("summary"), /cancelled/);
     await command("clear-history");
     assert.equal((await command("state")).history.length, 0);
+    const browsingTab = (await command("state")).active;
+    await command("spaces-start", `${url}\n${url}/next`);
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const jobs = (await command("state")).researchSpaces;
+      if (jobs.length === 2 && jobs.every(job => job.status === "completed")) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const background = await command("state");
+    assert.equal(background.active, browsingTab);
+    assert.equal(background.researchSpaces.length, 2);
+    assert.match(background.researchSpaces[0].text, /Business report|Quarterly business report/, JSON.stringify(background.researchSpaces));
     const workId = await command("create-profile", "Cosmo Work");
     assert.match(workId, /^[a-f0-9-]{36}$/);
     assert.equal((await command("state")).profileId, "default");

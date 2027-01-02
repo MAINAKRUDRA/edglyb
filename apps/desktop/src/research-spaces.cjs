@@ -2,7 +2,7 @@
 const { BrowserWindow, session } = require("electron");
 const { randomUUID } = require("node:crypto");
 const { webURL } = require("./policy.cjs");
-const snapshot = `JSON.stringify({title:document.title,url:location.href,text:(document.body?.innerText||'').slice(0,24000),links:Array.from(document.querySelectorAll('a[href]')).slice(0,100).map(a=>({text:a.innerText.slice(0,200),url:a.href}))})`;
+const snapshot = `JSON.stringify({title:document.title,url:location.href,text:(()=>{const body=document.body?.cloneNode(true);body?.querySelectorAll('script,style,noscript').forEach(node=>node.remove());return (document.body?.innerText||body?.textContent||'').slice(0,24000)})(),links:Array.from(document.querySelectorAll('a[href]')).slice(0,100).map(a=>({text:a.innerText.slice(0,200),url:a.href}))})`;
 class ResearchSpaces {
   constructor(changed) { this.jobs = new Map(); this.changed = changed; }
   list() { return [...this.jobs.values()].map(({ window, timer, ...job }) => job); }

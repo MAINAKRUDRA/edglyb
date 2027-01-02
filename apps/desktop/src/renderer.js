@@ -154,6 +154,16 @@ function render(state) {
   } else if (["bookmarks", "history", "downloads"].includes(state.panel))
     renderPanel();
   else if (state.panel === "automation") updateTask();
+  const spaces = $("#research-spaces");
+  if (spaces) spaces.replaceChildren(...(state.researchSpaces || []).map(job => {
+    const row = el("div", undefined, "record");
+    row.append(el("strong", job.title),el("small", `${job.status} · ${job.url}`));
+    if(job.error) row.append(el("p",job.error));
+    if(job.status === "running") row.append(button("Stop",()=>fire("spaces-stop",job.id)));
+    row.append(button("Open source in a tab",()=>fire("new",job.url)));
+    if(job.text) { const details=el("details"); details.append(el("summary","Read snapshot"),el("pre",job.text,"output")); row.append(details); }
+    return row;
+  }));
 }
 function renderPanel() {
   const name = current.panel,
@@ -309,6 +319,13 @@ function renderPanel() {
     );
   }
   if (name === "automation") {
+    const backgroundUrls=el("textarea");
+    backgroundUrls.setAttribute("aria-label","Background research URLs");
+    backgroundUrls.placeholder="https://example.com\nhttps://example.org";
+    const spaces=el("div"); spaces.id="research-spaces";
+    body.append(el("h3","Parallel research spaces"),el("p","Read up to five pages in the background while you browse. Each uses a temporary, separate session without your saved sign-ins. Results stay here until the next research run or app close.","panel-description"),backgroundUrls,
+      button("Start background research",()=>fire("spaces-start",backgroundUrls.value),"primary"),
+      button("Export snapshots",()=>cmd("spaces-export").then(toast).catch(()=>{})),spaces,el("div",undefined,"divider"));
     body.append(
       el("span", "On your device · You stay in control", "local-badge"),
       el(

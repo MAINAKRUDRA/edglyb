@@ -15,6 +15,8 @@ const { randomUUID } = require("node:crypto");
 const { pathToFileURL } = require("node:url");
 const { execFile } = require("node:child_process");
 const { destination, webURL, settings, cleanStore } = require("./policy.cjs");
+const { ResearchSpaces } = require("./research-spaces.cjs");
+const researchSpaces = new ResearchSpaces(() => emit());
 app.setName("Edglyb");
 app.enableSandbox();
 if (process.env.EDGLYB_TEST_PROFILE)
@@ -72,6 +74,7 @@ function state() {
     profiles: profileList,
     profileId,
     downloads,
+    researchSpaces: researchSpaces.list(),
     automation: { configured: !!store.bloodPath, busy },
     version: app.getVersion(),
   };
@@ -354,6 +357,14 @@ function runEngine(url) {
 async function command(action, value) {
   const t = tabs.get(active);
   switch (action) {
+    case "spaces-start":
+      researchSpaces.start(String(value || "").split(/\n/).map(x=>x.trim()).filter(Boolean));
+      return null;
+    case "spaces-stop":
+      researchSpaces.stop(String(value));
+      return null;
+    case "spaces-export":
+      return command("export", researchSpaces.markdown());
     case "state":
       return state();
     case "new":
@@ -705,6 +716,7 @@ app.whenReady().then(() => {
   win.webContents.on("did-finish-load", emit);
   win.on("resize", layout);
   win.on("close", () => {
+    researchSpaces.clear();
     save();
     for (const t of tabs.values()) t.view.webContents.close();
     tabs.clear();

@@ -166,6 +166,24 @@ const assert = require("node:assert/strict");
     await page.getByText("Account setup",{exact:true}).click();
     assert.equal(await page.getByRole("button", {name:"Connect Gmail with Google",exact:true}).count(), 1);
     await page.getByText("Account setup",{exact:true}).click();
+    const accountIsolation = await page.evaluate(async () => {
+      const original = cmd, host = document.createElement("div"); document.body.append(host);
+      let finishRead;
+      try {
+        cmd = async (_action, payload) => payload.action === "page"
+          ? {messages:[{uid:1,validity:"42",folder:"INBOX",subject:"Fixture mail"}],page:0,hasMore:false,total:1}
+          : new Promise(resolve => {finishRead=resolve;});
+        renderInbox(host);host.querySelector("details").open=true;
+        [...host.querySelectorAll("button")].find(b=>b.textContent==="Refresh messages").click();
+        await new Promise(resolve=>setTimeout(resolve,0));
+        [...host.querySelectorAll("button")].find(b=>b.textContent==="Fixture mail").click();
+        const account=host.querySelector('[aria-label="Inbox account"]');account.value="gmail";account.dispatchEvent(new Event("change"));
+        finishRead({subject:"Old account message",from:"sender@example.com",text:"Old account body",attachments:[]});
+        await new Promise(resolve=>setTimeout(resolve,0));
+        return !host.textContent.includes("Old account body");
+      } finally {cmd=original;host.remove();}
+    });
+    assert.equal(accountIsolation,true,"An old inbox response must not cross an account switch");
     await page.getByLabel("Integration action").selectOption("agent.run");
     await page.getByLabel("prompt", {exact:true}).fill("Draft a sales plan");
     await page.getByRole("button", {name:"Add selected action to workflow",exact:true}).click();

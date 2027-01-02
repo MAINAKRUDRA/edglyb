@@ -151,6 +151,8 @@ const assert = require("node:assert/strict");
     assert.equal(background.researchSpaces.length, 2);
     assert.match(background.researchSpaces[0].text, /Business report|Quarterly business report/, JSON.stringify(background.researchSpaces));
     const workId = await command("create-profile", "Cosmo Work");
+    await command("business-save", {type:"task",title:"Follow up lead",details:"Prepare proposal",status:"active"});
+    assert.equal((await command("state")).business.length,1);
     assert.match(workId, /^[a-f0-9-]{36}$/);
     assert.equal((await command("state")).profileId, "default");
     await app.evaluate(async ({ session }, url) => {
@@ -178,6 +180,7 @@ const assert = require("node:assert/strict");
     const work = await workPage.evaluate(() => window.edglyb.command("state"));
     assert.equal(work.value.profileId, workId);
     assert.equal(work.value.bookmarks.length, 0);
+    assert.equal(work.value.business.length, 0);
     assert.equal(work.value.history.length, 0);
     assert.equal(work.value.settings.search, "google");
     const workCookies = await app.evaluate(async ({ session }, [id, url]) =>

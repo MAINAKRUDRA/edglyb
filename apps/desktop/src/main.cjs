@@ -16,6 +16,7 @@ const { randomUUID } = require("node:crypto");
 const { pathToFileURL } = require("node:url");
 const { execFile } = require("node:child_process");
 const { destination, webURL, settings, cleanStore } = require("./policy.cjs");
+const { record: businessRecord } = require("./business.cjs");
 const { ResearchSpaces } = require("./research-spaces.cjs");
 const researchSpaces = new ResearchSpaces(() => emit());
 let updates;
@@ -76,6 +77,7 @@ function state() {
     profiles: profileList,
     profileId,
     downloads,
+    business: store.business,
     update: updates?.state() || { status: "unavailable" },
     researchSpaces: researchSpaces.list(),
     automation: { configured: !!store.bloodPath, busy },
@@ -360,6 +362,21 @@ function runEngine(url) {
 async function command(action, value) {
   const t = tabs.get(active);
   switch (action) {
+    case "business-save": {
+      const item = businessRecord(value);
+      if (!store.business.some(row => row.id === item.id) && store.business.length >= 500) throw new Error("Export or remove records before adding more (500-record limit).");
+      store.business = [item, ...store.business.filter(row => row.id !== item.id)];
+      save(); emit(); return null;
+    }
+    case "business-delete": {
+      const item = store.business.find(row => row.id === value);
+      if (!item) return null;
+      const answer = await dialog.showMessageBox(win, { message: `Delete “${item.title}”?`, buttons: ["Cancel", "Delete"], defaultId: 0, cancelId: 0 });
+      if (answer.response === 1) { store.business = store.business.filter(row => row.id !== value); save(); emit(); }
+      return null;
+    }
+    case "business-export":
+      return command("export", store.business.map(row => `# ${row.title}\n\nCategory: ${row.type}\nStatus: ${row.status}\n\n${row.details}`).join("\n\n---\n\n"));
     case "update-check":
       await updates.check();
       return null;
@@ -421,6 +438,7 @@ async function command(action, value) {
           "downloads",
           "settings",
           "automation",
+          "business",
           "profiles",
         ].includes(value) && panel !== value
           ? value

@@ -2,11 +2,13 @@
 const $ = (selector) => document.querySelector(selector);
 window.edglyb.onUpdateNotice(text => toast(text));
 let current,
+  lastBusiness = "",
   lastPanel,
   resultText = "",
   taskStatus = "",
   toastTimer;
 const titles = {
+  business: "Business workspace",
   bookmarks: "Saved sites",
   history: "Browsing history",
   downloads: "Downloads",
@@ -159,6 +161,7 @@ function render(state) {
   } else if (["bookmarks", "history", "downloads"].includes(state.panel))
     renderPanel();
   else if (state.panel === "automation") updateTask();
+  if (state.panel === "business" && lastBusiness !== JSON.stringify(state.business)) { lastBusiness = JSON.stringify(state.business); renderPanel(); }
   const spaces = $("#research-spaces");
   if (spaces) spaces.replaceChildren(...(state.researchSpaces || []).map(job => {
     const row = el("div", undefined, "record");
@@ -176,6 +179,27 @@ function renderPanel() {
   body.replaceChildren();
   if (!name) return;
   $("#panel-title").textContent = titles[name];
+  if (name === "business") {
+    body.append(el("p", "Tasks, clients, notes, workflow checklists and campaigns for this profile. Saved locally on this computer.", "panel-description"));
+    const search = el("input"); search.placeholder = "Search your records"; search.setAttribute("aria-label", "Search business records");
+    const form = el("form"); let editingId;
+    const type = el("select"); type.setAttribute("aria-label", "Category");
+    for (const [value, name] of Object.entries({task:"Task",client:"Client",note:"Knowledge note",workflow:"Workflow checklist",campaign:"Campaign plan"})) { const option=el("option",name); option.value=value; type.append(option); }
+    const title=el("input"); title.placeholder="Title or client name"; title.setAttribute("aria-label","Record title"); title.required=true; title.maxLength=150;
+    const details=el("textarea"); details.placeholder="Notes, next steps, contacts or checklist"; details.setAttribute("aria-label","Record details"); details.maxLength=12000;
+    const status=el("select"); status.setAttribute("aria-label","Record status");
+    for(const value of ["planned","active","done"]) { const option=el("option",value); option.value=value; status.append(option); }
+    const submit=el("button","Save record","primary"); submit.type="submit";
+    form.append(type,title,details,status,submit);
+    form.addEventListener("submit",async event=>{event.preventDefault();try{await cmd("business-save",{id:editingId,type:type.value,title:title.value,details:details.value,status:status.value});toast("Record saved.");}catch{}});
+    const list=el("div");
+    const draw=()=>{list.replaceChildren();const rows=current.business.filter(row=>`${row.title} ${row.details} ${row.type}`.toLowerCase().includes(search.value.toLowerCase()));
+      if(!rows.length)list.append(el("p","No matching records. Add your first record above.","empty"));
+      for(const row of rows){const card=el("div",undefined,"record");card.append(el("strong",row.title),el("small",`${row.type} · ${row.status}`),el("p",row.details.slice(0,400)),button("Edit",()=>{editingId=row.id;type.value=row.type;title.value=row.title;details.value=row.details;status.value=row.status;title.focus();}),button("Delete",()=>fire("business-delete",row.id)));list.append(card);}
+    };
+    search.addEventListener("input",draw);draw();
+    body.append(form,button("Export all records",()=>cmd("business-export").then(toast).catch(()=>{})),search,list,el("div",undefined,"divider"),el("h3","Live integrations"),el("p","Email & calendar, CRM, social publishing, and payments: not configured. This local workspace does not send messages, publish posts, charge customers, or run workflow steps automatically.","panel-description"));
+  }
   if (name === "profiles") {
     body.append(el("p", "Separate tabs, bookmarks, history, settings, and website sign-ins for each profile. Profiles stay on this computer; Google account sync is not included.", "panel-description"));
     for (const profile of current.profiles) {

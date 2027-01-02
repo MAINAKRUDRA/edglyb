@@ -32,7 +32,14 @@ class ResearchSpaces {
       window.webContents.once("render-process-gone",()=>finish("failed","The page stopped responding."));
       window.loadURL(url).then(async()=>{
         if(job.status!=="running") return;
-        const data=JSON.parse(await window.webContents.executeJavaScript(snapshot));
+        let data;
+        for(let attempt=0;attempt<30;attempt++){
+          if(job.status!=="running" || window.isDestroyed()) return;
+          data=JSON.parse(await window.webContents.executeJavaScript(snapshot));
+          if(webURL(data.url) && data.text.trim()) break;
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }
+        if(!webURL(data?.url)) throw new Error("Page not ready");
         if(job.status!=="running") return;
         job.title=String(data.title).slice(0,300); job.url=webURL(data.url)||url;
         job.text=data.text; job.links=data.links.filter(link=>webURL(link.url));

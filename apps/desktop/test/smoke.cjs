@@ -145,7 +145,7 @@ const assert = require("node:assert/strict");
     const background = await command("state");
     assert.equal(background.active, browsingTab);
     assert.equal(background.researchSpaces.length, 2);
-    assert.match(background.researchSpaces[0].text, /Business report|Quarterly business report/);
+    assert.match(background.researchSpaces[0].text, /Business report|Quarterly business report/, JSON.stringify(background.researchSpaces));
     const workId = await command("create-profile", "Cosmo Work");
     assert.match(workId, /^[a-f0-9-]{36}$/);
     assert.equal((await command("state")).profileId, "default");

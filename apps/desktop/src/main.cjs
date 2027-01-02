@@ -10,6 +10,7 @@ const {
   clipboard,
   Notification,
   safeStorage,
+  shell,
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -366,6 +367,29 @@ function runEngine(url) {
 async function command(action, value) {
   const t = tabs.get(active);
   switch (action) {
+    case "hub-google-import": {
+      if(hub.busy || hub.workflowBusy)throw Error("Wait for the current action.");
+      const picked=await dialog.showOpenDialog(win,{title:"Import Google Desktop OAuth client",properties:["openFile"],filters:[{name:"Google OAuth client",extensions:["json"]}]});
+      if(picked.canceled)return "Import cancelled.";
+      if(fs.statSync(picked.filePaths[0]).size>16384)throw Error("Client file is too large.");
+      const credentials=require("./google-oauth.cjs").clientConfig(JSON.parse(fs.readFileSync(picked.filePaths[0],"utf8")));
+      hub.configure({provider:"google",credentials});return "Google client imported. Connect Gmail or Calendar next.";
+    }
+    case "hub-google-connect": {
+      if(hub.busy || hub.workflowBusy)throw Error("Wait for the current action.");
+      if(!hub.vault.available() || hub.vault.locked)throw Error("Unlock the OS keychain first.");
+      const client=hub.vault.get("google");if(!client)throw Error("Import a Google Desktop OAuth client first.");
+      hub.busy=true;emit();
+      try {const credentials=await require("./google-oauth.cjs").authorize({...client,kind:value,open:url=>shell.openExternal(url),request:(...args)=>hub.request(...args)});hub.vault.save(value,credentials);hub.status[value]="OAuth consent completed; verify with a read action";return "Google account connected. Run a read action to verify API access.";}
+      finally {hub.busy=false;emit();}
+    }
+    case "hub-inbox": return hub.inbox(value);
+    case "hub-attachment": {
+      const item=hub.attachment(value);
+      const picked=await dialog.showSaveDialog(win,{title:"Save email attachment",defaultPath:path.basename(item.name).replace(/[\\/:*?"<>|]/g,"_")});
+      if(picked.canceled)return "Download cancelled.";
+      fs.writeFileSync(picked.filePath,item.content,{mode:0o600});return "Attachment saved. It has not been opened.";
+    }
     case "hub-configure": return hub.configure(value);
     case "hub-run": return hub.run(value.action, value.input);
     case "hub-job-save": return hub.saveJob(value);

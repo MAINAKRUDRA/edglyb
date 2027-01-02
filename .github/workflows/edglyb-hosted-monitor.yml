@@ -1,0 +1,31 @@
+name: Edglyb hosted account monitor
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: edglyb-hosted-monitor
+  cancel-in-progress: false
+jobs:
+  monitor:
+    if: vars.EDGLYB_HOSTED_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install monitor dependencies
+        working-directory: apps/desktop
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Check configured accounts
+        working-directory: apps/desktop
+        env:
+          EDGLYB_CONNECTIONS_JSON: ${{ secrets.EDGLYB_CONNECTIONS_JSON }}
+          EDGLYB_HOSTED_ACTIONS_JSON: ${{ secrets.EDGLYB_HOSTED_ACTIONS_JSON }}
+        run: node scripts/hosted-monitor.cjs

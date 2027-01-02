@@ -141,7 +141,11 @@ const assert = require("node:assert/strict");
     assert.equal((await command("state")).history.length, 0);
     const browsingTab = (await command("state")).active;
     await command("spaces-start", `${url}\n${url}/next`);
-    await page.waitForFunction(async () => (await window.edglyb.command("state")).value.researchSpaces.every(job => job.status === "completed"));
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const jobs = (await command("state")).researchSpaces;
+      if (jobs.length === 2 && jobs.every(job => job.status === "completed")) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
     const background = await command("state");
     assert.equal(background.active, browsingTab);
     assert.equal(background.researchSpaces.length, 2);

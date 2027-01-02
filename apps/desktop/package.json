@@ -1,7 +1,7 @@
 {
   "name": "edglyb-desktop",
   "productName": "Edglyb",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Edglyb desktop browser and local AI research workspace",
   "author": "Mainak Rudra",
   "license": "MIT",
@@ -55,7 +55,18 @@
       "category": "Network",
       "syncDesktopName": true
     },
-    "icon": "assets/icon.png"
+    "icon": "assets/icon.png",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "MAINAKRUDRA",
+        "repo": "edglyb",
+        "releaseType": "release"
+      }
+    ]
   },
-  "desktopName": "edglyb.desktop"
+  "desktopName": "edglyb.desktop",
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  }
 }

@@ -1,5 +1,6 @@
 "use strict";
 const $ = (selector) => document.querySelector(selector);
+window.edglyb.onUpdateNotice(text => toast(text));
 let current,
   lastPanel,
   resultText = "",
@@ -107,6 +108,10 @@ function render(state) {
       ? "Loading page…"
       : `${state.tabs.length} tab${state.tabs.length === 1 ? "" : "s"} · Ready when you are`;
   $("#version").textContent = state.version;
+  const updateStatus = $("#update-status");
+  if (updateStatus) updateStatus.textContent = updateMessage(state.update);
+  const installUpdate = $("#install-update");
+  if (installUpdate) installUpdate.hidden = state.update.status !== "ready";
   const selectedProfile = state.profiles.find((p) => p.id === state.profileId);
   $("#profile-button").textContent = (selectedProfile?.name || "P").charAt(0).toUpperCase();
   $("#profile-button").title = `Profile: ${selectedProfile?.name || "Personal"}`;
@@ -258,6 +263,9 @@ function renderPanel() {
     }
   }
   if (name === "settings") {
+    const updateStatus = el("p", updateMessage(current.update), "panel-description"); updateStatus.id = "update-status";
+    const installUpdate = button("Restart and install update", () => fire("update-install"), "primary"); installUpdate.id = "install-update"; installUpdate.hidden = current.update.status !== "ready";
+    body.append(el("h3", "Browser updates"), updateStatus, button("Check for updates", () => fire("update-check")), installUpdate);
     const banner = el("img");
     banner.src = "../assets/brand-banner.webp";
     banner.alt = "Edglyb — Edge AI Lab. Custom AI. Intelligent Automation.";
@@ -389,6 +397,9 @@ function renderPanel() {
     );
     updateTask();
   }
+}
+function updateMessage(update) {
+  return ({ unavailable: "Automatic updates are available in the installed Windows version.", idle: "Updates are checked on launch and every four hours.", checking: "Checking for updates…", current: "You have the latest version.", downloading: `Downloading ${update.version || "update"} · ${update.progress || 0}%`, ready: `Version ${update.version} is ready. It will install when you close Edglyb.`, error: "Could not check or download the update. Check your connection and try again." })[update.status] || "";
 }
 function updateTask() {
   if (!$("#task-status")) return;

@@ -8,6 +8,7 @@ const {
   session,
   Menu,
   clipboard,
+  Notification,
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -17,6 +18,7 @@ const { execFile } = require("node:child_process");
 const { destination, webURL, settings, cleanStore } = require("./policy.cjs");
 const { ResearchSpaces } = require("./research-spaces.cjs");
 const researchSpaces = new ResearchSpaces(() => emit());
+let updates;
 app.setName("Edglyb");
 app.enableSandbox();
 if (process.env.EDGLYB_TEST_PROFILE)
@@ -74,6 +76,7 @@ function state() {
     profiles: profileList,
     profileId,
     downloads,
+    update: updates?.state() || { status: "unavailable" },
     researchSpaces: researchSpaces.list(),
     automation: { configured: !!store.bloodPath, busy },
     version: app.getVersion(),
@@ -357,6 +360,14 @@ function runEngine(url) {
 async function command(action, value) {
   const t = tabs.get(active);
   switch (action) {
+    case "update-check":
+      await updates.check();
+      return null;
+    case "update-install": {
+      const answer = await dialog.showMessageBox(win, { message: "Restart Edglyb to install the update?", detail: "Save your work in websites before restarting.", buttons: ["Later", "Restart and update"], defaultId: 0, cancelId: 0 });
+      if (answer.response === 1) updates.install();
+      return null;
+    }
     case "spaces-start":
       researchSpaces.start(String(value || "").split(/\n/).map(x=>x.trim()).filter(Boolean));
       return null;
@@ -574,6 +585,7 @@ async function command(action, value) {
   return null;
 }
 app.whenReady().then(() => {
+  if (process.platform === "win32") app.setAppUserModelId("com.edglyb.browser");
   try { profileList = JSON.parse(fs.readFileSync(registryPath(), "utf8")); } catch {}
   if (!Array.isArray(profileList)) profileList = [];
   profileList = profileList.filter((p) => p && (p.id === "default" || /^[a-f0-9-]{36}$/.test(p.id)) && typeof p.name === "string" && p.name.length <= 50).slice(0, 20);
@@ -713,6 +725,16 @@ app.whenReady().then(() => {
     }
   });
   win.loadFile(path.join(__dirname, "index.html"));
+  updates = require("./updates.cjs").setupUpdates({ app, updater: require("electron-updater").autoUpdater, changed: emit,
+    notify(title, body) {
+      if (Notification.isSupported()) new Notification({ title, body }).show();
+      if (!win.isDestroyed()) win.webContents.send("edglyb:update-notice", body);
+    }
+  });
+  if (app.isPackaged && process.platform === "win32") {
+    setTimeout(() => updates.check(), 10000).unref();
+    setInterval(() => updates.check(), 4 * 60 * 60 * 1000).unref();
+  }
   win.webContents.on("did-finish-load", emit);
   win.on("resize", layout);
   win.on("close", () => {

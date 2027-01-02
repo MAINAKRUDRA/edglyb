@@ -30,8 +30,23 @@ jobs:
         with:
           name: edglyb-test-screenshots
           path: apps/desktop/test-results/*.png
-  package:
+  prepare-release:
     needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare desktop release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/edglyb-desktop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+              --title "Edglyb Browser $version" \
+              --notes "Shared desktop browser for Windows, Linux and macOS. Platform packages appear after successful builds. Unsigned preview. Automatic update installation is currently Windows-only."
+  package:
+    needs: [test, prepare-release]
     strategy:
       fail-fast: false
       matrix:
@@ -64,16 +79,25 @@ jobs:
             apps/desktop/dist/*.dmg
             apps/desktop/dist/*.AppImage
           if-no-files-found: error
-      - name: Publish Windows installer
-        if: runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/feat/edglyb-desktop'
+      - name: Publish platform packages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/edglyb-desktop'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(node -p "require('./package.json').version")
-          test -f dist/latest.yml
-          gh release create "v$version" dist/*.exe dist/latest.yml dist/*.blockmap \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "Edglyb Browser $version for Windows" \
-            --notes "Windows browser with automatic update checks, background downloads and update notifications. Install this version once to enable future automatic updates. Unsigned preview installer."
-          gh release edit "v$version" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          case "$RUNNER_OS" in
+            Windows) test -f dist/latest.yml; patterns=(dist/*.exe dist/latest.yml dist/*.blockmap) ;;
+            Linux) patterns=(dist/*.AppImage) ;;
+            macOS) patterns=(dist/*.dmg) ;;
+          esac
+          existing=$(gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for asset in "${patterns[@]}"; do
+            test -f "$asset"
+            if ! grep -Fxq "$(basename "$asset")" <<< "$existing"; then
+              gh release upload "v$version" "$asset" --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+          if [ "$RUNNER_OS" = Windows ]; then
+            gh release edit "v$version" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          fi
